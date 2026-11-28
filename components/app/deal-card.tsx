@@ -17,6 +17,8 @@ export interface DealSummary {
   profit: number;
   provider: string | null;
   createdAt: Date;
+  /** The deal holds a Deal Studio scenario (the card's numbers stay the analysis'; the scenario opens with the deal). */
+  scenario?: boolean;
 }
 
 /**
@@ -40,6 +42,12 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
         <div className="absolute left-3 top-3">
           <VerdictBadge verdict={d.verdict as Verdict} size="sm" demo={demo} untested={untested} />
         </div>
+        {d.scenario && (
+          <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-[11px] font-bold text-ink-950" data-scenario-badge title="Your Deal Studio scenario opens with the deal; the card shows the analysis' numbers">
+            <Icon name="sliders" className="h-3.5 w-3.5" />
+            Scenario saved
+          </span>
+        )}
       </div>
       <div className="flex flex-1 flex-col p-5">
         <h3 className="line-clamp-2 text-[17px] font-bold leading-snug tracking-tight text-ink-900">{d.title}</h3>

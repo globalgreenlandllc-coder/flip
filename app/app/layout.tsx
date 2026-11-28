@@ -29,7 +29,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   return (
     <div className="flex flex-1">
       {/* The design's dark rail: the mark, each page an icon over its name, the account at the foot. */}
-      <aside className="on-night hidden w-[96px] shrink-0 bg-ink-950 lg:block">
+      <aside className="on-night hidden w-[96px] shrink-0 bg-ink-950 lg:block print:hidden">
         <div className="sticky top-0 flex h-screen flex-col items-center overflow-y-auto pb-5 pt-5">
           <Link href="/app" aria-label="RenoFlip workspace" className="mb-7">
             <Mark className="h-11 w-11" />
@@ -44,7 +44,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* A solid header, no backdrop blur: a backdrop filter would make the header the frame of the phone menu's
             fixed panel, and the panel would open with no height (the review of 2026-11-27). */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-ink-200 bg-canvas px-4 sm:px-6 lg:h-[72px] lg:px-10">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-ink-200 bg-canvas px-4 sm:px-6 lg:h-[72px] lg:px-10 print:hidden">
           <div className="min-w-0 lg:hidden">
             <MobileMenu dealCount={dealCount} admin={admin} />
           </div>

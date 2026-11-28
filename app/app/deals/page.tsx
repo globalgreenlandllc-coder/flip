@@ -5,6 +5,7 @@ import { DemoBanner, UntestedBanner } from "@/components/ui/demo";
 import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
 import { DealsBrowser } from "@/components/app/deals-browser";
 import { Icon } from "@/components/ui/icon";
+import { dealsWithScenario } from "@/lib/deal-scenarios";
 
 export const metadata = { title: "My deals" };
 export const dynamic = "force-dynamic";
@@ -12,13 +13,15 @@ export const dynamic = "force-dynamic";
 export default async function DealsPage() {
   const { userId } = await auth();
   // The list needs the summary columns only; a deal's full payload is read when it is opened.
-  const deals = userId
+  const rows = userId
     ? await db.deal.findMany({
         where: { userId },
         orderBy: { createdAt: "desc" },
         select: { id: true, title: true, source: true, askingPrice: true, verdict: true, arv: true, maxOffer: true, profit: true, provider: true, createdAt: true },
       })
     : [];
+  const withScenario = userId ? await dealsWithScenario(userId, rows.map((d) => d.id)) : new Set<string>();
+  const deals = rows.map((d) => ({ ...d, scenario: withScenario.has(d.id) }));
   const anyDemo = deals.some((d) => isDemoProvider(d.provider));
   const anyUntested = deals.some((d) => isUntestedProvider(d.provider));
 

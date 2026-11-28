@@ -690,6 +690,52 @@ P = [ARV(1 − cs) − rehab(1 + f·ltc) − holding − target] / (1 + cb + f·
 ARV −10% with rehab +20%. TIGHT is profitable but short of one of those.
 PASS is a loss at asking.
 
+## Deal Studio
+
+Every result (a full analysis, Quick numbers, a saved deal) opens in Deal Studio: the deal worked again in the
+browser, with the same engine the server used, as the person changes it. Nothing they do there asks the server, the
+AI or RentCast, and nothing counts against the monthly analyses or the lookup budget; only **Save** writes.
+
+**What can be changed, and what each changes.**
+
+| Change | Changes | Never changes |
+|---|---|---|
+| Purchase price (field, slider, "Use maximum offer") | profit, margin, returns, cash needed, verdict | the resale value, the maximum offer |
+| Timeline (months) | holding and loan cost, profit, one more month | the resale value |
+| Target profit, rate, loan-to-cost, points, holding, buying and selling costs, reserve | the costs, the maximum offer (it is solved for the target), profit | the resale value |
+| A line's cost, "my crew is cheaper by __%" (up to 50%) | the renovation, profit | the resale value |
+| A line's scope (Leave / Refresh / Replace), an approach card, "Find highest profit" | the renovation; the resale only as below | — |
+
+**The resale value** is what the analysis found: after the planned renovation for a full analysis
+(`lib/engine/renovation.ts` afterPlanValue), fully renovated for Quick numbers. A cost, a price, a month or a rate says
+nothing about what the house sells for, so none of them moves it. A **change of scope** does not move it by itself
+either: it opens "Scope changed: review the resale", and the person takes the estimate for the new scope, keeps the
+value, or types their own. An approach card applies its estimate at once and keeps the notice open.
+
+**What is estimated.** What each part adds to the resale comes from placeholder shares and condition steps
+(`lib/engine/renovation.ts`, `lib/engine/defaults.ts`), not measured from the sales. Every resale that rests on them is
+marked **ESTIMATE** (on real sold prices also UNTESTED, beside the range the comparable sales actually give). Costs are
+placeholder contractor rates for the Seattle area. A resale typed above the fully renovated value is warned about and
+never gives a GO; on real sold prices no result is a GO at all (`lib/engine/gate.ts`). A cost below the typical range
+is allowed and said on the line and on the decision card.
+
+**Room by room.** "See the renovation" shows each room the photo reading named (the outside first, then the kitchen
+and the baths): its condition (1–5), what needs work, what to keep, the person's own photos of it when they can be
+matched to it (`lib/engine/rooms.ts` roomPhotos), and the plan's lines for it. Choosing a line's scope in a room is the
+same as under "Make the plan yours"; flooring, paint, the outside and the baths are one line each for the whole
+house, and the views say so. A saved deal keeps no photos.
+
+**What is saved.** One scenario per deal, at `payload.scenario` (`lib/api/scenario.ts`): the inputs and the scope only;
+the server works the numbers out again from them and keeps those, never numbers sent by the browser. The Deal row's
+columns (verdict, resale, maximum offer, profit) always stay the analysis'. "Reset to the analysis" brings its own
+numbers back; a deal saved before Deal Studio opens read-only. The deal cards show "Scenario saved" when one is kept.
+
+**Take it away.** **Export** downloads the deal as JSON (`lib/api/deal-export.ts`): the analysis' numbers, the
+scenario's (the same `liveNumbers()` the screen draws with), the plan line by line, the rooms, the sold homes, and the
+marks (DEMO, UNTESTED, ESTIMATE, costs below the typical range). It never holds photos or the account. **Print** uses
+the print styles in `app/globals.css`: every part of the analysis and every room, one after another, without the app's
+frame.
+
 ## Layout
 
 ```
