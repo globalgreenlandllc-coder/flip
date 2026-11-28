@@ -170,6 +170,29 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 .mnav[open] .mnav-open { display: none; }
 .mnav:not([open]) .mnav-close { display: none; }
 
+/*
+ * Print (Deal Studio part 3, 2026-11-28): the browser's Print gives the deal as a report — the decision card, the
+ * room views, every part of the analysis one after another (the tabs are opened), and every honesty mark. The app's
+ * frame, the forms and the buttons that only do something on screen are left out; a choice's pressed button stays,
+ * so the plan says what was chosen.
+ */
 @media print {
   body { background: #fff; }
+  [data-result] [data-panel] { break-before: page; }
+  [data-result] [data-room-view] { margin-top: 1.25rem; }
+  [data-result] [role="tablist"] { display: none !important; }
+  /* Buttons do nothing on paper; the pressed one of a choice says what was chosen. */
+  [data-result] button:not([aria-pressed="true"]) { display: none !important; }
+  [data-result] input[type="range"] { display: none !important; }
+  [data-result] details > :not(summary) { display: block !important; }
+  [data-verdict-card], [data-room-view], [data-print-keep] { break-inside: avoid; }
+  a[href]::after { content: none; }
+}
+/* In the base layer, beside the preflight's own [hidden] rule: a layered !important outranks an unlayered one, so
+   opening the hidden tabs and rooms for print has to live in the same layer (and wins there by specificity). */
+@layer base {
+  @media print {
+    [data-result] [data-panel][hidden] { display: block !important; }
+    [data-result] [data-room-view][hidden] { display: grid !important; }
+  }
 }

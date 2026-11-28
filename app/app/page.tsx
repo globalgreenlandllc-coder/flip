@@ -10,6 +10,7 @@ import { StartDeal } from "@/components/app/start-deal";
 import { DemoBanner, DemoTag, UntestedBanner } from "@/components/ui/demo";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { moneyShort } from "@/components/ui/format";
+import { dealsWithScenario } from "@/lib/deal-scenarios";
 
 export const metadata = { title: "Overview" };
 export const dynamic = "force-dynamic";
@@ -40,7 +41,9 @@ async function savedDeals(userId: string | null): Promise<{ list: DealSummary[];
       }),
       db.deal.count({ where: { userId } }),
     ]);
-    return { list, total };
+    // The "Scenario saved" badge on the latest cards (only the ones shown are asked about).
+    const withScenario = await dealsWithScenario(userId, list.slice(0, 3).map((d) => d.id));
+    return { list: list.map((d) => ({ ...d, scenario: withScenario.has(d.id) })), total };
   } catch (err) {
     console.error("[overview] could not read deals", err);
     return null;

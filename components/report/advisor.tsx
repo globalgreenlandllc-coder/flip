@@ -25,7 +25,7 @@ function adjustedWords(comps: CompResult[]): string {
 }
 
 /** The marks a figure carries: DEMO on made-up sales; on real sold prices UNTESTED, and ESTIMATE where it rests on placeholder rates. */
-function Marks({ demo, untested, estimate }: { demo: boolean; untested: boolean; estimate?: boolean }) {
+export function Marks({ demo, untested, estimate }: { demo: boolean; untested: boolean; estimate?: boolean }) {
   return (
     <>
       {estimate && <EstimateTag className="ml-1.5" />}
@@ -34,7 +34,7 @@ function Marks({ demo, untested, estimate }: { demo: boolean; untested: boolean;
   );
 }
 
-const OPTION_WORD: Record<ScopeOption, string> = { skip: "Leave", refresh: "Refresh", replace: "Replace" };
+export const OPTION_WORD: Record<ScopeOption, string> = { skip: "Leave", refresh: "Refresh", replace: "Replace" };
 
 /**
  * Deal Studio's renovation advisor (the design's "Choose your approach" and "Make the plan yours"): three approaches

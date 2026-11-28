@@ -73,7 +73,7 @@ export function Evaluator({ initial, initialProvider }: { initial: Report | null
           e.preventDefault();
           void run();
         }}
-        className="card grid grid-cols-2 gap-4 p-5 shadow-[0_8px_30px_#10182008] sm:p-6 md:grid-cols-6"
+        className="card grid grid-cols-2 gap-4 p-5 shadow-[0_8px_30px_#10182008] sm:p-6 md:grid-cols-6 print:hidden"
         data-quick-form
       >
         <Field id="asking" label="Purchase price" prefix="$" value={askingPrice} onChange={(v) => setAskingPrice(Number(v))} />

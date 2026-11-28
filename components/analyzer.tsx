@@ -263,7 +263,7 @@ export function Analyzer({ prefill, startLink, initialUsage }: { prefill?: Prefi
 
   return (
     <div className="space-y-8">
-      <form onSubmit={run} onPaste={handlePaste} className="card p-5 shadow-[0_8px_30px_#10182008] sm:p-6">
+      <form onSubmit={run} onPaste={handlePaste} className="card p-5 shadow-[0_8px_30px_#10182008] sm:p-6 print:hidden">
         <div className="grid gap-5 lg:grid-cols-[1fr_220px]">
           <div className="space-y-5">
             <div>

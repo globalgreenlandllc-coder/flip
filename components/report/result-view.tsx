@@ -17,8 +17,12 @@ import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
 import { AssessmentView, ListingCard } from "./assessment-view";
 import { OfferLab, SaveScenarioButton, useStudio } from "./studio";
 import { AdvisorPanel, CompsForPlan } from "./advisor";
+import { RoomViews } from "./room-views";
+import { ExportControls } from "./export-controls";
+import { buildDealExport, exportFileName } from "@/lib/api/deal-export";
+import { resaleIsEstimate as scopeResaleIsEstimate } from "@/lib/engine/advisor";
 import type { OpenScenario } from "@/lib/api/scenario";
-import type { DealPayload } from "@/lib/deals";
+import { dealTitle, type DealPayload } from "@/lib/deals";
 import { SaveDealButton } from "@/components/app/save-deal-button";
 
 export interface PhotosUsed {
@@ -333,6 +337,42 @@ export function ResultView(p: ResultViewProps) {
   const tabsId = useId();
   const panel = (key: TabKey) => ({ id: `${tabsId}-${key}-panel`, role: "tabpanel", "aria-labelledby": `${tabsId}-${key}`, tabIndex: 0, hidden: tab !== key, "data-panel": key });
   const shown = studio.shown;
+  // Export (Deal Studio part 3): the numbers on the screen, with their marks; built only when the button is pressed.
+  // The deal's own name (its address, as My deals shows it), not the page heading ("This house" on New analysis).
+  const exportTitle = p.save?.kind === "new" ? dealTitle(p.save.payload) : p.title;
+  const buildExport = () =>
+    buildDealExport({
+      title: exportTitle,
+      source: p.listing?.url || null,
+      report,
+      demo,
+      demoKind: p.conditionFrom === "record" ? "quick" : "analysis",
+      untested,
+      analysisEstimate: studio.advisor ? studio.advisor.base.analysisEstimated : resaleIsEstimate(report.deal),
+      assessment: p.assessment ?? null,
+      plan: p.plan ?? null,
+      scenario:
+        studio.changed && studio.inputs && studio.live
+          ? {
+              inputs: studio.inputs,
+              live: studio.live,
+              shown: shown.deal,
+              advisor: studio.advisor
+                ? {
+                    approach: studio.advisor.approach,
+                    choices: studio.advisor.state.choices,
+                    crewPct: studio.advisor.state.crewPct,
+                    costs: studio.advisor.state.costs,
+                    resale: studio.advisor.state.resale,
+                    lines: studio.advisor.now.cost.lines,
+                    estimate: scopeResaleIsEstimate(studio.advisor.base, studio.advisor.state),
+                    reviewOpen: studio.advisor.state.reviewOpen,
+                  }
+                : null,
+            }
+          : null,
+      exportedAt: new Date(),
+    });
   // A new result once saved: the deal it became, and the scenario it holds (null: the analysis' own numbers).
   const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null } | null>(null);
   const Title = p.titleAs ?? "h2";
@@ -378,12 +418,11 @@ export function ResultView(p: ResultViewProps) {
             </p>
           )}
         </div>
-        {(p.actions || p.save?.kind === "new") && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            {p.save?.kind === "new" && <SaveDealButton payload={p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept })} />}
-            {p.actions}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
+          <ExportControls build={buildExport} fileName={() => exportFileName(exportTitle, new Date())} />
+          {p.save?.kind === "new" && <SaveDealButton payload={p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept })} />}
+          {p.actions}
+        </div>
       </div>
 
       {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : untested ? <UntestedBanner /> : null}
@@ -402,15 +441,25 @@ export function ResultView(p: ResultViewProps) {
       <section className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-7" data-renovation-section>
         <p className="kicker text-ink-500">See the renovation</p>
         <h3 className="mt-3 text-[24px] font-bold tracking-[-0.04em] text-ink-950">The numbers. And the house.</h3>
-        <p className="mt-1 text-sm text-ink-500">{p.conditionFrom === "photos" ? "Your photos, and what was read from them; the room-by-room plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
-        <div className="mt-5">
-          <PhotoPanel previews={p.previews} photosUsed={p.photosUsed} assessment={p.assessment} conditionFrom={p.conditionFrom} />
-        </div>
+        {p.assessment && p.assessment.rooms.length > 0 ? (
+          <>
+            <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, what to keep, and the work the plan does there. Choosing the work here is the same as under Renovation budget.</p>
+            <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} />
+          </>
+        ) : (
+          <>
+            <p className="mt-1 text-sm text-ink-500">{p.conditionFrom === "photos" ? "Your photos, and what was read from them; the plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
+            <div className="mt-5">
+              <PhotoPanel previews={p.previews} photosUsed={p.photosUsed} assessment={p.assessment} conditionFrom={p.conditionFrom} />
+            </div>
+          </>
+        )}
       </section>
 
       <Tabs id={tabsId} tabs={tabs} active={tab} onChange={setTab} />
 
       <div {...panel("overview")} className="space-y-8">
+        <h3 className="hidden text-xl font-bold text-ink-950 print:block">Full deal math</h3>
         <div className="flex gap-4 rounded-[14px] border border-[#f4d9cd] bg-[#fff1ea] p-5">
           <Icon name="sparkle" className="mt-0.5 h-6 w-6 text-[#b9411d]" />
           <div>
@@ -448,6 +497,7 @@ export function ResultView(p: ResultViewProps) {
       </div>
 
       <div {...panel("plan")} className="space-y-8">
+        <h3 className="hidden text-xl font-bold text-ink-950 print:block">Renovation budget</h3>
         {studio.advisor && <AdvisorPanel studio={studio} report={report} demo={demo} untested={untested} />}
         {p.assessment && <AssessmentView assessment={p.assessment} />}
         {studio.advisor ? null : p.plan ? (
@@ -470,6 +520,7 @@ export function ResultView(p: ResultViewProps) {
       </div>
 
       <div {...panel("comps")} className="space-y-8">
+        <h3 className="hidden text-xl font-bold text-ink-950 print:block">Resale and comparable sales</h3>
         <div className="space-y-4">
           <div>
             <h3 className="text-[17px] font-bold tracking-tight text-ink-900">See what supports the resale.</h3>
@@ -484,6 +535,7 @@ export function ResultView(p: ResultViewProps) {
       </div>
 
       <div {...panel("risk")} className="space-y-5">
+        <h3 className="hidden text-xl font-bold text-ink-950 print:block">Property checks</h3>
         <div>
           <h3 className="text-[17px] font-bold tracking-tight text-ink-900">Check the details that change the deal.</h3>
           <p className="mt-1 text-sm text-ink-500">What came up in the listing, the photos and the record. Each one is worth an answer before you offer.</p>
@@ -492,7 +544,7 @@ export function ResultView(p: ResultViewProps) {
       </div>
 
       {studio.editable && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[14px] border border-ink-200 bg-white px-5 py-4" data-scenario-bar>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[14px] border border-ink-200 bg-white px-5 py-4 print:hidden" data-scenario-bar>
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">Potential net profit{studio.changed ? " · your scenario" : ""}</p>
             <p className={`tabular text-2xl font-bold tracking-tight ${shown.deal.profit < 0 ? "text-pass" : "text-ink-950"}`} data-bar-profit>
