@@ -11,6 +11,8 @@ import { Marks, OPTION_WORD } from "./advisor";
 import type { Studio } from "./studio";
 import { resaleIsEstimate } from "./resale";
 import type { PhotosUsed } from "./result-view";
+import { RoomPicture, type PictureKit } from "./room-pictures";
+import type { PictureLine } from "@/lib/pictures/prompt";
 
 type Room = PhotoAssessment["rooms"][number];
 
@@ -126,7 +128,7 @@ function RoomLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
  * reading named, its condition, what needs work and what to keep, the person's own photos of it, and the plan's lines
  * for it — the same lines as under "Make the plan yours" (one state: choosing here chooses there).
  */
-export function RoomViews({ assessment, previews, photosUsed, studio, plan, demo, untested, savedDeal }: { assessment: PhotoAssessment; previews: string[]; photosUsed?: PhotosUsed | null; studio: Studio; plan?: RenovationPlan | null; demo: boolean; untested: boolean; savedDeal: boolean }) {
+export function RoomViews({ assessment, previews, photosUsed, studio, plan, demo, untested, savedDeal, pictures }: { assessment: PhotoAssessment; previews: string[]; photosUsed?: PhotosUsed | null; studio: Studio; plan?: RenovationPlan | null; demo: boolean; untested: boolean; savedDeal: boolean; pictures?: PictureKit }) {
   const rooms = orderRooms(assessment.rooms as Room[]);
   const [at, setAt] = useState(0);
   const a = studio.advisor;
@@ -162,7 +164,19 @@ export function RoomViews({ assessment, previews, photosUsed, studio, plan, demo
         }, 0);
         return (
           <section key={`${r.label}-${i}`} id={`room-view-${i}`} aria-label={r.label} hidden={i !== at} className="grid gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] print:break-inside-avoid" data-room-view={r.label} data-room-kind={r.room}>
-            <RoomPhotos room={r} others={rooms.filter((o) => o !== r)} previews={previews} photosUsed={photosUsed} savedDeal={savedDeal} />
+            {(() => {
+              const photos = <RoomPhotos room={r} others={rooms.filter((o) => o !== r)} previews={previews} photosUsed={photosUsed} savedDeal={savedDeal} />;
+              if (!pictures) return photos;
+              // The photo an AI picture of this room is made from: its own, or one the reading also tied to other rooms.
+              const match = roomPhotos(r.photoIndexes, previews.length, photosUsed ? photosUsed.uploaded : null, rooms.filter((o) => o !== r));
+              const photoUrl = previews[match.shown[0]] ?? (match.shared[0] ? previews[match.shared[0].index] : undefined) ?? null;
+              // The work the plan does on this room's lines, as the picture draws it.
+              const lines: PictureLine[] = roomLines(r.room)
+                .map((k) => planNow?.items.find((it) => it.key === k))
+                .filter((it): it is PlanItem => !!it && (it.action === "refresh" || it.action === "replace" || it.action === "required"))
+                .map((it) => ({ key: it.key, work: it.action as PictureLine["work"] }));
+              return <RoomPicture kit={pictures} room={r.label} kind={r.room} lines={lines} photoUrl={photoUrl} photo={photos} />;
+            })()}
             <div className="min-w-0 space-y-4">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#b9411d]">{KIND_WORD[r.room]}</p>

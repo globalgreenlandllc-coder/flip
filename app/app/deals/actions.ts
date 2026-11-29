@@ -8,6 +8,8 @@ import { isDemoProvider, providerToSave } from "@/lib/data/demo";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { MAX_SAVED_DEALS, dealColumns, dealTitle, type DealPayload } from "@/lib/deals";
 import { scenarioFor } from "@/lib/api/scenario";
+import { cleanPictureRefs } from "@/lib/api/pictures";
+import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
 const MAX_PAYLOAD_CHARS = 900_000;
 
 /**
@@ -39,11 +41,16 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // is saved as (demo or real sold prices) says.
   const { scenario: _ignored, ...rest } = payload;
   void _ignored;
-  let toStore: DealPayload = rest;
+  // The pictures the person made before saving: only refs that read as refs are kept (their files are the person's own).
+  const pictures = cleanPictureRefs(rest.pictures);
+  const { pictures: _sent, ...noPictures } = rest;
+  void _sent;
+  const base: DealPayload = pictures.length ? { ...noPictures, pictures } : noPictures;
+  let toStore: DealPayload = base;
   if (scenario !== undefined && scenario !== null) {
     const kept = scenarioFor(rest.report, scenario, { demo: isDemoProvider(provider), now: new Date(), plan: rest.plan });
     if (!kept.ok) return { ok: false, error: kept.error };
-    if (kept.scenario) toStore = { ...rest, scenario: kept.scenario };
+    if (kept.scenario) toStore = { ...base, scenario: kept.scenario };
   }
   const stored = JSON.stringify(toStore);
   if (stored.length > MAX_PAYLOAD_CHARS) return { ok: false, error: "That result is too large to save." };
@@ -105,6 +112,15 @@ export async function saveScenario(id: string, inputs: unknown): Promise<SaveSce
 export async function deleteDeal(id: string): Promise<void> {
   const { userId } = await auth();
   if (!userId) throw new Error("Sign in first.");
+  // The deal's pictures go with it (and the photos they were made from).
+  const deal = await db.deal.findFirst({ where: { id, userId }, select: { payload: true } });
+  let refs: ReturnType<typeof cleanPictureRefs> = [];
+  try {
+    refs = deal ? cleanPictureRefs((JSON.parse(deal.payload) as DealPayload).pictures) : [];
+  } catch {
+    refs = [];
+  }
+  await deletePicturesOf(userId, id, refs);
   await db.deal.deleteMany({ where: { id, userId } });
   revalidatePath("/app/deals");
   redirect("/app/deals");

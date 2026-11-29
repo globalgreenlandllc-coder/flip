@@ -3,6 +3,7 @@ import { Analyzer } from "@/components/analyzer";
 import { prefillFromParams } from "@/lib/listing/prefill";
 import { limitsFromEnv, usageSummary, type UsageSummary } from "@/lib/usage/limits";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
+import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 
 export const metadata = { title: "New analysis" };
 export const dynamic = "force-dynamic";
@@ -26,6 +27,7 @@ function startLink(params: Record<string, string | string[] | undefined>): strin
 export default async function NewAnalysisPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [{ userId }, params] = await Promise.all([auth(), searchParams]);
   const usage = userId ? await monthSoFar(userId) : null;
+  const pictures = { enabled: picturesSetUp(), allowance: userId ? await pictureMonth(userId) : null };
   const prefill = prefillFromParams(params);
   return (
     <div>
@@ -34,7 +36,7 @@ export default async function NewAnalysisPage({ searchParams }: { searchParams: 
         <h1 className="page-title">New analysis</h1>
         <p className="page-lede max-w-2xl">Paste the listing and add its photos. RenoFlip reads the photos, prices the work, finds what homes like it sold for, and works out what is left for you and the most you can offer.</p>
       </div>
-      <Analyzer prefill={prefill} startLink={prefill ? undefined : startLink(params)} initialUsage={usage} />
+      <Analyzer prefill={prefill} startLink={prefill ? undefined : startLink(params)} initialUsage={usage} pictures={pictures} />
     </div>
   );
 }

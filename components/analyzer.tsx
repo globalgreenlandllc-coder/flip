@@ -12,6 +12,7 @@ import { browserNotes, takeFullAnalysisOnce } from "@/lib/finder/hand-off";
 import { analysisStarted, browserRead, formFromPrefill, houseLearned, linkGiven, linkPasted, listingToSend, pagePasted, photoLinksAdded, type HouseForm } from "@/lib/listing/form";
 import { webLink } from "@/lib/listing/house";
 import { ResultView } from "@/components/report/result-view";
+import type { PictureAllowance } from "@/lib/usage/pictures";
 import { zillowHref } from "@/components/finder/shared";
 import { isUntestedProvider } from "@/lib/data/demo";
 import type { DataSource } from "@/lib/data/house-data";
@@ -60,7 +61,7 @@ async function toJpeg(file: File, maxEdge = 1280): Promise<{ base64: string; med
  * `startLink`: a listing link handed over by the Overview's box (link=), put in the link field. Like a home from
  * the deal finder, it starts by itself only when this browser holds the note of the click that sent it.
  */
-export function Analyzer({ prefill, startLink, initialUsage }: { prefill?: Prefill | null; startLink?: string; initialUsage?: UsageSummary | null }) {
+export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefill?: Prefill | null; startLink?: string; initialUsage?: UsageSummary | null; pictures?: { enabled: boolean; allowance: PictureAllowance | null } }) {
   const [usage, setUsage] = useState<UsageSummary | null>(initialUsage ?? null);
   // The link, the photo links, the price and the listing as this browser read it (a pasted
   // page, the button on the listing page, the extension), held as one value because they are
@@ -442,6 +443,8 @@ export function Analyzer({ prefill, startLink, initialUsage }: { prefill?: Prefi
           conditionFrom="photos"
           photosUsed={result.photosUsed}
           previews={previews}
+          // AI pictures of the rooms: made from the person's own photos on this screen (none yet for a new result).
+          pictures={pictures ? { ...pictures, list: [] } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
