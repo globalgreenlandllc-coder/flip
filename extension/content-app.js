@@ -1,4 +1,5 @@
-// Bridge between the flip web app (window.postMessage) and the extension.
+// Bridge between the RenoFlip web app (window.postMessage) and the extension. The message names (flip:hello,
+// flip:fetch, ...) are the protocol both sides already speak and stay as they are.
 // The app says hello; we answer ready. The app asks for a listing page; we
 // fetch it in the background and post the HTML back.
 window.addEventListener("message", (event) => {

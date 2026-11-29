@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "flip",
-  "version": "0.2.0",
-  "description": "Analyze any Zillow, Redfin or Realtor listing in flip: reads the listing through your browser and adds an Analyze button on listing pages.",
+  "name": "RenoFlip",
+  "version": "0.4.0",
+  "description": "Analyze any Zillow, Redfin or Realtor listing in RenoFlip: reads the listing through your browser and adds an Analyze in RenoFlip button on listing pages.",
   "host_permissions": [
     "https://*.zillow.com/*",
     "https://*.redfin.com/*",
@@ -21,15 +21,17 @@
         "https://www.trulia.com/home/*"
       ],
       "js": [
+        "zillow-gallery.js",
         "content-listing.js"
       ],
       "run_at": "document_idle"
     },
     {
       "matches": [
+        "https://www.renoflip.app/*",
+        "https://renoflip.app/*",
         "https://flip-nu-five.vercel.app/*",
-        "https://flip-gutters.vercel.app/*",
-        "http://localhost:3000/*"
+        "https://flip-gutters.vercel.app/*"
       ],
       "js": [
         "content-app.js"

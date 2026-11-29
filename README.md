@@ -637,6 +637,46 @@ about 6,800 of these pages; `FLIP_CORPUS=full` reads all 20.4 million, which
 takes several hours in one process and about half an hour with one process
 per house and kind of page (the test's header says how).
 
+**The whole gallery** (`page-gallery.ts`, 2026-11-29). A Zillow page shows
+the first five or so photos as `<img>` and keeps every photo of the home in
+its page data (`<script id="__NEXT_DATA__">`, or `hdpApolloPreloadedData` on
+older pages), in a cache of answers each about a home. Read from the tags
+alone, a listing with 13 photos gave 5. Where the data names the home, its
+gallery is the photos: in the page's order, each in the largest JPEG no wider
+than 1536 from the uncropped list (else its narrowest, else its plain JPEG
+link), at most 16: alone when it has 5 photos or more (`THIN_GALLERY`) or at
+least as many as the page's tags give. Only a thin gallery that is also
+shorter than the tags is followed by the tags' photos it does not have
+(`withGallery`), so data that lists a photo or two never loses the photos the
+page shows; never otherwise, because a Zillow page's tags also carry the
+nearby homes' cards (6 of the home's photos and 12 cards beside a gallery of
+13 give the 13). Only the home the link names
+(`.../12345678_zpid/`) is taken, or, where the link names none, the home the
+page says it is about; a link and a page that name two homes, a page that
+names none, and every other home in the cache give nothing from the data, and
+the page is read from its tags as before. The button on a listing page (the
+extension's `zillow-gallery.js`, and the "Send to RenoFlip" bookmark, from one
+source: `zillow-gallery-script.ts`) reads the gallery the same way in the
+person's own browser, with the same rule and the same `THIN_GALLERY`; a test
+gives all three the same pages and they agree. A generated set
+(`galleryPages`, 122,400 pages: where
+the data stands, which list and sizes, how many photos, where the home is
+named, what else the cache holds, what the tags show, whether the data is
+whole, a page that shows more photos than its data lists, and one that shows
+twelve nearby cards beside the home's photos) is read every
+way a page with its data arrives, and by the button's reader too; `npm test`
+reads a spread, `FLIP_CORPUS=full` all of it in about a minute.
+
+**Another site's copy** (`older-copy.ts`, 2026-11-29). When a portal turns
+the server away and the listing is read from Estately's copy (`resolve.ts`),
+the result keeps what that copy itself held (`readFrom.photos`,
+`readFrom.price`) and says so at its top, before the numbers: which copy, its
+photos and what it asked (called the price the analysis used only when it is;
+a price the person typed is said beside it), that it can be older than the
+portal's, and how to read the portal's own page (the browser button there). Under five photos the note is
+the strong one and says the rooms the photos do not show are budgeted unseen.
+It never says what the portal shows now: RenoFlip could not read it.
+
 Not exercised against real listing sites. The pages in the tests, generated
 ones included, are written by hand in the way those sites lay theirs out;
 how well the reader does on the real ones is measured in the accuracy step.

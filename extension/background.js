@@ -1,4 +1,4 @@
-// Reads a listing page on behalf of the flip web app, from the user's own
+// Reads a listing page on behalf of the RenoFlip web app, from the user's own
 // browser. Portals block server reads but serve the browser.
 //
 // Two strategies: a plain fetch with the user's cookies, and if the portal

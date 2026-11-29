@@ -153,6 +153,17 @@ export function notThisHome(home: Pick<ListingInfo, "address" | "price">, page: 
   return null;
 }
 
+/**
+ * Where a listing was read from another site's copy (the portal blocked the server, or the deal finder's home was
+ * looked for by its address): what that copy itself held, its photos and its price, so the result can say what it was
+ * built on (2026-11-29: a Zillow listing with 13 photos at $525,000 came through as Estately's 1 photo at $545,000).
+ */
+const copyHeld = (alt: { photos: string[]; price?: number; readFrom: { host: string; url: string; reason: string } }) => ({
+  ...alt.readFrom,
+  photos: alt.photos.length,
+  price: typeof alt.price === "number" && alt.price > 0 ? alt.price : null,
+});
+
 export function createAnalyzeHandler(deps: AnalyzeDeps) {
   /**
    * Where each photo read came from, with this person's signature on each photo at a web address, so their room views
@@ -186,7 +197,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
         const address = addressForBlocked(fetched) ?? listing?.address;
         const alt = address ? await deps.resolveByAddress(address, fetched.host) : null;
         // A page that does not say its address is taken as the link's, as before (the link is the person's own).
-        if (alt) fetched = { ...alt, address: alt.address ?? address, url: fetched.url, host: fetched.host, fetched: true, note: alt.readFrom.reason };
+        if (alt) fetched = { ...alt, address: alt.address ?? address, url: fetched.url, host: fetched.host, fetched: true, note: alt.readFrom.reason, readFrom: copyHeld(alt) };
       }
       if (!fetched.fetched) blockedHost = fetched.host || listing?.host || null;
       // The person's browser read one house and the link turns out to be another: not merged
@@ -207,7 +218,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       const why = alt ? notThisHome(listing, alt) : null;
       if (alt && !why) {
         const reason = "The deal finder gives no photos, so this listing's page and photos were read from Estately, found by its address.";
-        listing = mergeListings(listing, { ...alt, note: reason, readFrom: { ...alt.readFrom, reason } });
+        listing = mergeListings(listing, { ...alt, note: reason, readFrom: { ...copyHeld(alt), reason } });
       } else if (alt) {
         console.warn("[analyze] the page found by the finder's address was not used", { host: alt.readFrom.host, why });
         finderMissing = `RenoFlip found a page for ${listing.address} on Estately, but ${why}, so its photos were not used.`;

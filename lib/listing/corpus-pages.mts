@@ -328,3 +328,152 @@ export function faults(house: House, body: Body, page: Page, way: (typeof WAYS)[
   }
   return out;
 }
+
+// ── The home's photo gallery in the page's data (2026-11-29) ────────────────────────────────────────────────────────
+//
+// A listing page like Zillow's shows the first few photos as <img> and lists every photo of the home in its page data:
+// a cache of answers, each about a home (its `property`: `zpid` and photo lists). Pages are put together from parts in
+// every combination: where the data stands, which list the home's photos are in and in what sizes, how many there are,
+// where the page says which home it is about, what else the cache holds (other homes, the home's answer twice), what
+// the page's tags show, and whether the data is whole. Written by hand in the shape of such pages; no page was copied.
+
+/** The home every gallery page is about, a home near it, and the home a page names when it disagrees with its link. */
+export const GALLERY_HOME = "38001001";
+const NEIGHBOUR = "38001002";
+const ELSEWHERE = "38001009";
+const PHOTO_HOST = "https://photos.zillowstatic.example/fp/";
+/** A made-up 32-character photo identity, one per home and photo. */
+const photoHash = (home: string, n: number) => `${home}${String(n).padStart(4, "0")}`.padStart(32, "a");
+const UNCROPPED: Record<number, string> = { 800: "d_d", 1024: "o_a", 1344: "uncropped_scaled_within_1344_1008", 1536: "uncropped_scaled_within_1536_1152", 2048: "uncropped_scaled_within_2048_1536", 3072: "uncropped_scaled_within_3072_2304" };
+const variant = (home: string, n: number, name: string, ext = "jpg") => `${PHOTO_HOST}${photoHash(home, n)}-${name}.${ext}`;
+
+/** The JPEG widths a photo is offered in. */
+const SIZES: Record<string, number[]> = {
+  "up to 1536": [800, 1024, 1344, 1536],
+  "up to 2048, wider than taken": [800, 1024, 1536, 2048],
+  "only wider than taken": [2048, 3072],
+  "one small size": [800],
+};
+/** The width a reading should take from those: the largest no wider than 1536, else the narrowest. */
+const takenWidth = (widths: number[]) => Math.max(...widths.filter((w) => w <= 1536), 0) || Math.min(...widths);
+
+type ListName = "originalPhotos" | "responsivePhotos" | "both, the cropped list first" | "hugePhotos, a plain link each" | "only WebP, and a plain JPEG link";
+
+/** One home's photo lists, and the link a reading should take for each photo. */
+function photoLists(home: string, count: number, list: ListName, sizes: number[]): { lists: Record<string, unknown[]>; taken: string[] } {
+  const n = Array.from({ length: count }, (_, i) => i + 1);
+  const original = n.map((i) => ({ caption: "", mixedSources: { jpeg: sizes.map((w) => ({ url: variant(home, i, UNCROPPED[w]), width: w })), webp: sizes.map((w) => ({ url: variant(home, i, UNCROPPED[w], "webp"), width: w })) } }));
+  const cropped = n.map((i) => ({ caption: "", subjectType: null, url: variant(home, i, "p_d"), key: photoHash(home, i), mixedSources: { jpeg: sizes.map((w) => ({ url: variant(home, i, `cc_ft_${w}`), width: w })), webp: sizes.map((w) => ({ url: variant(home, i, `cc_ft_${w}`, "webp"), width: w })) } }));
+  const w = takenWidth(sizes);
+  switch (list) {
+    case "originalPhotos":
+      return { lists: { originalPhotos: original }, taken: n.map((i) => variant(home, i, UNCROPPED[w])) };
+    case "responsivePhotos":
+      return { lists: { responsivePhotos: cropped }, taken: n.map((i) => variant(home, i, `cc_ft_${w}`)) };
+    case "both, the cropped list first":
+      // The uncropped list is read first wherever the page puts it.
+      return { lists: { responsivePhotos: cropped, originalPhotos: original }, taken: n.map((i) => variant(home, i, UNCROPPED[w])) };
+    case "hugePhotos, a plain link each":
+      return { lists: { hugePhotos: n.map((i) => ({ url: variant(home, i, "p_f") })) }, taken: n.map((i) => variant(home, i, "p_f")) };
+    case "only WebP, and a plain JPEG link":
+      return { lists: { responsivePhotos: n.map((i) => ({ url: variant(home, i, "p_d"), mixedSources: { webp: sizes.map((w2) => ({ url: variant(home, i, `cc_ft_${w2}`, "webp"), width: w2 })) } })) }, taken: n.map((i) => variant(home, i, "p_d")) };
+  }
+}
+
+export interface GalleryPage {
+  name: string;
+  /** The link the page is read under. */
+  link: string;
+  html: string;
+  /** The same page with no page data: what a page whose data cannot be used must read as. */
+  tagsOnly: string;
+  /**
+   * The home's gallery as the data lists it, each photo in the size a reading takes, in order (not yet cut to the 16 a
+   * reading keeps, nor put with the tags' photos); null where the page's data cannot be used.
+   */
+  gallery: string[] | null;
+}
+
+const ZPID_PARTS = {
+  "in the link and the page": { link: true, page: GALLERY_HOME, home: GALLERY_HOME, usable: true },
+  "in the link only": { link: true, page: null, home: GALLERY_HOME, usable: true },
+  "in the page only": { link: false, page: GALLERY_HOME, home: GALLERY_HOME, usable: true },
+  "the link names another home than the page": { link: true, page: ELSEWHERE, home: ELSEWHERE, usable: false },
+  "in neither": { link: false, page: null, home: GALLERY_HOME, usable: false },
+} as const;
+
+const OTHER_PARTS = ["nothing else", "a nearby home's answer first", "the home's answer twice", "nearby homes inside the home's own answer", "an answer with no home"] as const;
+const TAG_PARTS = ["a cover photo and the first five in a strip", "a cover photo only", "no photo tags", "a nearby home's card photo too", "five in a strip, more than the data lists", "six of the home's photos and twelve nearby cards"] as const;
+const DATA_PARTS = ["next data, the cache as a string", "next data, the cache as an object", "older page data, its cache as a string", "next data, the tag in capitals and single quotes"] as const;
+const WHOLE_PARTS = ["whole", "the cache cut short", "the data is not JSON"] as const;
+export const GALLERY_LINK = `https://www.zillow.example/homedetails/13013-224th-St-E-Graham-WA-98338/${GALLERY_HOME}_zpid/`;
+const LINK_WITHOUT = "https://www.zillow.example/homes/13013-224th-St-E-Graham-WA-98338_rb/";
+const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+
+/** Every gallery page: 122,400 of them. `every`/`first` as for pages(). */
+export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
+  let n = -first;
+  const skip = () => n++ % every !== 0;
+  const lists: ListName[] = ["originalPhotos", "responsivePhotos", "both, the cropped list first", "hugePhotos, a plain link each", "only WebP, and a plain JPEG link"];
+  for (const where of DATA_PARTS)
+    for (const list of lists)
+      for (const [s, sizes] of Object.entries(SIZES)) {
+        // A plain link each has no sizes to choose from: one combination is enough.
+        if (list === "hugePhotos, a plain link each" && s !== "up to 1536") continue;
+        for (const count of [1, 5, 13, 40])
+          for (const [z, zpid] of Object.entries(ZPID_PARTS))
+            for (const other of OTHER_PARTS)
+              for (const tags of TAG_PARTS)
+                for (const whole of WHOLE_PARTS) {
+                  if (skip()) continue;
+                  const home = photoLists(zpid.home, count, list, sizes);
+                  const neighbour = photoLists(NEIGHBOUR, 6, list, sizes);
+                  const property = { zpid: Number(zpid.home), streetAddress: "13013 224th St E", photoCount: count, ...home.lists, ...(other === "nearby homes inside the home's own answer" ? { nearbyHomes: [{ zpid: Number(NEIGHBOUR), miniCardPhotos: [{ url: variant(NEIGHBOUR, 1, "p_d") }], ...neighbour.lists }] } : {}) };
+                  const answers: Record<string, unknown> = {};
+                  if (other === "a nearby home's answer first") answers[`NearbyQuery{"zpid":${NEIGHBOUR}}`] = { property: { zpid: Number(NEIGHBOUR), ...neighbour.lists } };
+                  if (other === "an answer with no home") answers['ViewerQuery{"x":1}'] = { viewer: { loggedIn: false }, photos: neighbour.lists.originalPhotos ?? [] };
+                  // A page about another home than its link names may still hold the link's home among its others: it is not read either.
+                  if (zpid.home !== GALLERY_HOME) answers[`NearbyQuery{"zpid":${GALLERY_HOME}}`] = { property: { zpid: Number(GALLERY_HOME), ...photoLists(GALLERY_HOME, 3, list, sizes).lists } };
+                  answers[`ForSalePriorityQuery{"zpid":${zpid.home}}`] = { property, viewer: null };
+                  if (other === "the home's answer twice") answers[`ForSaleFullRenderQuery{"zpid":${zpid.home}}`] = { property };
+                  let cache = json(answers);
+                  if (whole === "the cache cut short") cache = cache.slice(0, Math.floor(cache.length * 0.6));
+                  const pageZpid = zpid.page === null ? {} : { zpid: Number(zpid.page) };
+                  const data =
+                    where === "older page data, its cache as a string"
+                      ? { ...pageZpid, apiCache: cache }
+                      : { props: { pageProps: { componentProps: { gdpClientCache: where === "next data, the cache as an object" && whole === "whole" ? answers : cache, ...pageZpid } } }, query: zpid.page === null ? {} : { zpid: zpid.page } };
+                  let body = json(data);
+                  // The cache as an object cannot be cut short inside a string: the data around it is cut instead.
+                  if (whole === "the cache cut short" && where === "next data, the cache as an object") body = body.slice(0, Math.floor(body.length * 0.6));
+                  if (whole === "the data is not JSON") body = `window.__data = ${body};`;
+                  const script =
+                    where === "older page data, its cache as a string"
+                      ? `<script id="hdpApolloPreloadedData" type="application/json">${body}</script>`
+                      : where === "next data, the tag in capitals and single quotes"
+                        ? `<SCRIPT ID='__NEXT_DATA__' TYPE='application/json'>${body}</SCRIPT>`
+                        : `<script id="__NEXT_DATA__" type="application/json">${body}</script>`;
+                  // A page can show more of the home's photos than its data lists (the data is short): five, whatever the count.
+                  // A Zillow page shows six of the home's photos and, further down, the nearby homes' cards (the second review).
+                  const shown = tags === "five in a strip, more than the data lists" ? 5 : tags === "six of the home's photos and twelve nearby cards" ? Math.min(6, count) : Math.min(5, count);
+                  const tagHtml =
+                    tags === "no photo tags"
+                      ? ""
+                      : [
+                          `<meta property="og:image" content="${variant(zpid.home, 1, "cc_ft_1536")}">`,
+                          ...(tags === "a cover photo only" ? [] : Array.from({ length: shown }, (_, i) => `<img src="${variant(zpid.home, i + 1, "d_d")}" alt="${i + 1} of ${count}">`)),
+                          ...(tags === "a nearby home's card photo too" ? [`<img src="${variant(NEIGHBOUR, 1, "p_e")}" alt="Nearby home">`] : []),
+                          ...(tags === "six of the home's photos and twelve nearby cards" ? Array.from({ length: 12 }, (_, i) => `<img src="${variant(NEIGHBOUR, i + 1, "p_e")}" alt="Nearby home ${i + 1}">`) : []),
+                        ].join("");
+                  const page = (withData: boolean) => `<html><head><title>13013 224th St E, Graham, WA 98338 | Zillow</title>${tagHtml.startsWith("<meta") ? tagHtml.slice(0, tagHtml.indexOf(">") + 1) : ""}</head><body><div>$549,000</div><div>4 bd 3 ba 2,340 sqft</div><div>13013 224th St E, Graham, WA 98338</div>${tagHtml.startsWith("<meta") ? tagHtml.slice(tagHtml.indexOf(">") + 1) : tagHtml}${withData ? script : ""}</body></html>`;
+                  const usable = zpid.usable && whole === "whole";
+                  yield {
+                    name: `${where} | ${list} | sizes: ${s} | ${count} photos | home: ${z} | also: ${other} | tags: ${tags} | ${whole}`,
+                    link: zpid.link ? GALLERY_LINK : LINK_WITHOUT,
+                    html: page(true),
+                    tagsOnly: page(false),
+                    gallery: usable ? home.taken : null,
+                  };
+                }
+      }
+}

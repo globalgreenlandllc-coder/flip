@@ -10,6 +10,7 @@ import { HOUSE_NUMBER, STREET_WORD, UNIT_LINE, mentionsHouse, sameAddress, stree
 import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./html";
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
 import { houseEnd, isParagraph } from "./zone";
+import { THIN_GALLERY, pageGallery } from "./page-gallery";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
 /** How a listing reached the form. "finder": filled in from a deal finder link (/app?from=finder…), which says what flip's deal finder read; the browser's word for it, like "paste" and "button". */
@@ -37,8 +38,12 @@ export interface ListingInfo {
   details?: ListingDetail[];
   /** When the page was read, and how. `with`: the other ways it was read for what the first lacked (a pasted page whose photos the server fetched). */
   read?: { at: string; via: ListingVia; with?: ListingVia[] };
-  /** Set when the pasted site blocked the server and the listing was read elsewhere. */
-  readFrom?: { host: string; url: string; reason: string };
+  /**
+   * Set when the pasted site blocked the server and the listing was read elsewhere (or the deal finder's home was
+   * looked for by its address). `photos` and `price`: what that other page itself gave, when it was read (2026-11-29),
+   * so the result can say what the copy it used held. Absent on listings read before.
+   */
+  readFrom?: { host: string; url: string; reason: string; photos?: number; price?: number | null };
 }
 
 type Headline = { price?: number; beds?: number; baths?: number; sqft?: number; address?: string };
@@ -109,22 +114,46 @@ function biggestInSrcset(srcset: string): string | undefined {
  * tags, JSON-LD "image" fields, and gallery <img>/<source> elements. Filters
  * out logos, icons, maps and agent headshots. Order is preserved so the
  * cover photo comes first.
+ *
+ * Where the page's own data lists the home's whole gallery (page-gallery.ts:
+ * Zillow's, for the home the link or the page names), that gallery comes
+ * first, in its order and in the size it was taken in (withGallery): alone
+ * when it has at least as many photos as the page's tags give, and otherwise
+ * followed by the tags' photos it does not already have.
  */
 export function extractPhotos(html: string, pageUrl: string, metas: Map<string, string[]> = metaIndex(html), ld: unknown[] = jsonLd(html)): string[] {
-  const found: string[] = [];
-  const seen = new Set<string>();
-  const push = (raw: unknown) => {
-    // A listing has dozens of photos. A page offering thousands of "photos", or a link longer than any link, is not one.
-    if (typeof raw !== "string" || !raw || raw.length > MAX_LINK_CHARS || found.length >= MAX_PHOTO_CANDIDATES) return;
+  /** A link as a photo of the listing, or null: made whole against the page, and not a logo, an icon, a map. */
+  const clean = (raw: unknown): string | null => {
+    // A listing has dozens of photos. A link longer than any link is not one.
+    if (typeof raw !== "string" || !raw || raw.length > MAX_LINK_CHARS) return null;
     let u = decodeEntities(raw.trim());
     if (u.startsWith("//")) u = "https:" + u;
     else if (u.startsWith("/")) {
-      try { u = new URL(u, pageUrl).toString(); } catch { return; }
+      try { u = new URL(u, pageUrl).toString(); } catch { return null; }
     }
-    if (!/^https?:\/\//.test(u)) return;
-    if (NOT_A_LISTING_PHOTO.test(u)) return;
-    if (!PHOTO_EXT.test(u) && !/(?:photo|image|img|picture|media|cdn)/i.test(u)) return;
-    if (seen.has(u)) return;
+    if (!/^https?:\/\//.test(u)) return null;
+    if (NOT_A_LISTING_PHOTO.test(u)) return null;
+    if (!PHOTO_EXT.test(u) && !/(?:photo|image|img|picture|media|cdn)/i.test(u)) return null;
+    return u;
+  };
+  // The gallery in the page's data, one link for each photo (a gallery that names a photo twice keeps the first).
+  const gallery: string[] = [];
+  const galleryKeys = new Set<string>();
+  for (const raw of pageGallery(html, pageUrl)) {
+    const u = clean(raw);
+    if (u && !galleryKeys.has(photoKey(u))) {
+      galleryKeys.add(photoKey(u));
+      gallery.push(u);
+    }
+  }
+
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: unknown) => {
+    // A page offering thousands of "photos" is not a listing's.
+    if (found.length >= MAX_PHOTO_CANDIDATES) return;
+    const u = clean(raw);
+    if (!u || seen.has(u)) return;
     seen.add(u);
     found.push(u);
   };
@@ -161,7 +190,22 @@ export function extractPhotos(html: string, pageUrl: string, metas: Map<string, 
     if (src && !/^data:/.test(src)) push(src);
   }
 
-  return dedupePhotos(found).slice(0, MAX_LISTING_PHOTOS);
+  return withGallery(gallery, dedupePhotos(found), photoKey).slice(0, MAX_LISTING_PHOTOS);
+}
+
+/**
+ * The page data's gallery with the photos the page's tags give (2026-11-29, the reviews of the gallery reader): the
+ * gallery alone when it has THIN_GALLERY photos or more, or at least as many as the tags. Only a thin gallery that is
+ * also shorter than the tags is followed by the tags' photos it does not have (by `key`, the photo's identity), so data
+ * that lists a photo or two never loses the photos the page shows. Never otherwise: a Zillow page's tags also carry
+ * the nearby homes' cards (6 of the home's photos and 12 cards beside a gallery of 13), whose photos are not this
+ * home's. The same rule as the button's (zillow-gallery-script.ts renoflipWithGallery).
+ */
+export function withGallery(gallery: string[], tags: string[], key: (u: string) => string): string[] {
+  if (gallery.length === 0) return tags;
+  if (gallery.length >= THIN_GALLERY || gallery.length >= tags.length) return gallery;
+  const have = new Set(gallery.map(key));
+  return [...gallery, ...tags.filter((u) => !have.has(key(u)) && have.add(key(u)))];
 }
 
 /**
@@ -185,7 +229,8 @@ export function dedupePhotos(urls: string[]): string[] {
   return out;
 }
 
-function photoKey(u: string): string {
+/** A photo's identity across its sizes and formats: the hash on zillowstatic-style links, otherwise the path without its size. */
+export function photoKey(u: string): string {
   const hash = u.match(/\/fp\/([0-9a-f]{32})/i)?.[1];
   if (hash) return hash;
   // Movoto: pi.movoto.com/p/<mls>/<id>_<n>_<hash>_<variant>.<ext>

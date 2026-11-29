@@ -8,7 +8,7 @@ const STEPS = [
   { t: "Download the extension", d: "It is a small folder of three scripts. Unzip it somewhere you will keep it." },
   { t: "Open chrome://extensions", d: "Paste that address into Chrome. Turn on Developer mode with the switch in the top-right corner." },
   { t: "Load unpacked", d: "Click Load unpacked and choose the unzipped folder. The extension shows up in the list." },
-  { t: "Done", d: "Paste a listing link into New analysis and press Analyze. You will also see an Analyze button on Zillow and Redfin pages." },
+  { t: "Done", d: "Paste a listing link into New analysis and press Analyze. You will also see an Analyze in RenoFlip button on Zillow and Redfin pages." },
 ];
 
 export default function ExtensionPage() {
@@ -33,9 +33,9 @@ export default function ExtensionPage() {
               <p className="text-sm text-ink-500">Reads listing pages through your own browser.</p>
             </div>
           </div>
-          <a href="/flip-extension.zip" download className="btn-primary">
+          <a href="/flip-extension.zip" download="renoflip-extension.zip" className="btn-primary">
             <Icon name="download" className="h-4 w-4" />
-            Download flip-extension.zip
+            Download renoflip-extension.zip
           </a>
         </div>
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -50,6 +50,9 @@ export default function ExtensionPage() {
           ))}
         </ol>
         <p className="text-xs text-ink-500">Until the extension is on the Chrome Web Store, Chrome installs it this way and may remind you about developer-mode extensions when it starts.</p>
+        <p className="text-xs text-ink-500" data-extension-update>
+          Installed it before 29 November 2026 (its card says &ldquo;flip&rdquo;)? Download the zip again, unzip it over the old folder, then press the reload arrow on its card in chrome://extensions. Since then it is called RenoFlip, works on www.renoflip.app, and its button on a Zillow page hands over the home&apos;s whole photo gallery, not just the photos shown at the top.
+        </p>
       </div>
 
       <div className="card space-y-3 p-6">
