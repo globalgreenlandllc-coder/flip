@@ -6,8 +6,8 @@ import type { CategoryKey, PlanItem, ScopeOption } from "@/lib/engine/renovation
 import { ADVISOR_BOUNDS, APPROACHES, approaches, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
 import { DemoTag, EstimateTag, UntestedTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
-import { TONE } from "@/components/ui/tone";
-import { dealTone } from "@/lib/engine/deal-line";
+import { StandingChip, TONE } from "@/components/ui/tone";
+import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
 import { NumberField, type Studio } from "./studio";
 import { Block } from "./report-view";
 import { ScopeLadder } from "./plan-view";
@@ -116,14 +116,15 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 </div>
                 <div className="flex justify-between gap-3">
                   <dt>Offer up to</dt>
-                  <dd className="tabular font-semibold">{noPrice ? "None" : money(c.live.deal.maxAllowableOffer)}</dd>
+                  <dd className="tabular font-semibold">{noPrice ? "None" : money(wholeOffer(c.live.deal.maxAllowableOffer))}</dd>
                 </div>
               </dl>
               <div className={`mt-4 border-t pt-3 ${selected ? "border-white/15" : "border-ink-200"}`}>
                 <p className={`text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>Potential profit</p>
-                <p className={`tabular text-[28px] font-bold tracking-[-0.04em] ${selected ? TONE[dealTone(c.live.deal)].tint : TONE[dealTone(c.live.deal)].text}`} data-approach-profit data-tone={dealTone(c.live.deal)}>
+                <p className={`tabular text-[28px] font-bold tracking-[-0.04em] ${selected ? TONE[toneOf(dealStanding(c.live.deal))].tint : TONE[toneOf(dealStanding(c.live.deal))].text}`} data-approach-profit data-tone={toneOf(dealStanding(c.live.deal))}>
                   {money(c.live.deal.profit)}
                 </p>
+                <StandingChip standing={dealStanding(c.live.deal)} onDark={selected} className="mt-1" />
                 {c.belowTypical.length > 0 && (
                   <p className={`mt-1 text-xs font-semibold ${selected ? "text-thin-tint" : "text-thin"}`} data-approach-below-typical>
                     Your crew&apos;s discount takes {c.belowTypical.map((l) => l.label).join(", ")} below the typical range for the work.

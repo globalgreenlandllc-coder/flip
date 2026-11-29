@@ -738,7 +738,7 @@ AI or RentCast, and nothing counts against the monthly analyses or the lookup bu
 
 **The deal in one line (2026-11-29).** At the top of every result and saved deal, inside the decision card under the
 verdict (`components/report/deal-line.tsx`): **For sale at** (the asking price; "Your price" once it is changed, or
-where it was typed in Quick numbers) → **Offer up to** (the maximum offer for the target) → **Put in** (the renovation
+where it was typed in Quick numbers) → **Offer up to** (the most to offer for the target) → **Put in** (the renovation
 with its reserve, the cash needed beside it) → **Sells for about** (the resale the deal is worked on) → **You make
 about** (the profit, its margin and the months). On a wide card it is a row with arrows, on a narrow one a stack.
 Every figure is the deal the card already shows (the analysis', or Deal Studio's live deal), so it moves with the
@@ -748,21 +748,44 @@ that is, or that no price works; the work, the resale and the months; on real so
 untested; and always "An estimate, not advice." A step is a button that goes to what it is about (the price field,
 Renovation budget, Resale & comps, Full deal math); on paper it is a plain figure.
 
-**What a colour means.** One rule, everywhere a profit is shown (`lib/engine/deal-line.ts` dealTone, the tokens
-`good` / `thin` / `bad` in `app/globals.css`, `components/ui/tone.tsx`): **green** = the profit makes the target (the
-same thing as the price standing at or under the maximum offer), **amber** = a profit short of the target, **red** = a
-loss. The colour is always said in words beside it ("Makes the target", "Under the target", "Loses money"). It is
-the arithmetic, not the verdict: the verdict stays the pill, a result on real sold prices is still never a GO, and a
-coloured figure on made-up sales is hatched and keeps its DEMO mark. The brand's orange is for buttons, links and
-accents, never a money number.
+**What a colour means.** One rule, everywhere a profit is shown (`lib/engine/deal-line.ts` dealStanding, the tokens
+`good` / `thin` / `bad` in `app/globals.css`, `components/ui/tone.tsx`), told by the engine's own comparisons for its
+verdict (`lib/engine/deal.ts`), to the cent, so a colour and the verdict the engine worked out never disagree:
+
+| | Where the deal stands | The engine's verdict | Said as |
+|---|---|---|---|
+| **green** | the profit makes the target and the downside (resale 10% lower, the work 20% higher) still leaves a profit | GO | "Makes the target" · "On target" |
+| **amber** | the target is made, but not on the downside | TIGHT | "Makes the target, but not on the downside" · "Thin downside" |
+| **amber** | a profit, short of the target | TIGHT | "Under the target" · "Under target" |
+| **red** | no profit ($0 as shown), or a loss | PASS | "No profit" · "Loses money" / "Loss" |
+
+The colour is never the only thing that says it: the line says the words, and every other place a profit is coloured
+(the approach cards, the comps tab's profit tile, the full deal math, the bar at the bottom, a room view, a deal's
+card) carries the short form with its icon. The price is "at the offer", "under" or "above" it by the same comparison,
+so the gap and the colour cannot disagree (a price 60 cents over the offer shows a profit a dollar short, and is
+amber). The offer itself is shown in whole dollars, rounded down (`wholeOffer`), on the line, in the lab, on the
+approach cards and on the comps tile: a person types whole dollars, and the price typed from what is shown must make
+the target (rounded to the nearest dollar it could be up to 50 cents too much, which the engine calls TIGHT). It is
+the arithmetic, not the verdict shown: the verdict stays the pill, a result on real sold prices is still
+never a GO, and a coloured figure on made-up sales is hatched and keeps its DEMO mark. A deal's card keeps neither the
+target nor the downside figure: it tells the first from the asking price against the offer and the second from the
+saved verdict. The brand's orange is for buttons, links and accents, never a money number.
+
+**The marks on the line.** DEMO stands on every figure worked from the made-up house and sales (the offer, the work,
+the resale, the profit, the downside), not on the asking price, which is the listing's own. UNTESTED stands on what is
+built on sold prices by the untested method: the resale, and the offer, the profit and the downside solved from it;
+not on "Put in", which is priced from the house and placeholder contractor rates. ESTIMATE stands wherever the resale
+rests on placeholder shares (a scope's estimate, or a plan that leaves part of the house below par), on the resale and
+on everything solved from it, the offer and the downside included. The sentence says "expect to sell near" only for
+the resale the analysis found: an estimate is "by the estimate for this plan", a resale typed or kept is called that.
 
 **What can be changed, and what each changes.**
 
 | Change | Changes | Never changes |
 |---|---|---|
-| Purchase price (field, slider, "Use maximum offer") | profit, margin, returns, cash needed, verdict | the resale value, the maximum offer |
+| Purchase price (field, slider, "Use the most to offer") | profit, margin, returns, cash needed, verdict | the resale value, the most to offer |
 | Timeline (months) | holding and loan cost, profit, one more month | the resale value |
-| Target profit, rate, loan-to-cost, points, holding, buying and selling costs, reserve | the costs, the maximum offer (it is solved for the target), profit | the resale value |
+| Target profit, rate, loan-to-cost, points, holding, buying and selling costs, reserve | the costs, the most to offer (it is solved for the target), profit | the resale value |
 | A line's cost, "my crew is cheaper by __%" (up to 50%) | the renovation, profit | the resale value |
 | A line's scope (Leave / Refresh / Replace), an approach card, "Find highest profit" | the renovation; the resale only as below | — |
 

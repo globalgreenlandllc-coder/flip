@@ -1,17 +1,34 @@
 /**
  * "The deal in one line" (2026-11-29, the owner: "How much is that house for sale? How much you clearly offering …
- * if it's a green, then means positive, I mean good. If it's red, then it's negative, profit"): what colour a deal's
- * profit is, how the price stands against the most to offer, and the plain sentence said under the numbers.
+ * if it's a green, then means positive, I mean good. If it's red, then it's negative, profit"): where a deal stands,
+ * what colour that is, how the price stands against the most to offer, and the plain sentence said under the numbers.
  *
  * Everything here reads numbers a deal already holds (lib/engine/deal.ts, lib/engine/studio.ts): nothing is worked
- * out a second time. The colour is about the arithmetic alone, never the verdict: a deal on made-up or untested
- * numbers can make its target on paper, and the sentence says which numbers those are before it says anything else.
+ * out a second time. Where a deal stands is told by the engine's own comparisons for its verdict (deal.ts: the target
+ * made and the downside above zero is its GO, a profit short of either its TIGHT, no profit its PASS), so the colour
+ * and the verdict the engine worked out can never disagree: green is never beside a TIGHT. It is the arithmetic alone,
+ * never the verdict shown: a deal on made-up or untested numbers can make its target on paper (the shown verdict is
+ * then CHECK FIRST, or carries DEMO), and the sentence says which numbers those are before it says anything else.
+ *
+ * The offer is shown in whole dollars, rounded down (wholeOffer): a person types whole dollars, and the price typed
+ * from what is shown must make the target. Rounded to the nearest dollar it could be up to 50 cents too much, and
+ * typing it left the deal a few cents short, which the engine calls TIGHT.
  *
  * Pure: no React, no network.
  */
 
-/** Green, amber, red: the profit makes the target, is a profit short of it, or is a loss. */
+/** Green, amber, red. */
 export type DealTone = "good" | "thin" | "bad";
+
+/**
+ * Where a deal stands, from its own figures:
+ *   makes     the target is made and the downside still leaves a profit           green
+ *   downside  the target is made, but not on the downside (the engine's TIGHT)    amber
+ *   short     a profit, short of the target (the engine's other TIGHT)            amber
+ *   none      no profit: $0 as the screen shows it (the engine's PASS)            red
+ *   loss      a loss                                                               red
+ */
+export type Standing = "makes" | "downside" | "short" | "none" | "loss";
 
 export interface ToneInput {
   profit: number;
@@ -19,38 +36,72 @@ export interface ToneInput {
   targetProfit?: number;
   purchasePrice: number;
   maxAllowableOffer: number;
+  /** The profit with the resale 10% lower and the work 20% higher. Absent where it is not kept (a deal's card). */
+  worstCaseProfit?: number;
+  /** Where the downside figure is not kept: whether the deal holds on it (a card tells it from the saved verdict). */
+  holdsOnDownside?: boolean;
 }
 
-/** A dollar apart is the same price: the Studio's own tolerance (components/report/studio.tsx, "Use maximum offer"). */
-const SAME_PRICE = 1;
+const known = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
 /**
- * The colour of a deal's profit. Red: a loss (as the screen rounds it). Green: the target is made, which is the same
- * thing as the price standing at or under the most to offer (that offer is the price where profit equals the target),
- * so a deal that does not say its target is still told by its price. Amber: a profit, short of the target.
+ * The target is made: the engine's own comparison (deal.ts, `profit >= targetProfit`), to the cent. A deal that does
+ * not say its target is told by its price, which makes the target exactly when it is at or under the most to offer
+ * (that offer is the price where profit equals the target).
  */
-export function dealTone(d: ToneInput): DealTone {
-  if (Math.round(d.profit) < 0) return "bad";
-  const withinOffer = d.maxAllowableOffer >= 0 && d.purchasePrice - d.maxAllowableOffer < SAME_PRICE;
-  const meetsTarget = typeof d.targetProfit === "number" && Number.isFinite(d.targetProfit) && Math.round(d.profit) >= Math.round(d.targetProfit);
-  return withinOffer || meetsTarget ? "good" : "thin";
+export function meetsTarget(d: Pick<ToneInput, "profit" | "targetProfit" | "purchasePrice" | "maxAllowableOffer">): boolean {
+  if (known(d.targetProfit)) return d.profit >= d.targetProfit;
+  return d.maxAllowableOffer >= 0 && d.purchasePrice <= d.maxAllowableOffer;
 }
 
-/** The few words that go with the colour, so the colour is never the only thing that says it. */
-export function toneWords(tone: DealTone, targetIsYours: boolean): string {
-  const target = targetIsYours ? "your target" : "the target";
-  return tone === "good" ? `Makes ${target}` : tone === "thin" ? `Under ${target}` : "Loses money";
+/**
+ * Where the deal stands (see Standing), by the engine's comparisons: no profit unless `profit > 0` (its PASS; a loss
+ * the screen rounds to $0 is "no profit", not a loss), the target as meetsTarget, the downside holding only above zero.
+ */
+export function dealStanding(d: ToneInput): Standing {
+  if (!(d.profit > 0)) return Math.round(d.profit) < 0 ? "loss" : "none";
+  if (!meetsTarget(d)) return "short";
+  const holds = known(d.worstCaseProfit) ? d.worstCaseProfit > 0 : (d.holdsOnDownside ?? true);
+  return holds ? "makes" : "downside";
 }
+
+export const toneOf = (s: Standing): DealTone => (s === "makes" ? "good" : s === "downside" || s === "short" ? "thin" : "bad");
+
+/** The colour of a deal's profit: one rule, wherever a profit is shown. */
+export const dealTone = (d: ToneInput): DealTone => toneOf(dealStanding(d));
+
+/** The words that go with the colour, so the colour is never the only thing that says it. */
+export function toneWords(standing: Standing, targetIsYours: boolean): string {
+  const target = targetIsYours ? "your target" : "the target";
+  if (standing === "makes") return `Makes ${target}`;
+  if (standing === "downside") return `Makes ${target}, but not on the downside`;
+  if (standing === "short") return `Under ${target}`;
+  return standing === "none" ? "No profit" : "Loses money";
+}
+
+/** The same in a word or two, where there is no room for the sentence (a card's corner, a table's row). */
+export const TONE_SHORT: Record<Standing, string> = { makes: "On target", downside: "Thin downside", short: "Under target", none: "No profit", loss: "Loss" };
+
+/**
+ * The most to offer as it is shown and typed: in whole dollars, rounded down, so that paying what is shown makes the
+ * target. (Below zero there is no offer: the screens say "None".)
+ */
+export const wholeOffer = (maxOffer: number): number => Math.floor(maxOffer);
 
 /** How the price stands against the most to offer. `by` is whole dollars, never zero. */
 export type OfferGap = { kind: "none" } | { kind: "at" } | { kind: "above"; by: number } | { kind: "below"; by: number };
 
-/** Below zero no price reaches the target; within a dollar the price is the offer; otherwise how far above or below. */
-export function offerGap(price: number, maxOffer: number): OfferGap {
+/**
+ * `meets`: the deal makes its target at this price (meetsTarget), so the gap and the colour are told by one
+ * comparison and cannot disagree. Below zero no price reaches the target. A price that does not make the target is
+ * above the offer, by a dollar at least; one that does is at it (the whole-dollar offer, or the cents between it and
+ * the exact one) or under it. The dollars said are the difference of the price and the offer as shown.
+ */
+export function offerGap(price: number, maxOffer: number, meets: boolean): OfferGap {
   if (!(maxOffer >= 0)) return { kind: "none" };
-  if (Math.abs(price - maxOffer) < SAME_PRICE) return { kind: "at" };
-  const by = Math.max(1, Math.round(Math.abs(price - maxOffer)));
-  return price > maxOffer ? { kind: "above", by } : { kind: "below", by };
+  const over = Math.round(price) - wholeOffer(maxOffer);
+  if (!meets) return { kind: "above", by: Math.max(1, over) };
+  return over >= 0 ? { kind: "at" } : { kind: "below", by: -over };
 }
 
 /** "$420,000"; a loss is "-$27,900" (as components/ui/format.ts says it). */
@@ -58,6 +109,10 @@ const usd = (n: number) => {
   const r = Math.round(n);
   return `${r < 0 ? "-" : ""}$${Math.abs(r).toLocaleString("en-US")}`;
 };
+
+/** Where the resale the deal is worked on comes from: what the analysis found, an estimate for a changed scope (or a
+ *  plan that leaves part of the house below par), a value kept when the scope changed, or one the person typed. */
+export type ResaleKind = "found" | "estimate" | "kept" | "mine";
 
 export interface DealLineInput {
   /** The price the deal is worked at now. */
@@ -74,26 +129,33 @@ export interface DealLineInput {
   /** The renovation with its reserve. */
   rehabWithReserve: number;
   resale: number;
+  /** Where that resale comes from. Absent: what the analysis found. */
+  resaleKind?: ResaleKind;
   /** Months from purchase to sale. Absent on deals saved before the terms were kept. */
   months?: number;
   profit: number;
+  /** The profit with the resale 10% lower and the work 20% higher. */
+  downside?: number;
   demo: boolean;
   untested: boolean;
 }
 
 /** The target as the sentence names it. */
 export function targetPhrase(target: number | undefined, yours: boolean): string {
-  if (typeof target !== "number" || !Number.isFinite(target)) return "the profit target";
+  if (!known(target)) return "the profit target";
   return `${yours ? "your" : "the"} ${usd(target)} target`;
 }
 
 /** True when the deal is worked at the analysed price (within half a dollar, as lib/engine/studio.ts isAskingPrice). */
-const atAnalysed = (x: DealLineInput) => Math.abs(x.price - x.analysedPrice) < 0.5;
+const atAnalysed = (x: Pick<DealLineInput, "price" | "analysedPrice">) => Math.abs(x.price - x.analysedPrice) < 0.5;
 
 /** What the price is called, mid-sentence: "the asking price", or "your price" once it is the person's. */
 export function priceWords(x: Pick<DealLineInput, "price" | "analysedPrice" | "priceKind">): string {
-  return x.priceKind === "asking" && Math.abs(x.price - x.analysedPrice) < 0.5 ? "the asking price" : "your price";
+  return x.priceKind === "asking" && atAnalysed(x) ? "the asking price" : "your price";
 }
+
+/** The deal's figures as the standing reads them. */
+const toneInput = (x: DealLineInput): ToneInput => ({ profit: x.profit, targetProfit: x.target, purchasePrice: x.price, maxAllowableOffer: x.maxOffer, worstCaseProfit: x.downside });
 
 /**
  * The deal in plain sentences, each one built from the numbers alone:
@@ -101,8 +163,10 @@ export function priceWords(x: Pick<DealLineInput, "price" | "analysedPrice" | "p
  *   1. on made-up sales, that first;
  *   2. the price (what the listing asks; the person's own, once changed);
  *   3. what to offer against it, or that no price works, with what the deal makes or loses at the price;
- *   4. the work to put in, the resale to expect and the months;
- *   5. on real sold prices, that the estimate is untested; and always that it is an estimate, not advice.
+ *   4. where the target is made but not on the downside, what the downside leaves;
+ *   5. the work to put in, the resale and the months: "expect to sell near" only for the resale the analysis found;
+ *      an estimate is called the estimate, a typed or kept resale the person's own;
+ *   6. on real sold prices, that the estimate is untested; and always that it is an estimate, not advice.
  *
  * Nothing is said that the numbers do not hold: a deal that never kept its target says "the profit target", one that
  * never kept its months says none.
@@ -112,9 +176,13 @@ export function dealSentences(x: DealLineInput): string[] {
   const target = targetPhrase(x.target, x.targetIsYours);
   const same = atAnalysed(x);
   const called = priceWords(x);
-  const gap = offerGap(x.price, x.maxOffer);
-  const loses = Math.round(x.profit) < 0;
-  const outcome = loses ? `loses about ${usd(-x.profit)}` : `makes about ${usd(x.profit)}`;
+  const standing = dealStanding(toneInput(x));
+  const gap = offerGap(x.price, x.maxOffer, meetsTarget(toneInput(x)));
+  const offer = usd(wholeOffer(x.maxOffer));
+  const profit = Math.round(x.profit);
+  // Cents short of the target, the profit rounds to the target itself: "just under" it, never "about" it.
+  const centsShort = standing === "short" && known(x.target) && profit >= Math.round(x.target);
+  const outcome = profit < 0 ? `loses about ${usd(-x.profit)}` : profit === 0 ? "makes nothing" : centsShort ? `makes just under ${usd(x.target!)}` : `makes about ${usd(x.profit)}`;
 
   if (x.demo) out.push("These numbers rest on made-up demo sales, not this house's market.");
 
@@ -124,15 +192,24 @@ export function dealSentences(x: DealLineInput): string[] {
   if (gap.kind === "none") {
     out.push(`No purchase price makes ${target} here: at ${usd(x.price)} the deal ${outcome}.`);
   } else if (gap.kind === "above") {
-    out.push(`To make ${target}, offer no more than ${usd(x.maxOffer)}, which is ${usd(gap.by)} under ${called}. At ${usd(x.price)} the deal ${outcome}.`);
+    out.push(`To make ${target}, offer no more than ${offer}, which is ${usd(gap.by)} under ${called}. At ${usd(x.price)} the deal ${outcome}.`);
   } else if (gap.kind === "at") {
     out.push(`That is the most to pay and still make ${target}: the deal ${outcome}.`);
   } else {
-    out.push(`At that price the deal ${outcome}, and you could pay up to ${usd(x.maxOffer)} and still make ${target}.`);
+    out.push(`At that price the deal ${outcome}, and you could pay up to ${offer} and still make ${target}.`);
   }
 
-  const months = typeof x.months === "number" && Number.isFinite(x.months) ? ` in about ${x.months} month${x.months === 1 ? "" : "s"}` : "";
-  out.push(`Put about ${usd(x.rehabWithReserve)} into the work, reserve included, and expect to sell near ${usd(x.resale)}${months}.`);
+  if (standing === "downside" && known(x.downside)) {
+    out.push(`But if the resale comes in 10% lower and the work runs 20% over, it ${Math.round(x.downside) < 0 ? `loses about ${usd(-x.downside)}` : "makes nothing"}.`);
+  }
+
+  const months = known(x.months) ? ` in about ${x.months} month${x.months === 1 ? "" : "s"}` : "";
+  const work = `Put about ${usd(x.rehabWithReserve)} into the work, reserve included`;
+  const kind = x.resaleKind ?? "found";
+  if (kind === "estimate") out.push(`${work}; by the estimate for this plan it sells near ${usd(x.resale)}${months}.`);
+  else if (kind === "mine") out.push(`${work}; the sale is taken at your resale of ${usd(x.resale)}${months}.`);
+  else if (kind === "kept") out.push(`${work}; the sale is taken at the resale you kept, ${usd(x.resale)}${months ? `,${months}` : ""}.`);
+  else out.push(`${work}, and expect to sell near ${usd(x.resale)}${months}.`);
 
   if (!x.demo && x.untested) out.push("The sold prices are real, but the estimate built on them has not been accuracy-tested: check it before you offer.");
   out.push("An estimate, not advice.");

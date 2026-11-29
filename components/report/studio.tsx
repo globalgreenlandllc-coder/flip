@@ -29,7 +29,7 @@ import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 import { TONE, lossText } from "@/components/ui/tone";
-import { dealTone } from "@/lib/engine/deal-line";
+import { dealTone, meetsTarget, offerGap, wholeOffer } from "@/lib/engine/deal-line";
 import { resaleWords } from "./resale";
 
 /** Deal Studio's renovation advisor for one result (null: Quick numbers, or a plan saved before the advisor). */
@@ -251,7 +251,7 @@ function Figure({ label, value, sub, tag, data }: { label: string; value: string
 }
 
 /**
- * The offer lab (the design's "Your purchase price" panel): the price paid, with a slider and "Use maximum offer";
+ * The offer lab (the design's "Your purchase price" panel): the price paid, with a slider and "Use the most to offer";
  * the resale it is worked against (never moved by these numbers), the cash it needs, the return on cost and on cash;
  * the timeline, and what one more month costs; the target and every assumption, to change. All worked in the browser:
  * nothing here asks the server.
@@ -285,7 +285,8 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
   const live = studio.live;
   const sliderMax = Math.max(100_000, Math.ceil((Math.max(asking, studio.resale) * 1.25) / 10_000) * 10_000);
   const maxOffer = live.deal.maxAllowableOffer;
-  const gap = Math.abs(x.purchase - maxOffer) < 1 ? 0 : Math.round(x.purchase - maxOffer);
+  // How the price stands against the most to offer: the same comparison as the deal line's (lib/engine/deal-line.ts).
+  const gap = offerGap(x.purchase, maxOffer, meetsTarget(live.deal));
   const atAsking = Math.abs(x.purchase - asking) < 0.5;
   return (
     <section className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-price-bar data-offer-lab>
@@ -320,20 +321,20 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
             <span>{money(sliderMax)}</span>
           </div>
           <p className="mt-3 text-sm text-ink-700" data-lab-gap>
-            {maxOffer < 0 ? (
+            {gap.kind === "none" ? (
               "No price reaches the target on this resale value."
-            ) : gap === 0 ? (
-              "This is the maximum offer for the target."
+            ) : gap.kind === "at" ? (
+              "This is the most to offer for the target."
             ) : (
               <>
-                <span className={`tabular font-bold ${TONE[dealTone(live.deal)].text}`} data-lab-gap-amount>{money(Math.abs(gap))} {gap > 0 ? "above" : "below"}</span> the maximum offer of <span className="tabular font-bold text-ink-950">{money(maxOffer)}</span>
+                <span className={`tabular font-bold ${TONE[dealTone(live.deal)].text}`} data-lab-gap-amount>{money(gap.by)} {gap.kind}</span> the most to offer, <span className="tabular font-bold text-ink-950" data-lab-offer>{money(wholeOffer(maxOffer))}</span>
               </>
             )}
             {demo && <DemoTag className="ml-2 align-middle" />}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" className="btn-accent text-sm" disabled={maxOffer < 0} onClick={() => studio.set("purchase", Math.floor(maxOffer))} data-use-max-offer>
-              Use maximum offer
+            <button type="button" className="btn-accent text-sm" disabled={maxOffer < 0} onClick={() => studio.set("purchase", wholeOffer(maxOffer))} data-use-max-offer>
+              Use the most to offer
             </button>
             <button type="button" className="btn-secondary text-sm" aria-expanded={open} aria-controls="studio-assumptions" onClick={() => setOpen((v) => !v)} data-studio-assumptions-toggle>
               {open ? "Hide target & assumptions" : "Edit target & assumptions"}
@@ -381,9 +382,9 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
 
       <div id="studio-assumptions" hidden={!open} className="mt-6 border-t border-ink-200 pt-5" data-studio-assumptions>
         <p className="text-sm font-bold text-ink-900">Target & assumptions</p>
-        <p className="mt-0.5 text-xs text-ink-500">Changing them moves the costs, the profit and the maximum offer. None of them changes the resale value.</p>
+        <p className="mt-0.5 text-xs text-ink-500">Changing them moves the costs, the profit and the most to offer. None of them changes the resale value.</p>
         <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-          <NumberField id="studio-target" label="Target profit" unit="$" value={x.targetProfit} onChange={(n) => studio.set("targetProfit", n)} hint="The maximum offer is solved for this" />
+          <NumberField id="studio-target" label="Target profit" unit="$" value={x.targetProfit} onChange={(n) => studio.set("targetProfit", n)} hint="The most to offer is solved for this" />
           <NumberField id="studio-rate" label="Loan interest" unit="%" scale={100} value={x.rate} onChange={(n) => studio.set("rate", n)} hint="A year" />
           <NumberField id="studio-ltc" label="Loan-to-cost" unit="%" scale={100} value={x.ltc} onChange={(n) => studio.set("ltc", n)} hint="Of price and renovation" />
           <NumberField id="studio-points" label="Loan points" unit="%" scale={100} value={x.points} onChange={(n) => studio.set("points", n)} hint="Of the loan" />

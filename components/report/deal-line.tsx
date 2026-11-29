@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { Report } from "@/lib/engine/types";
-import { dealSentences, dealTone, offerGap, priceWords, toneWords, type DealTone } from "@/lib/engine/deal-line";
+import { dealSentences, dealStanding, meetsTarget, offerGap, priceWords, toneOf, toneWords, wholeOffer, type DealTone, type ResaleKind } from "@/lib/engine/deal-line";
 import { DemoTag, EstimateTag, UntestedTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
@@ -138,23 +138,39 @@ export function DealLine({
   const targetChanged = !!(studio.analysed && studio.inputs && Math.abs(studio.inputs.targetProfit - studio.analysed.targetProfit) > 0.005);
   const targetIsYours = targetSet || targetChanged;
   const target = deal.targetProfit;
-  const tone = dealTone(deal);
+  // Where the deal stands, its colour, and how the price stands against the offer: one comparison (lib/engine/deal-line.ts).
+  const standing = dealStanding(deal);
+  const tone = toneOf(standing);
   const t = TONE[tone];
-  const gap = offerGap(deal.purchasePrice, deal.maxAllowableOffer);
+  const gap = offerGap(deal.purchasePrice, deal.maxAllowableOffer, meetsTarget(deal));
+  // The offer as shown and typed: whole dollars, rounded down, so the price typed from it makes the target.
+  const offer = wholeOffer(deal.maxAllowableOffer);
   const called = priceWords({ price: deal.purchasePrice, analysedPrice: analysed.purchasePrice, priceKind });
   const Called = called[0].toUpperCase() + called.slice(1);
   const months = studio.inputs?.months ?? deal.terms?.holdingMonths;
   const margin = deal.arv > 0 ? `${((deal.profit / deal.arv) * 100).toFixed(1)}%` : "—";
   const resale = resaleWords(deal);
+  // The resale rests on placeholder shares of what each part adds (a scope's estimate, or a plan that leaves part of
+  // the house below par): every figure solved from it says ESTIMATE, the offer included.
+  const estimate = !demo && resaleIsEstimate(deal);
+  const resaleKind: ResaleKind = deal.resaleChoice === "mine" ? "mine" : deal.resaleChoice === "kept" ? "kept" : resaleIsEstimate(deal) ? "estimate" : "found";
+  // The figures that rest on the resale (the offer is solved from it, the profit is what it leaves).
   const marks = (
     <>
-      {!demo && resaleIsEstimate(deal) && <EstimateTag />}
+      {estimate && <EstimateTag />}
       {demo ? <DemoTag /> : untested ? <UntestedTag /> : null}
     </>
   );
-  const moneyMarks = demo ? <DemoTag /> : untested ? <UntestedTag /> : null;
   // On the dark cell the UNTESTED chip (dark itself) takes an outline, or it would be a word with no chip.
-  const offerMarks = demo ? <DemoTag /> : untested ? <UntestedTag className="border border-white/40" /> : null;
+  const offerMarks = (
+    <>
+      {estimate && <EstimateTag />}
+      {demo ? <DemoTag /> : untested ? <UntestedTag className="border border-white/40" /> : null}
+    </>
+  );
+  // The renovation is priced from the house and placeholder contractor rates, not from sold prices: it is made up
+  // with a demo's made-up house, and never "untested" (that word is about the method that values the house).
+  const workMarks = demo ? <DemoTag /> : null;
   const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}` : "For the profit target";
   const sentences = dealSentences({
     price: deal.purchasePrice,
@@ -165,16 +181,18 @@ export function DealLine({
     targetIsYours,
     rehabWithReserve: deal.rehabWithReserve,
     resale: deal.arv,
+    resaleKind,
     months,
     profit: deal.profit,
+    downside: deal.worstCaseProfit,
     demo,
     untested,
   });
   // How far the profit is toward the target, for the bar under it (a picture of the words beside it, nothing more).
-  const toward = typeof target === "number" && target > 0 ? Math.min(1, Math.max(0, deal.profit / target)) : tone === "good" ? 1 : 0;
+  const toward = typeof target === "number" && target > 0 ? Math.min(1, Math.max(0, deal.profit / target)) : meetsTarget(deal) ? 1 : 0;
 
   return (
-    <div className="@container mt-6" data-deal-line data-line-tone={tone}>
+    <div className="@container mt-6" data-deal-line data-line-tone={tone} data-line-standing={standing}>
       <ol className="grid grid-cols-1 overflow-hidden rounded-[12px] border border-[#dce4de] bg-[#f4f7f3] @4xl:grid-cols-5" aria-label="The deal, step by step">
         <Step
           step="price"
@@ -196,7 +214,7 @@ export function DealLine({
           tone={tone}
           label="Offer up to"
           tags={offerMarks}
-          value={gap.kind === "none" ? "None" : money(deal.maxAllowableOffer)}
+          value={gap.kind === "none" ? "None" : money(offer)}
           row={{ "data-card-row": "Most you could offer" }}
           under={
             <>
@@ -216,7 +234,7 @@ export function DealLine({
           step="work"
           tone={tone}
           label="Put in"
-          tags={moneyMarks}
+          tags={workMarks}
           value={money(deal.rehabWithReserve)}
           row={{ "data-card-row": "Renovation + reserve" }}
           under={
@@ -254,7 +272,7 @@ export function DealLine({
           valueData={{ "data-verdict-profit": "" }}
           under={
             <>
-              <ToneChip tone={tone} words={toneWords(tone, targetIsYours)} />
+              <ToneChip tone={tone} standing={standing} words={toneWords(standing, targetIsYours)} />
               <span className={`${small} text-ink-700`}>
                 <span className="tabular font-bold text-ink-950" data-profit-margin>
                   {margin}
@@ -283,8 +301,8 @@ export function DealLine({
       {editable && (gap.kind === "above" || !sameAsAnalysed) && (
         <div className="mt-3 flex flex-wrap gap-2 print:hidden" data-line-actions>
           {gap.kind === "above" && (
-            <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => studio.set("purchase", Math.floor(deal.maxAllowableOffer))} data-line-use-max>
-              See the deal at {money(Math.floor(deal.maxAllowableOffer))}
+            <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => studio.set("purchase", offer)} data-line-use-max>
+              See the deal at {money(offer)}
             </button>
           )}
           {!sameAsAnalysed && (

@@ -9,10 +9,10 @@ import type { ListingInfo } from "@/lib/listing/fetch-listing";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectSources } from "@/lib/listing/subject";
 import { VerdictPill } from "@/components/ui/verdict";
-import { DemoBanner, DemoTag, UntestedBanner } from "@/components/ui/demo";
+import { DemoBanner, DemoTag, EstimateTag, UntestedBanner, UntestedTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
-import { TONE, lossText } from "@/components/ui/tone";
-import { dealTone } from "@/lib/engine/deal-line";
+import { StandingChip, TONE, lossText } from "@/components/ui/tone";
+import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
 import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, SubjectLine, ValueStats, WithheldNote, money } from "./report-view";
 import { PlanView } from "./plan-view";
 import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
@@ -220,7 +220,15 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
           <dt className="flex items-center gap-1.5 text-ink-700">
             <Icon name="info" className="h-4 w-4 text-ink-500" />
             Downside profit (resale 10% lower, the work 20% higher)
-            {demo && <DemoTag />}
+            {/* It rests on the same resale as the offer and the profit: it carries their marks. */}
+            {demo ? (
+              <DemoTag />
+            ) : (
+              <>
+                {resaleIsEstimate(deal) && <EstimateTag />}
+                {untested && <UntestedTag />}
+              </>
+            )}
           </dt>
           <dd className={`tabular font-bold ${lossText(deal.worstCaseProfit)}`}>{money(deal.worstCaseProfit)}</dd>
         </div>
@@ -254,7 +262,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
           {changed ? (
             <>
               <span className="text-ink-700">
-                As analyzed: <span className="font-bold text-ink-950">{analysed.verdict}</span> · {money(analysed.profit)} profit at {money(analysed.purchasePrice)} · offer up to {analysed.maxAllowableOffer < 0 ? "none" : money(analysed.maxAllowableOffer)}
+                As analyzed: <span className="font-bold text-ink-950">{analysed.verdict}</span> · {money(analysed.profit)} profit at {money(analysed.purchasePrice)} · offer up to {analysed.maxAllowableOffer < 0 ? "none" : money(wholeOffer(analysed.maxAllowableOffer))}
                 {demo && <DemoTag className="ml-2 align-middle" />}
               </span>
               <button type="button" className="btn-secondary px-3 py-1.5 text-xs sm:ml-auto" onClick={onReset} data-studio-reset>
@@ -578,10 +586,11 @@ export function ResultView(p: ResultViewProps) {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[14px] border border-ink-200 bg-white px-5 py-4 print:hidden" data-scenario-bar>
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">Potential net profit{studio.changed ? " · your scenario" : ""}</p>
-            <p className={`tabular text-2xl font-bold tracking-tight ${TONE[dealTone(shown.deal)].text}`} data-bar-profit>
+            <p className={`tabular text-2xl font-bold tracking-tight ${TONE[toneOf(dealStanding(shown.deal))].text}`} data-bar-profit>
               {money(shown.deal.profit)}
               {demo && <DemoTag className="ml-2 align-middle" />}
             </p>
+            <StandingChip standing={dealStanding(shown.deal)} className="mt-1" />
           </div>
           <p className="text-sm text-ink-500 sm:max-w-sm" data-bar-note>
             {studio.advisor

@@ -8,8 +8,8 @@ import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots,
 import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
-import { TONE } from "@/components/ui/tone";
-import { dealTone } from "@/lib/engine/deal-line";
+import { StandingChip, TONE } from "@/components/ui/tone";
+import { dealStanding, toneOf } from "@/lib/engine/deal-line";
 import { Marks, OPTION_WORD } from "./advisor";
 import type { Studio } from "./studio";
 import { resaleIsEstimate } from "./resale";
@@ -329,8 +329,11 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                   )}
                   {/* The design's "Profit with this choice": the deal as it stands with the work chosen here. */}
                   <p className="mt-3 flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-[#f4f7f3] px-3 py-2 text-sm" data-room-profit>
-                    <span className="text-ink-700">Potential net profit with this plan</span>
-                    <span className={`tabular font-bold ${TONE[dealTone(studio.shown.deal)].text}`} data-tone={dealTone(studio.shown.deal)}>
+                    <span className="flex flex-wrap items-center gap-2 text-ink-700">
+                      Potential net profit with this plan
+                      <StandingChip standing={dealStanding(studio.shown.deal)} />
+                    </span>
+                    <span className={`tabular font-bold ${TONE[toneOf(dealStanding(studio.shown.deal))].text}`} data-room-profit-value>
                       {money(studio.shown.deal.profit)}
                       <Marks demo={demo} untested={untested} estimate={!demo && resaleIsEstimate(studio.shown.deal)} />
                     </span>
