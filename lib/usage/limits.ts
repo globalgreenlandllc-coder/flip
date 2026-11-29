@@ -4,6 +4,11 @@
  * rate limit, and everyone together gets a daily ceiling. Quick Numbers costs
  * nothing to run, so it only has a rate limit.
  *
+ * The monthly allowance is the free plan's (2026-11-29, the owner's choice at
+ * launch: 5 full analyses a month; it was 40 while the site was a closed
+ * beta). The people who run the site (lib/admin/access.ts) are not on the
+ * free plan: `limitsFor` gives them a month of their own.
+ *
  * Pure: the rules and the words. Where the runs are kept is a UsageStore
  * (prisma-store.ts in the app, a list in memory in tests).
  */
@@ -45,7 +50,7 @@ export interface UsageLimits {
 }
 
 export const DEFAULT_LIMITS: UsageLimits = {
-  monthlyAnalyses: 40,
+  monthlyAnalyses: 5,
   analysesPerWindow: 6,
   attemptsPerWindow: 30,
   quickPerWindow: 60,
@@ -69,6 +74,20 @@ export function limitsFromEnv(env: Record<string, string | undefined> = process.
     windowMinutes: DEFAULT_LIMITS.windowMinutes,
     dailyAnalysesAll: whole(env.FLIP_DAILY_ANALYSES_ALL, DEFAULT_LIMITS.dailyAnalysesAll),
   };
+}
+
+/** An admin's full analyses per calendar month, unless FLIP_ADMIN_MONTHLY_ANALYSES says otherwise. */
+export const DEFAULT_ADMIN_MONTHLY_ANALYSES = 200;
+
+/**
+ * The limits for one person. An admin (FLIP_ADMIN_EMAILS, a verified address) runs and tests the site, so their month
+ * is not the free plan's: it is the larger of the two numbers. Everything else is the same for them: the short-window
+ * limits, and the daily ceiling for everyone together, which is what bounds a day's AI bill. A month set to 0 switches
+ * analyses off, for admins too.
+ */
+export function limitsFor(limits: UsageLimits, admin: boolean, env: Record<string, string | undefined> = process.env): UsageLimits {
+  if (!admin || limits.monthlyAnalyses === 0) return limits;
+  return { ...limits, monthlyAnalyses: Math.max(limits.monthlyAnalyses, whole(env.FLIP_ADMIN_MONTHLY_ANALYSES, DEFAULT_ADMIN_MONTHLY_ANALYSES)) };
 }
 
 /** The moments a count is taken between. */
@@ -185,7 +204,7 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
   } else if (counts.dayAll > limits.dailyAnalysesAll) {
     refusal = {
       reason: "daily",
-      message: "RenoFlip has reached today's limit on analyses for everyone in the beta. It opens again tomorrow. Quick numbers and your saved deals still work.",
+      message: "RenoFlip has reached today's limit on analyses for everyone. It opens again tomorrow. Quick numbers and your saved deals still work.",
       retryAfterSeconds: Math.ceil((nextDayStart(at).getTime() - at.getTime()) / 1000),
     };
   }

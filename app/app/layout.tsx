@@ -57,7 +57,8 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
           <div className="flex items-center gap-3">
             <span className="hidden items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-500 sm:inline-flex">
               <Icon name="info" className="h-3.5 w-3.5" />
-              Free during beta
+              {/* The people who run the site are not on the free plan (lib/usage/limits.ts limitsFor). */}
+              {admin ? "Admin" : "Free plan"}
             </span>
             <span className="hidden max-w-[200px] truncate text-sm font-semibold text-ink-900 xl:block">{name}</span>
             <div className="lg:hidden">

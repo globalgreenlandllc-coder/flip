@@ -52,6 +52,17 @@
   --color-bad-tint: #ffb0a4;
 }
 
+/* What a number of money says at a glance (2026-11-29): good = the profit makes the target, thin = a profit under it,
+   bad = a loss. Each with a soft ground for a band or a pill. The accent orange is for things to press, never for a number. */
+:root {
+  --good: #1f7a4a;
+  --good-soft: #e6f4ec;
+  --thin: #96590f;
+  --thin-soft: #fdf1dc;
+  --bad: #b3332a;
+  --bad-soft: #fbe6e2;
+}
+
 html { scroll-behavior: smooth; }
 
 body {

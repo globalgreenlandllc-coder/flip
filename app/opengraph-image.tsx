@@ -1,16 +1,19 @@
 import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 
-export const alt = "RenoFlip: know what to pay, see what you keep";
+export const alt = "RenoFlip: find the flip, know the numbers";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-/** The picture a shared link shows, in the light landing's palette: the mark and name, the line, a house. No numbers:
- *  a share card has no room to say which are a sample. */
+/** The picture a shared link shows, in the light landing's palette: the mark and name, the landing page's own
+ *  headline and what RenoFlip tells you, a house. No numbers: a share card has no room to say which are a sample. */
 export default async function OpenGraphImage() {
   const photo = await readFile(join(process.cwd(), "public/brand/house-porch.jpg"), "base64");
   const src = `data:image/jpeg;base64,${photo}`;
+  // The deal finder needs real sold prices: the card says "one it finds" only where it can search.
+  const finds = rentcastFromEnv() !== null;
   return new ImageResponse(
     (
       <div style={{ display: "flex", width: "100%", height: "100%", background: "#f7f8fa", color: "#141820", fontFamily: "sans-serif" }}>
@@ -27,13 +30,14 @@ export default async function OpenGraphImage() {
             </div>
           </div>
           <div style={{ display: "flex", flexDirection: "column" }}>
-            <div style={{ fontSize: 60, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3 }}>Know what to pay.</div>
-            <div style={{ fontSize: 60, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3, color: "#7a818d" }}>See what you keep.</div>
+            <div style={{ fontSize: 64, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3 }}>Find the flip.</div>
+            <div style={{ fontSize: 64, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3, color: "#7a818d" }}>Know the numbers.</div>
             <div style={{ marginTop: 26, fontSize: 24, lineHeight: 1.45, color: "#596170" }}>
-              The most you can offer, a renovation plan from the photos, and what is left after every project cost.
+              {/* One string: the image renderer takes a single text child here. */}
+              {`What to offer, what to renovate, how much you put in and what you would make, on a house you bring${finds ? " or one it finds" : ""}.`}
             </div>
           </div>
-          <div style={{ display: "flex", fontSize: 18, color: "#626a77" }}>A clearer way to look at a flip · Free during beta</div>
+          <div style={{ display: "flex", fontSize: 18, color: "#626a77" }}>For house flippers, contractors and small investors · Free to start</div>
         </div>
         <div style={{ display: "flex", position: "relative", width: 520, height: 630 }}>
           <img src={src} alt="" width={520} height={630} style={{ width: 520, height: 630, objectFit: "cover" }} />

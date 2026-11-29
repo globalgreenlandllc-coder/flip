@@ -94,8 +94,8 @@ function BeforeAfter({ before, after, label, beforeLabel, onMissing }: { before:
 
 const allowanceWords = (a: PictureAllowance | null) =>
   a
-    ? `${Math.max(0, a.picture.limit - a.picture.used)} of ${a.picture.limit} renovation pictures and ${Math.max(0, a.stage.limit - a.stage.used)} of ${a.stage.limit} staging pictures left this month, free during the beta.`
-    : "10 renovation pictures and 5 staging pictures a month, free during the beta.";
+    ? `${Math.max(0, a.picture.limit - a.picture.used)} of ${a.picture.limit} renovation pictures and ${Math.max(0, a.stage.limit - a.stage.used)} of ${a.stage.limit} staging pictures left this month, free on your plan.`
+    : "10 renovation pictures and 5 staging pictures a month, free on your plan.";
 
 /**
  * A room's picture area (2026-11-28): its photo (`photo`, the room view's own), and, when asked, an AI picture of the

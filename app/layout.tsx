@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { ClerkProvider } from "@clerk/nextjs";
 import { VisitBeacon } from "@/components/visit-beacon";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 import "./globals.css";
 
 // Plus Jakarta Sans, kept with the app (SIL Open Font License, app/fonts/OFL.txt): nothing is fetched to build or show it.
@@ -21,18 +22,30 @@ const siteUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
   ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
   : "http://localhost:3000";
 
-export const metadata: Metadata = {
-  metadataBase: new URL(siteUrl),
-  title: { default: "RenoFlip: know what to pay, see what you keep", template: "%s · RenoFlip" },
-  description: "The investment workspace for house flips: the most you can offer, the renovation plan read from the photos, and the profit left after every project cost. Sold prices from public records where a house can be looked up, with an estimate not yet accuracy-tested; free during beta.",
-  openGraph: {
-    siteName: "RenoFlip",
-    type: "website",
-    title: "RenoFlip: know what to pay, see what you keep",
-    description: "Paste a listing, add the photos: a renovation plan, the most you can offer, and what to check. Sold prices from public records where a house can be looked up; the estimate is not yet accuracy-tested.",
-  },
-  twitter: { card: "summary_large_image" },
-};
+/**
+ * What a search result and a shared link say. As on the landing page, only what this deployment does: the deal finder
+ * and the sold prices are named when real sold prices are connected (lib/data/house-data.ts), and not otherwise.
+ */
+export function generateMetadata(): Metadata {
+  const realSales = rentcastFromEnv() !== null;
+  const tells = "it reads the photos room by room and tells you what to offer, what to renovate, how much you put in and what you would make";
+  return {
+    metadataBase: new URL(siteUrl),
+    title: { default: "RenoFlip: find a house to flip and know the numbers before you offer", template: "%s · RenoFlip" },
+    description: realSales
+      ? `RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring: ${tells}. Sold prices from public records where a house can be looked up, with an estimate not yet accuracy-tested. Free to start, no card.`
+      : `RenoFlip checks a house you bring: ${tells}. The sales behind the resale numbers are demo data for now, and marked DEMO. Free to start, no card.`,
+    openGraph: {
+      siteName: "RenoFlip",
+      type: "website",
+      title: "RenoFlip: find the flip, know the numbers",
+      description: realSales
+        ? "Find houses for sale worth a look, or check one: a renovation plan from the photos, the most you can offer, the cash you need and what is left. Sold prices from public records where a house can be looked up; the estimate is not yet accuracy-tested."
+        : "Check a house: a renovation plan from the photos, the most you can offer, the cash you need and what is left. The sales behind the resale numbers are demo data for now.",
+    },
+    twitter: { card: "summary_large_image" },
+  };
+}
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

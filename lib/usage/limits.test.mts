@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, limitsFromEnv, monthStart, nextMonthStart, usageSummary, type UsageLimits } from "./limits.ts";
+import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, limitsFor, limitsFromEnv, monthStart, nextMonthStart, usageSummary, type UsageLimits } from "./limits.ts";
 
 const at = (iso: string) => new Date(iso);
 const limits = (over: Partial<UsageLimits> = {}): UsageLimits => ({ ...DEFAULT_LIMITS, ...over });
@@ -15,6 +15,43 @@ test("limits come from the project's settings, and a bad setting falls back to t
   // 0 is a real setting: it turns the thing off.
   assert.equal(set.dailyAnalysesAll, 0);
   for (const bad of ["", "  ", "abc", "-5", "2.5", "1e400"]) assert.equal(limitsFromEnv({ FLIP_MONTHLY_ANALYSES: bad }).monthlyAnalyses, DEFAULT_LIMITS.monthlyAnalyses, JSON.stringify(bad));
+});
+
+test("the free plan is 5 full analyses a month; an admin's month is their own, and nothing else of theirs is different", async () => {
+  assert.equal(DEFAULT_LIMITS.monthlyAnalyses, 5);
+  const free = limitsFromEnv({});
+  // Anyone else: the plan as it is.
+  assert.equal(limitsFor(free, false, {}), free);
+  // An admin: the month only. The short-window limits and the day's ceiling for everyone stay.
+  const admin = limitsFor(free, true, {});
+  assert.deepEqual(admin, { ...free, monthlyAnalyses: DEFAULT_ADMIN_MONTHLY_ANALYSES });
+  assert.ok(DEFAULT_ADMIN_MONTHLY_ANALYSES > DEFAULT_LIMITS.monthlyAnalyses);
+  // The setting, and a setting that is not a number.
+  assert.equal(limitsFor(free, true, { FLIP_ADMIN_MONTHLY_ANALYSES: "60" }).monthlyAnalyses, 60);
+  assert.equal(limitsFor(free, true, { FLIP_ADMIN_MONTHLY_ANALYSES: "many" }).monthlyAnalyses, DEFAULT_ADMIN_MONTHLY_ANALYSES);
+  // Never less than everyone's, whatever the setting says.
+  assert.equal(limitsFor(limits({ monthlyAnalyses: 300 }), true, {}).monthlyAnalyses, 300);
+  assert.equal(limitsFor(free, true, { FLIP_ADMIN_MONTHLY_ANALYSES: "2" }).monthlyAnalyses, 5);
+  // Analyses switched off are off for an admin too.
+  assert.equal(limitsFor(limits({ monthlyAnalyses: 0 }), true, {}).monthlyAnalyses, 0);
+
+  // In use: the sixth analysis of the month is refused to a visitor and goes through for an admin.
+  const store = new MemoryUsageStore();
+  const wide = { analysesPerWindow: 99, attemptsPerWindow: 99 };
+  for (const who of ["ann", "boss"]) {
+    for (let i = 0; i < 5; i++) {
+      const gate = await admit(store, limitsFor(limits(wide), who === "boss", {}), { userId: who, kind: "analyze", at: at(`2026-11-0${i + 1}T10:00:00Z`) });
+      assert.equal(gate.ok, true);
+      if (gate.ok) await store.finish(gate.runId, { status: "ok" });
+    }
+  }
+  const sixth = async (who: string) => admit(store, limitsFor(limits(wide), who === "boss", {}), { userId: who, kind: "analyze", at: at("2026-11-10T10:00:00Z") });
+  const ann = await sixth("ann");
+  assert.equal(ann.ok, false);
+  if (!ann.ok) assert.match(ann.message, /^You have used all 5 analyses for this month\./);
+  const boss = await sixth("boss");
+  assert.equal(boss.ok, true);
+  if (boss.ok) assert.deepEqual(boss.usage, { used: 6, limit: DEFAULT_ADMIN_MONTHLY_ANALYSES, resetsOn: "2026-12-01" });
 });
 
 test("the month and the day are calendar ones, in UTC", () => {

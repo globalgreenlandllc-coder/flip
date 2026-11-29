@@ -24,11 +24,11 @@ export function AuthShell({ title, subtitle, children, swap }: { title: string; 
       <aside className="hidden border-r border-[#dfe3e8] lg:flex lg:flex-col lg:justify-between lg:p-12">
         <Logo />
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#5d6574]">A clearer way to look at a flip</p>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#5d6574]">For house flippers, contractors and small investors</p>
           <p className="mt-5 text-[56px] font-bold leading-[1.04] tracking-[-0.065em]">
-            Know what to pay.
+            Find the flip.
             <br />
-            <span className="text-[#7a818d]">See what you keep.</span>
+            <span className="text-[#7a818d]">Know the numbers.</span>
           </p>
           <ul className="mt-9 space-y-3.5 text-[15px] text-[#3d4452]">
             {POINTS.map((t) => (
@@ -41,7 +41,7 @@ export function AuthShell({ title, subtitle, children, swap }: { title: string; 
             ))}
           </ul>
         </div>
-        <p className="text-sm text-[#596170]">Estimates, not appraisals. Free during beta.</p>
+        <p className="text-sm text-[#596170]">Estimates, not appraisals. Free to start, no card.</p>
       </aside>
       <main className="flex flex-col items-center justify-center px-5 py-12 sm:px-8">
         <div className="mb-8 lg:hidden">

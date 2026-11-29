@@ -5,42 +5,65 @@ import { rentcastFromEnv } from "@/lib/data/house-data";
 import { picturesSetUp } from "@/lib/pictures/enabled";
 import { KEEP_UNSAVED_DAYS } from "@/lib/pictures/cleanup";
 import { pictureLimitsFromEnv, type PictureLimits } from "@/lib/usage/pictures";
+import { withReturn } from "@/lib/auth/return-to";
 import { Logo } from "@/components/ui/logo";
-import { Icon } from "@/components/ui/icon";
+import { Icon, type IconName } from "@/components/ui/icon";
 import { VerdictBadge } from "@/components/ui/verdict";
 import { BeforeAfter } from "@/components/landing/before-after";
 import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/components/landing/sample-deal";
+import { StartBox } from "@/components/landing/start-box";
 
 /*
- * The landing page in the light edition of the owner's design (2026-11-27). Every claim on it is true of what RenoFlip
- * does today, or is marked: the sample deal as SAMPLE DATA (worked out by RenoFlip's own engine), the concept pictures
- * as AI-made illustrations, the paid plans as coming soon. What the page says about where the numbers come from is what
- * is true of this deployment: with real sold prices connected (lib/data/house-data.ts) it says so and says what has not
- * been tested yet; without, it says the numbers are a demo.
+ * The landing page, in the light edition of the owner's design (2026-11-27). Since 2026-11-29 it says in its first
+ * screen what RenoFlip is: it finds houses for sale worth a look in the zip codes you give it, or checks one house you
+ * bring, and tells you what to offer, what to renovate, what you put in and what you would make. Then: how it works,
+ * the two ways in, a sample result to play with, the renovation pictured, which work pays, the pricing, the answers.
+ *
+ * Every claim on it is true of what RenoFlip does today on this deployment, or is marked: the sample deal as SAMPLE
+ * DATA (worked out by RenoFlip's own engine), the concept pictures as AI-made illustrations, the paid plans as coming
+ * soon. With real sold prices connected (lib/data/house-data.ts) it says so, says what has not been tested yet, and
+ * offers the deal finder (which needs them); without, it says the numbers are a demo. It says AI pictures exist only
+ * where they are set up. The free plan's number is the limit the server enforces (lib/usage/limits.ts).
  */
 
-const faq = (realSales: boolean, pictures: PictureLimits | null) => [
-  { q: "Is this an appraisal?", a: "No. It is a decision tool built the way a good appraiser and a good flipper think: comps with visible adjustments, a ceiling for the neighborhood, and deal math with every assumption on the page. Verify before you close. The sample deal on this page is made up: its house, values and costs are illustrations." },
-  { q: "What happens when I change the sample's price?", a: "The buying costs, the loan interest and the profit are worked out again together, by the same engine a report runs. The most you can offer stays where it is: it comes from the resale value, the work and the target, not from the price, and the line on the slider shows where your price sits against it. The sample's resale value and its work stay the same." },
+const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses: number) => [
+  {
+    q: "What does RenoFlip do?",
+    a: `It helps you decide whether a house is worth buying to renovate and sell again. ${realSales ? "Find deals looks through the homes for sale in up to five ZIP codes and gives each one a first look. " : ""}A full analysis reads a house's photos room by room, prices the work, compares the house with homes sold around it, and works out the most you can offer, the cash you need and what is left after every cost. Then Deal Studio lets you change the price, the plan and the timeline, and every number follows.`,
+  },
+  { q: "Is this an appraisal?", a: "No. It is a decision tool built the way a good appraiser and a good flipper think: comparable sales with visible adjustments, a ceiling for the neighborhood, and deal math with every assumption on the page. Verify before you close. The sample deal on this page is made up: its house, values and costs are illustrations." },
+  {
+    q: "What counts as a full analysis?",
+    a: `A run in which the photos were read. The free plan gives each person ${monthlyAnalyses} a month. A run that ends before the photos are read (no photos, no price, a listing site that would not give its page) does not count. Neither do Quick numbers${realSales ? ", Find deals searches" : ""} or anything you change in Deal Studio afterwards.`,
+  },
+  { q: "What happens when I change the sample's price?", a: "The buying costs, the loan interest and the profit are worked out again together, by the same engine a result runs on, and the profit turns green, amber or red: it makes the target, it is under it, or it is a loss. The most you can offer stays where it is: it comes from the resale value, the work and the target, not from the price, and the line on the slider shows where your price sits against it. Choosing more or less renovation changes the sample's work, its resale value and its hold together." },
   realSales
     ? { q: "Where do the comps come from?", a: "From county public records of sold homes, read through a data service. Each sale used is shown with its address, its date and its price, so you can check it. When a house cannot be looked up (no address, no record of it, or the month's lookups are used up), the result falls back to made-up demo data and is marked DEMO. The photo reading is always real." }
-    : { q: "Where do the comps come from?", a: "In this beta they are demo data: the sales behind the resale numbers are made up, and every number built on them is marked DEMO. Real recorded-sale data is being connected next, one area at a time. The photo reading is real today." },
+    : { q: "Where do the comps come from?", a: "Here they are demo data: the sales behind the resale numbers are made up, and every number built on them is marked DEMO. Real recorded-sale data is being connected next, one area at a time. The photo reading is real today." },
   realSales
-    ? { q: "How accurate is the ARV?", a: "Not measured yet. The sold prices are real, but the method that turns them into a resale value has not been tested against completed flips in any area, and its adjustment rates are placeholders. So a result built on real sold prices is marked UNTESTED and is never a GO: where the numbers alone would say GO, it says CHECK FIRST. Before that changes in an area, the model is tested against completed flips there: it sees only what was known on purchase day, and its ARV is compared with the actual resale. That measured accuracy will be shown beside every ARV." }
-    : { q: "How accurate is the ARV?", a: "Not measured yet, because the beta runs on demo sales. Before real numbers are turned on in an area, the model is tested against completed flips there: it sees only what was known on purchase day, and its ARV is compared with the actual resale. That measured accuracy will be shown beside every ARV." },
+    ? { q: "How accurate is the resale value?", a: "Not measured yet. The sold prices are real, but the method that turns them into a resale value after the work (often called ARV, the after-repair value) has not been tested against completed flips in any area, and its adjustment rates are placeholders. So a result built on real sold prices is marked UNTESTED and is never a GO: where the numbers alone would say GO, it says CHECK FIRST. Before that changes in an area, the model is tested against completed flips there: it sees only what was known on purchase day, and its resale value is compared with the actual resale. That measured accuracy will be shown beside every resale value." }
+    : { q: "How accurate is the resale value?", a: "Not measured yet, because this site runs on demo sales. Before real numbers are turned on in an area, the model is tested against completed flips there: it sees only what was known on purchase day, and its resale value after the work (often called ARV, the after-repair value) is compared with the actual resale. That measured accuracy will be shown beside every resale value." },
   realSales
     ? { q: "What is the block's ceiling?", a: "Public records do not say which homes were renovated. So we take the sold homes of similar size found around the house, in its zip code, over the last year and find the price per square foot the dearest tenth of them cleared. When the resale value lands close to that, the report tells you not to put a $60k kitchen in a house that will not pay for it. And when the homes sold right around the house went for more, it says the ceiling is not known instead of guessing. For a real house the ceiling is a guide: it sets the finish level the plan advises and takes no line out of it." }
     : { q: "What is the block's ceiling?", a: "We take every renovated sale in the neighborhood over the last year and find the price per square foot the top decile clears. If the comp math says $700k but the block has never cleared $640k, the report says $640k, and tells you not to put a $60k kitchen in a house that will not pay for it." },
-  { q: "What if the listing site blocks the link?", a: "Some portals block automated reads some of the time. When that happens the page says so and you drop the photos in directly, or use the browser button. Everything else works the same." },
-  { q: "Are the paid plans on sale?", a: "Not yet. RenoFlip is free during the beta. The plans shown under Pricing are what is planned: they are not on sale, no card is asked for, and how many reports the monthly plan includes is not decided yet." },
+  ...(realSales
+    ? [
+        {
+          q: "How does Find deals decide a home is hot?",
+          a: "It compares each home for sale with homes of its kind sold within a mile in the last year, in the ZIP codes you search, takes off the repair you chose and every cost of the deal, and calls a home hot when at least the profit you asked for is left at the asking price. It is a first look, not a verdict: no photos are read, the repair is your guess, and public records run about three months behind. A hot home is a home to look at. Check it with a full analysis before you offer.",
+        },
+      ]
+    : []),
+  { q: "What if the listing site blocks the link?", a: "Some portals block automated reads some of the time. When that happens the page says so and you drop the photos in directly, or use the browser button on the listing's own page, which hands over the photos your browser already has. Everything else works the same." },
+  { q: "Are the paid plans on sale?", a: `Not yet. Today there is one plan, the free one: ${monthlyAnalyses} full analys${monthlyAnalyses === 1 ? "is" : "es"} a month for each person, and no card is asked for. The plans shown under Pricing are what is planned: they are not on sale, and how many reports the monthly plan includes is not decided yet.` },
   pictures
-    ? { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on once paid plans exist (during the beta it is free within a monthly allowance; nothing is for sale now)." }
-    : { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, and a published accuracy number for your metro. On your own house: choosing between renovation levels, your crew's prices and the timeline, as the sample on this page shows." },
+    ? { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on once paid plans exist (today it is free within a monthly allowance; nothing is for sale now)." }
+    : { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, and a published accuracy number for your metro." },
   ...(pictures
     ? [
         {
           q: "How do the AI pictures work?",
-          a: `In Deal Studio you can have RenoFlip draw a room after the work your plan chose, or staged for listing photos, from a photo of it: the listing's own photo the analysis read, or one of your own. The photo is sent to OpenAI to draw the picture. By default OpenAI does not train its models on what is sent through its API, and it may keep it for up to 30 days to check for abuse. Every picture is an AI concept: it shows a possible look, not the house's condition, hidden problems or what it will sell for, and it says so on the picture itself. A staged picture says “virtually staged”, as many listing rules require. During the beta each person can make ${pictures.monthlyPictures} renovation picture${pictures.monthlyPictures === 1 ? "" : "s"} and ${pictures.monthlyStaging} staged one${pictures.monthlyStaging === 1 ? "" : "s"} a month, free.`,
+          a: `In Deal Studio you can have RenoFlip draw a room after the work your plan chose, or staged for listing photos, from a photo of it: the listing's own photo the analysis read, or one of your own. The photo is sent to OpenAI to draw the picture. By default OpenAI does not train its models on what is sent through its API, and it may keep it for up to 30 days to check for abuse. Every picture is an AI concept: it shows a possible look, not the house's condition, hidden problems or what it will sell for, and it says so on the picture itself. A staged picture says “virtually staged”, as many listing rules require. Today each person can make ${pictures.monthlyPictures} renovation picture${pictures.monthlyPictures === 1 ? "" : "s"} and ${pictures.monthlyStaging} staged one${pictures.monthlyStaging === 1 ? "" : "s"} a month, free.`,
         },
       ]
     : []),
@@ -54,24 +77,22 @@ const faq = (realSales: boolean, pictures: PictureLimits | null) => [
 ];
 
 const NAV_LINKS = [
-  ["#deal", "Try the numbers"],
-  ["#approach", "The approach"],
+  ["#how", "How it works"],
+  ["#deal", "Sample result"],
   ["#pricing", "Pricing"],
   ["#faq", "FAQ"],
 ] as const;
 
-/** The three plans of the design, not on sale: no price here can be paid, and the monthly allowance is undecided. */
+/** The two paid plans of the design, not on sale: no price here can be paid, and the monthly allowance is undecided. */
 const PLANS = [
-  { kicker: "Get to know RenoFlip", name: "Your first full report", price: "$0", per: "one complete report", d: "The whole decision on one house, before choosing a paid plan." },
-  { kicker: "Pay as you go", name: "One property", price: "$9", per: "per full report", d: "A complete property analysis when you need one. No monthly commitment." },
+  { kicker: "Pay as you go", name: "One property", price: "$9", per: "per full report", d: "A complete property analysis when you need one more. No monthly commitment." },
   { kicker: "Keep exploring", name: "Ongoing deal search", price: "$39", per: "per month", d: "A monthly plan for comparing your next opportunities. How many reports it includes is not decided yet." },
 ];
-const PLAN_INCLUDES = ["The most you can offer for a profit target", "Renovation plan read from the photos", "Profit, margin and the downside"];
 
 function Nav({ signedIn }: { signedIn: boolean }) {
   return (
     <header className="mx-auto max-w-[1280px] px-4 sm:px-7">
-      <div className="flex h-[86px] items-center justify-between gap-3 border-b border-[#dfe3e8] sm:gap-6">
+      <div className="flex h-[76px] items-center justify-between gap-3 border-b border-[#dfe3e8] sm:h-[86px] sm:gap-6">
         {/* Wrapped: the logo's own inline-flex would win over a hidden put on it. */}
         <span className="sm:hidden">
           <Logo size="sm" />
@@ -79,7 +100,7 @@ function Nav({ signedIn }: { signedIn: boolean }) {
         <span className="hidden sm:inline-flex">
           <Logo />
         </span>
-        <nav aria-label="On this page" className="hidden items-center gap-6 text-sm text-[#545b68] lg:flex">
+        <nav aria-label="On this page" className="hidden items-center gap-7 text-sm font-medium text-[#545b68] lg:flex">
           {NAV_LINKS.map(([href, label]) => (
             <a key={href} href={href} className="transition-colors hover:text-[#141820]">
               {label}
@@ -98,7 +119,7 @@ function Nav({ signedIn }: { signedIn: boolean }) {
                 Sign in
               </Link>
               <Link href="/sign-up" className="btn-primary px-3.5 sm:px-5">
-                Get started
+                Start free
               </Link>
             </>
           )}
@@ -132,20 +153,64 @@ function Eyebrow({ children, tone = "text-[#5d6574]", center = false }: { childr
 }
 
 function H2({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <h2 className={`text-[40px] font-semibold leading-[1.08] tracking-[-0.055em] text-[#141820] sm:text-[52px] ${className}`}>{children}</h2>;
+  return <h2 className={`text-balance text-[34px] font-semibold leading-[1.08] tracking-[-0.055em] text-[#141820] sm:text-[48px] ${className}`}>{children}</h2>;
+}
+
+/** A section of the page: the same width, the same rule above, the same air. */
+function Section({ id, children, className = "" }: { id?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section id={id} className={`mx-auto mt-20 max-w-[1280px] scroll-mt-6 border-t border-[#dfe3e8] px-4 pt-16 sm:mt-24 sm:px-7 sm:pt-20 ${className}`}>
+      {children}
+    </section>
+  );
+}
+
+function Ticks({ items }: { items: string[] }) {
+  return (
+    <ul className="space-y-2.5 text-[15px] leading-relaxed text-[#2a303b]">
+      {items.map((i) => (
+        <li key={i} className="flex gap-2.5">
+          <Icon name="check" className="mt-1 h-4 w-4 shrink-0 text-[var(--good)]" strokeWidth={2.4} />
+          <span>{i}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export default async function Landing() {
   const { userId } = await auth();
   const signedIn = Boolean(userId);
   const primaryHref = signedIn ? "/app" : "/sign-up";
-  const primaryLabel = signedIn ? "Open workspace" : "Analyze your first house free";
+  const primaryLabel = signedIn ? "Open workspace" : "Start free";
   // The number on the page is the number that is enforced.
   const { monthlyAnalyses } = limitsFromEnv();
-  // Are real sold prices connected? The page says what is true either way.
+  const analyses = `${monthlyAnalyses} full analys${monthlyAnalyses === 1 ? "is" : "es"} a month`;
+  // Are real sold prices connected? The page says what is true either way, and offers the deal finder only then.
   const realSales = rentcastFromEnv() !== null;
   // The page says AI pictures exist only where they are set up, with the allowance the server enforces.
   const pictures = picturesSetUp() ? pictureLimitsFromEnv() : null;
+  /** A page of the workspace: a signed-out visitor creates an account first, and lands there after. */
+  const into = (path: "/app/find" | "/app/analyze" | "/app/quick" | "/app/extension") => (signedIn ? path : withReturn("/sign-up", path));
+
+  const steps: { icon: IconName; title: string; text: string }[] = [
+    {
+      icon: "search",
+      title: "Find a house, or bring one",
+      text: realSales
+        ? "Search up to five ZIP codes: every home for sale gets a first look, and the promising ones stand out on a map. Or paste a listing's link, use the browser button, or drop in its photos."
+        : "Paste a listing's link, use the browser button on the listing's page, or drop in its photos with the asking price.",
+    },
+    { icon: "camera", title: "The photos are read, room by room", text: "Each room gets a condition score, what needs work and what is worth keeping. That becomes a renovation plan, priced line by line (at Seattle-area rates for now; type your own), with a reserve for what photos cannot show." },
+    {
+      icon: "calculator",
+      title: "The research and the math",
+      text: `${realSales ? "The house is compared with homes sold around it, from public records, every sale listed." : "The house is compared with sold homes: demo data on this site for now, and marked DEMO."} Then every cost of the deal is counted: buying, the work, the loan, holding and selling. You get the most you can offer, the cash you need and what is left for you.`,
+    },
+    pictures
+      ? { icon: "sparkle", title: "See it renovated, and make the plan yours", text: "From a photo of a room, RenoFlip draws an AI concept of it after the work in your plan. Change the price, a room's work, your crew's prices or the timeline, and every number follows. Save it, export it, print it." }
+      : { icon: "sliders", title: "Make the plan yours", text: "Change the price, a room's work, your crew's prices or the timeline, and every number follows. Save it, export it, print it." },
+  ];
 
   return (
     <div className="flex-1 bg-[#f7f8fa] text-[#141820]">
@@ -153,91 +218,179 @@ export default async function Landing() {
 
       <main>
         <SampleDealProvider>
-          {/* Hero: centred, as the light edition */}
-          <section className="mx-auto max-w-[1280px] px-4 pt-8 sm:px-7">
-            <div className="mx-auto max-w-[860px] text-center">
-              <Eyebrow center>A clearer way to look at a flip</Eyebrow>
-              <h1 className="fade-up mt-4 text-[44px] font-bold leading-[1.04] tracking-[-0.065em] sm:text-[64px] lg:text-[clamp(64px,6.05vw,86px)]" data-hero-title>
-                <span className="block lg:whitespace-nowrap">Know what to pay.</span>
-                <span className="block text-[#7a818d] lg:whitespace-nowrap">See what you keep.</span>
+          {/* Hero: what it is, for whom, and the two ways in */}
+          <section className="mx-auto max-w-[1280px] px-4 pt-10 sm:px-7 sm:pt-14">
+            <div className="mx-auto max-w-[900px] text-center">
+              <Eyebrow center>For house flippers, contractors and small investors</Eyebrow>
+              {/* Two lines at every width: the size follows the screen on a phone, so the longer line never wraps. */}
+              <h1 className="fade-up mt-4 whitespace-nowrap text-[clamp(30px,9.4vw,44px)] font-bold leading-[1.04] tracking-[-0.065em] sm:text-[64px] lg:text-[clamp(64px,6.05vw,86px)]" data-hero-title>
+                <span className="block">Find the flip.</span>
+                <span className="block text-[#7a818d]">Know the numbers.</span>
               </h1>
-              <p className="mx-auto mt-5 max-w-[605px] text-[17px] leading-relaxed text-[#596170]">Your maximum buy price, a clear financial fit, and net profit after project costs, with a renovation plan read from the listing&apos;s photos.</p>
-              {/* A real way in: the link goes to the analysis form, filled in; nothing is read until the button there is pressed. */}
-              <form action="/app/analyze" method="get" className="mx-auto mt-9 max-w-[690px] text-left" data-hero-link>
-                <label htmlFor="hero-link" className="block text-sm font-semibold text-[#2a303b]">
-                  Start with a property listing link
-                </label>
-                <div className="mt-3 grid grid-cols-1 gap-2 rounded-[10px] border border-[#d5dae1] bg-white p-1.5 sm:grid-cols-[1fr_auto]">
-                  <input id="hero-link" name="link" type="url" required inputMode="url" placeholder="Paste a Zillow, Redfin or Realtor.com link" className="min-w-0 bg-transparent px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#7b8290]" />
-                  <button type="submit" className="btn-accent">
-                    Analyze this listing
-                  </button>
-                </div>
-                <Link href="/app/find" className="mt-4 inline-block border-b border-[#a9afb8] pb-1 text-sm text-[#2a303b] hover:border-[#141820]">
-                  Browse homes for sale by ZIP
-                </Link>
-                <p className="mt-3 text-xs leading-relaxed text-[#626a77]">{signedIn ? "It opens the analysis with the link filled in; add the photos and press Analyze." : "Sign in or create an account; the analysis then opens with the link filled in. Add the photos and press Analyze."}</p>
-              </form>
-              <div className="mt-6 flex items-center justify-center gap-6 text-sm font-semibold">
-                <a href="#deal" className="border-b border-[#a9afb8] py-2 hover:border-[#141820]">
-                  Try the numbers
-                </a>
-                <a href="#approach" className="border-b border-[#a9afb8] py-2 hover:border-[#141820]">
-                  See the approach
-                </a>
-              </div>
-              <p className="mx-auto mt-6 max-w-[640px] text-xs leading-relaxed text-[#626a77]">
+              <p className="mx-auto mt-5 max-w-[700px] text-pretty text-[17px] leading-relaxed text-[#4d5562] sm:text-[18px]" data-hero-lede>
+                {realSales ? "RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring. " : "RenoFlip checks a house you bring. "}
+                {realSales ? "It reads the photos room by room, compares the house with homes sold nearby, and tells you " : "It reads the photos room by room, prices the work, and tells you "}
+                <strong className="font-semibold text-[#141820]">what to offer, what to renovate, how much you put in and what you would make</strong>
+                {pictures ? ". Then it shows how the house could look after the work." : "."}
+              </p>
+              <StartBox signedIn={signedIn} finder={realSales} />
+              <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b]" data-hero-facts>
+                {[`Free plan: ${analyses}`, "No card", "About a minute per house"].map((t) => (
+                  <li key={t} className="flex items-center gap-1.5">
+                    <Icon name="check" className="h-4 w-4 text-[var(--good)]" strokeWidth={2.4} />
+                    {t}
+                  </li>
+                ))}
+              </ul>
+              <p className="mx-auto mt-5 max-w-[700px] text-xs leading-relaxed text-[#626a77]" data-hero-honest>
                 {realSales
-                  ? "No card. Free during beta. About a minute per house. The photo reading and the sold prices are real. The resale estimate built on them has not been accuracy-tested yet, so a result built on real sold prices is marked UNTESTED and is never a GO: where the numbers alone would say GO, it says CHECK FIRST. A house that cannot be looked up gets made-up demo numbers, marked DEMO."
-                  : "No card. Free during beta. About a minute per house. In the beta the photo reading is real; the sales behind the resale numbers are demo data, and every number built on them is marked DEMO."}
+                  ? "The photo reading and the sold prices are real. The resale estimate built on them has not been accuracy-tested yet, so a result built on real sold prices is marked UNTESTED and is never a GO: where the numbers alone would say GO, it says CHECK FIRST. A house that cannot be looked up gets made-up demo numbers, marked DEMO."
+                  : "The photo reading is real; the sales behind the resale numbers are demo data, and every number built on them is marked DEMO."}
               </p>
             </div>
-            <div className="mt-10">
-              <SampleDealPanel cta={{ href: primaryHref, label: "Analyze a real listing" }} />
+
+            {/* What a result tells you: the sample, to play with */}
+            <div className="mt-14 sm:mt-16">
+              <div className="mx-auto mb-7 max-w-[760px] text-center">
+                <Eyebrow center>What you get back</Eyebrow>
+                <H2 className="mt-3">Five numbers. One clear answer.</H2>
+                <p className="mx-auto mt-3 max-w-[620px] leading-relaxed text-[#596170]">Every result reads the same way. Try it on a sample house: move the price, change the renovation, and watch what is left for you.</p>
+              </div>
+              <SampleDealPanel cta={{ href: signedIn ? "/app/analyze" : primaryHref, label: "Check a real house" }} />
             </div>
           </section>
 
-          {/* The work behind the numbers: the design's before-and-after, its AI-made pictures marked as such */}
-          <section className="mx-auto mt-24 max-w-[1280px] border-t border-[#dfe3e8] px-4 pt-20 sm:px-7">
+          {/* How it works */}
+          <Section id="how">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1fr] lg:items-end">
+              <div>
+                <Eyebrow>How it works</Eyebrow>
+                <H2 className="mt-4">From a listing to a decision, in four steps.</H2>
+              </div>
+              <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">RenoFlip does the desk work behind an offer in about a minute, and shows it so you can check it. It does not replace walking the house.</p>
+            </div>
+            <ol className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-how>
+              {steps.map((s, i) => (
+                <li key={s.title} className="relative flex flex-col rounded-[16px] border border-[#dfe3e8] bg-white p-6">
+                  <div className="flex items-center justify-between">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-[11px] bg-[#141820] text-white">
+                      <Icon name={s.icon} className="h-5 w-5" />
+                    </span>
+                    <span className="tabular text-[40px] font-bold leading-none tracking-[-0.06em] text-[#e3e6eb]" aria-hidden>
+                      {i + 1}
+                    </span>
+                  </div>
+                  <h3 className="mt-5 text-[19px] font-bold leading-snug tracking-[-0.02em]">
+                    <span className="sr-only">Step {i + 1}: </span>
+                    {s.title}
+                  </h3>
+                  <p className="mt-2.5 text-[15px] leading-relaxed text-[#596170]">{s.text}</p>
+                </li>
+              ))}
+            </ol>
+          </Section>
+
+          {/* Two ways in */}
+          <Section id="ways">
+            <div className="mx-auto max-w-2xl text-center">
+              <Eyebrow center>{realSales ? "Two ways in" : "Where to start"}</Eyebrow>
+              <H2 className="mt-4">{realSales ? "Start from an area. Or from a house." : "Start from a house."}</H2>
+            </div>
+            <div className={`mt-10 grid grid-cols-1 gap-5 ${realSales ? "lg:grid-cols-2" : "mx-auto max-w-2xl"}`} data-ways>
+              {realSales && (
+                <article className="flex flex-col rounded-[18px] border border-[#dfe3e8] bg-white p-7 sm:p-8" data-way="area">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-[11px] bg-[#fff1ea] text-[#b9411d]">
+                      <Icon name="map" className="h-5 w-5" />
+                    </span>
+                    <h3 className="text-[22px] font-bold tracking-[-0.03em]">Find deals by ZIP code</h3>
+                  </div>
+                  <p className="mt-4 leading-relaxed text-[#596170]">You don&apos;t have a house yet. RenoFlip looks through what is for sale where you buy and points at the ones worth your time.</p>
+                  <div className="mt-5">
+                    <Ticks
+                      items={[
+                        "Pick up to five ZIP codes, a price range, the profit you want and how much repair you expect.",
+                        "Every home for sale there is compared with homes like it sold within a mile in the last year.",
+                        "The hot ones stand out on a map. Look closer at the best five, or run a full analysis on one.",
+                      ]}
+                    />
+                  </div>
+                  <p className="mt-5 text-xs leading-relaxed text-[#626a77]">A first look, not a verdict: no photos are read until the full analysis, and the repair is your guess.</p>
+                  <div className="mt-auto pt-6">
+                    <Link href={into("/app/find")} className="btn-primary">
+                      Find deals
+                      <Icon name="arrow" className="h-4 w-4" />
+                    </Link>
+                  </div>
+                </article>
+              )}
+              <article className="flex flex-col rounded-[18px] border border-[#dfe3e8] bg-white p-7 sm:p-8" data-way="house">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-[11px] bg-[#fff1ea] text-[#b9411d]">
+                    <Icon name="home" className="h-5 w-5" />
+                  </span>
+                  <h3 className="text-[22px] font-bold tracking-[-0.03em]">Check one house</h3>
+                </div>
+                <p className="mt-4 leading-relaxed text-[#596170]">You have a listing in mind. RenoFlip works out whether it is worth an offer, and how much.</p>
+                <div className="mt-5">
+                  <Ticks
+                    items={[
+                      "Paste the listing's link, use the browser button on its page, or drop in the photos with the asking price.",
+                      "The photos are read room by room into a renovation plan you can change line by line.",
+                      "The offer, the cash, the resale and the profit on one page you can save, export and print.",
+                    ]}
+                  />
+                </div>
+                <p className="mt-5 text-xs leading-relaxed text-[#626a77]">One full analysis for each house; the free plan gives you {analyses}.</p>
+                <div className="mt-auto pt-6">
+                  <Link href={into("/app/analyze")} className="btn-primary">
+                    Check a house
+                    <Icon name="arrow" className="h-4 w-4" />
+                  </Link>
+                </div>
+              </article>
+            </div>
+          </Section>
+
+          {/* The renovation, pictured: the design's before-and-after, its AI-made pictures marked as such */}
+          <Section id="see">
             <div className="mb-10 grid grid-cols-1 gap-6 lg:grid-cols-[1.3fr_1fr] lg:items-end">
               <div>
-                <Eyebrow>See the work behind the numbers</Eyebrow>
-                <H2 className="mt-4">
-                  A clearer plan.
-                  <br />A visible transformation.
-                </H2>
+                <Eyebrow>See how it could look</Eyebrow>
+                <H2 className="mt-4">The house, after the work.</H2>
               </div>
-              <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">Explore a kitchen and an exterior concept, each tied to a sample budget. The pictures are illustrations of the idea.</p>
+              <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">
+                {pictures
+                  ? "On a result, RenoFlip draws a room after the work in your plan, from the listing's own photo or yours: an AI concept, labelled as one. Here are two illustrations of the idea, each tied to a sample budget."
+                  : "Explore a kitchen and an exterior concept, each tied to a sample budget. The pictures are illustrations of the idea."}
+              </p>
             </div>
             <BeforeAfter picturesOn={pictures !== null} />
-          </section>
+          </Section>
 
-          {/* The approach: more renovation or more return, on the sample */}
-          <section id="approach" className="mx-auto mt-24 max-w-[1280px] scroll-mt-6 border-t border-[#dfe3e8] px-4 pt-20 sm:px-7">
+          {/* Which work pays: more renovation or more return, on the sample */}
+          <Section id="approach">
             <StrategyChooser />
-          </section>
+          </Section>
         </SampleDealProvider>
 
-        {/* The reasoning, and what each verdict means */}
-        <section className="mx-auto mt-24 max-w-[1280px] border-t border-[#dfe3e8] px-4 pt-20 sm:px-7">
+        {/* Numbers you can check, and what each verdict means */}
+        <Section>
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
             <div>
-              <Eyebrow>The value is in the reasoning</Eyebrow>
-              <H2 className="mt-4">
-                See what changes
-                <br />
-                the decision.
-              </H2>
+              <Eyebrow>Numbers you can check</Eyebrow>
+              <H2 className="mt-4">It shows its work.</H2>
+              <p className="mt-5 max-w-md leading-relaxed text-[#596170]">A number you cannot check is a guess. Everything behind a result is on the page, and what is not proven yet says so.</p>
             </div>
             <div className="space-y-5 text-[15px] leading-relaxed text-[#596170]">
               <p>
-                <strong className="text-[#141820]">Make the offer defensible.</strong> The most you can offer comes from the same purchase, renovation, loan and selling-cost math as the profit.
+                <strong className="text-[#141820]">Every assumption is yours to change.</strong> The most you can offer comes from the same purchase, renovation, loan and selling-cost math as the profit. Change the target, the loan or the costs and both follow.
               </p>
               <p>
-                <strong className="text-[#141820]">Keep the unknowns visible.</strong> A good financial result does not check the house. Made-up numbers stay marked DEMO, and a favorable result on an untested estimate says CHECK FIRST.
+                <strong className="text-[#141820]">The unknowns stay visible.</strong> A good financial result does not check the house. Made-up numbers stay marked DEMO, and a favorable result on an untested estimate says CHECK FIRST.
               </p>
               <p>
-                <strong className="text-[#141820]">Test the difficult combination.</strong> Every report tries a lower resale price with more renovation (resale −10%, work +20%), which can turn an attractive margin into a loss. What one more month costs is shown in the sample above.
+                <strong className="text-[#141820]">The bad case is always run.</strong> Every report tries a lower resale price with more renovation (resale −10%, work +20%), which can turn an attractive margin into a loss, and shows what one more month costs.
               </p>
             </div>
           </div>
@@ -245,8 +398,8 @@ export default async function Landing() {
           <div className="mt-12 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 lg:grid-cols-4" data-verdict-key>
             {(
               [
-                ["GO", "the money works, even at ARV −10%"],
-                ["TIGHT", "short of the target, or fails the downside test"],
+                ["GO", "the money works, even with the resale 10% lower and the work 20% higher"],
+                ["TIGHT", "short of the target, or fails that bad-case test"],
                 ["PASS", "you would lose money"],
                 ...(realSales ? ([["CHECK FIRST", "the numbers work; the estimate is not proven here yet"]] as const) : []),
               ] as const
@@ -257,76 +410,67 @@ export default async function Landing() {
               </div>
             ))}
           </div>
-        </section>
+        </Section>
 
-        {/* Pricing: what is true today first, then the plans that are coming */}
-        <section id="pricing" className="mx-auto mt-24 max-w-[1280px] scroll-mt-6 border-t border-[#dfe3e8] px-4 pt-20 sm:px-7">
+        {/* Pricing: the plan there is today first, then the plans that are coming */}
+        <Section id="pricing">
           <div className="mx-auto max-w-2xl text-center">
-            <Eyebrow center>Start with one good decision</Eyebrow>
-            <H2 className="mt-4">Free while RenoFlip is in beta.</H2>
-            <p className="mt-4 leading-relaxed text-[#596170]">{realSales ? "No card. Paid plans come later, once the resale estimate has passed its accuracy test and payments are in place." : "No card. Paid plans come later, once real sales data and payments are in place."}</p>
+            <Eyebrow center>Pricing</Eyebrow>
+            <H2 className="mt-4">Start free. No card.</H2>
+            <p className="mt-4 leading-relaxed text-[#596170]">{realSales ? `The free plan gives you ${analyses}. Paid plans come later, once the resale estimate has passed its accuracy test and payments are in place.` : `The free plan gives you ${analyses}. Paid plans come later, once real sales data and payments are in place.`}</p>
           </div>
-          <div className="mt-12 rounded-[16px] border border-orange bg-white p-7 sm:p-8" data-beta-plan>
+          <div className="mt-12 rounded-[18px] border-2 border-[#141820] bg-white p-7 sm:p-9" data-free-plan>
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_1.3fr] lg:items-center">
               <div>
                 <div className="flex flex-wrap items-baseline gap-3">
-                  <h3 className="text-lg font-bold">Beta</h3>
-                  <span className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-bold text-[#111416]">The only plan today</span>
+                  <h3 className="text-lg font-bold">Free plan</h3>
+                  <span className="rounded-full bg-[var(--good-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--good)]">The only plan today</span>
                 </div>
-                <div className="mt-4 text-4xl font-semibold tracking-tight">
-                  Free <span className="text-sm font-normal text-[#596170]">during beta</span>
+                <div className="mt-4 text-[44px] font-semibold leading-none tracking-[-0.05em]">
+                  $0 <span className="text-sm font-normal tracking-normal text-[#596170]">a month</span>
                 </div>
-                <p className="mt-2 text-sm text-[#596170]">Everything RenoFlip does today, while it is being built.</p>
+                <p className="mt-3 text-[15px] font-semibold text-[#2a303b]" data-free-allowance>
+                  {analyses} per person
+                </p>
+                <p className="mt-1 text-sm text-[#596170]">No card. The count starts again on the 1st of each month.</p>
                 <Link href={primaryHref} className="btn-accent mt-6">
                   {primaryLabel}
                 </Link>
               </div>
-              <ul className="space-y-2.5 text-sm text-[#2a303b]">
-                {[
-                  "Photo reading of your listing photos, room by room",
+              <Ticks
+                items={[
+                  "Photo reading of the listing's photos or yours, room by room",
                   realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (marked UNTESTED)" : "Remodel plan, deal math and stress test, on demo sales data for now",
-                  "Saved deals",
-                  `${monthlyAnalyses} analyses a month per person`,
-                ].map((i) => (
-                  <li key={i} className="flex gap-2.5">
-                    <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-[#d84a22]" strokeWidth={2.4} />
-                    {i}
-                  </li>
-                ))}
-              </ul>
+                  realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
+                  ...(pictures ? [`AI concept pictures: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
+                  "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
+                ]}
+              />
             </div>
           </div>
           <div className="mt-10 flex flex-wrap items-baseline justify-between gap-3">
             <h3 className="text-lg font-semibold">The plans to come</h3>
             <p className="text-sm text-[#596170]">Planned, not on sale: nothing here can be bought yet, and no card is asked for.</p>
           </div>
-          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3" data-coming-plans>
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2" data-coming-plans>
             {PLANS.map((p) => (
               <div key={p.name} className="flex flex-col rounded-[16px] border border-[#dfe3e8] bg-white p-6" data-coming-plan>
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#5d6574]">{p.kicker}</p>
-                  <span className="rounded-[4px] border border-[#e9b9a6] bg-[#fff4ef] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#b9411d]">Coming soon</span>
+                  <span className="rounded-[4px] border border-[#d5dae1] bg-[#f3f4f7] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4d5562]">Coming soon</span>
                 </div>
                 <h4 className="mt-4 text-lg font-bold">{p.name}</h4>
                 <p className="mt-3">
                   <span className="text-4xl font-semibold tracking-tight">{p.price}</span> <span className="text-sm text-[#596170]">{p.per}</span>
                 </p>
                 <p className="mt-3 text-sm leading-relaxed text-[#596170]">{p.d}</p>
-                <ul className="mt-5 space-y-2 border-t border-[#edf0f4] pt-5 text-sm text-[#2a303b]">
-                  {PLAN_INCLUDES.map((i) => (
-                    <li key={i} className="flex gap-2.5">
-                      <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-[#d84a22]" strokeWidth={2.4} />
-                      {i}
-                    </li>
-                  ))}
-                </ul>
               </div>
             ))}
           </div>
-        </section>
+        </Section>
 
         {/* FAQ */}
-        <section id="faq" className="mx-auto mt-24 grid max-w-[1280px] scroll-mt-6 grid-cols-1 gap-10 border-t border-[#dfe3e8] px-4 pb-24 pt-20 sm:px-7 lg:grid-cols-[0.8fr_1.2fr]">
+        <section id="faq" className="mx-auto mt-20 grid max-w-[1280px] scroll-mt-6 grid-cols-1 gap-10 border-t border-[#dfe3e8] px-4 pb-20 pt-16 sm:mt-24 sm:px-7 sm:pb-24 sm:pt-20 lg:grid-cols-[0.8fr_1.2fr]">
           <div>
             <Eyebrow>A few clear answers</Eyebrow>
             <H2 className="mt-4">
@@ -336,11 +480,11 @@ export default async function Landing() {
             </H2>
           </div>
           <div className="divide-y divide-[#dfe3e8] border-y border-[#dfe3e8]">
-            {faq(realSales, pictures).map((f) => (
+            {faq(realSales, pictures, monthlyAnalyses).map((f) => (
               <details key={f.q} className="group py-5">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold [&::-webkit-details-marker]:hidden">
                   {f.q}
-                  <Icon name="plus" className="h-5 w-5 shrink-0 text-[#7b8290] transition-transform group-open:rotate-45" />
+                  <Icon name="plus" className="h-5 w-5 shrink-0 text-[#7b8290] transition-transform group-open:rotate-45 motion-reduce:transition-none" />
                 </summary>
                 <p className="mt-3 leading-relaxed text-[#596170]">{f.a}</p>
               </details>
@@ -349,15 +493,16 @@ export default async function Landing() {
         </section>
 
         {/* Closing band */}
-        <section className="bg-[#eceef2]">
+        <section className="bg-[#141820] text-white">
           <div className="mx-auto max-w-[1280px] px-4 py-20 text-center sm:px-7 sm:py-24">
-            <Eyebrow center>Make room for a better decision</Eyebrow>
-            <p className="mt-5 text-[52px] font-bold leading-none tracking-[-0.065em] sm:text-[80px]">Know the deal.</p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#aab2bf]">Before your next offer</p>
+            <p className="mt-5 text-[48px] font-bold leading-none tracking-[-0.065em] sm:text-[76px]">Know the deal.</p>
+            <p className="mx-auto mt-5 max-w-md leading-relaxed text-[#c3c9d3]">{analyses[0].toUpperCase() + analyses.slice(1)}, free. No card.</p>
+            <div className="on-night mt-8 flex flex-wrap items-center justify-center gap-3">
               <Link href={primaryHref} className="btn-accent px-6 py-3.5 text-[15px]">
-                {signedIn ? "Open your workspace" : "Get started free"}
+                {signedIn ? "Open your workspace" : "Start free"}
               </Link>
-              <a href="#deal" className="btn-secondary">
+              <a href="#deal" className="inline-flex min-h-11 items-center justify-center rounded-[9px] border border-[#4a5361] px-5 text-sm font-semibold text-white hover:border-white">
                 Try the sample numbers
               </a>
             </div>
@@ -366,15 +511,80 @@ export default async function Landing() {
       </main>
 
       <footer className="mx-auto max-w-[1280px] px-4 sm:px-7">
-        <div className="flex flex-wrap items-center justify-between gap-6 py-10 text-sm text-[#596170]">
-          <Logo size="sm" />
-          <span>Reports are estimates, not appraisals. Verify before you close.</span>
-          <nav aria-label="Footer" className="flex flex-wrap gap-6">
-            <a href="#pricing" className="hover:text-[#141820]">Pricing</a>
-            <a href="#faq" className="hover:text-[#141820]">FAQ</a>
-            <Link href="/sign-in" className="hover:text-[#141820]">Sign in</Link>
+        <div className="grid grid-cols-2 gap-x-8 gap-y-10 py-12 text-sm text-[#596170] md:grid-cols-[1.6fr_1fr_1fr_1fr]">
+          <div className="col-span-2 md:col-span-1">
+            <Logo size="sm" />
+            <p className="mt-4 max-w-xs leading-relaxed">{realSales ? "Looks for houses worth a closer look, and works out the numbers before you offer." : "Works out the numbers on a house before you offer."}</p>
+            <p className="mt-3 max-w-xs text-xs leading-relaxed text-[#626a77]">Reports are estimates, not appraisals. Verify before you close.</p>
+          </div>
+          <nav aria-label="This page">
+            <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#141820]">RenoFlip</p>
+            <ul className="mt-4 space-y-2.5">
+              {NAV_LINKS.map(([href, label]) => (
+                <li key={href}>
+                  <a href={href} className="hover:text-[#141820]">
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
           </nav>
-          <p className="w-full text-xs text-[#626a77]">Pictures marked as concepts are AI-made illustrations, not real houses. The sample deal is made up.</p>
+          <nav aria-label="The workspace">
+            <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#141820]">Start</p>
+            <ul className="mt-4 space-y-2.5">
+              {realSales && (
+                <li>
+                  <Link href={into("/app/find")} className="hover:text-[#141820]">
+                    Find deals by ZIP code
+                  </Link>
+                </li>
+              )}
+              <li>
+                <Link href={into("/app/analyze")} className="hover:text-[#141820]">
+                  Check one house
+                </Link>
+              </li>
+              <li>
+                <Link href={into("/app/quick")} className="hover:text-[#141820]">
+                  Quick numbers
+                </Link>
+              </li>
+              <li>
+                <Link href={into("/app/extension")} className="hover:text-[#141820]">
+                  Browser button
+                </Link>
+              </li>
+            </ul>
+          </nav>
+          <nav aria-label="Your account">
+            <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#141820]">Account</p>
+            <ul className="mt-4 space-y-2.5">
+              {signedIn ? (
+                <li>
+                  <Link href="/app" className="hover:text-[#141820]">
+                    Open workspace
+                  </Link>
+                </li>
+              ) : (
+                <>
+                  <li>
+                    <Link href="/sign-up" className="hover:text-[#141820]">
+                      Create an account
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/sign-in" className="hover:text-[#141820]">
+                      Sign in
+                    </Link>
+                  </li>
+                </>
+              )}
+            </ul>
+          </nav>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe3e8] py-6 text-xs text-[#626a77]">
+          <span>© {new Date().getUTCFullYear()} RenoFlip</span>
+          <span>Pictures marked as concepts are AI-made illustrations, not real houses. The sample deal is made up.</span>
         </div>
       </footer>
     </div>

@@ -1,5 +1,5 @@
 /**
- * The beta allowance for AI pictures (2026-11-28, the owner's choice): each person gets 10 renovation pictures and 5
+ * The free allowance for AI pictures (2026-11-28, the owner's choice): each person gets 10 renovation pictures and 5
  * staging pictures a calendar month (UTC), free; everyone together gets a daily ceiling on the picture bill. A picture
  * is counted like an analysis (limits.ts): written down first, then counted, so a burst is turned away too eagerly,
  * never let through; one turned away leaves no row. A picture the service did not draw (refused, no answer) costs
@@ -106,13 +106,13 @@ export async function admitPicture(store: PictureStore, limits: PictureLimits, r
     const what = run.kind === "stage" ? "staging pictures" : "renovation pictures";
     refusal = {
       reason: "monthly",
-      message: `You have used all ${limit} ${what} for this month (free during the beta). The count starts again on ${longDate(nextMonthStart(at))}. Pictures you made are still here, and the numbers work as before.`,
+      message: `You have used all ${limit} ${what} for this month. The count starts again on ${longDate(nextMonthStart(at))}. Pictures you made are still here, and the numbers work as before.`,
       retryAfterSeconds: Math.ceil((nextMonthStart(at).getTime() - at.getTime()) / 1000),
     };
   } else if (counts.dayAll > limits.dailyAll) {
     refusal = {
       reason: "daily",
-      message: "RenoFlip has reached today's limit on AI pictures for everyone in the beta. It opens again tomorrow. Pictures you made are still here.",
+      message: "RenoFlip has reached today's limit on AI pictures for everyone. It opens again tomorrow. Pictures you made are still here.",
       retryAfterSeconds: Math.ceil((nextDayStart(at).getTime() - at.getTime()) / 1000),
     };
   }

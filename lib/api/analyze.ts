@@ -42,7 +42,8 @@ import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListi
 export interface AnalyzeDeps {
   userId: () => Promise<string | null>;
   usage: UsageStore;
-  limits: () => UsageLimits;
+  /** The limits for the person asking: the free plan's, or an admin's own month (lib/usage/limits.ts limitsFor). */
+  limits: (userId: string) => UsageLimits | Promise<UsageLimits>;
   now: () => Date;
   /** The house's public record and the sold homes around it: real when a data provider is connected, the demo's otherwise. */
   houseData: (ask: HouseAsk) => Promise<HouseData>;
@@ -428,7 +429,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const startedAt = deps.now();
     let gate: Admission;
     try {
-      gate = await admit(deps.usage, deps.limits(), { userId, kind: "analyze", source: hostOf(input.listing?.url || input.listingUrl), at: startedAt });
+      gate = await admit(deps.usage, await deps.limits(userId), { userId, kind: "analyze", source: hostOf(input.listing?.url || input.listingUrl), at: startedAt });
     } catch (err) {
       // No count, no run: an analysis nobody can account for is not started.
       console.error("[analyze] usage check failed", err);
