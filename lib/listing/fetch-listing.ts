@@ -10,7 +10,7 @@ import { HOUSE_NUMBER, STREET_WORD, UNIT_LINE, mentionsHouse, sameAddress, stree
 import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./html";
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
 import { houseEnd, isParagraph } from "./zone";
-import { pageGallery } from "./page-gallery";
+import { THIN_GALLERY, pageGallery } from "./page-gallery";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
 /** How a listing reached the form. "finder": filled in from a deal finder link (/app?from=finder…), which says what flip's deal finder read; the browser's word for it, like "paste" and "button". */
@@ -194,14 +194,16 @@ export function extractPhotos(html: string, pageUrl: string, metas: Map<string, 
 }
 
 /**
- * The page data's gallery with the photos the page's tags give (2026-11-29, the review of the gallery reader): the
- * gallery alone when it has at least as many photos as the tags, since the tags show the first few of the same photos;
- * otherwise the gallery first, then the tags' photos it does not have (by `key`, the photo's identity), so a gallery
- * shorter than the page never loses a photo the page shows. The same rule as the button's (zillow-gallery-script.ts).
+ * The page data's gallery with the photos the page's tags give (2026-11-29, the reviews of the gallery reader): the
+ * gallery alone when it has THIN_GALLERY photos or more, or at least as many as the tags. Only a thin gallery that is
+ * also shorter than the tags is followed by the tags' photos it does not have (by `key`, the photo's identity), so data
+ * that lists a photo or two never loses the photos the page shows. Never otherwise: a Zillow page's tags also carry
+ * the nearby homes' cards (6 of the home's photos and 12 cards beside a gallery of 13), whose photos are not this
+ * home's. The same rule as the button's (zillow-gallery-script.ts renoflipWithGallery).
  */
 export function withGallery(gallery: string[], tags: string[], key: (u: string) => string): string[] {
   if (gallery.length === 0) return tags;
-  if (gallery.length >= tags.length) return gallery;
+  if (gallery.length >= THIN_GALLERY || gallery.length >= tags.length) return gallery;
   const have = new Set(gallery.map(key));
   return [...gallery, ...tags.filter((u) => !have.has(key(u)) && have.add(key(u)))];
 }

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BODIES, GALLERY_HOME, HOUSES, WAYS, faults, galleryPages, pages, previews, type Reader } from "./corpus-pages.mts";
 import { parseFetchedListing, parseListingHtml, parsePastedListing } from "./fetch-listing.ts";
+import { THIN_GALLERY } from "./page-gallery.ts";
 import { prefillFromParams } from "./prefill.ts";
 
 /**
@@ -66,8 +67,9 @@ for (const [h, house] of HOUSES.entries())
  * page with its data reaches the reader, each must give exactly the home's photos, in the page's order, in the size
  * taken (the largest JPEG no wider than 1536, else the narrowest), at most 16, and none of another home's from the data. A page whose
  * data cannot be used (no home named, a link and a page naming two homes, data cut short or not JSON) reads exactly as
- * the same page without its data. Where the data lists fewer photos than the page's tags give, the gallery comes first
- * and the tags' other photos follow. `npm test` reads a spread; FLIP_CORPUS=full reads all 102,000 (about a minute).
+ * the same page without its data. Only where the data is thin (under THIN_GALLERY photos) and lists fewer than the
+ * page's tags give does the gallery come first and the tags' other photos follow; a gallery of 13 beside 6 shown photos
+ * and 12 nearby cards is the 13 alone. `npm test` reads a spread; FLIP_CORPUS=full reads all 122,400 (about a minute).
  */
 const GALLERY_EVERY = process.env.FLIP_CORPUS === "full" ? 1 : 37;
 const GALLERY_WAYS: Record<string, (link: string, html: string) => string[]> = {
@@ -79,13 +81,16 @@ const GALLERY_WAYS: Record<string, (link: string, html: string) => string[]> = {
 /** A photo's identity on these pages: the made-up hash in its link. */
 const hashOf = (u: string) => u.match(/\/fp\/([0-9a-z]{32})/)?.[1] ?? u;
 
+/** The gallery is the whole answer: it has THIN_GALLERY photos or more, or at least as many as the page's tags give. */
+const galleryAlone = (gallery: string[], tags: string[]) => gallery.length >= THIN_GALLERY || gallery.length >= tags.length;
+
 /**
- * What a reading must give for a page whose data can be used (the review of 2026-11-29): the gallery alone when it has
- * at least as many photos as the page's tags give; otherwise the gallery, then the tags' photos it does not have. At
+ * What a reading must give for a page whose data can be used (the reviews of 2026-11-29): the gallery alone, unless it
+ * is thin (under THIN_GALLERY) and shorter than the tags; then the gallery, then the tags' photos it does not have. At
  * most 16.
  */
 function wanted(gallery: string[], tags: string[]): string[] {
-  if (gallery.length >= tags.length) return gallery.slice(0, 16);
+  if (galleryAlone(gallery, tags)) return gallery.slice(0, 16);
   const have = new Set(gallery.map(hashOf));
   return [...gallery, ...tags.filter((u) => !have.has(hashOf(u)) && have.add(hashOf(u)))].slice(0, 16);
 }
@@ -102,10 +107,11 @@ test("generated gallery pages: the home's own photos, all of them, in order, in 
       const got = way(page.link, page.html);
       const tags = way(page.link, page.tagsOnly);
       const want = page.gallery ? wanted(page.gallery, tags) : tags;
-      if (page.gallery && page.gallery.length < tags.length) merged++;
+      if (page.gallery && !galleryAlone(page.gallery, tags)) merged++;
       if (JSON.stringify(got) !== JSON.stringify(want) && found.length < 8) found.push(`${name}: got ${got.length} [${got.slice(0, 2).join(" ")}…], want ${want.length} [${want.slice(0, 2).join(" ")}…]  [${page.name}]`);
-      // A gallery at least as long as the page's photos is the whole answer: a photo of the home next door never comes with it.
-      if (page.gallery && page.gallery.length >= tags.length && got.some((u) => !u.includes(GALLERY_HOME)) && found.length < 8) found.push(`${name}: another home's photo  [${page.name}]`);
+      // A gallery that is not thin, or not shorter than the page's photos, is the whole answer: a photo of the home next
+      // door never comes with it (the second review: 13 in the data, 6 shown and 12 nearby cards, gives the 13 alone).
+      if (page.gallery && galleryAlone(page.gallery, tags) && got.some((u) => !u.includes(GALLERY_HOME)) && found.length < 8) found.push(`${name}: another home's photo  [${page.name}]`);
     }
   }
   assert.ok(read >= 6_000 || process.env.FLIP_CORPUS === "full", `only ${read} readings were made`);

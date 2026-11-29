@@ -47,7 +47,10 @@ test("the extension's zillow-gallery.js is exactly the shared source the bookmar
   assert.equal(manifest.name, "RenoFlip");
   const app = manifest.content_scripts.find((c: { js: string[] }) => c.js.includes("content-app.js"));
   for (const host of ["https://www.renoflip.app/*", "https://renoflip.app/*", "https://flip-nu-five.vercel.app/*"]) assert.ok(app.matches.includes(host), host);
-  for (const host of ["https://www.renoflip.app/*", "https://renoflip.app/*"]) assert.ok(manifest.host_permissions.includes(host), host);
+  // The app's pages need no host permission (content scripts run from their matches; background.js fetches the portals
+  // only), and the shipped extension does not run on a developer's localhost.
+  for (const host of manifest.host_permissions) assert.match(host, /^https:\/\/\*\.(zillow|redfin|realtor|trulia)\.com\/\*$/, host);
+  assert.ok(!app.matches.some((h: string) => /localhost/.test(h)));
   assert.match(read("content-listing.js"), /const APP = "https:\/\/www\.renoflip\.app";/);
   assert.match(read("content-listing.js"), /"Analyze in RenoFlip"/);
   for (const name of ["manifest.json", "content-listing.js"]) assert.doesNotMatch(read(name), /Analyze in flip|"flip"|in flip\b/, name);
@@ -154,17 +157,29 @@ test("the button's rule for a short gallery is the app's: the same answer for ev
   vm.runInContext(ZILLOW_GALLERY_SOURCE, context);
   const merge = context.renoflipWithGallery as (g: string[], s: string[], cap: number) => string[];
   const link = (home: number, n: number, size: string) => `https://photos.zillowstatic.example/fp/${String(home * 100 + n).padStart(32, "c")}-${size}.jpg`;
-  let rng = 7;
-  const next = (k: number) => ((rng = (rng * 1103515245 + 12345) % 2147483648), rng % k);
+  // mulberry32: a small generator that covers every length (a plain multiply in doubles loses its low bits).
+  let seed = 7;
+  const next = (k: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % k;
+  };
+  let alone = 0;
+  let thin = 0;
   for (let round = 0; round < 3_000; round++) {
-    const gallery = Array.from({ length: next(8) }, () => link(1, next(10), "uncropped_scaled_within_1536_1152"));
-    const shown = Array.from({ length: next(8) }, () => link(next(3) === 0 ? 2 : 1, next(10), "d_d"));
+    const gallery = Array.from({ length: next(10) }, () => link(1, next(12), "uncropped_scaled_within_1536_1152"));
+    const shown = Array.from({ length: next(20) }, () => link(next(3) === 0 ? 2 + next(12) : 1, next(12), "d_d"));
     const tags = [...new Set(shown)];
     // The app's rule, its own way of saying which photo is which, cut to the cap the button uses.
     const once = gallery.filter((u, i, all) => all.findIndex((v) => photoKey(v) === photoKey(u)) === i);
     const app = withGallery(once, tags, photoKey).slice(0, 30);
     assert.deepEqual([...merge(gallery, tags, 30)], app, JSON.stringify({ gallery, tags }));
+    if (once.length >= 5 && tags.length > once.length) alone++;
+    else if (once.length > 0 && once.length < 5 && tags.length > once.length) thin++;
   }
+  // Both sides of the threshold were met many times.
+  assert.ok(alone > 300 && thin > 300, JSON.stringify({ alone, thin }));
 });
 
 test("the app, the extension's button and the bookmark give the same photos for every page whose data names the home", () => {

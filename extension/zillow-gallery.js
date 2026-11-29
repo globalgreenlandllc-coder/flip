@@ -8,8 +8,9 @@
 // reader (lib/listing/page-gallery.ts); both are tested against the same kind of page.
 //
 // Loaded before content-listing.js; it defines renoflipZillowGallery(dataText, pageUrl) -> [links] and
-// renoflipWithGallery(gallery, shown, cap): the gallery alone when it has at least as many photos as the page shows,
-// otherwise the gallery first and then the shown photos it lacks.
+// renoflipWithGallery(gallery, shown, cap): the gallery alone when it has 5 photos or more, or at least as many as the
+// page shows; only a thin gallery shorter than the page is followed by the shown photos it lacks.
+// Written from lib/listing/zillow-gallery-script.ts (the source of truth, with THIN_GALLERY from page-gallery.ts).
 (() => {
   const MAX_WIDTH = 1536;
   const MAX_GALLERY = 60;
@@ -74,7 +75,12 @@
     return typeof entry.url === "string" && /\.jpe?g(?:$|[?#])/i.test(entry.url) ? entry.url : null;
   };
 
+  // A gallery with fewer photos than this is thin (THIN_GALLERY in the app's page-gallery.ts, written in here).
+  const THIN_GALLERY = 5;
   // A photo's identity across its sizes: the hash on zillowstatic-style links, otherwise the link without its query.
+  // The app's photoKey (fetch-listing.ts) also strips size words from other sites' links; the two differ only for
+  // non-Zillow links, which never meet a gallery here (the gallery is Zillow's, and a thin one merges with Zillow's own
+  // photo links), so the difference has no effect.
   const photoKey = (u) => {
     const m = /\/fp\/([0-9a-f]{32})/i.exec(String(u));
     return m ? m[1] : String(u).split(/[?#]/)[0];
@@ -82,8 +88,9 @@
   globalThis.renoflipPhotoKey = photoKey;
 
   // The gallery with the photos the page shows, the same rule as the app's reader (fetch-listing.ts withGallery): the
-  // gallery alone when it has at least as many photos as the page shows; otherwise the gallery first, then the shown
-  // photos it does not have. At most cap of them.
+  // gallery alone when it has THIN_GALLERY photos or more, or at least as many as the page shows; only a thin gallery
+  // shorter than the page is followed by the shown photos it does not have (a Zillow page also shows the nearby homes'
+  // cards, which must never follow the home's own photos). At most cap of them.
   globalThis.renoflipWithGallery = function renoflipWithGallery(gallery, shown, cap) {
     const own = [];
     const have = new Set();
@@ -96,7 +103,7 @@
     }
     let out;
     if (!own.length) out = shown.slice();
-    else if (own.length >= shown.length) out = own;
+    else if (own.length >= THIN_GALLERY || own.length >= shown.length) out = own;
     else {
       out = own.slice();
       for (const u of shown) {

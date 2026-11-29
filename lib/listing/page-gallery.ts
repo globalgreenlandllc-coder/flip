@@ -22,6 +22,13 @@ import { lowerForSearch, scanTags } from "./html";
 
 /** Widest photo taken: what the analysis sends the photo reading and the pictures draw from. */
 export const GALLERY_MAX_WIDTH = 1536;
+/**
+ * A gallery with fewer photos than this is thin (the second review of 2026-11-29): only a thin gallery that is also
+ * shorter than the page's own photos is put with them (fetch-listing.ts withGallery). A gallery of this many or more is
+ * the answer alone, whatever the page shows: a Zillow page's tags carry the nearby homes' card photos too, and those
+ * must never follow the home's own. The one number for the app's reader and the button's (zillow-gallery-script.ts).
+ */
+export const THIN_GALLERY = 5;
 /** More photos than any listing has; the reader keeps fewer still (MAX_LISTING_PHOTOS). */
 const MAX_GALLERY = 60;
 /** Zillow's page data runs to a few hundred kilobytes; more than this is not a listing page's. */

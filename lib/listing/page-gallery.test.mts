@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pageGallery, zpidFromUrl, GALLERY_MAX_WIDTH } from "./page-gallery.ts";
+import { pageGallery, zpidFromUrl, GALLERY_MAX_WIDTH, THIN_GALLERY } from "./page-gallery.ts";
 import { parseFetchedListing, parseListingHtml, MAX_LISTING_PHOTOS, photoKey, withGallery } from "./fetch-listing.ts";
 
 // Made-up homes and photos in the shape of a Zillow page (2026-11-29). No page was copied: the hosts are .example and
@@ -103,7 +103,8 @@ test("page data built to be slow or huge is read in time, and gives no more than
   }
 });
 
-test("a gallery at least as long as the page's photos is the answer; a shorter one comes first and the page's other photos follow", () => {
+test("a gallery of five or more, or at least as long as the page's photos, is the answer; a thin shorter one comes first and the page's other photos follow", () => {
+  assert.equal(THIN_GALLERY, 5);
   const g = (n: number) => `${HOST}${hash(77001, n)}-uncropped_scaled_within_1536_1152.jpg`;
   const t = (n: number) => `${HOST}${hash(77001, n)}-d_d.jpg`;
   const nearby = `${HOST}${hash(77002, 1)}-p_e.jpg`;
@@ -111,8 +112,24 @@ test("a gallery at least as long as the page's photos is the answer; a shorter o
   assert.deepEqual(withGallery([g(1), g(2), g(3)], [t(1), t(2)], photoKey), [g(1), g(2), g(3)]);
   // As many: the gallery alone, even where the page shows a photo the gallery does not have (another home's card).
   assert.deepEqual(withGallery([g(1), g(2)], [t(1), nearby], photoKey), [g(1), g(2)]);
-  // Fewer: the gallery's photo in its own size, then the page's others, each photo once.
+  // Thin and fewer: the gallery's photo in its own size, then the page's others, each photo once.
   assert.deepEqual(withGallery([g(1)], [t(1), t(2), t(3), t(2)], photoKey), [g(1), t(2), t(3)]);
+  // Five or more is not thin: alone, however many the page shows.
+  const five = [1, 2, 3, 4, 5].map(g);
+  assert.deepEqual(withGallery(five, [1, 2, 3, 4, 5, 6, 7, 8].map(t), photoKey), five);
+  // The second review's page: 13 in the data, 6 of the home's photos shown and 12 nearby homes' cards. The 13, alone.
+  const thirteen = Array.from({ length: 13 }, (_, i) => g(i + 1));
+  const cards = Array.from({ length: 12 }, (_, i) => `${HOST}${hash(77002 + i, 1)}-p_e.jpg`);
+  assert.deepEqual(withGallery(thirteen, [...[1, 2, 3, 4, 5, 6].map(t), ...cards], photoKey), thirteen);
+});
+
+test("the second review's page, read whole: a gallery of 13 beside 6 shown photos and 12 nearby cards gives the 13 and no card", () => {
+  const cards = Array.from({ length: 12 }, (_, i) => `<img src="${HOST}${hash(77002 + i, 1)}-p_e.jpg" alt="Nearby home">`).join("");
+  const html = zillowPage(13, { tags: [...Array.from({ length: 6 }, (_, i) => `<img src="${HOST}${hash(77001, i + 1)}-d_d.jpg">`), cards].join("") });
+  for (const read of [parseListingHtml(LINK, html), parseFetchedListing(LINK, html)]) {
+    assert.deepEqual(read.photos, Array.from({ length: 13 }, (_, i) => taken(77001, i + 1)));
+    assert.ok(!read.photos.some((u) => /p_e\.jpg$/.test(u)));
+  }
 });
 
 test("the reviewer's page: data that lists one photo, a page that shows five, gives all five, the data's first", () => {

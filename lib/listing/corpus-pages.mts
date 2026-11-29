@@ -403,14 +403,14 @@ const ZPID_PARTS = {
 } as const;
 
 const OTHER_PARTS = ["nothing else", "a nearby home's answer first", "the home's answer twice", "nearby homes inside the home's own answer", "an answer with no home"] as const;
-const TAG_PARTS = ["a cover photo and the first five in a strip", "a cover photo only", "no photo tags", "a nearby home's card photo too", "five in a strip, more than the data lists"] as const;
+const TAG_PARTS = ["a cover photo and the first five in a strip", "a cover photo only", "no photo tags", "a nearby home's card photo too", "five in a strip, more than the data lists", "six of the home's photos and twelve nearby cards"] as const;
 const DATA_PARTS = ["next data, the cache as a string", "next data, the cache as an object", "older page data, its cache as a string", "next data, the tag in capitals and single quotes"] as const;
 const WHOLE_PARTS = ["whole", "the cache cut short", "the data is not JSON"] as const;
 export const GALLERY_LINK = `https://www.zillow.example/homedetails/13013-224th-St-E-Graham-WA-98338/${GALLERY_HOME}_zpid/`;
 const LINK_WITHOUT = "https://www.zillow.example/homes/13013-224th-St-E-Graham-WA-98338_rb/";
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
-/** Every gallery page: 102,000 of them. `every`/`first` as for pages(). */
+/** Every gallery page: 122,400 of them. `every`/`first` as for pages(). */
 export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
   let n = -first;
   const skip = () => n++ % every !== 0;
@@ -454,7 +454,8 @@ export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
                         ? `<SCRIPT ID='__NEXT_DATA__' TYPE='application/json'>${body}</SCRIPT>`
                         : `<script id="__NEXT_DATA__" type="application/json">${body}</script>`;
                   // A page can show more of the home's photos than its data lists (the data is short): five, whatever the count.
-                  const shown = tags === "five in a strip, more than the data lists" ? 5 : Math.min(5, count);
+                  // A Zillow page shows six of the home's photos and, further down, the nearby homes' cards (the second review).
+                  const shown = tags === "five in a strip, more than the data lists" ? 5 : tags === "six of the home's photos and twelve nearby cards" ? Math.min(6, count) : Math.min(5, count);
                   const tagHtml =
                     tags === "no photo tags"
                       ? ""
@@ -462,6 +463,7 @@ export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
                           `<meta property="og:image" content="${variant(zpid.home, 1, "cc_ft_1536")}">`,
                           ...(tags === "a cover photo only" ? [] : Array.from({ length: shown }, (_, i) => `<img src="${variant(zpid.home, i + 1, "d_d")}" alt="${i + 1} of ${count}">`)),
                           ...(tags === "a nearby home's card photo too" ? [`<img src="${variant(NEIGHBOUR, 1, "p_e")}" alt="Nearby home">`] : []),
+                          ...(tags === "six of the home's photos and twelve nearby cards" ? Array.from({ length: 12 }, (_, i) => `<img src="${variant(NEIGHBOUR, i + 1, "p_e")}" alt="Nearby home ${i + 1}">`) : []),
                         ].join("");
                   const page = (withData: boolean) => `<html><head><title>13013 224th St E, Graham, WA 98338 | Zillow</title>${tagHtml.startsWith("<meta") ? tagHtml.slice(0, tagHtml.indexOf(">") + 1) : ""}</head><body><div>$549,000</div><div>4 bd 3 ba 2,340 sqft</div><div>13013 224th St E, Graham, WA 98338</div>${tagHtml.startsWith("<meta") ? tagHtml.slice(tagHtml.indexOf(">") + 1) : tagHtml}${withData ? script : ""}</body></html>`;
                   const usable = zpid.usable && whole === "whole";
