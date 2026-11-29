@@ -50,6 +50,9 @@ export default function ExtensionPage() {
           ))}
         </ol>
         <p className="text-xs text-ink-500">Until the extension is on the Chrome Web Store, Chrome installs it this way and may remind you about developer-mode extensions when it starts.</p>
+        <p className="text-xs text-ink-500" data-extension-update>
+          Installed it before 29 November 2026? Download the zip again, unzip it over the old folder, then press the reload arrow on its card in chrome://extensions. Since then its button on a Zillow page hands over the home&apos;s whole photo gallery, not just the photos shown at the top.
+        </p>
       </div>
 
       <div className="card space-y-3 p-6">

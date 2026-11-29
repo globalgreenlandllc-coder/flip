@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BODIES, HOUSES, WAYS, faults, pages, previews, type Reader } from "./corpus-pages.mts";
+import { BODIES, GALLERY_HOME, HOUSES, WAYS, faults, galleryPages, pages, previews, type Reader } from "./corpus-pages.mts";
 import { parseFetchedListing, parseListingHtml, parsePastedListing } from "./fetch-listing.ts";
 import { prefillFromParams } from "./prefill.ts";
 
@@ -58,3 +58,39 @@ for (const [h, house] of HOUSES.entries())
       assert.ok(read >= 2_500, `only ${read} readings were made`);
       assert.deepEqual(found, []);
     });
+
+/**
+ * The home's photo gallery in the page's data (2026-11-29; page-gallery.ts): generated pages in every combination of
+ * where the data stands, which list and sizes the photos come in, how many there are, where the page says which home
+ * it is, what else the cache holds and whether the data is whole (corpus-pages.mts galleryPages). Read every way a
+ * page with its data reaches the reader, each must give exactly the home's photos, in the page's order, in the size
+ * taken (the largest JPEG no wider than 1536, else the narrowest), at most 16, and never another home's. A page whose
+ * data cannot be used (no home named, a link and a page naming two homes, data cut short or not JSON) reads exactly as
+ * the same page without its data. `npm test` reads a spread; FLIP_CORPUS=full reads all 81,600 (a minute or two).
+ */
+const GALLERY_EVERY = process.env.FLIP_CORPUS === "full" ? 1 : 37;
+const GALLERY_WAYS: Record<string, (link: string, html: string) => string[]> = {
+  "the server": (link, html) => parseListingHtml(link, html).photos,
+  "the browser's own fetch": (link, html) => parseFetchedListing(link, html).photos,
+  "a pasted page's source, with its link": (link, html) => parsePastedListing(html, "$549,000\n4 bd 3 ba 2,340 sqft\n13013 224th St E, Graham, WA 98338", link).photos,
+};
+
+test("generated gallery pages: the home's own photos, all of them, in order, in the size taken, and no other home's", () => {
+  const found: string[] = [];
+  let read = 0;
+  let galleries = 0;
+  for (const page of galleryPages(GALLERY_EVERY, 5)) {
+    if (page.gallery) galleries++;
+    for (const [name, way] of Object.entries(GALLERY_WAYS)) {
+      read++;
+      const got = way(page.link, page.html);
+      const want = page.gallery ?? way(page.link, page.tagsOnly);
+      if (JSON.stringify(got) !== JSON.stringify(want) && found.length < 8) found.push(`${name}: got ${got.length} [${got.slice(0, 2).join(" ")}…], want ${want.length} [${want.slice(0, 2).join(" ")}…]  [${page.name}]`);
+      // Whatever the page, a photo of the home next door is never taken from its data.
+      if (page.gallery && got.some((u) => !u.includes(GALLERY_HOME)) && found.length < 8) found.push(`${name}: another home's photo  [${page.name}]`);
+    }
+  }
+  assert.ok(read >= 6_000 || process.env.FLIP_CORPUS === "full", `only ${read} readings were made`);
+  assert.ok(galleries > 0);
+  assert.deepEqual(found, []);
+});

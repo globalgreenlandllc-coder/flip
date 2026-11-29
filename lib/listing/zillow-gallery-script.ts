@@ -1,0 +1,104 @@
+/**
+ * The button's reader of a Zillow page's whole gallery, as the text of a script (2026-11-29): one source for the
+ * Chrome extension (extension/zillow-gallery.js holds exactly this text, which a test checks) and for the "Send to
+ * RenoFlip" bookmark (components/app/bookmarklet.tsx). Both run on the listing page in the person's own browser, where
+ * the app's own reader (page-gallery.ts) cannot; the rules are the same, and a test reads the same generated pages
+ * with both. It defines globalThis.renoflipZillowGallery(dataText, pageUrl), which gives the photo links.
+ *
+ * Plain script, no template literals: it is pasted into a bookmark as it stands.
+ */
+export const ZILLOW_GALLERY_SOURCE = String.raw`(() => {
+  const MAX_WIDTH = 1536;
+  const MAX_GALLERY = 60;
+  const MAX_DATA_CHARS = 2500000;
+  const LISTS = ["originalPhotos", "responsivePhotosOriginalRatio", "responsivePhotos", "hugePhotos", "photos"];
+  const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const zpidOf = (v) => {
+    if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return String(v);
+    if (typeof v === "string" && /^\d{1,15}$/.test(v) && Number(v) > 0) return String(Number(v));
+    return null;
+  };
+  const fromLink = (url) => {
+    try {
+      const m = new URL(url).pathname.match(/\/(\d{1,15})_zpid(?:\/|$)/);
+      return m ? zpidOf(m[1]) : null;
+    } catch (e) {
+      return null;
+    }
+  };
+  const pageZpid = (data) => {
+    if (!isObject(data)) return null;
+    const component = data.props && data.props.pageProps && data.props.pageProps.componentProps;
+    return zpidOf(isObject(component) ? component.zpid : undefined) || zpidOf(isObject(data.query) ? data.query.zpid : undefined) || zpidOf(data.zpid);
+  };
+  const caches = (data) => {
+    const out = [];
+    let nodes = 0;
+    const walk = (node, depth) => {
+      if (depth > 8 || nodes > 5000 || out.length >= 4) return;
+      nodes++;
+      if (Array.isArray(node)) return node.slice(0, 50).forEach((v) => walk(v, depth + 1));
+      if (!isObject(node)) return;
+      for (const key of Object.keys(node)) {
+        const value = node[key];
+        if (key === "gdpClientCache" || key === "apiCache") {
+          let cache = value;
+          if (typeof value === "string") {
+            if (value.length > MAX_DATA_CHARS) continue;
+            try {
+              cache = JSON.parse(value);
+            } catch (e) {
+              continue;
+            }
+          }
+          if (isObject(cache)) out.push(cache);
+        } else if (value && typeof value === "object") walk(value, depth + 1);
+      }
+    };
+    walk(data, 0);
+    return out;
+  };
+  const link = (entry) => {
+    if (typeof entry === "string") return entry;
+    if (!isObject(entry)) return null;
+    const jpegs = (isObject(entry.mixedSources) && Array.isArray(entry.mixedSources.jpeg) ? entry.mixedSources.jpeg : [])
+      .slice(0, 40)
+      .filter((s) => isObject(s) && typeof s.url === "string" && typeof s.width === "number" && isFinite(s.width) && s.width > 0);
+    const fits = jpegs.filter((s) => s.width <= MAX_WIDTH).sort((a, b) => b.width - a.width);
+    if (fits.length) return fits[0].url;
+    const wider = jpegs.sort((a, b) => a.width - b.width);
+    if (wider.length) return wider[0].url;
+    return typeof entry.url === "string" && /\.jpe?g(?:$|[?#])/i.test(entry.url) ? entry.url : null;
+  };
+
+  globalThis.renoflipZillowGallery = function renoflipZillowGallery(dataText, pageUrl) {
+    if (typeof dataText !== "string" || !dataText || dataText.length > MAX_DATA_CHARS) return [];
+    let data;
+    try {
+      data = JSON.parse(dataText);
+    } catch (e) {
+      return [];
+    }
+    const named = fromLink(pageUrl);
+    const own = pageZpid(data);
+    if (named && own && named !== own) return [];
+    const subject = named || own;
+    if (!subject) return [];
+    const out = [];
+    for (const cache of caches(data)) {
+      for (const answer of Object.values(cache).slice(0, 100)) {
+        const property = isObject(answer) && isObject(answer.property) ? answer.property : null;
+        if (!property || zpidOf(property.zpid) !== subject) continue;
+        for (const list of LISTS) {
+          const entries = property[list];
+          if (!Array.isArray(entries) || entries.length === 0) continue;
+          const links = entries.slice(0, MAX_GALLERY).map(link).filter((u) => typeof u === "string" && /^https?:\/\//.test(u));
+          if (!links.length) continue;
+          for (const u of links) if (out.indexOf(u) < 0 && out.length < MAX_GALLERY) out.push(u);
+          break;
+        }
+      }
+    }
+    return out;
+  };
+})();`;

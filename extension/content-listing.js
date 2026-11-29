@@ -1,9 +1,26 @@
 // On a listing page: one button that opens flip with the photos and facts.
 (() => {
   const APP = "https://flip-nu-five.vercel.app";
+  // A query string has room for this many photo links; the app reads fewer still.
+  const MAX_PHOTOS = 30;
   if (document.getElementById("flip-analyze-btn")) return;
 
+  // The home's whole gallery from the page's own data, where the page has it (Zillow; zillow-gallery.js). The page
+  // itself shows only the first few photos, which is all document.images can see.
+  function galleryFromPageData() {
+    if (typeof globalThis.renoflipZillowGallery !== "function") return [];
+    for (const id of ["__NEXT_DATA__", "hdpApolloPreloadedData"]) {
+      const script = document.getElementById(id);
+      const photos = script ? globalThis.renoflipZillowGallery(script.textContent || "", location.href) : [];
+      if (photos.length) return photos;
+    }
+    return [];
+  }
+
   function collect() {
+    const text = (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 2000);
+    const gallery = galleryFromPageData();
+    if (gallery.length) return { photos: gallery.slice(0, MAX_PHOTOS), text };
     const seen = new Set();
     const photos = [];
     for (const img of Array.from(document.images)) {
@@ -15,8 +32,7 @@
       seen.add(s);
       photos.push(s);
     }
-    const text = (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 2000);
-    return { photos: photos.slice(0, 30), text };
+    return { photos: photos.slice(0, MAX_PHOTOS), text };
   }
 
   const btn = document.createElement("button");

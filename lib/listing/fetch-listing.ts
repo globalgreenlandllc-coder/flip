@@ -10,6 +10,7 @@ import { HOUSE_NUMBER, STREET_WORD, UNIT_LINE, mentionsHouse, sameAddress, stree
 import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./html";
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
 import { houseEnd, isParagraph } from "./zone";
+import { pageGallery } from "./page-gallery";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
 /** How a listing reached the form. "finder": filled in from a deal finder link (/app?from=finder…), which says what flip's deal finder read; the browser's word for it, like "paste" and "button". */
@@ -37,8 +38,12 @@ export interface ListingInfo {
   details?: ListingDetail[];
   /** When the page was read, and how. `with`: the other ways it was read for what the first lacked (a pasted page whose photos the server fetched). */
   read?: { at: string; via: ListingVia; with?: ListingVia[] };
-  /** Set when the pasted site blocked the server and the listing was read elsewhere. */
-  readFrom?: { host: string; url: string; reason: string };
+  /**
+   * Set when the pasted site blocked the server and the listing was read elsewhere (or the deal finder's home was
+   * looked for by its address). `photos` and `price`: what that other page itself gave, when it was read (2026-11-29),
+   * so the result can say what the copy it used held. Absent on listings read before.
+   */
+  readFrom?: { host: string; url: string; reason: string; photos?: number; price?: number | null };
 }
 
 type Headline = { price?: number; beds?: number; baths?: number; sqft?: number; address?: string };
@@ -109,6 +114,12 @@ function biggestInSrcset(srcset: string): string | undefined {
  * tags, JSON-LD "image" fields, and gallery <img>/<source> elements. Filters
  * out logos, icons, maps and agent headshots. Order is preserved so the
  * cover photo comes first.
+ *
+ * Where the page's own data lists the home's whole gallery (page-gallery.ts:
+ * Zillow's, for the home the link or the page names), that gallery is the
+ * photos, in its order and in the size it was taken in. The page's tags then
+ * add nothing: they show the first few of the same photos in other sizes, and
+ * pictures of other homes.
  */
 export function extractPhotos(html: string, pageUrl: string, metas: Map<string, string[]> = metaIndex(html), ld: unknown[] = jsonLd(html)): string[] {
   const found: string[] = [];
@@ -129,6 +140,12 @@ export function extractPhotos(html: string, pageUrl: string, metas: Map<string, 
     found.push(u);
   };
 
+  for (const u of pageGallery(html, pageUrl)) push(u);
+  if (found.length) {
+    // One link for each photo: a gallery that names a photo twice (in two sizes) keeps the first.
+    const keys = new Set<string>();
+    return found.filter((u) => !keys.has(photoKey(u)) && keys.add(photoKey(u))).slice(0, MAX_LISTING_PHOTOS);
+  }
   for (const key of ["og:image", "og:image:secure_url", "twitter:image"]) for (const u of metas.get(key) ?? []) push(u);
 
   // JSON-LD: "image": "url" | ["url", ...] | {"url": ...}

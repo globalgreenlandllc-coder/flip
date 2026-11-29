@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "flip",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Analyze any Zillow, Redfin or Realtor listing in flip: reads the listing through your browser and adds an Analyze button on listing pages.",
   "host_permissions": [
     "https://*.zillow.com/*",
@@ -21,6 +21,7 @@
         "https://www.trulia.com/home/*"
       ],
       "js": [
+        "zillow-gallery.js",
         "content-listing.js"
       ],
       "run_at": "document_idle"

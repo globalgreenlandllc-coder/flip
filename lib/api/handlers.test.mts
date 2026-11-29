@@ -1010,6 +1010,34 @@ test("analyze: a home from the deal finder has its photos looked for by its addr
   assert.equal(res.body.listing.readFrom?.reason, "The deal finder gives no photos, so this listing's page and photos were read from Estately, found by its address.");
   // The finder's facts stand: its price and size, the page's description beside them.
   assert.deepEqual([res.body.listing.price, res.body.listing.sqft, res.body.listing.description?.text], [245_000, 1_800, "Solid house. Sold as-is."]);
+  // What the copy itself held is kept beside where it came from, for the note at the top of the result.
+  assert.deepEqual([res.body.listing.readFrom?.photos, res.body.listing.readFrom?.price], [2, 245_000]);
+});
+
+test("analyze: a portal that turns the server away is read from Estately's copy, and the result keeps what that copy held", async () => {
+  // As on 2026-11-29: Zillow turned the server away and Estately's copy had one photo and an older price.
+  const COPY = "https://www.estately.com/listings/info/4803-sample-ave-fixtureville-wa-98000";
+  const r = rig({
+    resolveByAddress: async (address, blockedHost) => ({ url: COPY, host: "www.estately.com", fetched: true, address, price: 545_000, photos: ["https://images.example/4803-0.jpg"], readFrom: { host: "estately.com", url: COPY, reason: `${blockedHost} blocked the server, so the same MLS listing was read from Estately.` } }),
+    fetchPhotos: async (urls) => ({ photos: urls.map(() => ({ base64: JPEG, mediaType: "image/jpeg" as const })), failed: [] }),
+  });
+  const res = await r.analyze({ listingUrl: "https://www.zillow.com/homedetails/4803-Sample-Ave-Fixtureville-WA-98000/1_zpid/" });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  assert.deepEqual(r.seen.resolved, ["4803 Sample Ave, Fixtureville, WA 98000"]);
+  const from = res.body.listing.readFrom;
+  assert.deepEqual([from?.host, from?.url, from?.photos, from?.price], ["estately.com", COPY, 1, 545_000]);
+  // (The stand-in link reader keeps "www."; the real one drops it.)
+  assert.equal(from?.reason, "www.zillow.com blocked the server, so the same MLS listing was read from Estately.");
+  // The link stays the person's: its own site is still the portal's.
+  assert.deepEqual([res.body.listing.url, res.body.listing.host], ["https://www.zillow.com/homedetails/4803-Sample-Ave-Fixtureville-WA-98000/1_zpid/", "www.zillow.com"]);
+  // A copy without a price says none.
+  const noPrice = rig({
+    resolveByAddress: async (address) => ({ url: COPY, host: "www.estately.com", fetched: true, address, photos: ["https://images.example/4803-0.jpg", "https://images.example/4803-1.jpg"], readFrom: { host: "estately.com", url: COPY, reason: "x" } }),
+    fetchPhotos: async (urls) => ({ photos: urls.map(() => ({ base64: JPEG, mediaType: "image/jpeg" as const })), failed: [] }),
+  });
+  const res2 = await noPrice.analyze({ listingUrl: "https://www.zillow.com/homedetails/4803-Sample-Ave-Fixtureville-WA-98000/1_zpid/", deal: { askingPrice: 530_000 } });
+  assert.equal(res2.status, 200, JSON.stringify(res2.body.error));
+  assert.deepEqual([res2.body.listing.readFrom?.photos, res2.body.listing.readFrom?.price], [2, null]);
 });
 
 test("analyze: a home from the deal finder whose photos cannot be found says so, and how to add them, at no cost", async () => {

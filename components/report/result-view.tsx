@@ -15,6 +15,7 @@ import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, 
 import { PlanView } from "./plan-view";
 import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
 import { AssessmentView, ListingCard } from "./assessment-view";
+import { OlderCopyNote } from "./older-copy";
 import { OfferLab, SaveScenarioButton, useStudio } from "./studio";
 import { AdvisorPanel, CompsForPlan } from "./advisor";
 import { RoomViews } from "./room-views";
@@ -455,6 +456,7 @@ export function ResultView(p: ResultViewProps) {
       </div>
 
       {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : untested ? <UntestedBanner /> : null}
+      <OlderCopyNote listing={p.listing} canChangePrice={studio.editable} />
 
       <VerdictCard report={shown} analysed={report.deal} changed={studio.changed} editable={studio.editable} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} />
 
