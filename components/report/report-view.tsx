@@ -6,6 +6,8 @@ import { AREA_TIME_ZONE } from "@/lib/area";
 import { VerdictBadge } from "@/components/ui/verdict";
 import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
+import { TONE, lossText } from "@/components/ui/tone";
+import { dealTone, type DealTone } from "@/lib/engine/deal-line";
 
 /** Risk flags that come from the photos. */
 const FROM_PHOTOS = new Set(["PHOTO_RED_FLAG", "VERIFY_ON_SITE"]);
@@ -35,14 +37,15 @@ export const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
 const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: iso.length === 10 ? "UTC" : AREA_TIME_ZONE });
 const miles = (n: number) => `${n} mile${n === 1 ? "" : "s"}`;
 
-export function Stat({ label, value, sub, tone, demo = false }: { label: string; value: string; sub?: string; tone?: "good" | "bad"; demo?: boolean }) {
+/** `tone`: what the number's colour means (components/ui/tone.tsx): the target made, a profit short of it, a loss. */
+export function Stat({ label, value, sub, tone, demo = false }: { label: string; value: string; sub?: string; tone?: DealTone; demo?: boolean }) {
   return (
     <div className="rounded-xl border border-ink-200 bg-white p-4">
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#67717a]">
         {label}
         {demo && <DemoTag />}
       </div>
-      <div className={`tabular mt-1.5 text-2xl font-bold tracking-tight ${tone === "bad" ? "text-pass" : tone === "good" ? "text-go" : "text-ink-900"}`}>{value}</div>
+      <div className={`tabular mt-1.5 text-2xl font-bold tracking-tight ${tone ? TONE[tone].text : "text-ink-900"}`} data-stat-tone={tone}>{value}</div>
       {sub && <div className="mt-1 text-xs leading-relaxed text-ink-500">{sub}</div>}
     </div>
   );
@@ -213,6 +216,9 @@ export function ValueStats({ report, demo = false, untested = false, analysed }:
   const price = atAsking ? "asking" : "your price";
   const asAnalysed = (now: number, then: number | undefined) => (analysed && typeof then === "number" && Math.abs(now - then) >= 0.5 ? ` · as analyzed ${money(then)}` : "");
   const real = arv.comps.some((c) => c.sale.address);
+  // The profit's colour, as on the line at the top: green where the target is made, amber short of it, red a loss.
+  // The offer is a price, not a profit: it keeps the ink colour, and the line under it says how the price stands.
+  const tone = dealTone(deal);
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" data-value-stats>
       {/* The comps' value is the house fully renovated. Where the deal is worked out on what the plan reaches, the tile
@@ -223,8 +229,8 @@ export function ValueStats({ report, demo = false, untested = false, analysed }:
         value={money(arv.point)}
         sub={`${money(arv.low)} – ${money(arv.high)} · ${arv.confidence} confidence${arv.cappedByCeiling ? " · capped" : ""}${untested ? " · accuracy not measured yet" : ""}${deal.resaleBasis === "after-plan" && deal.arv < arv.point - 0.5 ? ` · the deal uses ${money(deal.arv)}, the resale after this plan` : ""}`}
       />
-      <Stat demo={demo} label="Most you could offer" value={money(deal.maxAllowableOffer)} sub={`${price} is ${money(Math.abs(deal.askingVsMao))} ${deal.askingVsMao > 0 ? "above" : "below"}${asAnalysed(deal.maxAllowableOffer, analysed?.maxAllowableOffer)}`} tone={deal.askingVsMao > 0 ? "bad" : "good"} />
-      <Stat demo={demo} label={atAsking ? "Profit at asking" : "Profit at your price"} value={money(deal.profit)} sub={`${Number.isNaN(deal.roi) ? "" : `${Math.round(deal.roi * 100)}% on cash`}${asAnalysed(deal.profit, analysed?.profit)}`.replace(/^ · /, "") || undefined} tone={deal.profit < 0 ? "bad" : undefined} />
+      <Stat demo={demo} label="Most you could offer" value={money(deal.maxAllowableOffer)} sub={`${price} is ${money(Math.abs(deal.askingVsMao))} ${deal.askingVsMao > 0 ? "above" : "below"}${asAnalysed(deal.maxAllowableOffer, analysed?.maxAllowableOffer)}`} />
+      <Stat demo={demo} label={atAsking ? "Profit at asking" : "Profit at your price"} value={money(deal.profit)} sub={`${Number.isNaN(deal.roi) ? "" : `${Math.round(deal.roi * 100)}% on cash`}${asAnalysed(deal.profit, analysed?.profit)}`.replace(/^ · /, "") || undefined} tone={tone} />
       <Stat
         demo={demo}
         label="Block ceiling"
@@ -328,9 +334,9 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
         <div className="my-2 border-t border-ink-200" />
         <Row k="Total project cost" v={money(deal.totalCost)} bold />
         <Row k={resaleWords(deal).label} v={money(deal.arv)} />
-        <div className={`mt-3 flex items-center justify-between rounded-xl px-4 py-3 ${deal.profit < 0 ? "bg-[#fbeceb]" : "bg-[#fff1ea]"}`}>
-          <span className="text-sm font-bold text-ink-900">Profit at the asking price</span>
-          <span className={`tabular text-2xl font-bold tracking-tight ${deal.profit < 0 ? "text-pass" : "text-ink-950"}`}>{money(deal.profit)}</span>
+        <div className={`mt-3 flex items-center justify-between rounded-xl px-4 py-3 ${TONE[dealTone(deal)].soft}`} data-deal-table-profit data-tone={dealTone(deal)}>
+          <span className="text-sm font-bold text-ink-900">Profit at this price</span>
+          <span className={`tabular text-2xl font-bold tracking-tight ${TONE[dealTone(deal)].text}`}>{money(deal.profit)}</span>
         </div>
         <div className="mt-4 flex h-2.5 overflow-hidden rounded-full bg-ink-100" aria-hidden>
           {parts.map((p) => (
@@ -373,7 +379,7 @@ export function Sensitivity({ report, demo = false }: { report: Report; demo?: b
                 {deal.sensitivity
                   .filter((s) => s.arvDeltaPct === a)
                   .map((s) => (
-                    <td key={s.rehabDeltaPct} className={`tabular py-2 text-right ${s.profit < 0 ? "font-semibold text-pass" : "text-ink-900"}`}>
+                    <td key={s.rehabDeltaPct} className={`tabular py-2 text-right ${s.profit < 0 ? "font-semibold" : ""} ${lossText(s.profit, "text-ink-900")}`}>
                       {money(s.profit)}
                     </td>
                   ))}
@@ -381,7 +387,7 @@ export function Sensitivity({ report, demo = false }: { report: Report; demo?: b
             ))}
           </tbody>
         </table>
-        <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${deal.worstCaseProfit < 0 ? "bg-[#fbeceb] text-pass" : "bg-[#fff1ea] text-ink-900"}`}>
+        <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${Math.round(deal.worstCaseProfit) < 0 ? "bg-bad-soft text-bad" : "bg-[#f4f7f3] text-ink-900"}`}>
           Resale 10% lower and the work 20% over: <span className="tabular font-bold">{money(deal.worstCaseProfit)}</span>
         </p>
       </div>

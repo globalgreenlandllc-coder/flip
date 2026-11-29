@@ -4,6 +4,8 @@ import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
 import { VerdictBadge } from "@/components/ui/verdict";
 import { Icon } from "@/components/ui/icon";
 import { hostName, moneyShort, shortDay } from "@/components/ui/format";
+import { TONE, ToneChip } from "@/components/ui/tone";
+import { dealTone, toneWords } from "@/lib/engine/deal-line";
 
 /** A saved deal as a list shows it: the summary columns only, never its full payload. */
 export interface DealSummary {
@@ -30,6 +32,9 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
   const untested = isUntestedProvider(d.provider);
   // No link behind it: Quick numbers, or photos run with no listing — the card cannot tell them apart without the saved
   // result, so it says only what is true of both. A listing with no link (a pasted page) says so.
+  // The colour of the profit, as on the deal itself: green where the asking price is at or under the most to offer
+  // (the target is made), amber for a profit short of it, red for a loss (lib/engine/deal-line.ts).
+  const tone = dealTone({ profit: d.profit, purchasePrice: d.askingPrice, maxAllowableOffer: d.maxOffer });
   const where = d.source === null ? "No listing link" : (hostName(d.source) ?? (d.source ? "pasted page" : "a listing without a link"));
   return (
     <Link
@@ -55,13 +60,14 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
         {/* The design's shortlist card: the two numbers that decide, then the margin and the price as rows. */}
         <div className="mt-auto grid grid-cols-2 gap-3 border-t border-ink-200 pt-4">
           <div>
-            <p className="text-xs text-ink-500">Maximum buy price</p>
+            <p className="text-xs text-ink-500">Offer up to</p>
             <p className="tabular mt-1 text-xl font-bold tracking-tight text-ink-900">{d.maxOffer < 0 ? "None" : moneyShort(d.maxOffer)}</p>
             {d.maxOffer < 0 && <p className="text-xs text-ink-500">No price reaches the target</p>}
           </div>
           <div>
             <p className="text-xs text-ink-500">Potential net profit</p>
-            <p className={`tabular mt-1 text-xl font-bold tracking-tight ${d.profit < 0 ? "text-pass" : "text-go"}`}>{moneyShort(d.profit)}</p>
+            <p className={`tabular mt-1 text-xl font-bold tracking-tight ${TONE[tone].text}`} data-card-profit data-tone={tone}>{moneyShort(d.profit)}</p>
+            <ToneChip tone={tone} words={toneWords(tone, false)} className="mt-1" />
           </div>
         </div>
         <dl className="mt-3 divide-y divide-ink-200 border-t border-ink-200 text-sm">

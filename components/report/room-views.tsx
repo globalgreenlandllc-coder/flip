@@ -8,6 +8,8 @@ import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots,
 import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
+import { TONE } from "@/components/ui/tone";
+import { dealTone } from "@/lib/engine/deal-line";
 import { Marks, OPTION_WORD } from "./advisor";
 import type { Studio } from "./studio";
 import { resaleIsEstimate } from "./resale";
@@ -286,7 +288,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                   <ul className="mt-1.5 space-y-1 text-sm text-ink-900" data-room-issues>
                     {r.issues.map((t) => (
                       <li key={t} className="flex gap-2">
-                        <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-[#b9411d]" />
+                        <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-thin" />
                         <span>{t}</span>
                       </li>
                     ))}
@@ -328,7 +330,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                   {/* The design's "Profit with this choice": the deal as it stands with the work chosen here. */}
                   <p className="mt-3 flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-[#f4f7f3] px-3 py-2 text-sm" data-room-profit>
                     <span className="text-ink-700">Potential net profit with this plan</span>
-                    <span className={`tabular font-bold ${studio.shown.deal.profit < 0 ? "text-pass" : "text-ink-950"}`}>
+                    <span className={`tabular font-bold ${TONE[dealTone(studio.shown.deal)].text}`} data-tone={dealTone(studio.shown.deal)}>
                       {money(studio.shown.deal.profit)}
                       <Marks demo={demo} untested={untested} estimate={!demo && resaleIsEstimate(studio.shown.deal)} />
                     </span>

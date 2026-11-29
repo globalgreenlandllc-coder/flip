@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import Link from "next/link";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -9,14 +9,17 @@ import type { ListingInfo } from "@/lib/listing/fetch-listing";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectSources } from "@/lib/listing/subject";
 import { VerdictPill } from "@/components/ui/verdict";
-import { DemoBanner, DemoTag, EstimateTag, UntestedBanner } from "@/components/ui/demo";
+import { DemoBanner, DemoTag, UntestedBanner } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
+import { TONE, lossText } from "@/components/ui/tone";
+import { dealTone } from "@/lib/engine/deal-line";
 import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, SubjectLine, ValueStats, WithheldNote, money } from "./report-view";
 import { PlanView } from "./plan-view";
 import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
 import { AssessmentView, ListingCard } from "./assessment-view";
 import { OlderCopyNote } from "./older-copy";
-import { OfferLab, SaveScenarioButton, useStudio } from "./studio";
+import { OfferLab, SaveScenarioButton, useStudio, type Studio } from "./studio";
+import { DealLine, type LineJump } from "./deal-line";
 import { AdvisorPanel, CompsForPlan } from "./advisor";
 import { RoomViews } from "./room-views";
 import type { PictureKit } from "./room-pictures";
@@ -188,19 +191,15 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
 }
 
 /**
- * The purchase decision (the design's Deal Studio card): the verdict, the profit left at the asking price, the most to
- * offer, the renovation, the resale value and the downside, and the profit margin (profit ÷ resale value). Every figure
- * is the report's own; in a demo each one carries DEMO.
+ * The purchase decision: the verdict, then the deal in one line (components/report/deal-line.tsx: for sale at → offer
+ * up to → put in → sells for about → you make about) and the same thing as a sentence; under it the downside and what
+ * the resale rests on. Every figure is the report's own; in a demo each one carries DEMO. (Until 2026-11-29 the card
+ * held four tiles: the most to offer, the profit, the margin and the renovation. The line says all four, in order.)
  */
-function VerdictCard({ report, analysed, changed, editable, onReset, demo, untested, targetSet }: { report: Report; analysed: Report["deal"]; changed: boolean; editable: boolean; onReset: () => void; demo: boolean; untested: boolean; targetSet: boolean }) {
+function VerdictCard({ report, analysed, studio, onReset, demo, untested, targetSet, priceKind, go }: { report: Report; analysed: Report["deal"]; studio: Studio; onReset: () => void; demo: boolean; untested: boolean; targetSet: boolean; priceKind: "asking" | "entered"; go: (to: LineJump) => void }) {
   const { deal } = report;
-  const atAnalysedPrice = Math.abs(deal.purchasePrice - analysed.purchasePrice) < 0.5;
-  const { offerFor } = targetWords(deal, targetSet);
-  // Below zero, no price reaches the target: said in words, never as a negative price.
-  const noPrice = deal.maxAllowableOffer < 0;
+  const { changed, editable } = studio;
   const label = demo ? "Demo numbers" : untested ? "Real sold prices · untested estimate" : "Estimate";
-  // Margin on the resale the deal is worked out on (deal.arv: after the plan, or fully renovated).
-  const margin = deal.arv > 0 ? `${((deal.profit / deal.arv) * 100).toFixed(1)}%` : "—";
   const resale = resaleWords(deal);
   return (
     <div className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-7" data-verdict-card>
@@ -213,73 +212,41 @@ function VerdictCard({ report, analysed, changed, editable, onReset, demo, untes
         </div>
         <VerdictPill verdict={deal.verdict} demo={demo} untested={untested} />
       </div>
-      {/* The design's four-number row: the most to offer in the dark cell, then profit, margin and the renovation. */}
-      <div className="mt-6 grid grid-cols-2 overflow-hidden rounded-[10px] border border-[#dce4de] bg-[#f4f7f3] lg:grid-cols-4">
-        <div className="flex min-w-0 flex-col gap-2 bg-ink-950 p-4 text-white sm:p-5" data-card-row="Most you could offer">
-          <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-[#c3ccd0]">
-            Maximum buy price
-            {demo && <DemoTag />}
-          </span>
-          <strong className="tabular text-[26px] font-bold leading-tight tracking-[-0.05em] sm:text-[34px]">{noPrice ? "None" : money(deal.maxAllowableOffer)}</strong>
-          <small className="text-xs text-[#c3ccd0]">{noPrice ? `No price works ${offerFor}` : offerFor[0].toUpperCase() + offerFor.slice(1)}</small>
-        </div>
-        <div className="flex min-w-0 flex-col gap-2 border-l border-[#dce4de] p-4 sm:p-5">
-          <span className="text-sm font-semibold text-ink-700">Potential net profit</span>
-          <strong className={`tabular text-[26px] font-bold leading-tight tracking-[-0.05em] sm:text-[34px] ${deal.profit < 0 ? "text-pass" : "text-ink-950"}`} data-verdict-profit>
-            {money(deal.profit)}
-            {demo && <DemoTag className="ml-2 align-middle" />}
-          </strong>
-          <small className="text-xs text-ink-500">
-            {atAnalysedPrice ? "At the asking price" : `At your price of ${money(deal.purchasePrice)}`}, after every project cost, before tax{Number.isNaN(deal.roi) ? "" : `. ${Math.round(deal.roi * 100)}% return on the cash you put in`}.
-          </small>
-        </div>
-        <div className="flex min-w-0 flex-col gap-2 border-t border-[#dce4de] p-4 sm:p-5 lg:border-l lg:border-t-0">
-          <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-ink-700">
-            Profit margin
-            {demo && <DemoTag />}
-          </span>
-          <strong className="tabular text-[26px] font-bold leading-tight tracking-[-0.05em] text-ink-950 sm:text-[34px]" data-profit-margin>
-            {margin}
-          </strong>
-          <small className="text-xs text-ink-500">Profit ÷ resale value</small>
-        </div>
-        <div className="flex min-w-0 flex-col gap-2 border-l border-t border-[#dce4de] p-4 sm:p-5 lg:border-t-0" data-card-row="Renovation + reserve">
-          <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-ink-700">
-            Renovation + reserve
-            {demo && <DemoTag />}
-          </span>
-          <strong className="tabular text-[26px] font-bold leading-tight tracking-[-0.05em] text-ink-950 sm:text-[34px]">{money(deal.rehabWithReserve)}</strong>
-          <small className="text-xs text-ink-500">The work and a reserve for what photos cannot show</small>
-        </div>
-      </div>
-      {/* Under the row, as the design's line under its numbers: the downside, and what the value rests on. */}
-      {/* Two columns and a full-width line under them: three columns squeezed the last into one word a line once the
-          resale value gained its note (PR #10). */}
-      <dl className="mt-4 grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+      <DealLine deal={deal} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
+      {/* Under the line: the downside, the return on cash where there is no lab to show it, what the resale rests on,
+          and what the profit is after. */}
+      <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
         <div className="flex flex-wrap items-baseline gap-x-2" data-card-row="Downside profit">
           <dt className="flex items-center gap-1.5 text-ink-700">
             <Icon name="info" className="h-4 w-4 text-ink-500" />
             Downside profit (resale 10% lower, the work 20% higher)
             {demo && <DemoTag />}
           </dt>
-          <dd className={`tabular font-bold ${deal.worstCaseProfit < 0 ? "text-pass" : "text-ink-950"}`}>{money(deal.worstCaseProfit)}</dd>
+          <dd className={`tabular font-bold ${lossText(deal.worstCaseProfit)}`}>{money(deal.worstCaseProfit)}</dd>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-2" data-card-row="Resale value" data-resale-basis={deal.resaleBasis ?? "saved"}>
-          <dt className="flex items-center gap-1.5 text-ink-700">
-            {resale.label}
-            {demo ? <DemoTag /> : resaleIsEstimate(deal) && <EstimateTag />}
-          </dt>
-          <dd className="tabular font-bold text-ink-950">{money(deal.arv)}</dd>
-          {resale.note && <span className="basis-full text-xs text-ink-500" data-resale-note>{resale.note}</span>}
-        </div>
+        {/* Deal Studio's lab, right under the card, shows the returns; a deal that cannot be worked again has no lab. */}
+        {!studio.live && !Number.isNaN(deal.roi) && (
+          <div className="flex flex-wrap items-baseline gap-x-2" data-card-row="Return on cash">
+            <dt className="text-ink-700">
+              Return on the cash you put in
+              {demo && <DemoTag className="ml-1.5" />}
+            </dt>
+            <dd className={`tabular font-bold ${lossText(deal.profit)}`} data-card-roi>{Math.round(deal.roi * 100)}%</dd>
+          </div>
+        )}
+        {resale.note && (
+          <p className="text-xs text-ink-500 sm:col-span-2" data-card-row="Resale note">
+            <span className="font-semibold text-ink-700">{resale.label}:</span> <span data-resale-note>{resale.note}</span>
+          </p>
+        )}
         {/* The owner's decision (2026-11-28): a cost below the typical range is allowed, and said plainly here. */}
         {deal.costsBelowTypical && deal.costsBelowTypical.length > 0 && (
-          <p className="text-sm font-semibold text-[#b9411d] sm:col-span-2" data-card-below-typical>
+          <p className="text-sm font-semibold text-thin sm:col-span-2" data-card-below-typical>
             Your cost is below the typical range for this work: {belowTypicalWords(deal.costsBelowTypical)}.
           </p>
         )}
         <p className="text-xs text-ink-500 sm:col-span-2">
-          {label} · buying and selling costs, loan interest and holding costs included
+          {label} · the profit is after buying and selling costs, loan interest and holding costs, before tax
         </p>
       </dl>
       {editable && (
@@ -287,7 +254,7 @@ function VerdictCard({ report, analysed, changed, editable, onReset, demo, untes
           {changed ? (
             <>
               <span className="text-ink-700">
-                As analyzed: <span className="font-bold text-ink-950">{analysed.verdict}</span> · {money(analysed.profit)} profit at {money(analysed.purchasePrice)} · maximum buy price {analysed.maxAllowableOffer < 0 ? "none" : money(analysed.maxAllowableOffer)}
+                As analyzed: <span className="font-bold text-ink-950">{analysed.verdict}</span> · {money(analysed.profit)} profit at {money(analysed.purchasePrice)} · offer up to {analysed.maxAllowableOffer < 0 ? "none" : money(analysed.maxAllowableOffer)}
                 {demo && <DemoTag className="ml-2 align-middle" />}
               </span>
               <button type="button" className="btn-secondary px-3 py-1.5 text-xs sm:ml-auto" onClick={onReset} data-studio-reset>
@@ -306,7 +273,7 @@ function VerdictCard({ report, analysed, changed, editable, onReset, demo, untes
 /** Four tabs in the design's style; the keyboard's arrow keys move between them. */
 function Tabs({ id, tabs, active, onChange }: { id: string; tabs: { key: TabKey; label: string; count?: number }[]; active: TabKey; onChange: (key: TabKey) => void }) {
   return (
-    <div role="tablist" aria-label="Parts of the analysis" className="flex gap-7 overflow-x-auto border-b border-ink-200">
+    <div role="tablist" aria-label="Parts of the analysis" className="flex scroll-mt-24 gap-7 overflow-x-auto border-b border-ink-200">
       {tabs.map((t, i) => (
         <button
           key={t.key}
@@ -352,6 +319,39 @@ export function ResultView(p: ResultViewProps) {
   const tabsId = useId();
   const panel = (key: TabKey) => ({ id: `${tabsId}-${key}-panel`, role: "tabpanel", "aria-labelledby": `${tabsId}-${key}`, tabIndex: 0, hidden: tab !== key, "data-panel": key });
   const shown = studio.shown;
+  // What the analysed price is: the listing's asking price, or (Quick numbers, which passes priceWhat) one typed.
+  const priceKind: "asking" | "entered" = p.priceWhat ? "entered" : "asking";
+  // A step of the deal line jumps to what it is about: the price field, or a tab. The place lands with a ring that
+  // fades (app/globals.css .rf-land); the scrolling is smooth unless the person asked for less motion (the page's own
+  // scroll-behavior).
+  const go = useCallback(
+    (to: LineJump) => {
+      // `show` is scrolled to; `ring` takes the ring.
+      const land = (show: Element | null | undefined, ring: Element | null | undefined, block: ScrollLogicalPosition) => {
+        show?.scrollIntoView({ block });
+        if (!ring) return;
+        ring.classList.remove("rf-land");
+        // Reading the box restarts the ring when the same place is jumped to twice.
+        void (ring as HTMLElement).offsetWidth;
+        ring.classList.add("rf-land");
+      };
+      if (to === "price") {
+        const field = document.getElementById("studio-purchase");
+        const lab = field?.closest("[data-offer-lab]");
+        land(lab, lab, "center");
+        field?.focus({ preventScroll: true });
+        return;
+      }
+      setTab(to);
+      // After the tab's panel is shown: the tabs come to the top of the screen, the panel under them takes the ring.
+      requestAnimationFrame(() => {
+        const tabButton = document.getElementById(`${tabsId}-${to}`);
+        tabButton?.focus({ preventScroll: true });
+        land(tabButton?.closest('[role="tablist"]'), document.getElementById(`${tabsId}-${to}-panel`), "start");
+      });
+    },
+    [tabsId],
+  );
   // The rooms' AI pictures: those the deal keeps, and those made on this screen (kept with the deal when it is saved).
   const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
   const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(p.pictures?.allowance ?? null);
@@ -458,7 +458,7 @@ export function ResultView(p: ResultViewProps) {
       {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : untested ? <UntestedBanner /> : null}
       <OlderCopyNote listing={p.listing} priceUsed={report.deal.purchasePrice} canChangePrice={studio.editable} />
 
-      <VerdictCard report={shown} analysed={report.deal} changed={studio.changed} editable={studio.editable} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} />
+      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={go} />
 
       <OfferLab studio={studio} report={report} demo={demo} priceWhat={p.priceWhat ?? "What the listing asks"} />
       <WithheldNote reasons={shown.deal.withheld} />
@@ -578,7 +578,7 @@ export function ResultView(p: ResultViewProps) {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[14px] border border-ink-200 bg-white px-5 py-4 print:hidden" data-scenario-bar>
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">Potential net profit{studio.changed ? " · your scenario" : ""}</p>
-            <p className={`tabular text-2xl font-bold tracking-tight ${shown.deal.profit < 0 ? "text-pass" : "text-ink-950"}`} data-bar-profit>
+            <p className={`tabular text-2xl font-bold tracking-tight ${TONE[dealTone(shown.deal)].text}`} data-bar-profit>
               {money(shown.deal.profit)}
               {demo && <DemoTag className="ml-2 align-middle" />}
             </p>

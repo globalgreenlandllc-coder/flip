@@ -28,6 +28,8 @@ import { saveScenario } from "@/app/app/deals/actions";
 import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
+import { TONE, lossText } from "@/components/ui/tone";
+import { dealTone } from "@/lib/engine/deal-line";
 import { resaleWords } from "./resale";
 
 /** Deal Studio's renovation advisor for one result (null: Quick numbers, or a plan saved before the advisor). */
@@ -222,7 +224,7 @@ export function NumberField({ id, label, value, onChange, unit, scale = 1, disab
         {suffix && <span className="pr-3 text-sm text-ink-500">{suffix}</span>}
       </div>
       {differs ? (
-        <p id={`${id}-used`} className="mt-1 text-[11px] font-semibold text-[#b9411d]" data-field-used>
+        <p id={`${id}-used`} className="mt-1 text-[11px] font-semibold text-thin" data-field-used>
           {typed === null ? "Not read as a number: using" : "Using"} {prefix}
           {used}
           {suffix}
@@ -324,7 +326,7 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
               "This is the maximum offer for the target."
             ) : (
               <>
-                {money(Math.abs(gap))} {gap > 0 ? "above" : "below"} the maximum offer of <span className="tabular font-bold text-ink-950">{money(maxOffer)}</span>
+                <span className={`tabular font-bold ${TONE[dealTone(live.deal)].text}`} data-lab-gap-amount>{money(Math.abs(gap))} {gap > 0 ? "above" : "below"}</span> the maximum offer of <span className="tabular font-bold text-ink-950">{money(maxOffer)}</span>
               </>
             )}
             {demo && <DemoTag className="ml-2 align-middle" />}
@@ -370,7 +372,7 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
             </div>
             <p className="mt-2 text-sm text-ink-700" data-lab-month>
               One more month costs <span className="tabular font-bold text-ink-950">{money(live.oneMoreMonth.cost)}</span> and leaves {money(live.oneMoreMonth.profit)}. With the downside on top (resale 10% lower, the work 20% higher):{" "}
-              <span className={`tabular font-bold ${live.downsideWithMonth < 0 ? "text-pass" : "text-ink-950"}`}>{money(live.downsideWithMonth)}</span>.
+              <span className={`tabular font-bold ${lossText(live.downsideWithMonth)}`}>{money(live.downsideWithMonth)}</span>.
               {demo && <DemoTag className="ml-2 align-middle" />}
             </p>
           </div>
@@ -424,7 +426,7 @@ function PriceInput({ value, onChange }: { value: number; onChange: (n: number) 
         />
       </div>
       {differs && (
-        <p id="studio-purchase-used" className="mt-1 text-[11px] font-semibold text-[#b9411d]" data-field-used>
+        <p id="studio-purchase-used" className="mt-1 text-[11px] font-semibold text-thin" data-field-used>
           {typed === null ? "Not read as a number: using" : "Using"} ${used}
         </p>
       )}
@@ -457,14 +459,14 @@ export function SaveScenarioButton({ dealId, studio, kept }: { dealId: string; s
   }
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <span className={`text-sm ${unsaved ? "font-semibold text-[#b9411d]" : "text-ink-700"}`} data-scenario-state={unsaved ? "unsaved" : "saved"}>
+      <span className={`text-sm ${unsaved ? "font-semibold text-thin" : "text-ink-700"}`} data-scenario-state={unsaved ? "unsaved" : "saved"}>
         {unsaved ? "Changes since saving" : held ? "Scenario saved with the deal." : "The deal holds the analysis' numbers: no scenario kept."}
       </span>
       <button type="button" onClick={onSave} disabled={state.status === "saving" || !unsaved} className="btn-accent text-sm" data-save-scenario>
         <Icon name="bookmark" className="h-4 w-4" />
         {state.status === "saving" ? "Saving…" : "Save this scenario"}
       </button>
-      {state.status === "error" && <span className="text-sm text-pass">{state.message}</span>}
+      {state.status === "error" && <span className="text-sm text-bad">{state.message}</span>}
     </div>
   );
 }

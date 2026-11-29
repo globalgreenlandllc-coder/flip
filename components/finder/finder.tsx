@@ -352,7 +352,9 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
   );
 }
 
-const profitTone = (s: ScreenResult) => (s.heat === "hot" ? "text-orange-700" : s.profit !== null && s.profit < 0 ? "text-ink-500" : "");
+/** The colour of a home's profit, as everywhere (components/ui/tone.tsx): green = the target is reached at the asking
+ *  price (a hot pin), amber = a profit short of it, red = a loss. */
+const profitTone = (s: ScreenResult) => (s.profit === null ? "" : s.heat === "hot" ? "text-good" : Math.round(s.profit) < 0 ? "text-bad" : "text-thin");
 
 function HeatBadge({ heat }: { heat: MapHome["heat"] }) {
   return <span className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat]}`}>{HEAT_WORDS[heat]}</span>;

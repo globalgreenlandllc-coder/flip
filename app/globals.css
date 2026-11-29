@@ -33,6 +33,23 @@
   --color-go: #2f7a4f;
   --color-tight: #a46b17;
   --color-pass: #b34037;
+  /*
+   * What a money number's colour means (2026-11-29, components/ui/tone.tsx): good = the profit makes the target,
+   * thin = a profit short of it, bad = a loss. Each text colour is 5.6:1 or more on white, on the canvas and on its own
+   * soft ground; the tints are for the dark cells. Orange stays for buttons, links and accents: never a money number.
+   */
+  --color-good: #1b6b3e;
+  --color-good-soft: #e4f3e9;
+  --color-good-line: #b7dcc4;
+  --color-good-tint: #8fe0ad;
+  --color-thin: #855407;
+  --color-thin-soft: #fdf2d9;
+  --color-thin-line: #ecd39b;
+  --color-thin-tint: #f5cf85;
+  --color-bad: #a8322a;
+  --color-bad-soft: #fbe9e6;
+  --color-bad-line: #efc1bb;
+  --color-bad-tint: #ffb0a4;
 }
 
 html { scroll-behavior: smooth; }
@@ -155,9 +172,27 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 @keyframes rf-blink { 50% { opacity: 0.35; } }
 .rf-live-dot { animation: rf-blink 1.6s ease-in-out infinite; }
 
+/* A number that has just changed (the deal line, components/report/deal-line.tsx): it settles in, it never counts
+   through numbers that are not the deal's. */
+@keyframes rf-tick {
+  from { opacity: 0.35; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+.rf-tick { display: inline-block; animation: rf-tick 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* A coloured figure worked out on made-up demo sales: its ground is hatched, so a green on demo numbers never reads
+   as a plain go (the DEMO mark stays beside it too). */
+.demo-hatch { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.6) 0 7px, transparent 7px 14px); }
+/* The control a step of the deal line jumped to: a ring that fades, so the eye lands on it. */
+@keyframes rf-land {
+  from { box-shadow: 0 0 0 4px rgb(255 106 61 / 0.45); }
+  to { box-shadow: 0 0 0 4px rgb(255 106 61 / 0); }
+}
+.rf-land { animation: rf-land 1.4s ease-out both; }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .fade-up { animation: none; }
+  .rf-tick, .rf-land { animation: none; }
   .rf-pulse, .rf-live-dot { animation: none; }
   .btn-primary:hover:not(:disabled), .btn-secondary:hover:not(:disabled), .btn-lime:hover:not(:disabled), .btn-soft:hover:not(:disabled), .btn-accent:hover:not(:disabled) { transform: none; }
 }
@@ -182,10 +217,31 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
   [data-result] [data-room-view] { margin-top: 1.25rem; }
   [data-result] [role="tablist"] { display: none !important; }
   /* Buttons do nothing on paper; the pressed one of a choice says what was chosen. */
-  [data-result] button:not([aria-pressed="true"]) { display: none !important; }
+  /* The deal line's steps are buttons on screen (each jumps to its control) and plain figures on paper. */
+  [data-result] button:not([aria-pressed="true"]):not([data-deal-step]) { display: none !important; }
   [data-result] input[type="range"] { display: none !important; }
   [data-result] details > :not(summary) { display: block !important; }
-  [data-verdict-card], [data-room-view], [data-print-keep] { break-inside: avoid; }
+  [data-room-view], [data-print-keep] { break-inside: avoid; }
+  /* The decision card may run over a page (with the deal line and its sentence it no longer fits what the banners
+     leave of the first one, and kept whole it left that page empty); its heading stays with the line, and the line
+     and the sentence are never cut. */
+  [data-verdict-card] > :first-child { break-after: avoid; }
+  [data-deal-line] ol, [data-deal-sentence] { break-inside: avoid; }
+  /* Colours carry meaning on the deal line: ask the printer to keep the grounds (the words beside them say it too). */
+  [data-deal-line], [data-deal-line] * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* On paper the line is its row whatever the paper's width (stacked, the card is taller than what is left of the
+     first page and would leave it empty), and a number is never caught settling in. */
+  [data-deal-line] ol { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  [data-deal-line] li + li { border-top-width: 0; border-left-width: 1px; }
+  [data-deal-line] [data-deal-step] { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.375rem; padding: 0.75rem; }
+  [data-deal-line] [data-line-meta] { display: contents; }
+  [data-deal-line] [data-line-label] { order: 1; }
+  [data-deal-line] [data-line-value] { order: 2; text-align: left; font-size: 18px; }
+  [data-deal-line] [data-line-under] { order: 3; margin-top: 0; }
+  [data-deal-line] [data-line-connector] { left: 0; top: 50%; translate: -50% -50%; }
+  [data-deal-line] [data-line-connector] svg:first-child { display: none; }
+  [data-deal-line] [data-line-connector] svg:last-child { display: block; }
+  .rf-tick, .rf-land { animation: none; }
   a[href]::after { content: none; }
 }
 /* In the base layer, beside the preflight's own [hidden] rule: a layered !important outranks an unlayered one, so

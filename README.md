@@ -79,8 +79,8 @@ Font License, `app/fonts/OFL.txt`) so nothing is fetched to build or show it. Th
 `app/globals.css`, under the names the screens already used (`ink-*`, `brand-*`, `go`, `tight`, `pass`); line icons
 are `components/ui/icon.tsx`. The landing and sign-in photos are Unsplash photos (`public/brand/CREDITS.md`). A
 result reads the same wherever it is shown (`components/report/result-view.tsx`): the house, its photos (the
-person's own uploads; the listing's are shown room by room, see "Room by room"), the verdict card, the asking price beside
-the most to offer, then Overview, Renovation plan, Comparable sales and Risk check. Every DEMO and UNTESTED mark,
+person's own uploads; the listing's are shown room by room, see "Room by room"), the decision card with the deal in one
+line (see "Deal Studio"), the price to work with, then Renovation budget, Resale & comps, Full deal math and Property checks. Every DEMO and UNTESTED mark,
 and every line saying where a fact came from, is where the report had it.
 
 Try the API as a signed-in user (session token as a Bearer):
@@ -735,6 +735,26 @@ PASS is a loss at asking.
 Every result (a full analysis, Quick numbers, a saved deal) opens in Deal Studio: the deal worked again in the
 browser, with the same engine the server used, as the person changes it. Nothing they do there asks the server, the
 AI or RentCast, and nothing counts against the monthly analyses or the lookup budget; only **Save** writes.
+
+**The deal in one line (2026-11-29).** At the top of every result and saved deal, inside the decision card under the
+verdict (`components/report/deal-line.tsx`): **For sale at** (the asking price; "Your price" once it is changed, or
+where it was typed in Quick numbers) → **Offer up to** (the maximum offer for the target) → **Put in** (the renovation
+with its reserve, the cash needed beside it) → **Sells for about** (the resale the deal is worked on) → **You make
+about** (the profit, its margin and the months). On a wide card it is a row with arrows, on a narrow one a stack.
+Every figure is the deal the card already shows (the analysis', or Deal Studio's live deal), so it moves with the
+price, the plan and the timeline; nothing is worked out a second time. Under it one plain sentence says the same
+(`lib/engine/deal-line.ts` dealSentences): on made-up sales that first; what to offer and how far under the price
+that is, or that no price works; the work, the resale and the months; on real sold prices that the estimate is
+untested; and always "An estimate, not advice." A step is a button that goes to what it is about (the price field,
+Renovation budget, Resale & comps, Full deal math); on paper it is a plain figure.
+
+**What a colour means.** One rule, everywhere a profit is shown (`lib/engine/deal-line.ts` dealTone, the tokens
+`good` / `thin` / `bad` in `app/globals.css`, `components/ui/tone.tsx`): **green** = the profit makes the target (the
+same thing as the price standing at or under the maximum offer), **amber** = a profit short of the target, **red** = a
+loss. The colour is always said in words beside it ("Makes the target", "Under the target", "Loses money"). It is
+the arithmetic, not the verdict: the verdict stays the pill, a result on real sold prices is still never a GO, and a
+coloured figure on made-up sales is hatched and keeps its DEMO mark. The brand's orange is for buttons, links and
+accents, never a money number.
 
 **What can be changed, and what each changes.**
 

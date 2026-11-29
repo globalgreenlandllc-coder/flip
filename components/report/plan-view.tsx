@@ -40,7 +40,7 @@ export function PlanView({ plan, demo = false, untested = false }: { plan: Renov
                 <td className="px-3 py-2 font-medium whitespace-nowrap">{i.label}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">{i.costLikely ? `${money(i.costLow)} – ${money(i.costHigh)}` : "—"}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{i.valueAdded ? money(i.valueAdded) : "—"}</td>
-                <td className={`px-3 py-2 text-right tabular-nums ${i.net < 0 ? "text-pass" : ""}`}>{i.costLikely || i.valueAdded ? money(i.net) : "—"}</td>
+                <td className={`px-3 py-2 text-right tabular-nums ${i.net < 0 ? "text-bad" : ""}`}>{i.costLikely || i.valueAdded ? money(i.net) : "—"}</td>
                 <td className="px-3 py-2 text-ink-700">{i.reason}</td>
               </tr>
             ))}
@@ -50,7 +50,7 @@ export function PlanView({ plan, demo = false, untested = false }: { plan: Renov
               <td className="px-3 py-2" colSpan={2}>Total</td>
               <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">{money(plan.totals.costLow)} – {money(plan.totals.costHigh)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{money(plan.totals.valueAdded)}</td>
-              <td className={`px-3 py-2 text-right tabular-nums ${plan.totals.net < 0 ? "text-pass" : ""}`}>{money(plan.totals.net)}</td>
+              <td className={`px-3 py-2 text-right tabular-nums ${plan.totals.net < 0 ? "text-bad" : ""}`}>{money(plan.totals.net)}</td>
               <td />
             </tr>
           </tfoot>

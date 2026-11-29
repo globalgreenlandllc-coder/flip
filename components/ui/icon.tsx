@@ -110,6 +110,10 @@ const PATHS = {
     </>
   ),
   arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+  "arrow-down": <path d="M12 5v14m-6-6 6 6 6-6" />,
+  /* A profit that makes its target, and a loss (components/ui/tone.tsx). */
+  "trend-up": <path d="m3 17 6-6 4 4 8-8m-6 0h6v6" />,
+  "trend-down": <path d="m3 7 6 6 4-4 8 8m-6 0h6v-6" />,
 } as const;
 
 export type IconName = keyof typeof PATHS;

@@ -32,7 +32,7 @@ function popupContent(home: MapHome): HTMLElement {
   line(home.address, "font-semibold");
   line(`Asking ${money(home.price)}${home.listingType && home.listingType !== "Standard" ? ` · ${home.listingType}` : ""}`);
   if (home.value) line(`Similar homes sold for ${money(home.value.point)} (${home.value.sales} sale${home.value.sales === 1 ? "" : "s"}, ${home.value.confidence} confidence)`);
-  if (home.profit !== null) line(`${home.heat === "hot" ? "Your target is reached" : home.profit > 0 ? "Some profit, short of your target" : "No profit at the asking price"}: ${money(home.profit)} left at asking`, home.heat === "hot" ? "font-medium text-orange-700" : "");
+  if (home.profit !== null) line(`${home.heat === "hot" ? "Your target is reached" : home.profit > 0 ? "Some profit, short of your target" : "No profit at the asking price"}: ${money(home.profit)} left at asking`, home.heat === "hot" ? "font-medium text-good" : Math.round(home.profit) < 0 ? "text-bad" : "text-thin");
   else line(home.why ?? "Cannot be valued.", "text-ink-500");
   if (home.maxOffer !== null) line(`Most you could pay for your target, on that value: ${money(home.maxOffer)}`);
   line("A first look: the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.", "text-[11px] text-ink-500");
