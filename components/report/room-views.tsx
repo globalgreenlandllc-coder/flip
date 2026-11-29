@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { CategoryKey, PlanItem, RenovationPlan, ScopeOption } from "@/lib/engine/renovation";
 import { choiceKeys } from "@/lib/engine/advisor";
-import { conditionWords, ownLines, orderRooms, roomLines, roomPhotos, SHARED_LINE, type RoomKind } from "@/lib/engine/rooms";
+import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots, SHARED_LINE, type PhotoSlot, type RoomKind } from "@/lib/engine/rooms";
+import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 import { Marks, OPTION_WORD } from "./advisor";
@@ -29,53 +30,152 @@ const KIND_WORD: Record<RoomKind, string> = {
   other: "Room",
 };
 
+/** One photo a room view can show: its address, whose it is, and the other rooms the reading tied it to (null: none). */
+type RoomPhoto = { url: string; from: PhotoFrom; key: string; with: string[] | null; added?: boolean };
+
+const CAPTION: Record<PhotoFrom, (count: number) => string> = {
+  own: (n) => `Your photo${n === 1 ? "" : "s"} · as it is`,
+  listing: () => "From the listing",
+  link: () => "From a photo link you gave",
+};
+const ALT_WHOSE: Record<PhotoFrom, string> = { own: "Your photo", listing: "The listing's photo", link: "The photo at your link" };
+
 /**
- * The room's photos: the person's own, when this screen holds them and they can be matched to the room. This is the
- * place a before/after picture of the room's chosen work goes (the next stage); the room, its chosen work and its cost
- * are passed in so it can.
+ * The room's photo, with thumbnails when there are more: the person's own, the listing's (shown through RenoFlip's own
+ * address, lib/api/listing-photo.ts), or one they added here. `quiet`: what to say when there is none to show.
  */
-function RoomPhotos({ room, others, previews, photosUsed, savedDeal }: { room: Room; others: Room[]; previews: string[]; photosUsed?: PhotosUsed | null; savedDeal: boolean }) {
-  const [shown, setShown] = useState(0);
-  const match = roomPhotos(room.photoIndexes, previews.length, photosUsed ? photosUsed.uploaded : null, others);
-  // The room's own photos first; a photo the reading also tied to other rooms is shown only when the room has none of
-  // its own, and then captioned with every room it was tied to — never as this room's photo.
-  const own = match.shown.map((i) => ({ url: previews[i], with: null as string[] | null })).filter((p) => p.url);
-  const sharedOnes = match.shared.map((s) => ({ url: previews[s.index], with: s.with })).filter((p) => p.url);
-  const list = own.length > 0 ? own : sharedOnes;
-  const current = list[Math.min(shown, list.length - 1)];
-  const quiet = (text: string) => (
-    <div className="relative flex min-h-[260px] flex-col justify-end overflow-hidden rounded-[12px] bg-gradient-to-br from-[#f3f1ec] via-[#e6e3dc] to-[#d7d3ca] p-5" data-room-photos="none">
-      <Icon name="home" className="absolute -right-6 -top-4 h-48 w-48 text-white/55" strokeWidth={1} />
-      <p className="relative max-w-sm text-sm leading-relaxed text-ink-700">{text}</p>
-    </div>
-  );
-  if (current) {
-    const caption = current.with ? `A photo the reading tied to ${[room.label, ...current.with].join(" and ")}` : `Your photo${own.length === 1 ? "" : "s"} · as it is`;
+function RoomPhotos({ room, list, at, setAt, quiet, onBroken }: { room: Room; list: RoomPhoto[]; at: number; setAt(i: number): void; quiet: string; onBroken(url: string): void }) {
+  const current = list[Math.min(at, list.length - 1)];
+  // A photo that failed before the page's script ran (a saved deal's page arrives with it) never calls onError: it is
+  // looked at once the script runs.
+  const img = useRef<HTMLImageElement>(null);
+  const url = current?.url;
+  useEffect(() => {
+    const i = img.current;
+    if (url && i && i.complete && i.naturalWidth === 0) onBroken(url);
+  }, [url, onBroken]);
+  if (!current) {
     return (
-      <div className="relative min-h-[260px] overflow-hidden rounded-[12px] bg-ink-100" data-room-photos={own.length > 0 ? "own" : "shared"} data-room-photo-count={list.length}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={current.url} alt={current.with ? `Your photo the reading tied to ${[room.label, ...current.with].join(" and ")}` : `Your photo of the ${room.label.toLowerCase()}`} className="absolute inset-0 h-full w-full object-cover" />
-        <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-md bg-white/95 px-2.5 py-1.5 text-xs font-bold text-ink-900" data-room-photo-caption>
-          <Icon name="camera" className="h-4 w-4 shrink-0" />
-          {caption}
-        </span>
-        {list.length > 1 && (
-          <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] gap-2 overflow-x-auto print:hidden">
-            {list.map((p, i) => (
-              <button key={p.url} type="button" onClick={() => setShown(i)} aria-label={`Show photo ${i + 1} of this room`} aria-pressed={i === shown} className={`h-11 w-14 shrink-0 overflow-hidden rounded-md border-2 ${i === shown ? "border-white" : "border-transparent opacity-80"}`}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.url} alt="" className="h-full w-full object-cover" />
-              </button>
-            ))}
-          </div>
-        )}
+      <div className="relative flex min-h-[260px] flex-col justify-end overflow-hidden rounded-[12px] bg-gradient-to-br from-[#f3f1ec] via-[#e6e3dc] to-[#d7d3ca] p-5" data-room-photos="none">
+        <Icon name="home" className="absolute -right-6 -top-4 h-48 w-48 text-white/55" strokeWidth={1} />
+        <p className="relative max-w-sm text-sm leading-relaxed text-ink-700">{quiet}</p>
       </div>
     );
   }
-  if (savedDeal) return quiet("Photos are not kept with a saved deal, so this room is described from what was read in them when it was analyzed.");
-  if (!match.matched) return quiet("Not every photo you added was read, so which of your photos show this room cannot be matched; they are all in the analysis above.");
-  if (match.fromListing > 0) return quiet(`This room was read from ${match.fromListing} of the listing's photo${match.fromListing === 1 ? "" : "s"}. RenoFlip does not keep or show a listing's photos.`);
-  return quiet("None of the photos read showed this room clearly.");
+  const sameKind = list.filter((p) => p.from === current.from && !p.with).length;
+  const caption = current.added
+    ? "Your photo · added here"
+    : current.with
+      ? `A photo the reading tied to ${[room.label, ...current.with].join(" and ")}${current.from === "own" ? "" : current.from === "listing" ? " · from the listing" : " · from your link"}`
+      : CAPTION[current.from](sameKind);
+  const alt = current.with ? `${ALT_WHOSE[current.from]} the reading tied to ${[room.label, ...current.with].join(" and ")}` : `${ALT_WHOSE[current.from]} of the ${room.label.toLowerCase()}`;
+  return (
+    <div className="relative min-h-[260px] overflow-hidden rounded-[12px] bg-ink-100" data-room-photos={current.added ? "added" : current.with ? "shared" : current.from} data-room-photo-count={list.length}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img ref={img} src={current.url} alt={alt} onError={() => onBroken(current.url)} className="absolute inset-0 h-full w-full object-cover" data-room-photo />
+      <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-md bg-white/95 px-2.5 py-1.5 text-xs font-bold text-ink-900" data-room-photo-caption>
+        <Icon name="camera" className="h-4 w-4 shrink-0" />
+        {caption}
+      </span>
+      {list.length > 1 && (
+        <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] gap-2 overflow-x-auto print:hidden">
+          {list.map((p, i) => (
+            <button key={p.url} type="button" onClick={() => setAt(i)} aria-label={`Show photo ${i + 1} of this room`} aria-pressed={i === at} className={`h-11 w-14 shrink-0 overflow-hidden rounded-md border-2 ${i === at ? "border-white" : "border-transparent opacity-80"}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.url} alt="" loading="lazy" className="h-full w-full object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Add your own photo of this room": a photo from this device, shown in the room and used for its pictures instead of
+ * the one there (it stays in this browser until a picture is made from it, which keeps it with that picture).
+ */
+function AddRoomPhoto({ label, onPick, onClear }: { label: string; onPick(file: File): void; onClear: (() => void) | null }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs print:hidden">
+      <label className="cursor-pointer font-semibold text-ink-950 underline" data-room-add-photo>
+        {label}
+        <input
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f && f.type.startsWith("image/")) onPick(f);
+            e.target.value = "";
+          }}
+          data-room-add-photo-input
+        />
+      </label>
+      {onClear && (
+        <button type="button" onClick={onClear} className="font-semibold text-ink-950 underline" data-room-add-photo-clear>
+          Use the photo from the analysis again
+        </button>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A room's photo area: its photos as the analysis read them (lib/engine/rooms.ts roomSlots), a photo the person adds
+ * here, and, where pictures are set up, the AI picture of the room made from the photo on show.
+ */
+function RoomPhotoArea({ room, others, slots, matched, sourced, savedDeal, pictures, lines }: { room: Room; others: Room[]; slots: PhotoSlot[]; matched: boolean; sourced: boolean; savedDeal: boolean; pictures?: PictureKit; lines: PictureLine[] }) {
+  const [at, setAt] = useState(0);
+  // A photo the person added in this room: this browser's link to it, and the name its pictures keep for it.
+  const [added, setAdded] = useState<{ url: string; key: string } | null>(null);
+  const [broken, setBroken] = useState<string[]>([]);
+  // The added photo's link is this browser's own, let go when it is replaced or the view goes.
+  useEffect(() => (added ? () => URL.revokeObjectURL(added.url) : undefined), [added]);
+  const match = roomSlots(room.photoIndexes, matched ? slots : [], others);
+  const ok = (url: string) => !broken.includes(url);
+  const onBroken = useCallback((url: string) => setBroken((b) => (b.includes(url) ? b : [...b, url])), []);
+  // The room's own photos first; a photo the reading also tied to other rooms is shown only when the room has none of
+  // its own, and then captioned with every room it was tied to — never as this room's photo.
+  const own = match.shown.filter((s) => ok(s.url)).map((s): RoomPhoto => ({ ...s, with: null }));
+  const sharedOnes = match.shared.filter((s) => ok(s.slot.url)).map((s): RoomPhoto => ({ ...s.slot, with: s.with }));
+  const list: RoomPhoto[] = added ? [{ url: added.url, from: "own", key: added.key, with: null, added: true }] : own.length > 0 ? own : sharedOnes;
+  const lostListing = match.shown.length + match.shared.length > 0 && list.length === 0;
+  const listingHidden = match.hidden.listing;
+  const quiet = !matched
+    ? "Not every photo you added was read, so which of your photos show this room cannot be matched; they are all in the analysis above."
+    : lostListing
+      ? "The listing's photo of this room could not be loaded just now: the listing's site may have taken it down."
+      : match.hidden.own > 0 && savedDeal
+        ? "Your own photos are not kept with a saved deal, so this room is described from what was read in them when it was analyzed."
+        : listingHidden > 0 && savedDeal && !sourced
+          ? "This deal was saved before RenoFlip kept where its photos came from, so this room is described from what was read in them."
+          : listingHidden > 0
+            ? `This room was read from ${listingHidden} photo${listingHidden === 1 ? "" : "s"} at the listing that cannot be shown here.`
+            : match.hidden.own > 0
+              ? "Your photo of this room is not on this screen."
+              : "None of the photos read showed this room clearly.";
+  const current = list[Math.min(at, list.length - 1)] ?? null;
+  const photo = <RoomPhotos room={room} list={list} at={at} setAt={setAt} quiet={quiet} onBroken={onBroken} />;
+  if (!pictures) return photo;
+  const pick = (file: File) => {
+    setAdded({ url: URL.createObjectURL(file), key: `added:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}` });
+    setAt(0);
+  };
+  const addLabel = added ? "Use a different photo of mine" : list.some((p) => p.from !== "own") ? "Use my own photo instead" : list.length > 0 ? "Use another photo of mine" : "Add your own photo of this room";
+  return (
+    <RoomPicture
+      kit={pictures}
+      room={room.label}
+      kind={room.room}
+      lines={lines}
+      photoUrl={current?.url ?? null}
+      photoFrom={current ? current.from : null}
+      photoKey={current ? current.key : null}
+      photo={photo}
+      addPhoto={<AddRoomPhoto label={addLabel} onPick={pick} onClear={added ? () => { setAdded(null); setAt(0); } : null} />}
+    />
+  );
 }
 
 /** A line of the plan as a room view shows it: the same line as under "Make the plan yours", changed in one place. */
@@ -125,15 +225,18 @@ function RoomLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
 
 /**
  * "See the renovation", room by room (the owner's design: Front / sides / Backyard / Kitchen…): each room the photo
- * reading named, its condition, what needs work and what to keep, the person's own photos of it, and the plan's lines
+ * reading named, its condition, what needs work and what to keep, its photos (the person's own or the listing's), and the plan's lines
  * for it — the same lines as under "Make the plan yours" (one state: choosing here chooses there).
  */
-export function RoomViews({ assessment, previews, photosUsed, studio, plan, demo, untested, savedDeal, pictures }: { assessment: PhotoAssessment; previews: string[]; photosUsed?: PhotosUsed | null; studio: Studio; plan?: RenovationPlan | null; demo: boolean; untested: boolean; savedDeal: boolean; pictures?: PictureKit }) {
+export function RoomViews({ assessment, previews, photosUsed, photoSources, studio, plan, demo, untested, savedDeal, pictures }: { assessment: PhotoAssessment; previews: string[]; photosUsed?: PhotosUsed | null; photoSources?: PhotoSource[]; studio: Studio; plan?: RenovationPlan | null; demo: boolean; untested: boolean; savedDeal: boolean; pictures?: PictureKit }) {
   const rooms = orderRooms(assessment.rooms as Room[]);
   const [at, setAt] = useState(0);
   const a = studio.advisor;
   const planNow = a ? a.now.plan : (plan ?? null);
   const choosable = a ? choiceKeys(a.base.basis) : [];
+  // Every photo the reading was sent, as this screen can show it: the person's own (this browser's copies) and the
+  // listing's (through RenoFlip's own address, when the server signed them for this person).
+  const { slots, matched } = photoSlots(photoSources, previews, photosUsed ? photosUsed.uploaded : null);
   return (
     <div className="mt-5 space-y-4" data-room-views>
       <div role="group" aria-label="Rooms" className="flex gap-2 overflow-x-auto pb-1 print:hidden">
@@ -162,21 +265,13 @@ export function RoomViews({ assessment, previews, photosUsed, studio, plan, demo
           const line = a?.now.cost.lines.find((l) => l.key === it.key);
           return s + (line ? line.used : it.action === "refresh" || it.action === "replace" || it.action === "required" ? it.costLikely : 0);
         }, 0);
+        // The work the plan does on this room's lines, as a picture of it draws it.
+        const lines: PictureLine[] = items
+          .filter((it) => it.action === "refresh" || it.action === "replace" || it.action === "required")
+          .map((it) => ({ key: it.key, work: it.action as PictureLine["work"] }));
         return (
           <section key={`${r.label}-${i}`} id={`room-view-${i}`} aria-label={r.label} hidden={i !== at} className="grid gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] print:break-inside-avoid" data-room-view={r.label} data-room-kind={r.room}>
-            {(() => {
-              const photos = <RoomPhotos room={r} others={rooms.filter((o) => o !== r)} previews={previews} photosUsed={photosUsed} savedDeal={savedDeal} />;
-              if (!pictures) return photos;
-              // The photo an AI picture of this room is made from: its own, or one the reading also tied to other rooms.
-              const match = roomPhotos(r.photoIndexes, previews.length, photosUsed ? photosUsed.uploaded : null, rooms.filter((o) => o !== r));
-              const photoUrl = previews[match.shown[0]] ?? (match.shared[0] ? previews[match.shared[0].index] : undefined) ?? null;
-              // The work the plan does on this room's lines, as the picture draws it.
-              const lines: PictureLine[] = roomLines(r.room)
-                .map((k) => planNow?.items.find((it) => it.key === k))
-                .filter((it): it is PlanItem => !!it && (it.action === "refresh" || it.action === "replace" || it.action === "required"))
-                .map((it) => ({ key: it.key, work: it.action as PictureLine["work"] }));
-              return <RoomPicture kit={pictures} room={r.label} kind={r.room} lines={lines} photoUrl={photoUrl} photo={photos} />;
-            })()}
+            <RoomPhotoArea room={r} others={rooms.filter((o) => o !== r)} slots={slots} matched={matched} sourced={!!photoSources} savedDeal={savedDeal} pictures={pictures} lines={lines} />
             <div className="min-w-0 space-y-4">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#b9411d]">{KIND_WORD[r.room]}</p>

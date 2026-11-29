@@ -75,7 +75,7 @@ export function BeforeAfter({ picturesOn = false }: { picturesOn?: boolean }) {
         <p className="mt-3 text-xs leading-relaxed text-[#626a77]" data-concept-note>
           Illustrative concept pictures, AI-generated for this page: not photos of a real house or of a finished project, and not made by RenoFlip.{" "}
           {picturesOn
-            ? "In Deal Studio, RenoFlip draws the same kind of AI concept from your own photo of a room, at the level your plan chose, labelled “AI concept”."
+            ? "In Deal Studio, RenoFlip draws the same kind of AI concept from a photo of a room, the listing's own or yours, at the level your plan chose, labelled “AI concept”."
             : "RenoFlip does not draw renovations yet; a before-and-after of your own photos is coming."}
         </p>
       </div>

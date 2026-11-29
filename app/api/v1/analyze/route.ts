@@ -8,6 +8,7 @@ import { limitsFromEnv } from "@/lib/usage/limits";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { analyzePhotos } from "@/lib/vision/analyze-photos";
 import { fetchPhotos } from "@/lib/vision/fetch-photo";
+import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 
 export const maxDuration = 120;
 
@@ -23,4 +24,6 @@ export const POST = createAnalyzeHandler({
   resolveByAddress,
   fetchPhotos,
   readPhotos: analyzePhotos,
+  // Each listing photo read is signed for the person, so their room views can show it and have it pictured.
+  photoKey: () => listingPhotoKey(),
 });

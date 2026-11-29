@@ -10,6 +10,20 @@ import { AREA_TIME_ZONE } from "@/lib/area";
 import { readScenario } from "@/lib/api/scenario";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
+import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
+import { withSignatures } from "@/lib/pictures/listing-photo-sign";
+import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
+
+/** The sources signed for the deal's owner; unsigned (its listing photos not shown) when the key cannot be had. */
+async function signedPhotoSources(userId: string, sources: PhotoSource[] | undefined): Promise<PhotoSource[] | undefined> {
+  if (!sources || !sources.some((s) => s.from !== "upload")) return sources;
+  try {
+    return withSignatures(await listingPhotoKey(), userId, sources);
+  } catch (err) {
+    console.error("[deal] the listing photos were not signed", err instanceof Error ? err.name : err);
+    return sources;
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +39,8 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   const quick = !payload.assessment;
   // The rooms' AI pictures this deal keeps (shown without being made again), where there are rooms to show.
   const pictures = quick ? undefined : { enabled: picturesSetUp(), list: cleanPictureRefs(payload.pictures), allowance: userId ? await pictureMonth(userId) : null };
+  // Where its photos came from, with this person's signature on each listing photo so its rooms can show them.
+  const photoSources = quick ? undefined : await signedPhotoSources(userId!, cleanPhotoSources(payload.photoSources));
   const saved = deal.createdAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: AREA_TIME_ZONE });
 
   return (
@@ -51,6 +67,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
       save={{ kind: "saved", dealId: deal.id }}
       scenario={readScenario(payload.scenario)}
       pictures={pictures}
+      photoSources={photoSources}
     />
   );
 }

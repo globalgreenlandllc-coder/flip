@@ -21,6 +21,7 @@ import { RoomViews } from "./room-views";
 import type { PictureKit } from "./room-pictures";
 import type { PictureRef } from "@/lib/api/pictures";
 import type { PictureAllowance } from "@/lib/usage/pictures";
+import type { PhotoSource } from "@/lib/pictures/listing-photo";
 import { ExportControls } from "./export-controls";
 import { buildDealExport, exportFileName } from "@/lib/api/deal-export";
 import { resaleIsEstimate as scopeResaleIsEstimate } from "@/lib/engine/advisor";
@@ -50,6 +51,11 @@ export interface ResultViewProps {
   photosUsed?: PhotosUsed | null;
   /** The person's own photos, as this browser holds them (blob: links), shown in the panel at the top. */
   previews?: string[];
+  /**
+   * Where each photo the reading was sent came from, in its numbering (lib/pictures/listing-photo.ts): the room views
+   * show a room's photo, the person's own or the listing's, and picture it from that. Absent: a result from before it.
+   */
+  photoSources?: PhotoSource[];
   title: string;
   /** "h1" where the title is the page's own heading (a saved deal); "h2" under a page that has its own (New analysis). */
   titleAs?: "h1" | "h2";
@@ -101,7 +107,7 @@ function houseLine(subject: Report["subject"], sources: SubjectSources | undefin
   return given.length ? given.filter(Boolean).join(" · ") : null;
 }
 
-/** The person's own photos, or a quiet panel saying what was read. Listing photos are the listing's own: flip neither keeps nor shows them. */
+/** The person's own photos, or a quiet panel saying what was read. A listing's photos are shown room by room, in the room views. */
 function PhotoPanel({ previews, photosUsed, assessment, conditionFrom }: { previews?: string[]; photosUsed?: PhotosUsed | null; assessment?: PhotoAssessment | null; conditionFrom: "photos" | "record" }) {
   const [shown, setShown] = useState(0);
   const read = photosUsed ? photosUsed.uploaded + photosUsed.fromListing : 0;
@@ -467,7 +473,7 @@ export function ResultView(p: ResultViewProps) {
         {p.assessment && p.assessment.rooms.length > 0 ? (
           <>
             <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, what to keep, and the work the plan does there. Choosing the work here is the same as under Renovation budget.</p>
-            <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} pictures={pictureKit} />
+            <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} photoSources={p.photoSources} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} pictures={pictureKit} />
           </>
         ) : (
           <>

@@ -10,6 +10,7 @@ import { MAX_SAVED_DEALS, dealColumns, dealTitle, type DealPayload } from "@/lib
 import { scenarioFor } from "@/lib/api/scenario";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
+import { cleanPhotoSources } from "@/lib/pictures/listing-photo";
 const MAX_PAYLOAD_CHARS = 900_000;
 
 /**
@@ -43,9 +44,12 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   void _ignored;
   // The pictures the person made before saving: only refs that read as refs are kept (their files are the person's own).
   const pictures = cleanPictureRefs(rest.pictures);
-  const { pictures: _sent, ...noPictures } = rest;
+  // Where the photos came from: addresses only, held to their shape, the browser's signatures dropped.
+  const photoSources = cleanPhotoSources(rest.photoSources);
+  const { pictures: _sent, photoSources: _sources, ...noPictures } = rest;
   void _sent;
-  const base: DealPayload = pictures.length ? { ...noPictures, pictures } : noPictures;
+  void _sources;
+  const base: DealPayload = { ...noPictures, ...(pictures.length ? { pictures } : {}), ...(photoSources ? { photoSources } : {}) };
   let toStore: DealPayload = base;
   if (scenario !== undefined && scenario !== null) {
     const kept = scenarioFor(rest.report, scenario, { demo: isDemoProvider(provider), now: new Date(), plan: rest.plan });

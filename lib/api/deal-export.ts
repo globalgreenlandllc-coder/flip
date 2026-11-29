@@ -164,7 +164,7 @@ export function buildDealExport(x: ExportInput) {
       shows: pic.work,
       made: pic.madeAt,
     })),
-    aiPicturesNote: (x.pictures ?? []).length ? "AI concepts of a possible look, drawn from the person's own photos: not the house's condition, hidden problems or its value. Say a staged picture is virtually staged wherever it is used, as many listing rules require. The pictures themselves stay in RenoFlip." : null,
+    aiPicturesNote: (x.pictures ?? []).length ? "AI concepts of a possible look, drawn from photos of the rooms (the listing's or the person's own): not the house's condition, hidden problems or its value. Say a staged picture is virtually staged wherever it is used, as many listing rules require. The pictures themselves stay in RenoFlip." : null,
   };
 }
 

@@ -79,7 +79,7 @@ Font License, `app/fonts/OFL.txt`) so nothing is fetched to build or show it. Th
 `app/globals.css`, under the names the screens already used (`ink-*`, `brand-*`, `go`, `tight`, `pass`); line icons
 are `components/ui/icon.tsx`. The landing and sign-in photos are Unsplash photos (`public/brand/CREDITS.md`). A
 result reads the same wherever it is shown (`components/report/result-view.tsx`): the house, its photos (the
-person's own uploads only: flip neither keeps nor shows listing photos), the verdict card, the asking price beside
+person's own uploads; the listing's are shown room by room, see "Room by room"), the verdict card, the asking price beside
 the most to offer, then Overview, Renovation plan, Comparable sales and Risk check. Every DEMO and UNTESTED mark,
 and every line saying where a fact came from, is where the report had it.
 
@@ -720,10 +720,23 @@ never gives a GO; on real sold prices no result is a GO at all (`lib/engine/gate
 is allowed and said on the line and on the decision card.
 
 **Room by room.** "See the renovation" shows each room the photo reading named (the outside first, then the kitchen
-and the baths): its condition (1–5), what needs work, what to keep, the person's own photos of it when they can be
-matched to it (`lib/engine/rooms.ts` roomPhotos), and the plan's lines for it. Choosing a line's scope in a room is the
-same as under "Make the plan yours"; flooring, paint, the outside and the baths are one line each for the whole
-house, and the views say so. A saved deal keeps no photos.
+and the baths): its condition (1–5), what needs work, what to keep, its photos, and the plan's lines for it. Choosing
+a line's scope in a room is the same as under "Make the plan yours"; flooring, paint, the outside and the baths are one
+line each for the whole house, and the views say so.
+
+**A room's photos, and its pictures (2026-11-29).** The analysis says where each photo it read came from, in the
+reading's own numbering (`photoSources`, `lib/pictures/listing-photo.ts`): the person's upload, or a photo at a web
+address (the listing page's own, or a photo link). A room view shows the room's photos either way
+(`lib/engine/rooms.ts` photoSlots/roomSlots): uploads from the browser's own copies, a listing's photo through
+`GET /api/v1/pictures/listing-photo?u=&s=` (`lib/api/listing-photo.ts`), which fetches it from the listing's site when
+asked, through the same safe fetch as the analysis, only with the server's signature for that person and that
+address (HMAC under a random key kept in DataCache, `lib/pictures/listing-photo-sign.ts` and `-store.ts`), at most 300
+an hour per person, never stored (`private, no-store`). Because it comes from RenoFlip's own address, the browser can
+draw it and send it to the picture service the way an upload is sent, so an AI picture can be made from the listing's
+own photo; "Add your own photo of this room" puts one of the person's in its place. A picture remembers whose photo it
+was made from ("Before · listing photo"). A saved deal keeps the photos' addresses (never the images, never the
+signatures) and the deal page signs them again for its owner; the person's uploads are not kept with a deal, except
+the photo a picture was made from, which is kept with that picture.
 
 **What is saved.** One scenario per deal, at `payload.scenario` (`lib/api/scenario.ts`): the inputs and the scope only;
 the server works the numbers out again from them and keeps those, never numbers sent by the browser. The Deal row's

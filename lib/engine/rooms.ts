@@ -1,6 +1,6 @@
 /**
  * Deal Studio's room-by-room views (2026-11-28): which lines of the renovation plan belong to a room the photo reading
- * named, which of the person's own photos show it, and the order the rooms are shown in (the outside first, then the
+ * named, which photos show it (the person's own or the listing's), and the order the rooms are shown in (the outside first, then the
  * kitchen and the baths, as the owner's design does).
  *
  * A line can belong to more than one view (the whole exterior is one line; flooring and paint are one line for the
@@ -9,6 +9,7 @@
  * Pure: no React, no network.
  */
 import type { CategoryKey } from "./renovation";
+import { listingPhotoPath, type PhotoFrom, type PhotoSource } from "../pictures/listing-photo";
 
 export type RoomKind = "kitchen" | "bathroom" | "living" | "dining" | "bedroom" | "basement" | "exterior" | "garage" | "laundry" | "other";
 
@@ -68,32 +69,65 @@ export function orderRooms<T extends { room: RoomKind }>(rooms: T[]): T[] {
 }
 
 /**
- * Which of the person's own photos show a room. The photo reading numbers the photos it was sent from 1, the person's
- * uploads first, then the listing's (lib/api/analyze.ts). That numbering matches the uploads shown here only when
- * every upload sent was read; otherwise the photos cannot be matched to rooms, and that is said rather than guessed.
- *
- * A photo the reading tied to this room alone is the room's photo (`shown`). One it also tied to other rooms (an
- * open-plan shot, say) is not called this room's: it comes back in `shared` with the other rooms' labels, so the screen
- * can say whose it is.
- *
- * `previews`: how many of the person's uploads this screen holds; `uploadedRead`: how many uploads the reading took;
- * `others`: the other rooms of the reading, with their photo numbers.
+ * One photo of the reading as this screen can show it: whose it is, and the address to show it from (null: this
+ * screen cannot show it — an upload a saved deal does not keep, or a listing photo without the server's signature).
  */
-export function roomPhotos(
-  photoIndexes: number[],
-  previews: number,
-  uploadedRead: number | null,
-  others: { label: string; photoIndexes: number[] }[] = [],
-): { shown: number[]; shared: { index: number; with: string[] }[]; fromListing: number; matched: boolean } {
-  const mine = [...new Set(photoIndexes)].filter((i) => Number.isInteger(i) && i >= 1);
-  if (previews === 0) return { shown: [], shared: [], fromListing: mine.length, matched: true };
-  if (uploadedRead === null || uploadedRead !== previews) return { shown: [], shared: [], fromListing: 0, matched: false };
-  const shown: number[] = [];
-  const shared: { index: number; with: string[] }[] = [];
-  for (const i of mine.filter((n) => n <= previews)) {
-    const alsoIn = others.filter((o) => o.photoIndexes.includes(i)).map((o) => o.label);
-    if (alsoIn.length === 0) shown.push(i - 1);
-    else shared.push({ index: i - 1, with: alsoIn });
+export interface PhotoSlot {
+  from: PhotoFrom;
+  url: string | null;
+  /** Names the photo itself, the same on every screen: "upload:<n>" for the n-th upload, or the photo's own address. A picture remembers it (lib/api/pictures.ts photoKey). */
+  key: string;
+}
+
+/**
+ * Every photo the reading was sent, in its own numbering (photo k + 1 is `slots[k]`), as this screen can show it.
+ *
+ * With the analysis' list of where each photo came from (lib/pictures/listing-photo.ts, 2026-11-29): an upload is the
+ * person's own, shown from `previews` (their browser's copies of the uploads sent, in the order sent; a saved deal
+ * holds none); a photo at a web address is shown through RenoFlip's own address when the server signed it.
+ *
+ * Without that list (a result or deal from before it): the uploads come first, so the numbering matches the uploads
+ * shown only when every upload sent was read (`uploadedRead`); otherwise nothing can be matched to the rooms
+ * (`matched` false), which is said rather than guessed. The photos after the uploads were the listing's, and are not
+ * shown.
+ */
+export function photoSlots(sources: PhotoSource[] | null | undefined, previews: string[], uploadedRead: number | null): { slots: PhotoSlot[]; matched: boolean } {
+  if (sources) {
+    return {
+      matched: true,
+      slots: sources.map((s, k): PhotoSlot => (s.from === "upload" ? { from: "own", url: previews[s.n] ?? null, key: `upload:${s.n}` } : { from: s.from, url: s.sig && s.url ? listingPhotoPath(s.url, s.sig) : null, key: s.url || `photo:${k + 1}` })),
+    };
   }
-  return { shown, shared, fromListing: mine.filter((n) => n > previews).length, matched: true };
+  if (previews.length > 0 && uploadedRead !== previews.length) return { slots: [], matched: false };
+  return { matched: true, slots: previews.map((url, n): PhotoSlot => ({ from: "own", url, key: `upload:${n}` })) };
+}
+
+/**
+ * Which photos show a room. A photo the reading tied to this room alone is the room's photo (`shown`). One it also
+ * tied to other rooms (an open-plan shot, say) is not called this room's: it comes back in `shared` with the other
+ * rooms' labels, so the screen can say whose it is. `hidden`: the room's photos this screen cannot show, by whose they
+ * are (a number past the slots counts as the listing's, as photos past the uploads were before the list was kept).
+ */
+export function roomSlots(
+  photoIndexes: number[],
+  slots: PhotoSlot[],
+  others: { label: string; photoIndexes: number[] }[] = [],
+): { shown: (PhotoSlot & { url: string })[]; shared: { slot: PhotoSlot & { url: string }; with: string[] }[]; hidden: { own: number; listing: number } } {
+  const mine = [...new Set(photoIndexes)].filter((i) => Number.isInteger(i) && i >= 1);
+  const shown: (PhotoSlot & { url: string })[] = [];
+  const shared: { slot: PhotoSlot & { url: string }; with: string[] }[] = [];
+  const hidden = { own: 0, listing: 0 };
+  for (const i of mine) {
+    const slot = slots[i - 1];
+    if (!slot || !slot.url) {
+      if (slot?.from === "own") hidden.own++;
+      else hidden.listing++;
+      continue;
+    }
+    const withUrl = { from: slot.from, url: slot.url, key: slot.key };
+    const alsoIn = others.filter((o) => o.photoIndexes.includes(i)).map((o) => o.label);
+    if (alsoIn.length === 0) shown.push(withUrl);
+    else shared.push({ slot: withUrl, with: alsoIn });
+  }
+  return { shown, shared, hidden };
 }
