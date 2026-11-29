@@ -6,6 +6,7 @@ import type { SubjectSources } from "@/lib/listing/subject";
 import type { DataSource } from "@/lib/data/house-data";
 import type { StoredScenario } from "@/lib/api/scenario";
 import type { PictureRef } from "@/lib/api/pictures";
+import type { PhotoSource } from "@/lib/pictures/listing-photo";
 
 /** Everything needed to re-render a saved deal. Stored as JSON. */
 export interface DealPayload {
@@ -31,6 +32,12 @@ export interface DealPayload {
    * read back through /api/v1/pictures; none of their image data is in the payload.
    */
   pictures?: PictureRef[];
+  /**
+   * Where each photo the analysis read came from, in the reading's numbering (lib/pictures/listing-photo.ts,
+   * 2026-11-29): an upload's place, or a listing photo's address. Addresses only: no image, and no signature (the deal
+   * page signs them again for its owner). Absent on deals saved before it: their rooms show no listing photo.
+   */
+  photoSources?: PhotoSource[];
 }
 
 /**

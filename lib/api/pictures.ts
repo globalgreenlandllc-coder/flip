@@ -26,6 +26,7 @@ import { buildPicturePrompt, drawableLines, pictureSignature, type PictureLine, 
 import { finishPicture, isJpeg, jpegSize, pictureSize, readableJpeg } from "../pictures/image";
 import { pictureKey, pictureKeys, validPictureId, type PictureStorage } from "../pictures/storage";
 import type { DrawResult, PictureSettings } from "../pictures/openai";
+import type { PhotoFrom } from "../pictures/listing-photo";
 import { admitPicture, allowanceOf, pictureAllowance, type PictureAllowance, type PictureKind, type PictureLimits, type PictureStore } from "../usage/pictures";
 
 /** What a deal keeps about each of its pictures (in its payload JSON: no schema change). */
@@ -40,7 +41,17 @@ export interface PictureRef {
   /** The work it shows, in words ("Kitchen: replace · Floors: replace"), or "Staged". */
   work: string;
   madeAt: string;
+  /** Whose photo it was made from: the person's own, the listing's, or one at a photo link they gave. Absent: their own (every picture before 2026-11-29). */
+  photo?: PhotoFrom;
+  /**
+   * Which photo it was made from ("upload:<n>", "added:<id>" for one added in the room view, or the photo's address):
+   * the same work on another photo of the room is another picture. Absent: before 2026-11-29, matched to any photo.
+   */
+  photoKey?: string;
 }
+
+/** A photo's key as a picture keeps it (see PictureRef.photoKey). */
+const PHOTO_KEY = /^(?:upload:\d{1,2}|added:[a-z0-9]{1,40}|https?:\/\/\S{1,2000})$/;
 
 const ROOM_KINDS = ["kitchen", "bathroom", "living", "dining", "bedroom", "basement", "exterior", "garage", "laundry", "other"] as const;
 type RoomKindName = (typeof ROOM_KINDS)[number];
@@ -56,6 +67,9 @@ const RequestSchema = z.strictObject({
   lines: z.array(z.strictObject({ key: z.enum(LINE_KEYS), work: z.enum(["refresh", "replace", "required"]) })).max(12).default([]),
   photo: z.string().max(MAX_PHOTO_BASE64).optional(),
   from: z.string().max(60).optional(),
+  /** Whose photo it is, as the room view says (a label for the picture's "before"; the photo itself is checked as any). */
+  photoFrom: z.enum(["own", "listing", "link"]).optional(),
+  photoKey: z.string().regex(PHOTO_KEY).optional(),
   dealId: z.string().min(1).max(100).optional(),
 });
 
@@ -67,6 +81,8 @@ export const PictureRefSchema = z.strictObject({
   signature: z.string().max(400),
   work: z.string().max(400),
   madeAt: z.string().max(40),
+  photo: z.enum(["own", "listing", "link"]).optional(),
+  photoKey: z.string().regex(PHOTO_KEY).optional(),
 });
 
 /** The refs a deal may keep: those that read as refs, at most 60. Anything else is dropped, not stored. */
@@ -133,7 +149,7 @@ export function createPictureHandler(deps: PictureDeps) {
     if (input.from) {
       if (!validPictureId(input.from)) return json({ error: "That photo could not be found." }, 404);
       photo = await storage.get(pictureKey(userId, input.from, "source"));
-      if (!photo) return json({ error: "That photo is no longer kept. Run a new analysis with the room's photo to picture it." }, 404);
+      if (!photo) return json({ error: "That photo is no longer kept. Add a photo of the room to picture it again." }, 404);
     } else if (input.photo) {
       photo = new Uint8Array(Buffer.from(input.photo, "base64"));
     }
@@ -185,7 +201,7 @@ export function createPictureHandler(deps: PictureDeps) {
     }
 
     const id = randomUUID();
-    const ref: PictureRef = { id, room: input.roomLabel, kind: input.roomKind, mode: input.mode, signature: pictureSignature(input.mode, lines), work: workWords(input.mode, lines), madeAt: now.toISOString() };
+    const ref: PictureRef = { id, room: input.roomLabel, kind: input.roomKind, mode: input.mode, signature: pictureSignature(input.mode, lines), work: workWords(input.mode, lines), madeAt: now.toISOString(), ...(input.photoFrom && input.photoFrom !== "own" ? { photo: input.photoFrom } : {}), ...(input.photoKey ? { photoKey: input.photoKey } : {}) };
     try {
       await storage.put(pictureKey(userId, id, "source"), photo, "image/jpeg");
       await storage.put(pictureKey(userId, id, "after"), finished.jpeg, "image/jpeg");

@@ -18,6 +18,7 @@ import { isUntestedProvider } from "@/lib/data/demo";
 import type { DataSource } from "@/lib/data/house-data";
 import type { UsageSummary } from "@/lib/usage/limits";
 import type { SubjectSources } from "@/lib/listing/subject";
+import { markListingLinks, type PhotoSource } from "@/lib/pictures/listing-photo";
 
 interface AnalyzeResponse {
   /** Where the market data came from; `demo` is true while it is made up. */
@@ -34,6 +35,8 @@ interface AnalyzeResponse {
   usage?: UsageSummary;
   listing: ListingInfo | null;
   photosUsed?: { uploaded: number; fromListing: number; failed: number; leftOut?: number };
+  /** Where each photo read came from, in the reading's numbering (lib/pictures/listing-photo.ts). */
+  photoSources?: PhotoSource[];
   assessment: PhotoAssessment;
   plan: RenovationPlan;
   report: Report;
@@ -212,7 +215,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         }
         throw new Error(json?.error ?? `${res.status} ${res.statusText}`);
       }
-      setResult(json);
+      // The photo links the listing reading put in the form are the listing's own photos, though the server got them as links.
+      setResult({ ...json, photoSources: markListingLinks(json.photoSources, form.filled.photos) });
       // The person's own photos this result was worked out from (only those sent), shown beside its verdict.
       const shown = files.slice(0, uploadsSent).map((f) => URL.createObjectURL(f.file));
       previewLinks.current.forEach((u) => URL.revokeObjectURL(u));
@@ -443,12 +447,13 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           conditionFrom="photos"
           photosUsed={result.photosUsed}
           previews={previews}
-          // AI pictures of the rooms: made from the person's own photos on this screen (none yet for a new result).
+          photoSources={result.photoSources}
+          // AI pictures of the rooms: made from the room's photo, the person's own or the listing's (none yet for a new result).
           pictures={pictures ? { ...pictures, list: [] } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data } }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources } }}
         />
       )}
     </div>

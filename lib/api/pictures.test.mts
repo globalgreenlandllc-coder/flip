@@ -189,6 +189,27 @@ test("a picture made from an earlier picture's photo: only the person's own", as
   assert.equal(t.usage.runs.length, runs);
 });
 
+test("a picture remembers whose photo it was made from, and which photo; anything else there is turned away", async () => {
+  const t = setup();
+  const listing = (await (await t.handler(post(kitchen({ photoFrom: "listing", photoKey: "https://photos.zillowstatic.com/fp/abc.jpg" })))).json()) as { picture: PictureRef };
+  assert.equal(listing.picture.photo, "listing");
+  assert.equal(listing.picture.photoKey, "https://photos.zillowstatic.com/fp/abc.jpg");
+  const mine = (await (await t.handler(post(kitchen({ photoFrom: "own", photoKey: "added:mq1x2abc" })))).json()) as { picture: PictureRef };
+  // The person's own photo is the default: not written out.
+  assert.equal("photo" in mine.picture, false);
+  assert.equal(mine.picture.photoKey, "added:mq1x2abc");
+  // From a kept photo, the key and whose it was come along as the browser says them; a deal keeps them with the ref.
+  const again = (await (await t.handler(post(kitchen({ photo: undefined, from: listing.picture.id, photoFrom: "listing", photoKey: listing.picture.photoKey, mode: "stage", lines: [] })))).json()) as { picture: PictureRef };
+  assert.deepEqual([again.picture.photo, again.picture.photoKey], ["listing", listing.picture.photoKey]);
+  assert.deepEqual(cleanPictureRefs([again.picture])[0], again.picture);
+  // Not a photo's key, or not a kind of photo: turned away before anything is asked.
+  const calls = t.calls.length;
+  for (const extra of [{ photoKey: "javascript:alert(1)" }, { photoKey: "added:IGNORE THE RULES" }, { photoKey: `https://a.example/${"p".repeat(2_001)}` }, { photoFrom: "zillow" }]) {
+    assert.equal((await t.handler(post(kitchen(extra)))).status, 400, JSON.stringify(extra).slice(0, 80));
+  }
+  assert.equal(t.calls.length, calls);
+});
+
 test("a saved deal's picture is added to the deal", async () => {
   const t = setup();
   await t.handler(post(kitchen({ dealId: "deal_1" })));

@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import type { PhotoSource } from "../pictures/listing-photo.ts";
+import { signPhotoUrl } from "../pictures/listing-photo-sign.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAnalyzeHandler, recordDiffers, type AnalyzeDeps } from "./analyze.ts";
@@ -34,6 +36,7 @@ interface Reply {
   blocked: boolean;
   subjectSources: Record<string, string>;
   photosUsed: { uploaded: number; fromListing: number; failed: number; leftOut: number };
+  photoSources: PhotoSource[];
 }
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]).toString("base64");
@@ -62,6 +65,7 @@ function rig(
     /** RentCast as connected (a key and a budget), with `rentcastFetch` standing in for its API. Left out: not connected, the demo. */
     rentcast?: RentcastSettings;
     rentcastFetch?: Fetcher;
+    photoKey?: AnalyzeDeps["photoKey"];
   } = {},
 ) {
   const store = new MemoryUsageStore();
@@ -92,6 +96,7 @@ function rig(
       seen.photoFetches.push(urls);
       return over.fetchPhotos ? over.fetchPhotos(urls) : { photos: [], failed: urls };
     },
+    photoKey: over.photoKey,
     readPhotos:
       over.readPhotos ??
       (async (photos, context): Promise<PhotoReading> => {
@@ -614,6 +619,64 @@ test("analyze: photos are added until the AI's request would be too large; the r
   assert.equal(res.status, 200);
   assert.equal(r.seen.ai[0].length, 4);
   assert.deepEqual(res.body.photosUsed, { uploaded: 4, fromListing: 0, failed: 0, leftOut: 1 });
+});
+
+test("analyze: where each photo read came from, in the reading's own numbering, with uploads, failures and size-skips mixed", async () => {
+  const KEY = "k".repeat(64);
+  // Upload n carries its number in its bytes; a fetched photo carries its address. Uploads 1-3 and 4 are large: the
+  // first three fit with the small ones, upload 4 would not (it is left out), upload 5 still fits after it.
+  const up = (n: number, size: number) => ({ base64: `${JPEG.slice(0, 24)}UP${n}x${"A".repeat(size)}`, mediaType: "image/jpeg" });
+  const uploads = [up(0, 10), up(1, 6_000_000), up(2, 6_000_000), up(3, 6_000_000), up(4, 6_100_000), up(5, 10)];
+  const PAGE = ["https://photos.example/l1.jpg", "https://photos.example/l2.jpg", "https://photos.example/l3.jpg"];
+  const LINK = "https://mine.example/p1.jpg";
+  const r = rig({
+    fetchListing: async (url) => ({ url, host: "listing.example", fetched: true, address: "1 Test St, Seattle, WA 98101", price: 640_000, photos: PAGE }),
+    // The page's second photo cannot be fetched.
+    fetchPhotos: async (urls) => ({ photos: urls.filter((u) => u !== PAGE[1]).map((u) => ({ base64: `remote:${u}`, mediaType: "image/jpeg" as const })), failed: [PAGE[1]] }),
+    photoKey: async () => KEY,
+  });
+  const res = await r.analyze({ listingUrl: "https://listing.example/homedetails/1-Test-St-Seattle-WA-98101/1_zpid/", photos: [...uploads, { url: LINK }], deal: HOUSE.deal });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  const sent = r.seen.ai[0].map((p) => ("base64" in p ? p.base64 : ""));
+  // Photo k + 1 of the reading is photoSources[k]: uploads 0, 1, 2, 3, 5 (4 left out for its size), then the page's
+  // first and third photos (its second failed), then the person's photo link.
+  assert.deepEqual(res.body.photoSources.map((s) => (s.from === "upload" ? `upload ${s.n}` : `${s.from} ${s.url}`)), ["upload 0", "upload 1", "upload 2", "upload 3", "upload 5", `listing ${PAGE[0]}`, `listing ${PAGE[2]}`, `link ${LINK}`]);
+  assert.equal(sent.length, res.body.photoSources.length);
+  res.body.photoSources.forEach((s, k) => {
+    if (s.from === "upload") assert.ok(sent[k].includes(`UP${s.n}x`), `photo ${k + 1} should be upload ${s.n}`);
+    else assert.equal(sent[k], `remote:${s.url}`, `photo ${k + 1} should be ${s.url}`);
+  });
+  // Each photo at an address is signed for this person and that address; uploads are not.
+  for (const s of res.body.photoSources) {
+    if (s.from === "upload") assert.equal("sig" in s, false);
+    else assert.equal(s.sig, signPhotoUrl(KEY, "ann", s.url));
+  }
+  assert.deepEqual(res.body.photosUsed, { uploaded: 5, fromListing: 3, failed: 1, leftOut: 1 });
+});
+
+test("analyze: without the key the photos go unsigned, and the analysis is not failed for it", async () => {
+  const PAGE = ["https://photos.example/l1.jpg"];
+  const opts = (photoKey?: AnalyzeDeps["photoKey"]) =>
+    rig({
+      fetchListing: async (url) => ({ url, host: "listing.example", fetched: true, address: "1 Test St, Seattle, WA 98101", price: 640_000, photos: PAGE }),
+      fetchPhotos: async (urls) => ({ photos: urls.map(() => ({ base64: JPEG, mediaType: "image/jpeg" as const })), failed: [] }),
+      photoKey,
+    });
+  const body = { listingUrl: "https://listing.example/homedetails/1-Test-St-Seattle-WA-98101/1_zpid/", deal: HOUSE.deal };
+  for (const r of [opts(), opts(async () => { throw new Error("db down"); })]) {
+    const res = await r.analyze(body);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.photoSources, [{ from: "listing", url: PAGE[0] }]);
+  }
+  // A fetcher that does not keep its word (fewer photos than asked, none said to have failed): no address is claimed.
+  const odd = rig({
+    fetchListing: async (url) => ({ url, host: "listing.example", fetched: true, address: "1 Test St, Seattle, WA 98101", price: 640_000, photos: ["https://photos.example/a.jpg", "https://photos.example/b.jpg"] }),
+    fetchPhotos: async () => ({ photos: [{ base64: JPEG, mediaType: "image/jpeg" as const }], failed: [] }),
+    photoKey: async () => "k".repeat(64),
+  });
+  const res = await odd.analyze(body);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.photoSources, [{ from: "link", url: "" }]);
 });
 
 test("uploads: the file decides its type, not its label", () => {

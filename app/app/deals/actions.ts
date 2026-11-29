@@ -10,7 +10,26 @@ import { MAX_SAVED_DEALS, dealColumns, dealTitle, type DealPayload } from "@/lib
 import { scenarioFor } from "@/lib/api/scenario";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
+import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
+import { verifiedPhotoSources } from "@/lib/pictures/listing-photo-sign";
+import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 const MAX_PAYLOAD_CHARS = 900_000;
+
+/**
+ * The photo sources a deal keeps (verifiedPhotoSources): checked with the key this server holds and, should any address
+ * not check out with it, with the database's own as well (the key may have been made again since).
+ */
+async function keptPhotoSources(userId: string, sent: unknown): Promise<PhotoSource[] | undefined> {
+  const keys: string[] = [];
+  const addressed = (list: PhotoSource[] | undefined) => (list ?? []).filter((s) => s.from !== "upload" && s.url).length;
+  try {
+    keys.push(await listingPhotoKey());
+    if (addressed(verifiedPhotoSources(keys, userId, sent)) < addressed(cleanPhotoSources(sent))) keys.push(await listingPhotoKey({ fresh: true }));
+  } catch (err) {
+    console.error("[deals] the photo key could not be had; no listing photo address is kept", err instanceof Error ? err.name : err);
+  }
+  return verifiedPhotoSources(keys, userId, sent);
+}
 
 /**
  * A result, not a throw: in a production build the message of an error thrown
@@ -43,9 +62,13 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   void _ignored;
   // The pictures the person made before saving: only refs that read as refs are kept (their files are the person's own).
   const pictures = cleanPictureRefs(rest.pictures);
-  const { pictures: _sent, ...noPictures } = rest;
+  // Where the photos came from: addresses only, and only those an analysis of this person's read (the signature the
+  // server gave them checks out), the signatures dropped. Anything else the browser put there keeps its place, empty.
+  const photoSources = await keptPhotoSources(userId, rest.photoSources);
+  const { pictures: _sent, photoSources: _sources, ...noPictures } = rest;
   void _sent;
-  const base: DealPayload = pictures.length ? { ...noPictures, pictures } : noPictures;
+  void _sources;
+  const base: DealPayload = { ...noPictures, ...(pictures.length ? { pictures } : {}), ...(photoSources ? { photoSources } : {}) };
   let toStore: DealPayload = base;
   if (scenario !== undefined && scenario !== null) {
     const kept = scenarioFor(rest.report, scenario, { demo: isDemoProvider(provider), now: new Date(), plan: rest.plan });

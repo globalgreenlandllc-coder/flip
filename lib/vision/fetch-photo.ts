@@ -1,5 +1,5 @@
 import { safeFetch } from "@/lib/net/safe-fetch";
-import { sniffImage } from "./image-type";
+import { sniffImage, type ImageMediaType } from "./image-type";
 import type { PhotoInput } from "./analyze-photos";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36";
@@ -15,12 +15,21 @@ const MAX_BYTES = 4_500_000;
  * its first bytes decide the type, not the server's Content-Type.
  */
 export async function fetchPhoto(url: string, timeoutMs = 10_000): Promise<PhotoInput | null> {
+  const got = await fetchPhotoBytes(url, timeoutMs);
+  return got ? { base64: got.bytes.toString("base64"), mediaType: got.mediaType } : null;
+}
+
+/**
+ * The same fetch, as bytes: what the listing-photo address (lib/api/listing-photo.ts) hands the person's browser, with
+ * its own, lower size cap. The analysis' cap is unchanged.
+ */
+export async function fetchPhotoBytes(url: string, timeoutMs = 10_000, maxBytes = MAX_BYTES): Promise<{ bytes: Buffer; mediaType: ImageMediaType } | null> {
   try {
-    const res = await safeFetch(url, { headers: { "user-agent": UA, accept: "image/*,*/*;q=0.8" }, timeoutMs, maxBytes: MAX_BYTES });
+    const res = await safeFetch(url, { headers: { "user-agent": UA, accept: "image/*,*/*;q=0.8" }, timeoutMs, maxBytes: Math.min(maxBytes, MAX_BYTES) });
     if (!res.ok || res.body.byteLength === 0) return null;
     const mediaType = sniffImage(res.body.subarray(0, 16));
     if (!mediaType) return null;
-    return { base64: res.body.toString("base64"), mediaType };
+    return { bytes: res.body, mediaType };
   } catch {
     return null;
   }

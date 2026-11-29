@@ -12,6 +12,8 @@ import { mergeListings, sourcesOf, subjectFromListing } from "@/lib/listing/subj
 import { UnsafeUrlError, checkUrl } from "@/lib/net/safe-fetch";
 import { admit, type Admission, type RunOutcome, type UsageLimits, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
 import { MAX_PHOTOS, isPhotoReadError, type PhotoContext, type PhotoInput, type PhotoReading } from "@/lib/vision/analyze-photos";
+import type { PhotoSource } from "@/lib/pictures/listing-photo";
+import { withSignatures } from "@/lib/pictures/listing-photo-sign";
 import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListing, readPhotos, readText, type DealOverrides, type PhotoIn } from "./inputs";
 
 /**
@@ -46,8 +48,11 @@ export interface AnalyzeDeps {
   houseData: (ask: HouseAsk) => Promise<HouseData>;
   fetchListing: (url: string) => Promise<ListingInfo>;
   resolveByAddress: (address: string, blockedHost: string) => Promise<ResolvedListing | null>;
+  /** Fetch each address, keep their order, drop the ones that failed (lib/vision/fetch-photo.ts fetchPhotos). */
   fetchPhotos: (urls: string[]) => Promise<{ photos: PhotoInput[]; failed: string[] }>;
   readPhotos: (photos: PhotoInput[], context: PhotoContext) => Promise<PhotoReading>;
+  /** The key listing photos are signed with for the person (lib/pictures/listing-photo-store.ts). Absent: not signed. */
+  photoKey?: () => Promise<string>;
 }
 
 interface AnalyzeInput {
@@ -149,6 +154,23 @@ export function notThisHome(home: Pick<ListingInfo, "address" | "price">, page: 
 }
 
 export function createAnalyzeHandler(deps: AnalyzeDeps) {
+  /**
+   * Where each photo read came from, with this person's signature on each photo at a web address, so their room views
+   * can show it and have it pictured (lib/pictures/listing-photo.ts). Without the key (none passed in, or the database
+   * could not give it) the list goes without signatures and those photos are simply not shown: the analysis is not
+   * failed for it.
+   */
+  async function signedSources(sources: PhotoSource[], userId: string): Promise<PhotoSource[]> {
+    if (!deps.photoKey || !sources.some((s) => s.from !== "upload" && s.url)) return sources;
+    try {
+      const key = await deps.photoKey();
+      return withSignatures(key, userId, sources);
+    } catch (err) {
+      console.error("[analyze] the listing photos were not signed", err instanceof Error ? err.name : err);
+      return sources;
+    }
+  }
+
   /** The analysis itself. `outcome` is filled in as it goes so the run is recorded truthfully however it ends. */
   async function analyze(input: AnalyzeInput, outcome: RunOutcome, usage: UsageSummary, userId: string): Promise<Response> {
     // What the person's browser read of the listing, if it read it. The server reads the link
@@ -199,19 +221,36 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // Claude's fetch, or one dead link, cannot sink the whole run.
     const uploaded = input.photos.filter((p): p is Extract<PhotoIn, { base64: string }> => "base64" in p);
     const remoteUrls = [...(listing?.photos ?? []), ...input.photos.filter((p): p is { url: string } => "url" in p).map((p) => p.url)].filter((u, i, arr) => arr.indexOf(u) === i);
-    const { photos: remote, failed } = await deps.fetchPhotos(remoteUrls.slice(0, MAX_PHOTOS));
+    const asked = remoteUrls.slice(0, MAX_PHOTOS);
+    const { photos: remote, failed } = await deps.fetchPhotos(asked);
+    // The photos are numbered for the reading in the order they are sent, and a room names its photos by that number
+    // (lib/engine/rooms.ts), so where each one came from is kept beside it, in that order: the upload's place among the
+    // uploads sent, or the address it was fetched from. fetchPhotos keeps the order and drops what failed; the
+    // addresses are distinct, so what came back lines up with what was asked minus what failed. Should it ever not,
+    // no address is claimed for any of them.
+    const failedSet = new Set(failed);
+    const fetchedUrls = asked.filter((u) => !failedSet.has(u));
+    const listingSet = new Set(listing?.photos ?? []);
+    const candidates: { photo: PhotoInput; source: PhotoSource | null }[] = [
+      ...uploaded.map((photo, n) => ({ photo, source: { from: "upload" as const, n } })),
+      ...remote.map((photo, i) => {
+        const url = fetchedUrls.length === remote.length ? fetchedUrls[i] : undefined;
+        return { photo, source: url ? { from: listingSet.has(url) ? ("listing" as const) : ("link" as const), url } : null };
+      }),
+    ];
     // The AI takes one request of limited size. Photos are added in order until the next one
     // would not fit; the rest are left out and the person is told how many.
-    const photos: PhotoInput[] = [];
+    const sent: typeof candidates = [];
     let chars = 0;
-    for (const photo of [...uploaded, ...remote].slice(0, MAX_PHOTOS)) {
-      const size = "base64" in photo ? photo.base64.length : 0;
+    for (const c of candidates.slice(0, MAX_PHOTOS)) {
+      const size = "base64" in c.photo ? c.photo.base64.length : 0;
       if (chars + size > MAX_PHOTO_CHARS) continue;
       chars += size;
-      photos.push(photo);
+      sent.push(c);
     }
-    const kept = (from: PhotoInput[]) => from.filter((p) => photos.includes(p)).length;
-    const photosUsed = { uploaded: kept(uploaded), fromListing: kept(remote), failed: failed.length, leftOut: Math.min(uploaded.length + remote.length, MAX_PHOTOS) - photos.length };
+    const photos: PhotoInput[] = sent.map((c) => c.photo);
+    const uploadsKept = sent.filter((c) => c.source?.from === "upload").length;
+    const photosUsed = { uploaded: uploadsKept, fromListing: sent.length - uploadsKept, failed: failed.length, leftOut: Math.min(uploaded.length + remote.length, MAX_PHOTOS) - photos.length };
     if (photos.length === 0) {
       // The server being turned away is said as that even when the person's browser had read the
       // page (without photos): what helps them next is the same three ways in.
@@ -349,7 +388,8 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     outcome.status = "ok";
     // A demo that stands in for real data says why first; a real result says what it is not yet.
     const warning = demo ? [data.fallback?.message, DEMO_WARNING.analysis].filter(Boolean).join(" ") : UNTESTED_WARNING.analysis;
-    return json({ provider: data.provider, demo, untested: !demo, fallback: data.fallback, data: data.source, warning, listing, subjectSources, photosUsed, assessment, plan, report, usage });
+    const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
+    return json({ provider: data.provider, demo, untested: !demo, fallback: data.fallback, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage });
   }
 
   return async function POST(req: Request): Promise<Response> {
