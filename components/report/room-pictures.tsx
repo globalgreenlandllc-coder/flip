@@ -193,7 +193,7 @@ export function RoomPicture({ kit, room, kind, lines, photoUrl, photoFrom, photo
       )}
       {lost && (
         <p className="rounded-md bg-ink-100 px-3 py-2 text-xs text-ink-700" role="status" data-picture-gone>
-          This picture is no longer kept: pictures made on a result that was not saved are deleted after {KEEP_UNSAVED_DAYS} days.{canSend ? " Make it again with the buttons below." : ""}
+          This picture is no longer kept: pictures made on a result that was not saved are deleted once they are over {KEEP_UNSAVED_DAYS} days old.{canSend ? " Make it again with the buttons below." : ""}
         </p>
       )}
       {shownRef && (
