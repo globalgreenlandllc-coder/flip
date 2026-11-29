@@ -116,36 +116,48 @@ function biggestInSrcset(srcset: string): string | undefined {
  * cover photo comes first.
  *
  * Where the page's own data lists the home's whole gallery (page-gallery.ts:
- * Zillow's, for the home the link or the page names), that gallery is the
- * photos, in its order and in the size it was taken in. The page's tags then
- * add nothing: they show the first few of the same photos in other sizes, and
- * pictures of other homes.
+ * Zillow's, for the home the link or the page names), that gallery comes
+ * first, in its order and in the size it was taken in (withGallery): alone
+ * when it has at least as many photos as the page's tags give, and otherwise
+ * followed by the tags' photos it does not already have.
  */
 export function extractPhotos(html: string, pageUrl: string, metas: Map<string, string[]> = metaIndex(html), ld: unknown[] = jsonLd(html)): string[] {
-  const found: string[] = [];
-  const seen = new Set<string>();
-  const push = (raw: unknown) => {
-    // A listing has dozens of photos. A page offering thousands of "photos", or a link longer than any link, is not one.
-    if (typeof raw !== "string" || !raw || raw.length > MAX_LINK_CHARS || found.length >= MAX_PHOTO_CANDIDATES) return;
+  /** A link as a photo of the listing, or null: made whole against the page, and not a logo, an icon, a map. */
+  const clean = (raw: unknown): string | null => {
+    // A listing has dozens of photos. A link longer than any link is not one.
+    if (typeof raw !== "string" || !raw || raw.length > MAX_LINK_CHARS) return null;
     let u = decodeEntities(raw.trim());
     if (u.startsWith("//")) u = "https:" + u;
     else if (u.startsWith("/")) {
-      try { u = new URL(u, pageUrl).toString(); } catch { return; }
+      try { u = new URL(u, pageUrl).toString(); } catch { return null; }
     }
-    if (!/^https?:\/\//.test(u)) return;
-    if (NOT_A_LISTING_PHOTO.test(u)) return;
-    if (!PHOTO_EXT.test(u) && !/(?:photo|image|img|picture|media|cdn)/i.test(u)) return;
-    if (seen.has(u)) return;
+    if (!/^https?:\/\//.test(u)) return null;
+    if (NOT_A_LISTING_PHOTO.test(u)) return null;
+    if (!PHOTO_EXT.test(u) && !/(?:photo|image|img|picture|media|cdn)/i.test(u)) return null;
+    return u;
+  };
+  // The gallery in the page's data, one link for each photo (a gallery that names a photo twice keeps the first).
+  const gallery: string[] = [];
+  const galleryKeys = new Set<string>();
+  for (const raw of pageGallery(html, pageUrl)) {
+    const u = clean(raw);
+    if (u && !galleryKeys.has(photoKey(u))) {
+      galleryKeys.add(photoKey(u));
+      gallery.push(u);
+    }
+  }
+
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: unknown) => {
+    // A page offering thousands of "photos" is not a listing's.
+    if (found.length >= MAX_PHOTO_CANDIDATES) return;
+    const u = clean(raw);
+    if (!u || seen.has(u)) return;
     seen.add(u);
     found.push(u);
   };
 
-  for (const u of pageGallery(html, pageUrl)) push(u);
-  if (found.length) {
-    // One link for each photo: a gallery that names a photo twice (in two sizes) keeps the first.
-    const keys = new Set<string>();
-    return found.filter((u) => !keys.has(photoKey(u)) && keys.add(photoKey(u))).slice(0, MAX_LISTING_PHOTOS);
-  }
   for (const key of ["og:image", "og:image:secure_url", "twitter:image"]) for (const u of metas.get(key) ?? []) push(u);
 
   // JSON-LD: "image": "url" | ["url", ...] | {"url": ...}
@@ -178,7 +190,20 @@ export function extractPhotos(html: string, pageUrl: string, metas: Map<string, 
     if (src && !/^data:/.test(src)) push(src);
   }
 
-  return dedupePhotos(found).slice(0, MAX_LISTING_PHOTOS);
+  return withGallery(gallery, dedupePhotos(found), photoKey).slice(0, MAX_LISTING_PHOTOS);
+}
+
+/**
+ * The page data's gallery with the photos the page's tags give (2026-11-29, the review of the gallery reader): the
+ * gallery alone when it has at least as many photos as the tags, since the tags show the first few of the same photos;
+ * otherwise the gallery first, then the tags' photos it does not have (by `key`, the photo's identity), so a gallery
+ * shorter than the page never loses a photo the page shows. The same rule as the button's (zillow-gallery-script.ts).
+ */
+export function withGallery(gallery: string[], tags: string[], key: (u: string) => string): string[] {
+  if (gallery.length === 0) return tags;
+  if (gallery.length >= tags.length) return gallery;
+  const have = new Set(gallery.map(key));
+  return [...gallery, ...tags.filter((u) => !have.has(key(u)) && have.add(key(u)))];
 }
 
 /**
@@ -202,7 +227,8 @@ export function dedupePhotos(urls: string[]): string[] {
   return out;
 }
 
-function photoKey(u: string): string {
+/** A photo's identity across its sizes and formats: the hash on zillowstatic-style links, otherwise the path without its size. */
+export function photoKey(u: string): string {
   const hash = u.match(/\/fp\/([0-9a-f]{32})/i)?.[1];
   if (hash) return hash;
   // Movoto: pi.movoto.com/p/<mls>/<id>_<n>_<hash>_<variant>.<ext>

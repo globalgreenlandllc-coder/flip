@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageGallery, zpidFromUrl, GALLERY_MAX_WIDTH } from "./page-gallery.ts";
-import { parseFetchedListing, parseListingHtml, MAX_LISTING_PHOTOS } from "./fetch-listing.ts";
+import { parseFetchedListing, parseListingHtml, MAX_LISTING_PHOTOS, photoKey, withGallery } from "./fetch-listing.ts";
 
 // Made-up homes and photos in the shape of a Zillow page (2026-11-29). No page was copied: the hosts are .example and
 // the photo identities are invented.
@@ -101,4 +101,22 @@ test("page data built to be slow or huge is read in time, and gives no more than
     assert.ok(ms < 1_500, `${name}: ${Math.round(ms)} ms`);
     assert.ok(info.photos.length <= MAX_LISTING_PHOTOS, name);
   }
+});
+
+test("a gallery at least as long as the page's photos is the answer; a shorter one comes first and the page's other photos follow", () => {
+  const g = (n: number) => `${HOST}${hash(77001, n)}-uncropped_scaled_within_1536_1152.jpg`;
+  const t = (n: number) => `${HOST}${hash(77001, n)}-d_d.jpg`;
+  const nearby = `${HOST}${hash(77002, 1)}-p_e.jpg`;
+  assert.deepEqual(withGallery([], [t(1), t(2)], photoKey), [t(1), t(2)]);
+  assert.deepEqual(withGallery([g(1), g(2), g(3)], [t(1), t(2)], photoKey), [g(1), g(2), g(3)]);
+  // As many: the gallery alone, even where the page shows a photo the gallery does not have (another home's card).
+  assert.deepEqual(withGallery([g(1), g(2)], [t(1), nearby], photoKey), [g(1), g(2)]);
+  // Fewer: the gallery's photo in its own size, then the page's others, each photo once.
+  assert.deepEqual(withGallery([g(1)], [t(1), t(2), t(3), t(2)], photoKey), [g(1), t(2), t(3)]);
+});
+
+test("the reviewer's page: data that lists one photo, a page that shows five, gives all five, the data's first", () => {
+  const data = { props: { pageProps: { componentProps: { zpid: 77001, gdpClientCache: JSON.stringify({ q: { property: { zpid: 77001, originalPhotos: [photo(77001, 1)] } } }) } } } };
+  const html = `<html><body>${Array.from({ length: 5 }, (_, i) => `<img src="${HOST}${hash(77001, i + 1)}-d_d.jpg">`).join("")}<script id="__NEXT_DATA__">${JSON.stringify(data)}</script></body></html>`;
+  assert.deepEqual(parseListingHtml(LINK, html).photos, [taken(77001, 1), ...[2, 3, 4, 5].map((n) => `${HOST}${hash(77001, n)}-d_d.jpg`)]);
 });

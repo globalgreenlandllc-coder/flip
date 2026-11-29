@@ -456,7 +456,7 @@ export function ResultView(p: ResultViewProps) {
       </div>
 
       {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : untested ? <UntestedBanner /> : null}
-      <OlderCopyNote listing={p.listing} canChangePrice={studio.editable} />
+      <OlderCopyNote listing={p.listing} priceUsed={report.deal.purchasePrice} canChangePrice={studio.editable} />
 
       <VerdictCard report={shown} analysed={report.deal} changed={studio.changed} editable={studio.editable} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} />
 

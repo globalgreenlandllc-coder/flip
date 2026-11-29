@@ -1,5 +1,5 @@
 /**
- * Browser-side bridge to the flip Chrome extension (extension/content-app.js).
+ * Browser-side bridge to the RenoFlip Chrome extension (extension/content-app.js).
  * The extension fetches listing pages from the user's own browser session,
  * which portals allow while they block server reads.
  */

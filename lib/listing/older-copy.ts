@@ -44,15 +44,19 @@ export interface OlderCopyWords {
   few: boolean;
 }
 
-/** The note for a listing read from another site's copy, or null when it was read from its own page. */
-export function olderCopyWords(listing: Pick<ListingInfo, "host" | "readFrom" | "read"> | null | undefined): OlderCopyWords | null {
+/**
+ * The note for a listing read from another site's copy, or null when it was read from its own page. `priceUsed`: the
+ * asking price the analysis worked with. The copy's price is said as the copy's; it is called the price the analysis
+ * used only when it is that price (the person may have typed another, or their browser read another).
+ */
+export function olderCopyWords(listing: Pick<ListingInfo, "host" | "readFrom" | "read"> | null | undefined, priceUsed?: number | null): OlderCopyWords | null {
   const from = listing?.readFrom;
   if (!from) return null;
   const copy = siteName(from.host);
   const n = typeof from.photos === "number" && from.photos >= 0 ? from.photos : null;
   const few = n !== null && n < FEW_PHOTOS;
   const unseen = few ? ` With ${n === 0 ? "no photos" : `only ${photosWord(n)}`}, the rooms the photos do not show are budgeted without being seen.` : "";
-  const button = `RenoFlip's browser button ("Analyze in flip" from the extension, or the "Send to RenoFlip" bookmark)`;
+  const button = `RenoFlip's browser button ("Analyze in RenoFlip" from the extension, or the "Send to RenoFlip" bookmark)`;
 
   if (listing?.read?.via === "finder") {
     // The deal finder's own record gave the price (RentCast); only the photos came from the copy.
@@ -67,10 +71,20 @@ export function olderCopyWords(listing: Pick<ListingInfo, "host" | "readFrom" | 
 
   const site = siteName(listing?.host ?? "");
   const price = typeof from.price === "number" && from.price > 0 ? from.price : null;
-  const held = n !== null ? `: ${photosWord(n)}${price !== null ? `, asking ${dollars(price)}` : ""}` : "";
+  const used = typeof priceUsed === "number" && priceUsed > 0 ? Math.round(priceUsed) : null;
+  // What the copy said of its price, and whether the analysis worked with it.
+  const priceTail = price === null ? "" : used === null ? "" : used === Math.round(price) ? ", the asking price this analysis used" : `; this analysis used ${dollars(used)} as the asking price`;
+  const held =
+    n !== null && price !== null
+      ? ` ${copy}'s copy had ${photosWord(n)} and asked ${dollars(price)}${priceTail}.`
+      : n !== null
+        ? ` ${copy}'s copy had ${photosWord(n)}.`
+        : price !== null
+          ? ` ${copy}'s copy asked ${dollars(price)}${priceTail}.`
+          : "";
   return {
     heading: few ? `Read from ${copy}'s copy, which had only ${photosWord(n!)}: ${site} turned RenoFlip's server away` : `Read from ${copy}'s copy of the listing, not ${site}'s own page`,
-    body: `${site} turned RenoFlip's server away, so this was read from ${copy}'s copy of the same MLS listing${held}. ${copy}'s copy can be older than ${site}'s, so its photos and price may not be the listing's latest.${unseen}`,
+    body: `${site} turned RenoFlip's server away, so this was read from ${copy}'s copy of the same MLS listing.${held} ${copy}'s copy can be older than ${site}'s, so its photos and price may not be the listing's latest.${unseen}`,
     next: `To read ${site}'s own page, with all its photos, open the listing on ${site} and press ${button} there.`,
     priceHint: "If the asking price has changed, change Your purchase price below.",
     few,

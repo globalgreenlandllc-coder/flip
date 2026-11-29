@@ -64,9 +64,10 @@ for (const [h, house] of HOUSES.entries())
  * where the data stands, which list and sizes the photos come in, how many there are, where the page says which home
  * it is, what else the cache holds and whether the data is whole (corpus-pages.mts galleryPages). Read every way a
  * page with its data reaches the reader, each must give exactly the home's photos, in the page's order, in the size
- * taken (the largest JPEG no wider than 1536, else the narrowest), at most 16, and never another home's. A page whose
+ * taken (the largest JPEG no wider than 1536, else the narrowest), at most 16, and none of another home's from the data. A page whose
  * data cannot be used (no home named, a link and a page naming two homes, data cut short or not JSON) reads exactly as
- * the same page without its data. `npm test` reads a spread; FLIP_CORPUS=full reads all 81,600 (a minute or two).
+ * the same page without its data. Where the data lists fewer photos than the page's tags give, the gallery comes first
+ * and the tags' other photos follow. `npm test` reads a spread; FLIP_CORPUS=full reads all 102,000 (about a minute).
  */
 const GALLERY_EVERY = process.env.FLIP_CORPUS === "full" ? 1 : 37;
 const GALLERY_WAYS: Record<string, (link: string, html: string) => string[]> = {
@@ -75,22 +76,39 @@ const GALLERY_WAYS: Record<string, (link: string, html: string) => string[]> = {
   "a pasted page's source, with its link": (link, html) => parsePastedListing(html, "$549,000\n4 bd 3 ba 2,340 sqft\n13013 224th St E, Graham, WA 98338", link).photos,
 };
 
-test("generated gallery pages: the home's own photos, all of them, in order, in the size taken, and no other home's", () => {
+/** A photo's identity on these pages: the made-up hash in its link. */
+const hashOf = (u: string) => u.match(/\/fp\/([0-9a-z]{32})/)?.[1] ?? u;
+
+/**
+ * What a reading must give for a page whose data can be used (the review of 2026-11-29): the gallery alone when it has
+ * at least as many photos as the page's tags give; otherwise the gallery, then the tags' photos it does not have. At
+ * most 16.
+ */
+function wanted(gallery: string[], tags: string[]): string[] {
+  if (gallery.length >= tags.length) return gallery.slice(0, 16);
+  const have = new Set(gallery.map(hashOf));
+  return [...gallery, ...tags.filter((u) => !have.has(hashOf(u)) && have.add(hashOf(u)))].slice(0, 16);
+}
+
+test("generated gallery pages: the home's own photos, all of them, in order, in the size taken, with what the page shows where the data is short", () => {
   const found: string[] = [];
   let read = 0;
   let galleries = 0;
+  let merged = 0;
   for (const page of galleryPages(GALLERY_EVERY, 5)) {
     if (page.gallery) galleries++;
     for (const [name, way] of Object.entries(GALLERY_WAYS)) {
       read++;
       const got = way(page.link, page.html);
-      const want = page.gallery ?? way(page.link, page.tagsOnly);
+      const tags = way(page.link, page.tagsOnly);
+      const want = page.gallery ? wanted(page.gallery, tags) : tags;
+      if (page.gallery && page.gallery.length < tags.length) merged++;
       if (JSON.stringify(got) !== JSON.stringify(want) && found.length < 8) found.push(`${name}: got ${got.length} [${got.slice(0, 2).join(" ")}…], want ${want.length} [${want.slice(0, 2).join(" ")}…]  [${page.name}]`);
-      // Whatever the page, a photo of the home next door is never taken from its data.
-      if (page.gallery && got.some((u) => !u.includes(GALLERY_HOME)) && found.length < 8) found.push(`${name}: another home's photo  [${page.name}]`);
+      // A gallery at least as long as the page's photos is the whole answer: a photo of the home next door never comes with it.
+      if (page.gallery && page.gallery.length >= tags.length && got.some((u) => !u.includes(GALLERY_HOME)) && found.length < 8) found.push(`${name}: another home's photo  [${page.name}]`);
     }
   }
   assert.ok(read >= 6_000 || process.env.FLIP_CORPUS === "full", `only ${read} readings were made`);
-  assert.ok(galleries > 0);
+  assert.ok(galleries > 0 && merged > 0, `${galleries} pages with a gallery, ${merged} readings where it was shorter than the page`);
   assert.deepEqual(found, []);
 });

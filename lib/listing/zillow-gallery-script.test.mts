@@ -5,6 +5,7 @@ import vm from "node:vm";
 import zlib from "node:zlib";
 import { ZILLOW_GALLERY_SOURCE } from "./zillow-gallery-script.ts";
 import { pageGallery } from "./page-gallery.ts";
+import { parseListingHtml, photoKey, withGallery } from "./fetch-listing.ts";
 import { galleryPages, GALLERY_LINK } from "./corpus-pages.mts";
 import { bookmarkletCode } from "../../components/app/bookmarklet.tsx";
 
@@ -41,7 +42,17 @@ test("the extension's zillow-gallery.js is exactly the shared source the bookmar
   const manifest = JSON.parse(read("manifest.json"));
   const listing = manifest.content_scripts.find((c: { js: string[] }) => c.js.includes("content-listing.js"));
   assert.deepEqual(listing.js, ["zillow-gallery.js", "content-listing.js"]);
-  assert.equal(manifest.version, "0.3.0");
+  assert.equal(manifest.version, "0.4.0");
+  // Called RenoFlip, opening and working on www.renoflip.app (the old vercel.app address still works).
+  assert.equal(manifest.name, "RenoFlip");
+  const app = manifest.content_scripts.find((c: { js: string[] }) => c.js.includes("content-app.js"));
+  for (const host of ["https://www.renoflip.app/*", "https://renoflip.app/*", "https://flip-nu-five.vercel.app/*"]) assert.ok(app.matches.includes(host), host);
+  for (const host of ["https://www.renoflip.app/*", "https://renoflip.app/*"]) assert.ok(manifest.host_permissions.includes(host), host);
+  assert.match(read("content-listing.js"), /const APP = "https:\/\/www\.renoflip\.app";/);
+  assert.match(read("content-listing.js"), /"Analyze in RenoFlip"/);
+  for (const name of ["manifest.json", "content-listing.js"]) assert.doesNotMatch(read(name), /Analyze in flip|"flip"|in flip\b/, name);
+  // The README names the old card ("flip") only to say how to find it.
+  assert.doesNotMatch(read("README.md"), /Analyze in flip|# flip|in flip\b/);
   assert.doesNotMatch(ZILLOW_GALLERY_SOURCE, /`|\$\{/);
 });
 
@@ -74,7 +85,7 @@ test("the extension's button hands over the whole gallery, up to 30, and the pag
     assert.equal(clicks.length, 1);
     clicks[0]();
     assert.equal(opened.length, 1);
-    assert.match(opened[0], /^https:\/\/flip-nu-five\.vercel\.app\/app\?/);
+    assert.match(opened[0], /^https:\/\/www\.renoflip\.app\/app\?/);
     // A query string a server takes: Vercel's limit is 14 KB for the whole address.
     assert.ok(opened[0].length < 14_000, `${opened[0].length} characters`);
     return { photos: handedOver(opened[0]), listing: new URL(opened[0]).searchParams.get("listing") };
@@ -136,4 +147,44 @@ test("the extension the app offers for download (public/flip-extension.zip) is t
   const folder = fs.readdirSync(EXTENSION).filter((f) => !f.startsWith("."));
   assert.deepEqual([...files.keys()].sort(), folder.sort());
   for (const name of folder) assert.equal(files.get(name), read(name), `${name} differs: rebuild the zip (cd extension && zip -X ../public/flip-extension.zip *)`);
+});
+
+test("the button's rule for a short gallery is the app's: the same answer for every mix of gallery and page photos", () => {
+  const context = vm.createContext({ URL });
+  vm.runInContext(ZILLOW_GALLERY_SOURCE, context);
+  const merge = context.renoflipWithGallery as (g: string[], s: string[], cap: number) => string[];
+  const link = (home: number, n: number, size: string) => `https://photos.zillowstatic.example/fp/${String(home * 100 + n).padStart(32, "c")}-${size}.jpg`;
+  let rng = 7;
+  const next = (k: number) => ((rng = (rng * 1103515245 + 12345) % 2147483648), rng % k);
+  for (let round = 0; round < 3_000; round++) {
+    const gallery = Array.from({ length: next(8) }, () => link(1, next(10), "uncropped_scaled_within_1536_1152"));
+    const shown = Array.from({ length: next(8) }, () => link(next(3) === 0 ? 2 : 1, next(10), "d_d"));
+    const tags = [...new Set(shown)];
+    // The app's rule, its own way of saying which photo is which, cut to the cap the button uses.
+    const once = gallery.filter((u, i, all) => all.findIndex((v) => photoKey(v) === photoKey(u)) === i);
+    const app = withGallery(once, tags, photoKey).slice(0, 30);
+    assert.deepEqual([...merge(gallery, tags, 30)], app, JSON.stringify({ gallery, tags }));
+  }
+});
+
+test("the app, the extension's button and the bookmark give the same photos for every page whose data names the home", () => {
+  const code = decodeURIComponent(bookmarkletCode("https://www.renoflip.app").slice("javascript:".length));
+  let compared = 0;
+  const found: string[] = [];
+  for (const page of galleryPages(29, 3)) {
+    if (!page.gallery) continue;
+    compared++;
+    const app = parseListingHtml(page.link, page.html).photos;
+    const ext = fakePage(page);
+    vm.runInContext(read("zillow-gallery.js"), ext.context);
+    vm.runInContext(read("content-listing.js"), ext.context);
+    ext.clicks[0]();
+    const bm = fakePage(page);
+    vm.runInContext(code, bm.context);
+    const button = handedOver(ext.opened[0]).slice(0, 16);
+    const bookmark = handedOver(bm.opened[0]).slice(0, 16);
+    if ((JSON.stringify(button) !== JSON.stringify(app) || JSON.stringify(bookmark) !== JSON.stringify(app)) && found.length < 6) found.push(`app ${app.length}, button ${button.length}, bookmark ${bookmark.length}  [${page.name}]`);
+  }
+  assert.ok(compared > 500, `only ${compared} pages`);
+  assert.deepEqual(found, []);
 });

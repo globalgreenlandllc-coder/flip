@@ -6,10 +6,11 @@ import { Icon } from "@/components/ui/icon";
 /**
  * At the top of a result (and a saved deal), before its numbers: the listing was read from another site's copy, what
  * that copy held, and how to read the listing's own page instead (lib/listing/older-copy.ts). Stronger when the copy
- * had only a few photos. `canChangePrice`: the purchase price below can be changed (Deal Studio), so the note says to.
+ * had only a few photos. `priceUsed`: the asking price the analysis worked with (the copy's price is called that only
+ * when it is). `canChangePrice`: the purchase price below can be changed (Deal Studio), so the note says to.
  */
-export function OlderCopyNote({ listing, canChangePrice }: { listing?: ListingInfo | null; canChangePrice: boolean }) {
-  const words = olderCopyWords(listing);
+export function OlderCopyNote({ listing, priceUsed, canChangePrice }: { listing?: ListingInfo | null; priceUsed: number; canChangePrice: boolean }) {
+  const words = olderCopyWords(listing, priceUsed);
   if (!words) return null;
   return (
     <div

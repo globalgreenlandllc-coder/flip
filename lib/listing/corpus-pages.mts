@@ -387,7 +387,10 @@ export interface GalleryPage {
   html: string;
   /** The same page with no page data: what a page whose data cannot be used must read as. */
   tagsOnly: string;
-  /** The home's photos a reading must give, in order; null where the page's data cannot be used. */
+  /**
+   * The home's gallery as the data lists it, each photo in the size a reading takes, in order (not yet cut to the 16 a
+   * reading keeps, nor put with the tags' photos); null where the page's data cannot be used.
+   */
   gallery: string[] | null;
 }
 
@@ -400,14 +403,14 @@ const ZPID_PARTS = {
 } as const;
 
 const OTHER_PARTS = ["nothing else", "a nearby home's answer first", "the home's answer twice", "nearby homes inside the home's own answer", "an answer with no home"] as const;
-const TAG_PARTS = ["a cover photo and the first five in a strip", "a cover photo only", "no photo tags", "a nearby home's card photo too"] as const;
+const TAG_PARTS = ["a cover photo and the first five in a strip", "a cover photo only", "no photo tags", "a nearby home's card photo too", "five in a strip, more than the data lists"] as const;
 const DATA_PARTS = ["next data, the cache as a string", "next data, the cache as an object", "older page data, its cache as a string", "next data, the tag in capitals and single quotes"] as const;
 const WHOLE_PARTS = ["whole", "the cache cut short", "the data is not JSON"] as const;
 export const GALLERY_LINK = `https://www.zillow.example/homedetails/13013-224th-St-E-Graham-WA-98338/${GALLERY_HOME}_zpid/`;
 const LINK_WITHOUT = "https://www.zillow.example/homes/13013-224th-St-E-Graham-WA-98338_rb/";
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
-/** Every gallery page: 81,600 of them. `every`/`first` as for pages(). */
+/** Every gallery page: 102,000 of them. `every`/`first` as for pages(). */
 export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
   let n = -first;
   const skip = () => n++ % every !== 0;
@@ -450,7 +453,8 @@ export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
                       : where === "next data, the tag in capitals and single quotes"
                         ? `<SCRIPT ID='__NEXT_DATA__' TYPE='application/json'>${body}</SCRIPT>`
                         : `<script id="__NEXT_DATA__" type="application/json">${body}</script>`;
-                  const shown = Math.min(5, count);
+                  // A page can show more of the home's photos than its data lists (the data is short): five, whatever the count.
+                  const shown = tags === "five in a strip, more than the data lists" ? 5 : Math.min(5, count);
                   const tagHtml =
                     tags === "no photo tags"
                       ? ""
@@ -466,7 +470,7 @@ export function* galleryPages(every = 1, first = 0): Generator<GalleryPage> {
                     link: zpid.link ? GALLERY_LINK : LINK_WITHOUT,
                     html: page(true),
                     tagsOnly: page(false),
-                    gallery: usable ? home.taken.slice(0, 16) : null,
+                    gallery: usable ? home.taken : null,
                   };
                 }
       }

@@ -3,7 +3,8 @@
  * Chrome extension (extension/zillow-gallery.js holds exactly this text, which a test checks) and for the "Send to
  * RenoFlip" bookmark (components/app/bookmarklet.tsx). Both run on the listing page in the person's own browser, where
  * the app's own reader (page-gallery.ts) cannot; the rules are the same, and a test reads the same generated pages
- * with both. It defines globalThis.renoflipZillowGallery(dataText, pageUrl), which gives the photo links.
+ * with both. It defines globalThis.renoflipZillowGallery(dataText, pageUrl), which gives the photo links, and
+ * globalThis.renoflipWithGallery(gallery, shown, cap), which puts them with the photos the page shows.
  *
  * Plain script, no template literals: it is pasted into a bookmark as it stands.
  */
@@ -69,6 +70,42 @@ export const ZILLOW_GALLERY_SOURCE = String.raw`(() => {
     const wider = jpegs.sort((a, b) => a.width - b.width);
     if (wider.length) return wider[0].url;
     return typeof entry.url === "string" && /\.jpe?g(?:$|[?#])/i.test(entry.url) ? entry.url : null;
+  };
+
+  // A photo's identity across its sizes: the hash on zillowstatic-style links, otherwise the link without its query.
+  const photoKey = (u) => {
+    const m = /\/fp\/([0-9a-f]{32})/i.exec(String(u));
+    return m ? m[1] : String(u).split(/[?#]/)[0];
+  };
+  globalThis.renoflipPhotoKey = photoKey;
+
+  // The gallery with the photos the page shows, the same rule as the app's reader (fetch-listing.ts withGallery): the
+  // gallery alone when it has at least as many photos as the page shows; otherwise the gallery first, then the shown
+  // photos it does not have. At most cap of them.
+  globalThis.renoflipWithGallery = function renoflipWithGallery(gallery, shown, cap) {
+    const own = [];
+    const have = new Set();
+    for (const u of gallery) {
+      const k = photoKey(u);
+      if (!have.has(k)) {
+        have.add(k);
+        own.push(u);
+      }
+    }
+    let out;
+    if (!own.length) out = shown.slice();
+    else if (own.length >= shown.length) out = own;
+    else {
+      out = own.slice();
+      for (const u of shown) {
+        const k = photoKey(u);
+        if (!have.has(k)) {
+          have.add(k);
+          out.push(u);
+        }
+      }
+    }
+    return out.slice(0, cap);
   };
 
   globalThis.renoflipZillowGallery = function renoflipZillowGallery(dataText, pageUrl) {

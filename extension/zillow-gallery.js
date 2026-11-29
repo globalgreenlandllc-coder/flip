@@ -7,7 +7,9 @@
 // wider than 1536 from the uncropped list, else its narrowest, else its plain JPEG link. The same rules as the app's
 // reader (lib/listing/page-gallery.ts); both are tested against the same kind of page.
 //
-// Loaded before content-listing.js; it only defines renoflipZillowGallery(dataText, pageUrl) -> [links].
+// Loaded before content-listing.js; it defines renoflipZillowGallery(dataText, pageUrl) -> [links] and
+// renoflipWithGallery(gallery, shown, cap): the gallery alone when it has at least as many photos as the page shows,
+// otherwise the gallery first and then the shown photos it lacks.
 (() => {
   const MAX_WIDTH = 1536;
   const MAX_GALLERY = 60;
@@ -70,6 +72,42 @@
     const wider = jpegs.sort((a, b) => a.width - b.width);
     if (wider.length) return wider[0].url;
     return typeof entry.url === "string" && /\.jpe?g(?:$|[?#])/i.test(entry.url) ? entry.url : null;
+  };
+
+  // A photo's identity across its sizes: the hash on zillowstatic-style links, otherwise the link without its query.
+  const photoKey = (u) => {
+    const m = /\/fp\/([0-9a-f]{32})/i.exec(String(u));
+    return m ? m[1] : String(u).split(/[?#]/)[0];
+  };
+  globalThis.renoflipPhotoKey = photoKey;
+
+  // The gallery with the photos the page shows, the same rule as the app's reader (fetch-listing.ts withGallery): the
+  // gallery alone when it has at least as many photos as the page shows; otherwise the gallery first, then the shown
+  // photos it does not have. At most cap of them.
+  globalThis.renoflipWithGallery = function renoflipWithGallery(gallery, shown, cap) {
+    const own = [];
+    const have = new Set();
+    for (const u of gallery) {
+      const k = photoKey(u);
+      if (!have.has(k)) {
+        have.add(k);
+        own.push(u);
+      }
+    }
+    let out;
+    if (!own.length) out = shown.slice();
+    else if (own.length >= shown.length) out = own;
+    else {
+      out = own.slice();
+      for (const u of shown) {
+        const k = photoKey(u);
+        if (!have.has(k)) {
+          have.add(k);
+          out.push(u);
+        }
+      }
+    }
+    return out.slice(0, cap);
   };
 
   globalThis.renoflipZillowGallery = function renoflipZillowGallery(dataText, pageUrl) {
