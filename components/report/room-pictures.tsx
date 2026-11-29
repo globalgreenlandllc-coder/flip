@@ -251,7 +251,7 @@ export function RoomPicture({ kit, room, kind, lines, photoUrl, photoFrom, photo
             </p>
             {photoFrom && photoFrom !== "own" && !shownRef && (
               <p className="text-xs text-ink-500" data-picture-listing-note>
-                Pictures here are drawn from {photoFrom === "listing" ? "the listing's own photo" : "the photo at your link"}. A copy of it is kept privately with each picture made from it, for your evaluation.
+                Pictures here are drawn from {photoFrom === "listing" ? "the listing's own photo" : "the photo at your link"}. A copy of it is kept with each picture made from it, for your own evaluation.
               </p>
             )}
             {addPhoto}

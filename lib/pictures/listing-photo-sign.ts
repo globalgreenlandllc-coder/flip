@@ -7,7 +7,7 @@
  * Pure: the key is passed in. Server only (node:crypto).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { MAX_PHOTO_URL, SIG_PATTERN, type PhotoSource } from "./listing-photo";
+import { cleanPhotoSources, MAX_PHOTO_URL, SIG_PATTERN, type PhotoSource } from "./listing-photo";
 
 export function signPhotoUrl(key: string, userId: string, url: string): string {
   // The account and the address are joined with a character neither can hold, so no pair can be read as another.
@@ -25,4 +25,20 @@ export function photoUrlSigned(key: string, userId: string, url: string, sig: st
 /** The sources with this person's signature on each photo at a known web address (an upload has none to sign). */
 export function withSignatures(key: string, userId: string, sources: PhotoSource[]): PhotoSource[] {
   return sources.map((s) => (s.from === "upload" ? s : s.url ? { from: s.from, url: s.url, sig: signPhotoUrl(key, userId, s.url) } : { from: s.from, url: "" }));
+}
+
+/**
+ * The sources a saved deal may keep, from what the browser sent: each in its place (cleanPhotoSources), a photo's
+ * address only when the signature beside it is this person's for it under one of `keys` (that is, an analysis of theirs
+ * read it), otherwise the place is kept with no address. The signatures themselves are not kept. With no key, no
+ * address is kept. Undefined when nothing was sent.
+ */
+export function verifiedPhotoSources(keys: string[], userId: string, value: unknown): PhotoSource[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const raw: unknown[] = value.slice(0, 16);
+  return cleanPhotoSources(raw)!.map((s, i): PhotoSource => {
+    if (s.from === "upload" || !s.url) return s;
+    const sig = (raw[i] as { sig?: unknown } | null)?.sig;
+    return typeof sig === "string" && keys.some((k) => photoUrlSigned(k, userId, s.url, sig)) ? s : { from: s.from, url: "" };
+  });
 }

@@ -731,11 +731,13 @@ address (the listing page's own, or a photo link). A room view shows the room's 
 `GET /api/v1/pictures/listing-photo?u=&s=` (`lib/api/listing-photo.ts`), which fetches it from the listing's site when
 asked, through the same safe fetch as the analysis, only with the server's signature for that person and that
 address (HMAC under a random key kept in DataCache, `lib/pictures/listing-photo-sign.ts` and `-store.ts`), at most 300
-an hour per person, never stored (`private, no-store`). Because it comes from RenoFlip's own address, the browser can
+an hour per person (one atomic count in DataCache, counted before the fetch; a count that cannot be made turns the
+photo away), at most 4 MB (under the host's 4.5 MB answer limit), never stored (`private, no-store`). Because it comes from RenoFlip's own address, the browser can
 draw it and send it to the picture service the way an upload is sent, so an AI picture can be made from the listing's
 own photo; "Add your own photo of this room" puts one of the person's in its place. A picture remembers whose photo it
 was made from ("Before · listing photo"). A saved deal keeps the photos' addresses (never the images, never the
-signatures) and the deal page signs them again for its owner; the person's uploads are not kept with a deal, except
+signatures), and only those whose signature checks out for the person saving (an analysis of theirs read them); the
+deal page signs them again for its owner; the person's uploads are not kept with a deal, except
 the photo a picture was made from, which is kept with that picture.
 
 **What is saved.** One scenario per deal, at `payload.scenario` (`lib/api/scenario.ts`): the inputs and the scope only;

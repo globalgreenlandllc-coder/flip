@@ -19,10 +19,13 @@ export async function fetchPhoto(url: string, timeoutMs = 10_000): Promise<Photo
   return got ? { base64: got.bytes.toString("base64"), mediaType: got.mediaType } : null;
 }
 
-/** The same fetch, as bytes: what the listing-photo address (lib/api/listing-photo.ts) hands the person's browser. */
-export async function fetchPhotoBytes(url: string, timeoutMs = 10_000): Promise<{ bytes: Buffer; mediaType: ImageMediaType } | null> {
+/**
+ * The same fetch, as bytes: what the listing-photo address (lib/api/listing-photo.ts) hands the person's browser, with
+ * its own, lower size cap. The analysis' cap is unchanged.
+ */
+export async function fetchPhotoBytes(url: string, timeoutMs = 10_000, maxBytes = MAX_BYTES): Promise<{ bytes: Buffer; mediaType: ImageMediaType } | null> {
   try {
-    const res = await safeFetch(url, { headers: { "user-agent": UA, accept: "image/*,*/*;q=0.8" }, timeoutMs, maxBytes: MAX_BYTES });
+    const res = await safeFetch(url, { headers: { "user-agent": UA, accept: "image/*,*/*;q=0.8" }, timeoutMs, maxBytes: Math.min(maxBytes, MAX_BYTES) });
     if (!res.ok || res.body.byteLength === 0) return null;
     const mediaType = sniffImage(res.body.subarray(0, 16));
     if (!mediaType) return null;

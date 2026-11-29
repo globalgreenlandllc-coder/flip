@@ -5,22 +5,26 @@
  *   pictures:listing-photo-key            the random key the signatures are made with (lib/pictures/listing-photo-sign.ts)
  *   pictures:listing-photos:<user>:<hour> how many listing photos the person had fetched that hour (the cap)
  *
- * The key is made by the first request that needs it and shared by every copy of the server; it does not expire.
- * Deleting its row makes a new one, after which the photos of results already open show again only after a reload of a
- * saved deal (a new result can be run again).
+ * The key is made by the first request that needs it and shared by every copy of the server; it does not expire. Each
+ * copy holds it for ten minutes at most, and reads it again at once when a signature does not check out with the one
+ * it holds, so a key row deleted (and made again) is taken up everywhere within ten minutes.
  */
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 
 const PROVIDER = "pictures";
 const KEY_NAME = "pictures:listing-photo-key";
+const COUNT_PREFIX = "pictures:listing-photos:";
 const NEVER = new Date("2100-01-01T00:00:00.000Z");
 const HOUR_MS = 3_600_000;
+const KEY_FOR_MS = 10 * 60_000;
 
-let cached: string | null = null;
+let cached: { key: string; at: number } | null = null;
 
-export async function listingPhotoKey(now = new Date()): Promise<string> {
-  if (cached) return cached;
+/** The signatures' key. `fresh`: read it from the database, not from what this copy of the server holds. */
+export async function listingPhotoKey(opts: { fresh?: boolean; now?: Date } = {}): Promise<string> {
+  const now = opts.now ?? new Date();
+  if (!opts.fresh && cached && now.getTime() - cached.at < KEY_FOR_MS) return cached.key;
   let row = await db.dataCache.findUnique({ where: { key: KEY_NAME }, select: { payload: true } });
   if (!row) {
     try {
@@ -31,31 +35,31 @@ export async function listingPhotoKey(now = new Date()): Promise<string> {
     }
   }
   if (!row || !/^[0-9a-f]{64}$/.test(row.payload)) throw new Error("the listing photo key could not be made");
-  cached = row.payload;
-  return cached;
+  cached = { key: row.payload, at: now.getTime() };
+  return row.payload;
 }
 
 /**
- * Counts one more listing photo for the person this hour and says how many that makes. The count is changed only if it
- * is still what was read (so two requests at once are both counted); after a few lost races the request is counted as
- * allowed rather than turned away, and the next one counts again.
+ * Counts one more listing photo for the person this hour and gives the count it makes, in one statement: the row is
+ * made at 1 or its count raised by 1 and read back together, so requests arriving at once are each counted, every
+ * one. A failure throws (the caller turns the photo away). The times are written as UTC, as the app's own writes are.
  */
 export async function countListingPhoto(userId: string, now = new Date()): Promise<number> {
   const hour = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS);
-  const key = `pictures:listing-photos:${userId}:${hour.toISOString().slice(0, 13)}`;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const row = await db.dataCache.findUnique({ where: { key }, select: { payload: true } });
-    if (!row) {
-      try {
-        await db.dataCache.create({ data: { key, provider: PROVIDER, fetchedAt: now, expiresAt: new Date(hour.getTime() + 2 * HOUR_MS), payload: "1" } });
-        return 1;
-      } catch {
-        continue;
-      }
-    }
-    const next = (Number.parseInt(row.payload, 10) || 0) + 1;
-    const changed = await db.dataCache.updateMany({ where: { key, payload: row.payload }, data: { payload: String(next) } });
-    if (changed.count === 1) return next;
-  }
-  return 0;
+  const key = `${COUNT_PREFIX}${userId}:${hour.toISOString().slice(0, 13)}`;
+  const expires = new Date(hour.getTime() + 2 * HOUR_MS);
+  const rows = await db.$queryRaw<{ payload: string }[]>`
+    INSERT INTO "DataCache" ("key", "provider", "fetchedAt", "expiresAt", "payload")
+    VALUES (${key}, ${PROVIDER}, ${now.toISOString()}::timestamp(3), ${expires.toISOString()}::timestamp(3), '1')
+    ON CONFLICT ("key") DO UPDATE SET "payload" = ((CASE WHEN "DataCache"."payload" ~ '^[0-9]{1,9}$' THEN "DataCache"."payload"::integer ELSE 0 END) + 1)::text
+    RETURNING "payload"`;
+  const count = Number.parseInt(rows[0]?.payload ?? "", 10);
+  if (!Number.isInteger(count) || count < 1) throw new Error("the listing photo count could not be read");
+  return count;
+}
+
+/** Deletes the hourly counts whose time is over (each is kept two hours). How many went. */
+export async function sweepListingPhotoCounts(now = new Date()): Promise<number> {
+  const gone = await db.dataCache.deleteMany({ where: { key: { startsWith: COUNT_PREFIX }, expiresAt: { lt: now } } });
+  return gone.count;
 }
