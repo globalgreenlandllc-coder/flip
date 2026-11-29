@@ -19,10 +19,13 @@ export type RunKind = "analyze" | "quick";
  * failed  - the AI answered and something went wrong after: paid for.
  * free    - ended without an answer from the AI: no photos, no price, a
  *           blocked link, an AI service that never answered. Not paid for.
+ * refused - (AI pictures only) the picture service turned the photo or the
+ *           instruction down. Not paid for, but counted: a person whose
+ *           photos keep being refused is paused for the day (usage/pictures.ts).
  *
  * A run that is turned away by a limit leaves no row at all.
  */
-export type RunStatus = "started" | "ok" | "failed" | "free";
+export type RunStatus = "started" | "ok" | "failed" | "free" | "refused";
 
 /** A function runs for two minutes at most. After this long a "started" row is a run that died, not one in flight. */
 export const STARTED_COUNTS_FOR_MINUTES = 15;

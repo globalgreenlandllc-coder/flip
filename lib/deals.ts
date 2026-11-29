@@ -5,6 +5,7 @@ import type { ListingInfo } from "@/lib/listing/fetch-listing";
 import type { SubjectSources } from "@/lib/listing/subject";
 import type { DataSource } from "@/lib/data/house-data";
 import type { StoredScenario } from "@/lib/api/scenario";
+import type { PictureRef } from "@/lib/api/pictures";
 
 /** Everything needed to re-render a saved deal. Stored as JSON. */
 export interface DealPayload {
@@ -24,6 +25,12 @@ export interface DealPayload {
    * always hold the analysis' numbers.
    */
   scenario?: StoredScenario;
+  /**
+   * The AI before/after pictures made for this deal's rooms (2026-11-28): which room, renovated or staged, the work it
+   * shows. The pictures and the photos they were made from are kept privately in storage (lib/pictures/storage.ts) and
+   * read back through /api/v1/pictures; none of their image data is in the payload.
+   */
+  pictures?: PictureRef[];
 }
 
 /**

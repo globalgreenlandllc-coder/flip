@@ -2,6 +2,9 @@ import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { limitsFromEnv } from "@/lib/usage/limits";
 import { rentcastFromEnv } from "@/lib/data/house-data";
+import { picturesSetUp } from "@/lib/pictures/enabled";
+import { KEEP_UNSAVED_DAYS } from "@/lib/pictures/cleanup";
+import { pictureLimitsFromEnv, type PictureLimits } from "@/lib/usage/pictures";
 import { Logo } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
 import { VerdictBadge } from "@/components/ui/verdict";
@@ -16,7 +19,7 @@ import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/componen
  * been tested yet; without, it says the numbers are a demo.
  */
 
-const faq = (realSales: boolean) => [
+const faq = (realSales: boolean, pictures: PictureLimits | null) => [
   { q: "Is this an appraisal?", a: "No. It is a decision tool built the way a good appraiser and a good flipper think: comps with visible adjustments, a ceiling for the neighborhood, and deal math with every assumption on the page. Verify before you close. The sample deal on this page is made up: its house, values and costs are illustrations." },
   { q: "What happens when I change the sample's price?", a: "The buying costs, the loan interest and the profit are worked out again together, by the same engine a report runs. The most you can offer stays where it is: it comes from the resale value, the work and the target, not from the price, and the line on the slider shows where your price sits against it. The sample's resale value and its work stay the same." },
   realSales
@@ -30,8 +33,20 @@ const faq = (realSales: boolean) => [
     : { q: "What is the block's ceiling?", a: "We take every renovated sale in the neighborhood over the last year and find the price per square foot the top decile clears. If the comp math says $700k but the block has never cleared $640k, the report says $640k, and tells you not to put a $60k kitchen in a house that will not pay for it." },
   { q: "What if the listing site blocks the link?", a: "Some portals block automated reads some of the time. When that happens the page says so and you drop the photos in directly, or use the browser button. Everything else works the same." },
   { q: "Are the paid plans on sale?", a: "Not yet. RenoFlip is free during the beta. The plans shown under Pricing are what is planned: they are not on sale, no card is asked for, and how many reports the monthly plan includes is not decided yet." },
-  { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, and a published accuracy number for your metro. On your own house: choosing between renovation levels, your crew's prices and the timeline, as the sample on this page shows." },
-  { q: "Who can see my deals?", a: "Only you. Photos are analyzed and not used for anything else, and RenoFlip keeps no listing photos." },
+  pictures
+    ? { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on once paid plans exist (during the beta it is free within a monthly allowance; nothing is for sale now)." }
+    : { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, and a published accuracy number for your metro. On your own house: choosing between renovation levels, your crew's prices and the timeline, as the sample on this page shows." },
+  ...(pictures
+    ? [
+        {
+          q: "How do the AI pictures work?",
+          a: `In Deal Studio you can have RenoFlip draw a room after the work your plan chose, or staged for listing photos, from your own photo of it. The photo is sent to OpenAI to draw the picture. By default OpenAI does not train its models on what is sent through its API, and it may keep it for up to 30 days to check for abuse. Every picture is an AI concept: it shows a possible look, not the house's condition, hidden problems or what it will sell for, and it says so on the picture itself. A staged picture says “virtually staged”, as many listing rules require. During the beta each person can make ${pictures.monthlyPictures} renovation picture${pictures.monthlyPictures === 1 ? "" : "s"} and ${pictures.monthlyStaging} staged one${pictures.monthlyStaging === 1 ? "" : "s"} a month, free.`,
+        },
+      ]
+    : []),
+  pictures
+    ? { q: "Who can see my deals?", a: `You, and RenoFlip's owner, who runs the site and can see saved deals, the photos you add and the AI pictures, to support you and check the service. Nobody else. Photos are read to analyze the house and not used for anything else. When you make an AI picture of a room, that one photo and the picture are kept privately with your deal and deleted with it; pictures on a result you don't save are deleted after ${KEEP_UNSAVED_DAYS} days. RenoFlip keeps no listing photos.` }
+    : { q: "Who can see my deals?", a: "You, and RenoFlip's owner, who runs the site and can see saved deals to support you and check the service. Nobody else. Photos are analyzed and not used for anything else, and RenoFlip keeps no listing photos." },
   {
     q: "What does RenoFlip record about visits?",
     a: "When you are signed in, RenoFlip keeps your account with each page you open: the page, the time, the city your internet address is in, the kind of device, the browser or app, and the site or ad that sent you. When you are not signed in, it keeps the same without an account, under a code that changes every day; it never keeps your internet address and sets no cookie. Visits are deleted after about 13 months.",
@@ -129,6 +144,8 @@ export default async function Landing() {
   const { monthlyAnalyses } = limitsFromEnv();
   // Are real sold prices connected? The page says what is true either way.
   const realSales = rentcastFromEnv() !== null;
+  // The page says AI pictures exist only where they are set up, with the allowance the server enforces.
+  const pictures = picturesSetUp() ? pictureLimitsFromEnv() : null;
 
   return (
     <div className="flex-1 bg-[#f7f8fa] text-[#141820]">
@@ -192,7 +209,7 @@ export default async function Landing() {
               </div>
               <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">Explore a kitchen and an exterior concept, each tied to a sample budget. The pictures are illustrations of the idea.</p>
             </div>
-            <BeforeAfter />
+            <BeforeAfter picturesOn={pictures !== null} />
           </section>
 
           {/* The approach: more renovation or more return, on the sample */}
@@ -319,7 +336,7 @@ export default async function Landing() {
             </H2>
           </div>
           <div className="divide-y divide-[#dfe3e8] border-y border-[#dfe3e8]">
-            {faq(realSales).map((f) => (
+            {faq(realSales, pictures).map((f) => (
               <details key={f.q} className="group py-5">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold [&::-webkit-details-marker]:hidden">
                   {f.q}

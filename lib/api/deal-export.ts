@@ -57,6 +57,8 @@ export interface ExportInput {
   /** The person's scenario; null when they changed nothing or the deal cannot be changed. */
   scenario: ExportScenario | null;
   exportedAt: Date;
+  /** The rooms' AI pictures made for this deal: which room, what they show. Never their image data. */
+  pictures?: { room: string; mode: "renovate" | "stage"; work: string; madeAt: string }[];
 }
 
 const pct = (n: number | null) => (n === null ? null : Math.round(n * 10000) / 100);
@@ -155,6 +157,14 @@ export function buildDealExport(x: ExportInput) {
       condition: c.sale.condition,
       sqft: c.sale.sqft,
     })),
+    // The AI pictures exist with the deal in RenoFlip; the file names them, without their image data.
+    aiPictures: (x.pictures ?? []).map((pic) => ({
+      room: pic.room,
+      kind: pic.mode === "stage" ? "AI concept · virtually staged" : "AI concept",
+      shows: pic.work,
+      made: pic.madeAt,
+    })),
+    aiPicturesNote: (x.pictures ?? []).length ? "AI concepts of a possible look, drawn from the person's own photos: not the house's condition, hidden problems or its value. Say a staged picture is virtually staged wherever it is used, as many listing rules require. The pictures themselves stay in RenoFlip." : null,
   };
 }
 

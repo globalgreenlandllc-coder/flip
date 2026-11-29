@@ -18,6 +18,9 @@ import { AssessmentView, ListingCard } from "./assessment-view";
 import { OfferLab, SaveScenarioButton, useStudio } from "./studio";
 import { AdvisorPanel, CompsForPlan } from "./advisor";
 import { RoomViews } from "./room-views";
+import type { PictureKit } from "./room-pictures";
+import type { PictureRef } from "@/lib/api/pictures";
+import type { PictureAllowance } from "@/lib/usage/pictures";
 import { ExportControls } from "./export-controls";
 import { buildDealExport, exportFileName } from "@/lib/api/deal-export";
 import { resaleIsEstimate as scopeResaleIsEstimate } from "@/lib/engine/advisor";
@@ -69,6 +72,11 @@ export interface ResultViewProps {
   save?: { kind: "new"; payload: DealPayload } | { kind: "saved"; dealId: string };
   /** A saved deal's scenario to open on (lib/api/scenario.ts readScenario). */
   scenario?: OpenScenario | null;
+  /**
+   * AI before/after pictures of the rooms (2026-11-28): whether they are set up on this site, the ones a saved deal
+   * keeps, and where the person's month stands. Absent: no pictures (Quick numbers has no photos).
+   */
+  pictures?: { enabled: boolean; list: PictureRef[]; allowance: PictureAllowance | null };
   back?: { href: string; label: string };
 }
 
@@ -337,6 +345,9 @@ export function ResultView(p: ResultViewProps) {
   const tabsId = useId();
   const panel = (key: TabKey) => ({ id: `${tabsId}-${key}-panel`, role: "tabpanel", "aria-labelledby": `${tabsId}-${key}`, tabIndex: 0, hidden: tab !== key, "data-panel": key });
   const shown = studio.shown;
+  // The rooms' AI pictures: those the deal keeps, and those made on this screen (kept with the deal when it is saved).
+  const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
+  const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(p.pictures?.allowance ?? null);
   // Export (Deal Studio part 3): the numbers on the screen, with their marks; built only when the button is pressed.
   // The deal's own name (its address, as My deals shows it), not the page heading ("This house" on New analysis).
   const exportTitle = p.save?.kind === "new" ? dealTitle(p.save.payload) : p.title;
@@ -351,6 +362,7 @@ export function ResultView(p: ResultViewProps) {
       analysisEstimate: studio.advisor ? studio.advisor.base.analysisEstimated : resaleIsEstimate(report.deal),
       assessment: p.assessment ?? null,
       plan: p.plan ?? null,
+      pictures: pictureList.map((r) => ({ room: r.room, mode: r.mode, work: r.work, madeAt: r.madeAt })),
       scenario:
         studio.changed && studio.inputs && studio.live
           ? {
@@ -375,6 +387,17 @@ export function ResultView(p: ResultViewProps) {
     });
   // A new result once saved: the deal it became, and the scenario it holds (null: the analysis' own numbers).
   const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null } | null>(null);
+  const pictureKit: PictureKit | undefined = p.pictures
+    ? {
+        enabled: p.pictures.enabled,
+        list: pictureList,
+        add: (ref) => setPictureList((now) => [...now.filter((r) => r.id !== ref.id), ref]),
+        allowance: pictureAllowance,
+        setAllowance: setPictureAllowance,
+        // A saved deal (or this result once saved) keeps a new picture at once; before saving, Save keeps them.
+        dealId: p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null),
+      }
+    : undefined;
   const Title = p.titleAs ?? "h2";
   const subject = report.subject;
   const subtitle = p.subtitle ?? houseLine(subject, p.sources, demo);
@@ -420,7 +443,7 @@ export function ResultView(p: ResultViewProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <ExportControls build={buildExport} fileName={() => exportFileName(exportTitle, new Date())} />
-          {p.save?.kind === "new" && <SaveDealButton payload={p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept })} />}
+          {p.save?.kind === "new" && <SaveDealButton payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept })} />}
           {p.actions}
         </div>
       </div>
@@ -444,7 +467,7 @@ export function ResultView(p: ResultViewProps) {
         {p.assessment && p.assessment.rooms.length > 0 ? (
           <>
             <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, what to keep, and the work the plan does there. Choosing the work here is the same as under Renovation budget.</p>
-            <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} />
+            <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} pictures={pictureKit} />
           </>
         ) : (
           <>

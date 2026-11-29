@@ -8,6 +8,8 @@ import { DeleteDealButton } from "@/components/app/delete-deal-button";
 import { money } from "@/components/ui/format";
 import { AREA_TIME_ZONE } from "@/lib/area";
 import { readScenario } from "@/lib/api/scenario";
+import { cleanPictureRefs } from "@/lib/api/pictures";
+import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +23,8 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   const demo = isDemoProvider(deal.provider);
   const untested = isUntestedProvider(deal.provider);
   const quick = !payload.assessment;
+  // The rooms' AI pictures this deal keeps (shown without being made again), where there are rooms to show.
+  const pictures = quick ? undefined : { enabled: picturesSetUp(), list: cleanPictureRefs(payload.pictures), allowance: userId ? await pictureMonth(userId) : null };
   const saved = deal.createdAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: AREA_TIME_ZONE });
 
   return (
@@ -46,6 +50,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
       // Deal Studio: the person's saved scenario, if one is kept, to open on; saving replaces it (one per deal).
       save={{ kind: "saved", dealId: deal.id }}
       scenario={readScenario(payload.scenario)}
+      pictures={pictures}
     />
   );
 }
