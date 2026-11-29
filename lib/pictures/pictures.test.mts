@@ -181,3 +181,18 @@ test("a refusal about money stops pictures; others do not", () => {
   assert.equal(isBillingError(400, { error: { message: "Invalid size" } }), false);
   assert.equal(existsSync(path.join(tmpdir())), true);
 });
+
+test("pictures are set up with a key and a store: a read-write token, a store connected through the project's identity, or the stand's folder", async () => {
+  const { picturesSetUp } = await import("./enabled.ts");
+  const { pictureStorage } = await import("./storage.ts");
+  const key = { OPENAI_API_KEY: "sk-test" };
+  // How Vercel now connects a new store: no token, a store id (the library signs in with the project's OIDC identity).
+  assert.equal(picturesSetUp({ ...key, BLOB_STORE_ID: "store_abc123" }), true);
+  assert.equal(pictureStorage({ BLOB_STORE_ID: "store_abc123" })?.kind, "blob");
+  assert.equal(picturesSetUp({ ...key, BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_x_y" }), true);
+  assert.equal(picturesSetUp({ ...key, FLIP_PICTURES_DIR: "/tmp/x" }), true);
+  // Either half missing: off.
+  assert.equal(picturesSetUp(key), false);
+  assert.equal(picturesSetUp({ BLOB_STORE_ID: "store_abc123" }), false);
+  assert.equal(picturesSetUp({ ...key, BLOB_STORE_ID: "  " }), false);
+});
