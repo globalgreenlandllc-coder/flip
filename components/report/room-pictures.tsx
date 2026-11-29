@@ -92,10 +92,13 @@ function BeforeAfter({ before, after, label, beforeLabel, onMissing }: { before:
   );
 }
 
+/** The month's allowance in words. Every number is the server's own (the limits it enforces), never one typed here. */
 const allowanceWords = (a: PictureAllowance | null) =>
-  a
-    ? `${Math.max(0, a.picture.limit - a.picture.used)} of ${a.picture.limit} renovation pictures and ${Math.max(0, a.stage.limit - a.stage.used)} of ${a.stage.limit} staging pictures left this month, free on your plan.`
-    : "10 renovation pictures and 5 staging pictures a month, free on your plan.";
+  !a
+    ? "Renovation and staging pictures have a monthly allowance, free on your plan."
+    : a.unread
+      ? `${a.picture.limit} renovation pictures and ${a.stage.limit} staging pictures a month, free on your plan.`
+      : `${Math.max(0, a.picture.limit - a.picture.used)} of ${a.picture.limit} renovation pictures and ${Math.max(0, a.stage.limit - a.stage.used)} of ${a.stage.limit} staging pictures left this month, free on your plan.`;
 
 /**
  * A room's picture area (2026-11-28): its photo (`photo`, the room view's own), and, when asked, an AI picture of the

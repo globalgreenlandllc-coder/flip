@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import { ClerkProvider } from "@clerk/nextjs";
 import { VisitBeacon } from "@/components/visit-beacon";
 import { rentcastFromEnv } from "@/lib/data/house-data";
+import { siteWords } from "@/lib/site";
 import "./globals.css";
 
 // Plus Jakarta Sans, kept with the app (SIL Open Font License, app/fonts/OFL.txt): nothing is fetched to build or show it.
@@ -28,17 +29,18 @@ const siteUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
  */
 export function generateMetadata(): Metadata {
   const realSales = rentcastFromEnv() !== null;
+  const words = siteWords(realSales);
   const tells = "it reads the photos room by room and tells you what to offer, what to renovate, how much you put in and what you would make";
   return {
     metadataBase: new URL(siteUrl),
-    title: { default: "RenoFlip: find a house to flip and know the numbers before you offer", template: "%s · RenoFlip" },
+    title: { default: words.title, template: "%s · RenoFlip" },
     description: realSales
       ? `RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring: ${tells}. Sold prices from public records where a house can be looked up, with an estimate not yet accuracy-tested. Free to start, no card.`
       : `RenoFlip checks a house you bring: ${tells}. The sales behind the resale numbers are demo data for now, and marked DEMO. Free to start, no card.`,
     openGraph: {
       siteName: "RenoFlip",
       type: "website",
-      title: "RenoFlip: find the flip, know the numbers",
+      title: words.shortTitle,
       description: realSales
         ? "Find houses for sale worth a look, or check one: a renovation plan from the photos, the most you can offer, the cash you need and what is left. Sold prices from public records where a house can be looked up; the estimate is not yet accuracy-tested."
         : "Check a house: a renovation plan from the photos, the most you can offer, the cash you need and what is left. The sales behind the resale numbers are demo data for now.",

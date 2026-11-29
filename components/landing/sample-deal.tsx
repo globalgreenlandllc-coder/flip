@@ -2,23 +2,26 @@
 
 import { createContext, useContext, useState } from "react";
 import Link from "next/link";
-import { costsAt, evaluateDeal } from "@/lib/engine/deal";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
-import type { DealInputs, DealResult } from "@/lib/engine/types";
+import { liveNumbers, type StudioInputs } from "@/lib/engine/studio";
+import type { DealResult } from "@/lib/engine/types";
 import { Icon } from "@/components/ui/icon";
 
 /*
  * The landing page's sample deal ("SAMPLE DATA · Illustrative scenario"): one made-up house, three sample renovation
- * levels, a price slider and a crew-cost toggle. Only the inputs below are hand-picked; every number shown is
- * RenoFlip's own engine (lib/engine) with its default terms: the most to offer, the cash, the profit, the downside
- * (resale −10%, renovation +20%) and what one more month of holding and loan costs does to it.
+ * levels, a price slider and a crew-cost toggle. Only the inputs below are hand-picked; every number shown is worked
+ * out by the function a result's own screen uses (lib/engine/studio.ts liveNumbers, on lib/engine/deal.ts) with the
+ * default terms: the most to offer, the cash, the profit, the downside (resale −10%, renovation +20%) and what one
+ * more month of holding and loan costs does to it. Nothing is worked out a second way here.
  *
- * It reads the way a result reads (2026-11-29): For sale at → Offer up to → Put in → Sells for → You make, and the
- * profit wears one of three colours: good (it makes the target), thin (a profit under the target), bad (a loss). The
+ * It reads the way a result reads (2026-11-29): For sale at → Offer up to → Put in → Sells for about → You make
+ * about, and the profit wears one of three colours with its words: good (it makes the target), thin (a profit under
+ * the target), bad (a loss), told apart by the engine's own comparisons (deal.ts: profit >= target, profit > 0). The
  * band under the line says the engine's own verdict in plain words, so a profit that makes the target but fails the
  * downside test is never dressed as a plain yes.
  *
- * It is a sample: nothing here is a real house.
+ * It is a sample: nothing here is a real house. A result on a real house never says "the numbers work": on real sold
+ * prices it is marked UNTESTED and says CHECK FIRST (lib/engine/gate.ts), and the panel says so beside its verdict.
  */
 
 interface Strategy {
@@ -49,12 +52,13 @@ const short = (n: number) => `${n < 0 ? "−" : ""}$${(Math.abs(n) / 1000).toFix
 
 interface Scenario {
   strategy: Strategy;
-  terms: DealInputs;
+  /** The profit the most-to-offer is solved for. */
+  target: number;
   deal: DealResult;
   /** The work as entered, and the reserve RenoFlip adds to it. */
   rehab: number;
   reserve: number;
-  /** The cash the project needs from the buyer: every cost paid before the sale, less what the lender funds (as Deal Studio works it out, lib/engine/studio.ts). */
+  /** The cash the project needs from the buyer: every cost paid before the sale, less what the lender funds. */
   cash: number;
   /** Buying, loan, holding and selling costs together. */
   otherCosts: number;
@@ -65,17 +69,30 @@ interface Scenario {
   downsideLater: number;
 }
 
+const T = DEFAULT_DEAL_TERMS;
+
+/** The sample at a price, a renovation level and a crew: every figure from the result screen's own function (liveNumbers). */
 function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const rehab = Math.round(strategy.rehab * (crew ? CREW : 1));
-  const terms: DealInputs = { ...DEFAULT_DEAL_TERMS, askingPrice: price, rehab, holdingMonths: strategy.months };
-  const deal = evaluateDeal(strategy.arv, terms);
-  const downArv = strategy.arv * 0.9;
-  const downRehab = deal.rehabWithReserve * 1.2;
-  const downside = costsAt(price, downArv, downRehab, terms).profit;
-  const downsideLater = costsAt(price, downArv, downRehab, { ...terms, holdingMonths: strategy.months + 1 }).profit;
-  const cash = deal.totalCost - deal.closingSell - terms.financing.ltc * (price + deal.rehabWithReserve);
+  const inputs: StudioInputs = {
+    purchase: price,
+    months: strategy.months,
+    targetProfit: T.targetProfit,
+    rate: T.financing.rate,
+    ltc: T.financing.ltc,
+    points: T.financing.points,
+    monthlyHolding: T.monthlyHolding,
+    closingBuyPct: T.closingBuyPct,
+    closingSellPct: T.closingSellPct,
+    reserve: T.hiddenRiskReserve,
+  };
+  const live = liveNumbers(rehab, strategy.arv, inputs, ASKING);
+  const { deal } = live;
+  // The engine's worst case is that corner of its stress test: resale −10%, the work +20%.
+  const downside = deal.worstCaseProfit;
+  const downsideLater = live.downsideWithMonth;
   const otherCosts = deal.holdingCost + deal.financingCost + deal.closingBuy + deal.closingSell;
-  return { strategy, terms, deal, rehab, reserve: deal.rehabWithReserve - rehab, cash, otherCosts, downside, monthCost: downside - downsideLater, downsideLater };
+  return { strategy, target: inputs.targetProfit, deal, rehab, reserve: deal.rehabWithReserve - rehab, cash: live.cashNeeded, otherCosts, downside, monthCost: downside - downsideLater, downsideLater };
 }
 
 interface Sample {
@@ -85,6 +102,8 @@ interface Sample {
   setPlan: (id: Strategy["id"]) => void;
   crew: boolean;
   setCrew: (on: boolean) => void;
+  /** Everything back to where the sample starts: the asking price, the market-ready level, no crew discount. */
+  reset: () => void;
 }
 
 const SampleContext = createContext<Sample | null>(null);
@@ -100,7 +119,12 @@ export function SampleDealProvider({ children }: { children: React.ReactNode }) 
   const [price, setPrice] = useState(ASKING);
   const [plan, setPlan] = useState<Strategy["id"]>("ready");
   const [crew, setCrew] = useState(false);
-  return <SampleContext.Provider value={{ price, setPrice, plan, setPlan, crew, setCrew }}>{children}</SampleContext.Provider>;
+  const reset = () => {
+    setPrice(ASKING);
+    setPlan("ready");
+    setCrew(false);
+  };
+  return <SampleContext.Provider value={{ price, setPrice, plan, setPlan, crew, setCrew, reset }}>{children}</SampleContext.Provider>;
 }
 
 /** good: the profit makes the target. thin: a profit under it. bad: a loss. (The colours are app/globals.css's --good, --thin, --bad.) */
@@ -108,17 +132,18 @@ type Tone = "good" | "thin" | "bad";
 const TEXT: Record<Tone, string> = { good: "text-[var(--good)]", thin: "text-[var(--thin)]", bad: "text-[var(--bad)]" };
 const SOFT: Record<Tone, string> = { good: "bg-[var(--good-soft)]", thin: "bg-[var(--thin-soft)]", bad: "bg-[var(--bad-soft)]" };
 const FILL: Record<Tone, string> = { good: "bg-[var(--good)]", thin: "bg-[var(--thin)]", bad: "bg-[var(--bad)]" };
-const PROFIT_WORD: Record<Tone, string> = { good: "Makes the target", thin: "Under the target", bad: "A loss" };
+/** The words that go with the colour, so the colour is never the only thing that says it (a result's own words). */
+const PROFIT_WORD: Record<Tone, string> = { good: "Makes the target", thin: "Under the target", bad: "Loses money" };
 
-const profitTone = (profit: number, target: number): Tone => (profit >= target - 0.5 ? "good" : profit > 0 ? "thin" : "bad");
+/** The engine's own comparisons (lib/engine/deal.ts evaluateDeal): the target is made at `profit >= target`, a profit is `profit > 0`. */
+const profitTone = (profit: number, target: number): Tone => (profit >= target ? "good" : profit > 0 ? "thin" : "bad");
 
 /** The engine's verdict on the sample at this price, in plain words (lib/engine/deal.ts decides it; this only says it). */
 function plainVerdict(s: Scenario): { tone: Tone; title: string; detail: string } {
-  const { deal } = s;
-  const target = s.terms.targetProfit;
+  const { deal, target } = s;
   const offer = deal.maxAllowableOffer > 0 ? `Offer ${money(deal.maxAllowableOffer)} or less to make it.` : "No price makes it.";
   if (deal.verdict === "GO") return { tone: "good", title: "The numbers work at this price.", detail: `It makes ${money(deal.profit - target)} more than the ${money(target)} target, and still makes money if the house sells for 10% less and the work costs 20% more.` };
-  if (deal.profit >= target - 0.5) return { tone: "thin", title: "It makes the target, but not if things go wrong.", detail: `If the house sells for 10% less and the work costs 20% more, it ${s.downside < 0 ? `loses ${money(s.downside)}` : "makes nothing"}.` };
+  if (deal.profit >= target) return { tone: "thin", title: "It makes the target, but not if things go wrong.", detail: `If the house sells for 10% less and the work costs 20% more, it ${s.downside < 0 ? `loses ${money(s.downside)}` : "makes nothing"}.` };
   if (deal.profit > 0) return { tone: "thin", title: "It makes money, but less than the target.", detail: `${money(target - deal.profit)} short of ${money(target)}. ${offer}` };
   return { tone: "bad", title: "It loses money at this price.", detail: `A loss of ${money(deal.profit)} after every cost. ${offer}` };
 }
@@ -137,12 +162,15 @@ function Step({ hook, label, note, last = false, children }: { hook: string; lab
 
 const BIG = "tabular block text-[24px] font-semibold leading-tight tracking-[-0.045em] lg:text-[clamp(26px,2.5vw,36px)]";
 
-/** The sample panel: the five-step line, the plain verdict, where the sale price goes, the price slider and the renovation level, the stress test. */
-export function SampleDealPanel({ cta }: { cta: { href: string; label: string } }) {
-  const { price, setPrice, plan, setPlan, crew } = useSample();
+/**
+ * The sample panel: the five-step line, the plain verdict, where the sale price goes, the price slider and the
+ * renovation level, the stress test. `realSales`: whether this deployment has real sold prices connected, for the line
+ * that says how a real house's result differs from the sample's.
+ */
+export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label: string }; realSales: boolean }) {
+  const { price, setPrice, plan, setPlan, crew, reset } = useSample();
   const s = scenario(price, STRATEGIES.find((x) => x.id === plan) ?? STRATEGIES[1], crew);
-  const { deal } = s;
-  const target = s.terms.targetProfit;
+  const { deal, target } = s;
   const tone = profitTone(deal.profit, target);
   const verdict = plainVerdict(s);
   const mao = deal.maxAllowableOffer;
@@ -192,12 +220,12 @@ export function SampleDealPanel({ cta }: { cta: { href: string; label: string } 
         >
           <strong className={`${BIG} text-[#141820]`}>{money(deal.rehabWithReserve)}</strong>
         </Step>
-        <Step hook="resale" label="Sells for" note={`After the work · ${s.strategy.months}-month hold`}>
+        <Step hook="resale" label="Sells for about" note={`After the work · ${s.strategy.months}-month hold`}>
           <strong className={`${BIG} text-[#141820]`} data-sample-arv>
             {money(deal.arv)}
           </strong>
         </Step>
-        <Step hook="profit" label="You make" note={`${price === ASKING ? "At the asking price" : `At your price of ${money(price)}`}, after every cost, before tax`} last>
+        <Step hook="profit" label="You make about" note={`${price === ASKING ? "At the asking price" : `At your price of ${money(price)}`}, after every cost, before tax`} last>
           <strong className={`${BIG} motion-safe:transition-colors motion-safe:duration-200 ${TEXT[tone]}`} data-tone={tone}>
             {signed(deal.profit)}
           </strong>
@@ -216,6 +244,12 @@ export function SampleDealPanel({ cta }: { cta: { href: string; label: string } 
           <strong className={`font-bold ${TEXT[verdict.tone]}`}>{verdict.title}</strong> {verdict.detail}
         </p>
       </div>
+      {/* Beside the sample's verdict: what a real house's result says instead. A result never says "the numbers work". */}
+      <p className="mx-5 mt-2 px-1 text-xs leading-relaxed text-[#626a77] sm:mx-6" data-sample-real>
+        {realSales
+          ? "That is this sample's made-up arithmetic. A result on a real house puts the deal in the same line, but built on real sold prices it is marked UNTESTED and says CHECK FIRST, never “the numbers work”: the estimate behind it has not been accuracy-tested yet."
+          : "That is this sample's made-up arithmetic. A result on a real house puts the deal in the same line; on this site its resale numbers rest on demo sales, and it is marked DEMO."}
+      </p>
 
       {/* Where the sale price goes. */}
       <div className="mx-5 mt-5 sm:mx-6" data-sample-bar>
@@ -259,12 +293,14 @@ export function SampleDealPanel({ cta }: { cta: { href: string; label: string } 
             <label htmlFor="sample-price" className="font-semibold">
               What would you pay? <span className="tabular ml-1 text-[#141820]" data-sample-your-price>{money(price)}</span>
             </label>
-            <button type="button" onClick={() => setPrice(ASKING)} className="text-xs text-[#5d6574] underline underline-offset-4">
+            {/* The whole sample: the price, the renovation level and the crew discount. */}
+            <button type="button" onClick={reset} className="text-xs text-[#5d6574] underline underline-offset-4">
               Reset sample
             </button>
           </div>
           <div className="relative mt-4 flex h-[22px] items-center">
-            <input id="sample-price" type="range" min={MIN} max={MAX} step={1_000} value={price} onChange={(e) => setPrice(Number(e.target.value))} className="relative z-10 w-full cursor-ew-resize" aria-valuetext={`${money(price)}: ${verdict.title}`} data-sample-price />
+            {/* The slider says its price; the verdict is said once, by the band above (a live region). */}
+            <input id="sample-price" type="range" min={MIN} max={MAX} step={1_000} value={price} onChange={(e) => setPrice(Number(e.target.value))} className="relative z-10 w-full cursor-ew-resize" aria-valuetext={money(price)} data-sample-price />
             <span className="pointer-events-none absolute top-0.5 h-5 border-l border-dashed border-[#282e39]" style={{ left: `${limitAt}%` }} aria-hidden />
           </div>
           <div className="mt-1.5 flex justify-between gap-2 text-xs text-[#6a7280]">
@@ -328,13 +364,13 @@ export function StrategyChooser() {
   return (
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16" data-strategies>
       <div>
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#b9411d]">It knows which work pays</p>
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#b9411d]">Which work pays for itself</p>
         <h2 className="mt-4 text-[36px] font-semibold leading-[1.08] tracking-[-0.055em] text-[#141820] sm:text-[52px]">
           More renovation.
           <br />
           <span className="text-[#7a818d]">Or more return?</span>
         </h2>
-        <p className="mt-5 max-w-md leading-relaxed text-[#596170]">The best-looking plan is not always the one that leaves the most. RenoFlip prices each level of work, estimates what it adds to the sale, and shows which one leaves you more.</p>
+        <p className="mt-5 max-w-md leading-relaxed text-[#596170]">The best-looking plan is not always the one that leaves the most. RenoFlip prices each level of work, estimates what it adds to the sale, and shows which one that estimate says leaves you more.</p>
         <button type="button" aria-pressed={crew} onClick={() => setCrew(!crew)} className="mt-6 inline-flex items-center gap-3 text-sm font-semibold text-[#141820]" data-sample-crew>
           <span className={`relative h-5 w-9 rounded-full motion-safe:transition-colors ${crew ? "bg-orange" : "bg-[#7f8794]"}`} aria-hidden>
             <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow motion-safe:transition-all ${crew ? "left-[18px]" : "left-0.5"}`} />
@@ -351,7 +387,7 @@ export function StrategyChooser() {
         <div className="divide-y divide-[#e6e9ee]">
           {all.map((x) => {
             const on = x.strategy.id === plan;
-            const tone = profitTone(x.deal.profit, x.terms.targetProfit);
+            const tone = profitTone(x.deal.profit, x.target);
             return (
               <button
                 key={x.strategy.id}
@@ -375,7 +411,7 @@ export function StrategyChooser() {
                   <strong className="tabular text-lg font-semibold">{short(x.deal.rehabWithReserve)}</strong>
                 </span>
                 <span>
-                  <small className="block text-xs text-[#626a77]">You make</small>
+                  <small className="block text-xs text-[#626a77]">You make about</small>
                   <strong className={`tabular text-lg font-semibold ${TEXT[tone]}`}>
                     {short(x.deal.profit)}
                     {x.deal.profit <= 0 && <small className="ml-1 text-xs font-semibold">loss</small>}
@@ -388,7 +424,7 @@ export function StrategyChooser() {
             );
           })}
         </div>
-        <p className="mt-4 text-xs leading-relaxed text-[#626a77]">A sample: each strategy changes the sample&apos;s work, resale value and hold together, and the crew discount is illustrative. On a real result, Deal Studio compares approaches like these on your house, lets you change each line and type your own crew&apos;s discount; what a level of work adds to the sale is an estimate there, and is marked as one.</p>
+        <p className="mt-4 text-xs leading-relaxed text-[#626a77]">A sample: each strategy changes the sample&apos;s work, resale value and hold together, and the crew discount is illustrative. On a real result, Deal Studio compares approaches like these on your house, lets you change each line and type your own crew&apos;s discount. There the costs are placeholder contractor rates for the Seattle area, not quotes, and what a level of work adds to the sale comes from placeholder rates too: an estimate, marked ESTIMATE.</p>
       </div>
     </div>
   );

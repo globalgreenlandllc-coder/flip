@@ -2,8 +2,10 @@ import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { rentcastFromEnv } from "@/lib/data/house-data";
+import { siteWords } from "@/lib/site";
 
-export const alt = "RenoFlip: find the flip, know the numbers";
+// True with or without the deal finder (a fixed line: it cannot ask what this deployment has connected).
+export const alt = "RenoFlip: know the numbers on a house before you offer";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -14,6 +16,7 @@ export default async function OpenGraphImage() {
   const src = `data:image/jpeg;base64,${photo}`;
   // The deal finder needs real sold prices: the card says "one it finds" only where it can search.
   const finds = rentcastFromEnv() !== null;
+  const [first, second] = siteWords(finds).lines;
   return new ImageResponse(
     (
       <div style={{ display: "flex", width: "100%", height: "100%", background: "#f7f8fa", color: "#141820", fontFamily: "sans-serif" }}>
@@ -30,8 +33,8 @@ export default async function OpenGraphImage() {
             </div>
           </div>
           <div style={{ display: "flex", flexDirection: "column" }}>
-            <div style={{ fontSize: 64, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3 }}>Find the flip.</div>
-            <div style={{ fontSize: 64, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3, color: "#7a818d" }}>Know the numbers.</div>
+            <div style={{ fontSize: 64, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3 }}>{first}</div>
+            <div style={{ fontSize: 64, fontWeight: 700, lineHeight: 1.06, letterSpacing: -3, color: "#7a818d" }}>{second}</div>
             <div style={{ marginTop: 26, fontSize: 24, lineHeight: 1.45, color: "#596170" }}>
               {/* One string: the image renderer takes a single text child here. */}
               {`What to offer, what to renovate, how much you put in and what you would make, on a house you bring${finds ? " or one it finds" : ""}.`}

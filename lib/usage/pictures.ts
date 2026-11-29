@@ -64,6 +64,8 @@ export interface PictureAllowance {
   stage: { used: number; limit: number };
   /** ISO date the counts start again. */
   resetsOn: string;
+  /** Set when the month could not be read: the limits are the ones in force, and `used` says nothing. */
+  unread?: true;
 }
 
 const startedSince = (at: Date) => new Date(at.getTime() - STARTED_COUNTS_FOR_MINUTES * 60_000);
@@ -79,6 +81,11 @@ export function allowanceOf(limits: PictureLimits, used: Record<PictureKind, num
 
 export async function pictureAllowance(store: PictureStore, limits: PictureLimits, userId: string, at: Date): Promise<PictureAllowance> {
   return allowanceOf(limits, await store.monthUsed({ userId, monthStart: monthStart(at), startedSince: startedSince(at) }), at);
+}
+
+/** The allowance when the month cannot be read: the limits in force, and nothing claimed about what was used. */
+export function unreadAllowance(limits: PictureLimits, at: Date): PictureAllowance {
+  return { ...allowanceOf(limits, { picture: 0, stage: 0 }, at), unread: true };
 }
 
 export type PictureAdmission = { ok: true; runId: string } | { ok: false; reason: "monthly" | "daily" | "refusals"; message: string; retryAfterSeconds: number };

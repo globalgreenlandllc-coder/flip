@@ -44,7 +44,8 @@ test("the sold-price lookups: everyone has a share, an admin is bounded by the w
   assert.equal(boss?.key, ann?.key);
   // A script (nobody) and a share set on the project.
   assert.deepEqual((await rentcastFor(null, isAdmin, env))?.budget, DEFAULT_DATA_BUDGET);
-  assert.deepEqual((await rentcastFor("user_boss", isAdmin, { ...env, FLIP_RENTCAST_REQUESTS: "40", FLIP_RENTCAST_PER_PERSON: "10" }))?.budget, { requests: 40, perPerson: 40, windowDays: 31 });
+  assert.deepEqual((await rentcastFor("user_boss", isAdmin, { ...env, FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" }))?.budget, { requests: 900, perPerson: 900, windowDays: 31 });
+  assert.deepEqual((await rentcastFor("user_ann", isAdmin, { ...env, FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" }))?.budget, { requests: 900, perPerson: 50, windowDays: 31 });
   // Not connected: nobody is asked who they are.
   let asked = 0;
   assert.equal(await rentcastFor("user_boss", async () => (asked++, true), {}), null);

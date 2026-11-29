@@ -55,7 +55,8 @@ export const DEFAULT_LIMITS: UsageLimits = {
   attemptsPerWindow: 30,
   quickPerWindow: 60,
   windowMinutes: 10,
-  dailyAnalysesAll: 150,
+  // Sign-ups are open (2026-11-29): this, with the lookup budget, is what bounds a day's bill, whatever the number of accounts.
+  dailyAnalysesAll: 60,
 };
 
 function whole(value: string | undefined, fallback: number): number {
@@ -159,6 +160,11 @@ export type Admission =
   | { ok: false; reason: LimitReason; message: string; retryAfterSeconds: number; usage: UsageSummary };
 
 const longDate = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+/** "about 5 hours", "under an hour": how long until a moment, for a person in any time zone (the day here is UTC's). */
+export function hoursUntil(then: Date, now: Date): string {
+  const hours = Math.round((then.getTime() - now.getTime()) / 3_600_000);
+  return hours < 1 ? "under an hour" : `about ${hours} hour${hours === 1 ? "" : "s"}`;
+}
 
 /**
  * Let a run in, or turn it away. The run is written down first and counted
@@ -204,7 +210,7 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
   } else if (counts.dayAll > limits.dailyAnalysesAll) {
     refusal = {
       reason: "daily",
-      message: "RenoFlip has reached today's limit on analyses for everyone. It opens again tomorrow. Quick numbers and your saved deals still work.",
+      message: `RenoFlip has run all the full analyses it allows in one day, for everyone together. It opens again in ${hoursUntil(nextDayStart(at), at)}. Quick numbers and your saved deals still work.`,
       retryAfterSeconds: Math.ceil((nextDayStart(at).getTime() - at.getTime()) / 1000),
     };
   }

@@ -6,6 +6,7 @@ import { picturesSetUp } from "@/lib/pictures/enabled";
 import { KEEP_UNSAVED_DAYS } from "@/lib/pictures/cleanup";
 import { pictureLimitsFromEnv, type PictureLimits } from "@/lib/usage/pictures";
 import { withReturn } from "@/lib/auth/return-to";
+import { siteWords } from "@/lib/site";
 import { Logo } from "@/components/ui/logo";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { VerdictBadge } from "@/components/ui/verdict";
@@ -29,7 +30,7 @@ import { StartBox } from "@/components/landing/start-box";
 const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses: number) => [
   {
     q: "What does RenoFlip do?",
-    a: `It helps you decide whether a house is worth buying to renovate and sell again. ${realSales ? "Find deals looks through the homes for sale in up to five ZIP codes and gives each one a first look. " : ""}A full analysis reads a house's photos room by room, prices the work, compares the house with homes sold around it, and works out the most you can offer, the cash you need and what is left after every cost. Then Deal Studio lets you change the price, the plan and the timeline, and every number follows.`,
+    a: `It helps you decide whether a house is worth buying to renovate and sell again. ${realSales ? "Find deals looks through the homes of one kind for sale in up to five ZIP codes, in your price range, and gives each one a first look. " : ""}A full analysis reads a house's photos room by room, prices the work, compares the house with homes sold around it, and works out the most you can offer, the cash you need and what is left after every cost. Then Deal Studio lets you change the price, the plan and the timeline, and every number follows.`,
   },
   { q: "Is this an appraisal?", a: "No. It is a decision tool built the way a good appraiser and a good flipper think: comparable sales with visible adjustments, a ceiling for the neighborhood, and deal math with every assumption on the page. Verify before you close. The sample deal on this page is made up: its house, values and costs are illustrations." },
   {
@@ -187,7 +188,12 @@ export default async function Landing() {
   const { monthlyAnalyses } = limitsFromEnv();
   const analyses = `${monthlyAnalyses} full analys${monthlyAnalyses === 1 ? "is" : "es"} a month`;
   // Are real sold prices connected? The page says what is true either way, and offers the deal finder only then.
-  const realSales = rentcastFromEnv() !== null;
+  const rentcast = rentcastFromEnv();
+  const realSales = rentcast !== null;
+  // A person's share of the sold-price lookups, as the server enforces it (lib/data/budget.ts).
+  const lookups = rentcast?.budget.perPerson ?? null;
+  // "Find the flip" only where the deal finder can search (lib/site.ts).
+  const headline = siteWords(realSales).lines;
   // The page says AI pictures exist only where they are set up, with the allowance the server enforces.
   const pictures = picturesSetUp() ? pictureLimitsFromEnv() : null;
   /** A page of the workspace: a signed-out visitor creates an account first, and lands there after. */
@@ -198,17 +204,17 @@ export default async function Landing() {
       icon: "search",
       title: "Find a house, or bring one",
       text: realSales
-        ? "Search up to five ZIP codes: every home for sale gets a first look, and the promising ones stand out on a map. Or paste a listing's link, use the browser button, or drop in its photos."
+        ? "Search up to five ZIP codes for one kind of home in your price range: each home found for sale gets a first look, and the promising ones stand out on a map. Or paste a listing's link, use the browser button, or drop in its photos."
         : "Paste a listing's link, use the browser button on the listing's page, or drop in its photos with the asking price.",
     },
-    { icon: "camera", title: "The photos are read, room by room", text: "Each room gets a condition score, what needs work and what is worth keeping. That becomes a renovation plan, priced line by line (at Seattle-area rates for now; type your own), with a reserve for what photos cannot show." },
+    { icon: "camera", title: "The photos are read, room by room", text: "Each room gets a condition score, what needs work and what is worth keeping. That becomes a renovation plan, priced line by line at placeholder contractor rates for the Seattle area (type your own), with a reserve for what photos cannot show." },
     {
       icon: "calculator",
       title: "The research and the math",
       text: `${realSales ? "The house is compared with homes sold around it, from public records, every sale listed." : "The house is compared with sold homes: demo data on this site for now, and marked DEMO."} Then every cost of the deal is counted: buying, the work, the loan, holding and selling. You get the most you can offer, the cash you need and what is left for you.`,
     },
     pictures
-      ? { icon: "sparkle", title: "See it renovated, and make the plan yours", text: "From a photo of a room, RenoFlip draws an AI concept of it after the work in your plan. Change the price, a room's work, your crew's prices or the timeline, and every number follows. Save it, export it, print it." }
+      ? { icon: "sparkle", title: "Make the plan yours, and see a room after it", text: `Change the price, a room's work, your crew's prices or the timeline, and every number follows. Ask for a picture of a room and RenoFlip draws an AI concept of it after the work in your plan (${pictures.monthlyPictures} a month). Save it, export it, print it.` }
       : { icon: "sliders", title: "Make the plan yours", text: "Change the price, a room's work, your crew's prices or the timeline, and every number follows. Save it, export it, print it." },
   ];
 
@@ -224,14 +230,14 @@ export default async function Landing() {
               <Eyebrow center>For house flippers, contractors and small investors</Eyebrow>
               {/* Two lines at every width: the size follows the screen on a phone, so the longer line never wraps. */}
               <h1 className="fade-up mt-4 whitespace-nowrap text-[clamp(30px,9.4vw,44px)] font-bold leading-[1.04] tracking-[-0.065em] sm:text-[64px] lg:text-[clamp(64px,6.05vw,86px)]" data-hero-title>
-                <span className="block">Find the flip.</span>
-                <span className="block text-[#7a818d]">Know the numbers.</span>
+                <span className="block">{headline[0]}</span>
+                <span className="block text-[#7a818d]">{headline[1]}</span>
               </h1>
               <p className="mx-auto mt-5 max-w-[700px] text-pretty text-[17px] leading-relaxed text-[#4d5562] sm:text-[18px]" data-hero-lede>
                 {realSales ? "RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring. " : "RenoFlip checks a house you bring. "}
                 {realSales ? "It reads the photos room by room, compares the house with homes sold nearby, and tells you " : "It reads the photos room by room, prices the work, and tells you "}
                 <strong className="font-semibold text-[#141820]">what to offer, what to renovate, how much you put in and what you would make</strong>
-                {pictures ? ". Then it shows how the house could look after the work." : "."}
+                {pictures ? `. When you ask, it draws a room as it could look after the work (an AI concept, ${pictures.monthlyPictures} a month).` : "."}
               </p>
               <StartBox signedIn={signedIn} finder={realSales} />
               <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b]" data-hero-facts>
@@ -253,10 +259,10 @@ export default async function Landing() {
             <div className="mt-14 sm:mt-16">
               <div className="mx-auto mb-7 max-w-[760px] text-center">
                 <Eyebrow center>What you get back</Eyebrow>
-                <H2 className="mt-3">Five numbers. One clear answer.</H2>
-                <p className="mx-auto mt-3 max-w-[620px] leading-relaxed text-[#596170]">Every result reads the same way. Try it on a sample house: move the price, change the renovation, and watch what is left for you.</p>
+                <H2 className="mt-3">The deal in one line.</H2>
+                <p className="mx-auto mt-3 max-w-[640px] leading-relaxed text-[#596170]">A result puts the deal in one line: what the house is for sale at, the most to offer, what you put in, about what it sells for and about what you make. Try it on a sample house: move the price, change the renovation, and watch what is left.</p>
               </div>
-              <SampleDealPanel cta={{ href: signedIn ? "/app/analyze" : primaryHref, label: "Check a real house" }} />
+              <SampleDealPanel cta={{ href: signedIn ? "/app/analyze" : primaryHref, label: "Check a real house" }} realSales={realSales} />
             </div>
           </section>
 
@@ -309,8 +315,8 @@ export default async function Landing() {
                   <div className="mt-5">
                     <Ticks
                       items={[
-                        "Pick up to five ZIP codes, a price range, the profit you want and how much repair you expect.",
-                        "Every home for sale there is compared with homes like it sold within a mile in the last year.",
+                        "Pick up to five ZIP codes, the kind of home, a price range, the profit you want and how much repair you expect.",
+                        "Each home of that kind for sale in your range (up to 500 are read in a ZIP code) is compared with homes like it sold within a mile in the last year.",
                         "The hot ones stand out on a map. Look closer at the best five, or run a full analysis on one.",
                       ]}
                     />
@@ -361,7 +367,7 @@ export default async function Landing() {
               </div>
               <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">
                 {pictures
-                  ? "On a result, RenoFlip draws a room after the work in your plan, from the listing's own photo or yours: an AI concept, labelled as one. Here are two illustrations of the idea, each tied to a sample budget."
+                  ? `On a result you can ask RenoFlip to draw a room after the work in your plan, one room at a time, from the listing's own photo or yours: an AI concept, labelled as one, ${pictures.monthlyPictures} a month. Here are two illustrations of the idea, each tied to a sample budget.`
                   : "Explore a kitchen and an exterior concept, each tied to a sample budget. The pictures are illustrations of the idea."}
               </p>
             </div>
@@ -442,6 +448,7 @@ export default async function Landing() {
                   "Photo reading of the listing's photos or yours, room by room",
                   realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (marked UNTESTED)" : "Remodel plan, deal math and stress test, on demo sales data for now",
                   realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
+                  ...(lookups ? [`Sold-price lookups: up to ${lookups} a person in any 31 days, for your analyses and searches together (an analysis uses 2 to 5; a search 2 or 3 for each ZIP code not searched that day). Past that, a result says so and falls back to demo data`] : []),
                   ...(pictures ? [`AI concept pictures: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
                   "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
                 ]}

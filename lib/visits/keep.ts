@@ -3,6 +3,7 @@ import { clerkClient } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { kind } from "@/lib/data/asker";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
+import { rememberedAdminIds } from "@/lib/admin/admin-ids";
 import { KEEP_DAYS } from "./visit";
 
 const DAY_MS = 86_400_000;
@@ -59,25 +60,22 @@ export async function keyOfTheDay(day: string, now: Date): Promise<string> {
   return row.payload;
 }
 
-let known: { at: number; ids: Set<string> | null } | null = null;
-const KNOWN_FOR_MS = 10 * 60_000;
-const UNKNOWN_FOR_MS = 60_000;
+/** The admins as the sign-in service has them: the accounts with a verified address in FLIP_ADMIN_EMAILS. */
+async function readAdminIds(): Promise<Set<string>> {
+  const admins = adminEmails();
+  const client = await clerkClient();
+  const res = await client.users.getUserList({ emailAddress: [...admins], limit: 100 });
+  return new Set(res.data.filter((u) => isAdmin(u, admins)).map((u) => u.id));
+}
+
+const remembered = rememberedAdminIds(readAdminIds);
 
 /**
  * The accounts of the admins (FLIP_ADMIN_EMAILS, verified addresses only), asked of the sign-in service at most every
- * ten minutes. Null when it could not be asked (then asked again after a minute, not on every visit).
+ * ten minutes, one asking however many ask at once, and never for longer than three seconds
+ * (lib/admin/admin-ids.ts). Null when it could not be asked (then asked again after a minute, not on every visit).
  */
-export async function adminIds(now = Date.now()): Promise<Set<string> | null> {
-  const admins = adminEmails();
-  if (admins.size === 0) return new Set();
-  if (known && now - known.at < (known.ids ? KNOWN_FOR_MS : UNKNOWN_FOR_MS)) return known.ids;
-  try {
-    const client = await clerkClient();
-    const res = await client.users.getUserList({ emailAddress: [...admins], limit: 100 });
-    known = { at: now, ids: new Set(res.data.filter((u) => isAdmin(u, admins)).map((u) => u.id)) };
-  } catch (err) {
-    console.error("[visit] the admins could not be read", kind(err));
-    known = { at: now, ids: null };
-  }
-  return known.ids;
+export async function adminIds(): Promise<Set<string> | null> {
+  if (adminEmails().size === 0) return new Set();
+  return remembered();
 }

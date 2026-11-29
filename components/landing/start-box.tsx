@@ -63,7 +63,7 @@ export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: bool
             Paste the listing&apos;s link
           </label>
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
-            <input id="hero-link" name="link" type="url" required inputMode="url" placeholder="A Zillow, Redfin or Realtor.com link" className="min-w-0 rounded-[9px] border border-[#d5dae1] bg-white px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#7b8290] focus:border-[#141820]" />
+            <input id="hero-link" name="link" type="url" required inputMode="url" placeholder="A Zillow, Redfin or Realtor.com link" className="min-w-0 rounded-[9px] border border-[#d5dae1] bg-white px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#626a77] focus:border-[#141820]" />
             <button type="submit" className="btn-accent">
               Analyze this listing
             </button>
@@ -85,7 +85,7 @@ export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: bool
             </label>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
               {/* The ordinary keyboard: a phone's number pad has no comma or space to put between two zip codes. */}
-              <input id="hero-zips" name="zips" type="text" required pattern={ZIPS_PATTERN} title="One to five 5-digit ZIP codes, like 98103, 98117" placeholder="98103, 98117" autoComplete="postal-code" className="min-w-0 rounded-[9px] border border-[#d5dae1] bg-white px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#7b8290] focus:border-[#141820]" />
+              <input id="hero-zips" name="zips" type="text" required pattern={ZIPS_PATTERN} title="One to five 5-digit ZIP codes, like 98103, 98117" placeholder="98103, 98117" autoComplete="postal-code" className="min-w-0 rounded-[9px] border border-[#d5dae1] bg-white px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#626a77] focus:border-[#141820]" />
               <button type="submit" className="btn-accent">
                 Find deals here
               </button>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, limitsFor, limitsFromEnv, monthStart, nextMonthStart, usageSummary, type UsageLimits } from "./limits.ts";
+import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, hoursUntil, limitsFor, limitsFromEnv, monthStart, nextMonthStart, usageSummary, type UsageLimits } from "./limits.ts";
 
 const at = (iso: string) => new Date(iso);
 const limits = (over: Partial<UsageLimits> = {}): UsageLimits => ({ ...DEFAULT_LIMITS, ...over });
@@ -174,6 +174,12 @@ test("everyone together cannot pass the daily ceiling", async () => {
   assert.equal((await admit(store, l, { userId: "bob", kind: "analyze", at: when })).ok, true);
   const cy = await admit(store, l, { userId: "cy", kind: "analyze", at: when });
   assert.equal(!cy.ok && cy.reason, "daily");
+  // The message says it is everyone's day, and when it opens again: the day is UTC's, so "tomorrow" would mislead.
+  assert.equal(!cy.ok && cy.message, "RenoFlip has run all the full analyses it allows in one day, for everyone together. It opens again in about 14 hours. Quick numbers and your saved deals still work.");
+  assert.equal(hoursUntil(at("2026-11-11T00:00:00Z"), at("2026-11-10T23:40:00Z")), "under an hour");
+  assert.equal(hoursUntil(at("2026-11-11T00:00:00Z"), at("2026-11-10T23:00:00Z")), "about 1 hour");
+  // The default ceiling since sign-ups opened (2026-11-29): 60 a day, everyone together.
+  assert.equal(DEFAULT_LIMITS.dailyAnalysesAll, 60);
   assert.equal((await admit(store, l, { userId: "cy", kind: "analyze", at: at("2026-11-11T00:00:01Z") })).ok, true);
 });
 

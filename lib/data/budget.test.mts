@@ -100,14 +100,14 @@ test("the budget's settings: defaults, a number from the project, and 0 for off"
   assert.deepEqual(dataBudgetFromEnv({}), DEFAULT_DATA_BUDGET);
   assert.deepEqual(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "950", FLIP_RENTCAST_PER_PERSON: "40" }), { requests: 950, perPerson: 40, windowDays: 31 });
   assert.equal(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "0" }).requests, 0);
-  // A setting that is not a whole number is not a budget: the default stands.
+  // A setting that is not a whole number is not a budget: the default stands, which is the free plan's.
   assert.equal(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "lots" }).requests, DEFAULT_DATA_BUDGET.requests);
   assert.equal(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "-1" }).requests, DEFAULT_DATA_BUDGET.requests);
-  // The default is sized for RentCast's 1,000-a-month plan (2026-11-29), with room left for what this count does not see.
-  assert.deepEqual(DEFAULT_DATA_BUDGET, { requests: 900, perPerson: 50, windowDays: 31 });
-  assert.ok(DEFAULT_DATA_BUDGET.requests < 1_000, "the default stays under the plan's 1,000 a month");
-  // A person's share covers the free plan's month: five analyses of at most five requests each, and a search beside them.
-  assert.ok(DEFAULT_DATA_BUDGET.perPerson >= 5 * 5 && DEFAULT_DATA_BUDGET.perPerson < DEFAULT_DATA_BUDGET.requests);
+  // The code's own budget never costs money on any plan: a larger one is set on the project, on purpose, after the plan is upgraded.
+  assert.deepEqual(DEFAULT_DATA_BUDGET, { requests: 40, perPerson: 30, windowDays: 31 });
+  assert.ok(DEFAULT_DATA_BUDGET.requests < 50, "the default stays under the free plan's 50 a month");
+  // What the site is sized for once the plan is upgraded (the 1,000-a-month one): 900 for everyone, 50 a person.
+  assert.deepEqual(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" }), { requests: 900, perPerson: 50, windowDays: 31 });
 });
 
 test("someone with no share of their own is bounded by the whole budget only", async () => {

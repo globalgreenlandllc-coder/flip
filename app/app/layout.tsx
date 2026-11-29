@@ -7,6 +7,7 @@ import { AppNav, Crumb } from "@/components/app/nav";
 import { MobileMenu } from "@/components/app/mobile-menu";
 import { db } from "@/lib/db";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
+import { isAdminId } from "@/lib/admin/who";
 
 /** How many deals this person has saved, for the rail. A database that cannot say leaves the number off. */
 async function savedDeals(userId: string | null): Promise<number | undefined> {
@@ -25,6 +26,9 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const name = user?.firstName ?? user?.username ?? user?.primaryEmailAddress?.emailAddress ?? "Your workspace";
   // The Admin link shows only to an admin; the page itself checks again (app/app/admin/page.tsx).
   const admin = isAdmin(user, adminEmails());
+  // The plan the header names comes from where the limits come from (lib/admin/who.ts isAdminId, which the analysis
+  // and the pages showing "N of M" ask too): so it never says "Admin" beside the free plan's month, nor the reverse.
+  const adminMonth = await isAdminId(userId);
 
   return (
     <div className="flex flex-1">
@@ -58,7 +62,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             <span className="hidden items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-500 sm:inline-flex">
               <Icon name="info" className="h-3.5 w-3.5" />
               {/* The people who run the site are not on the free plan (lib/usage/limits.ts limitsFor). */}
-              {admin ? "Admin" : "Free plan"}
+              {adminMonth ? "Admin" : "Free plan"}
             </span>
             <span className="hidden max-w-[200px] truncate text-sm font-semibold text-ink-900 xl:block">{name}</span>
             <div className="lg:hidden">
