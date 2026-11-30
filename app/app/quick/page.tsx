@@ -5,6 +5,7 @@ import { rehabFromCondition } from "@/lib/engine/rehab";
 import { demoProviders } from "@/lib/data";
 import { numbersOf } from "@/lib/numbers/store";
 import { crewOf, dealTermsFor } from "@/lib/numbers/terms";
+import { MyNumbersProvider } from "@/components/numbers/use-my-numbers";
 
 export const metadata = { title: "Quick numbers" };
 export const dynamic = "force-dynamic";
@@ -36,7 +37,9 @@ export default async function QuickNumbersPage() {
         <h1 className="page-title">Run the numbers.</h1>
         <p className="page-lede max-w-2xl">No photos, no address: the deal math on the demo house, with the renovation priced from its condition. Change a number and run it again to see what moves the profit.</p>
       </div>
-      <Evaluator initial={initial} initialProvider={providers.name} target={person.money.target.dollars} mine={person.saved} />
+      <MyNumbersProvider mine={{ money: person.money, saved: person.saved }}>
+        <Evaluator initial={initial} initialProvider={providers.name} target={person.money.target.dollars} mine={person.saved} />
+      </MyNumbersProvider>
     </div>
   );
 }

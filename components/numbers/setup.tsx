@@ -8,7 +8,6 @@ import { MONEY_GROUPS, moneyAt, withMoneyAt, type MoneyGroup, type MoneyGroupId 
 import { Icon } from "@/components/ui/icon";
 import { InterestChoice, MoneyGroupFields, PayChoice, StateChoice } from "./money-fields";
 import { MoneyLinesTable } from "./lines-table";
-import { forgetMyNumbers } from "./use-my-numbers";
 
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 
@@ -115,7 +114,6 @@ export function NumbersSetup({ initial, saved: wasSaved, guided }: { initial: Mo
       }
       setKept(data.money);
       setMoney(data.money);
-      forgetMyNumbers();
       setSave({ status: "saved" });
       return true;
     } catch {
@@ -131,7 +129,6 @@ export function NumbersSetup({ initial, saved: wasSaved, guided }: { initial: Mo
       if (!res.ok) throw new Error("not removed");
       setKept(null);
       setMoney(TYPICAL_MONEY);
-      forgetMyNumbers();
       setSave({ status: "idle" });
     } catch {
       setSave({ status: "error", message: "Your numbers could not be reset. Try again in a minute." });

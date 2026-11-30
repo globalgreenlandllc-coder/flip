@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, createElement, useContext } from "react";
 import type { MoneyTerms } from "@/lib/engine/money";
 
 export interface MyNumbers {
@@ -9,36 +9,17 @@ export interface MyNumbers {
   saved: boolean;
 }
 
-let asked: Promise<MyNumbers | null> | null = null;
+const Mine = createContext<MyNumbers | null>(null);
 
-/** The person's own numbers, read once a page (GET /api/v1/numbers). Null when they cannot be read: nothing then offers them. */
-function ask(): Promise<MyNumbers | null> {
-  asked ??= fetch("/api/v1/numbers", { headers: { accept: "application/json" } })
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const data = (await res.json()) as Partial<MyNumbers>;
-      return data && data.money && typeof data.saved === "boolean" ? { money: data.money, saved: data.saved } : null;
-    })
-    .catch(() => null);
-  return asked;
+/**
+ * The person's numbers as the page's server read them (lib/numbers/store.ts numbersOf), for the screens under it that
+ * offer them (Deal Studio's "Work it again"). Read with the page, so nothing on the screen asks the server for them.
+ */
+export function MyNumbersProvider({ mine, children }: { mine: MyNumbers | null; children: React.ReactNode }) {
+  return createElement(Mine.Provider, { value: mine }, children);
 }
 
-/** After a save: the next reader asks again. */
-export function forgetMyNumbers(): void {
-  asked = null;
-}
-
-/** The person's current numbers, or null while they are being read (or cannot be). */
+/** The person's current numbers, or null where the page did not read them: nothing then offers them. */
 export function useMyNumbers(): MyNumbers | null {
-  const [mine, setMine] = useState<MyNumbers | null>(null);
-  useEffect(() => {
-    let on = true;
-    void ask().then((m) => {
-      if (on) setMine(m);
-    });
-    return () => {
-      on = false;
-    };
-  }, []);
-  return mine;
+  return useContext(Mine);
 }

@@ -8,6 +8,7 @@ import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import { Icon } from "@/components/ui/icon";
 import { NumbersNudge } from "@/components/numbers/nudge";
 import { numbersOf } from "@/lib/numbers/store";
+import { MyNumbersProvider } from "@/components/numbers/use-my-numbers";
 
 export const metadata = { title: "Check a house" };
 export const dynamic = "force-dynamic";
@@ -33,6 +34,7 @@ export default async function CheckHousePage({ searchParams }: { searchParams: P
   const usage = userId ? await monthSoFar(userId) : null;
   const pictures = { enabled: picturesSetUp(), allowance: userId ? await pictureMonth(userId) : null };
   const prefill = prefillFromParams(params);
+  const person = userId ? await numbersOf(userId) : null;
   return (
     <div>
       <div className="mb-6">
@@ -41,7 +43,7 @@ export default async function CheckHousePage({ searchParams }: { searchParams: P
         <p className="page-lede max-w-2xl">Paste the listing and add its photos. RenoFlip reads the photos, prices the work, finds what homes like it sold for, and works out what is left for you and the most you can offer.</p>
       </div>
       {/* Offered once to a person who has saved no numbers of their own (lib/numbers); it never blocks the form. */}
-      <NumbersNudge saved={userId ? (await numbersOf(userId)).saved : true} />
+      <NumbersNudge saved={person ? person.saved : true} />
       {/* The three things the form asks for, in order: it is one form, and this says where to begin. */}
       <ol className="mb-5 flex flex-col gap-2 text-sm text-ink-700 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2 print:hidden" aria-label="How to check a house" data-check-steps>
         {["Paste the link or add photos", "Check the asking price", "Analyze"].map((step, i) => (
@@ -57,7 +59,9 @@ export default async function CheckHousePage({ searchParams }: { searchParams: P
           </li>
         ))}
       </ol>
-      <Analyzer prefill={prefill} startLink={prefill ? undefined : startLink(params)} initialUsage={usage} pictures={pictures} />
+      <MyNumbersProvider mine={person ? { money: person.money, saved: person.saved } : null}>
+        <Analyzer prefill={prefill} startLink={prefill ? undefined : startLink(params)} initialUsage={usage} pictures={pictures} />
+      </MyNumbersProvider>
     </div>
   );
 }

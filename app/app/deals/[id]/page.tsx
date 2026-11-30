@@ -13,6 +13,8 @@ import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
 import { withSignatures } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
+import { numbersOf } from "@/lib/numbers/store";
+import { MyNumbersProvider } from "@/components/numbers/use-my-numbers";
 
 /** The sources signed for the deal's owner; unsigned (its listing photos not shown) when the key cannot be had. */
 async function signedPhotoSources(userId: string, sources: PhotoSource[] | undefined): Promise<PhotoSource[] | undefined> {
@@ -41,9 +43,12 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   const pictures = quick ? undefined : { enabled: picturesSetUp(), list: cleanPictureRefs(payload.pictures), allowance: userId ? await pictureMonth(userId) : null };
   // Where its photos came from, with this person's signature on each listing photo so its rooms can show them.
   const photoSources = quick ? undefined : await signedPhotoSources(userId!, cleanPhotoSources(payload.photoSources));
+  // The person's numbers now, so Deal Studio can offer them where the deal was worked out with others (no request).
+  const person = await numbersOf(userId);
   const saved = deal.createdAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: AREA_TIME_ZONE });
 
   return (
+    <MyNumbersProvider mine={{ money: person.money, saved: person.saved }}>
     <ResultView
       report={payload.report}
       plan={payload.plan}
@@ -69,5 +74,6 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
       pictures={pictures}
       photoSources={photoSources}
     />
+    </MyNumbersProvider>
   );
 }

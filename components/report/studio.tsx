@@ -467,8 +467,8 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
         <p className="text-sm font-bold text-ink-900">Target & assumptions</p>
         <p className="mt-0.5 text-xs text-ink-500">Changing them moves the costs, the profit and the most to offer. None of them changes the resale value.</p>
         <div className="mt-4">
-          {/* Mounted when the panel opens: only then are the person's current numbers read (GET /api/v1/numbers). */}
-          {open && <TakeMine showing={x.money} dealt={studio.analysed?.money} onTake={studio.takeMine} rough={!x.money} />}
+          {/* The person's current numbers come with the page (MyNumbersProvider): nothing is asked of the server here. */}
+          <TakeMine showing={x.money} dealt={studio.analysed?.money} onTake={studio.takeMine} rough={!x.money} />
         </div>
         {x.money ? (
           <div className="mt-4">
