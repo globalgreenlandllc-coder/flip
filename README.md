@@ -98,9 +98,10 @@ what to offer, what to renovate, how much you put in and what you would make. Th
   stands with its colour and words `dealStanding` / `toneOf` / `toneWords` with the result's chips
   (`components/ui/tone.tsx`: green only where the target is made and the downside holds, amber for a profit short of
   either, red for none), and the sentence under the line is `dealSentences`, the one a result says (see "The deal in
-  one line"). Under it the panel says what a real house's result carries besides: UNTESTED and CHECK FIRST on real
-  sold prices, DEMO on demo sales. A bar shows where the sale price goes; a slider moves the price, three chips the
-  renovation level.
+  one line"). As on a result, the first step is "Your price" once the price has left the asking price, and a figure
+  is signed and worded by the dollars it rounds to. Under it the panel says what a real house's result carries
+  besides: on real sold prices UNTESTED, and CHECK FIRST where the numbers alone would say GO; DEMO on demo sales. A
+  bar shows where the sale price goes; a slider moves the price, three chips the renovation level.
 - **How it works**, the two ways in again in full, a before-and-after of two AI-made concept pictures (labelled as
   illustrations; the line can be dragged on the picture), which level of work pays, what each verdict means.
 - **Pricing**: the Free plan first, with the number of full analyses the server enforces (`limitsFromEnv`), then the
@@ -110,8 +111,11 @@ The page says only what this deployment does: the deal finder and "real sold pri
 (without it the headline is "Check the flip", not "Find the flip": `lib/site.ts`, which the sign-in pages, the page
 title and the share card use too), AI pictures only when they are set up (`picturesSetUp`) and as what they are (on
 request, one room at a time, within the month's allowance), and what is not tested yet (a result on real sold prices is
-UNTESTED and never a GO). The free plan's card states a person's share of the sold-price lookups from the budget the
-server enforces.
+UNTESTED and never a GO). The free plan's card states the sold-price lookups from the budget the server enforces
+(`lib/data/lookup-words.ts`): what everyone shares, one person's share of it where that is smaller (never more for one
+person than for everyone), what an analysis, a search and a closer look use (from the code's own limits), and what
+happens when they run out (an analysis falls back to demo data and says so; a search leaves the zip code unsearched
+and says so: one sentence, `WHEN_LOOKUPS_RUN_OUT`, the one to change when the demo fallback is replaced).
 
 Try the API as a signed-in user (session token as a Bearer):
 
@@ -170,7 +174,9 @@ month of their own (`limitsFor`) and no share of their own in the sold-price loo
 short-window limits and the daily ceiling are the same for them. Who the admins are is asked of the sign-in service at
 most every ten minutes, one asking however many requests arrive at once, and for three seconds at most
 (`lib/admin/admin-ids.ts`): when it cannot say, or not in time, an admin is treated as anyone else for a minute, and
-no analysis waits longer than that. The workspace header's "Admin" comes from the same answer as the limits.
+no analysis waits longer than that. An answer that comes after the three seconds is still kept for whoever asks next
+(a late failure is not), so a sign-in service that is only slow does not leave the owner on the free plan. The
+workspace header's "Admin" comes from the same answer as the limits.
 
 "5 a month" is a number per account, and an account is easy to make: what bounds the bill is the daily ceiling
 (`FLIP_DAILY_ANALYSES_ALL`, and `FLIP_DAILY_PICTURES_ALL` for AI pictures, 200) and the lookup budget, which count

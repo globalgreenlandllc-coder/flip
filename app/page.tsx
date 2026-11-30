@@ -7,6 +7,7 @@ import { KEEP_UNSAVED_DAYS } from "@/lib/pictures/cleanup";
 import { pictureLimitsFromEnv, type PictureLimits } from "@/lib/usage/pictures";
 import { withReturn } from "@/lib/auth/return-to";
 import { siteWords } from "@/lib/site";
+import { lookupWords } from "@/lib/data/lookup-words";
 import { Logo } from "@/components/ui/logo";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { VerdictBadge } from "@/components/ui/verdict";
@@ -190,8 +191,9 @@ export default async function Landing() {
   // Are real sold prices connected? The page says what is true either way, and offers the deal finder only then.
   const rentcast = rentcastFromEnv();
   const realSales = rentcast !== null;
-  // A person's share of the sold-price lookups, as the server enforces it (lib/data/budget.ts).
-  const lookups = rentcast?.budget.perPerson ?? null;
+  // The sold-price lookups as the server enforces them: the budget everyone shares, and one person's share of it where
+  // that is smaller (lib/data/lookup-words.ts, on the budget in force): never more for one person than for everyone.
+  const lookups = rentcast ? lookupWords(rentcast.budget) : null;
   // "Find the flip" only where the deal finder can search (lib/site.ts).
   const headline = siteWords(realSales).lines;
   // The page says AI pictures exist only where they are set up, with the allowance the server enforces.
@@ -448,7 +450,7 @@ export default async function Landing() {
                   "Photo reading of the listing's photos or yours, room by room",
                   realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (marked UNTESTED)" : "Remodel plan, deal math and stress test, on demo sales data for now",
                   realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
-                  ...(lookups ? [`Sold-price lookups: up to ${lookups} a person in any 31 days, for your analyses and searches together (an analysis uses 2 to 5; a search 2 or 3 for each ZIP code not searched that day). Past that, a result says so and falls back to demo data`] : []),
+                  ...(lookups ? [`Sold-price lookups: ${lookups.budget}`, `${lookups.uses} ${lookups.runOut}`] : []),
                   ...(pictures ? [`AI concept pictures: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
                   "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
                 ]}

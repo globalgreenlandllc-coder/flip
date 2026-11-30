@@ -23,7 +23,9 @@ import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
  *     leaves a profit; amber for a profit short of either; red for none;
  *   - the sentence under the line: lib/engine/deal-line.ts dealSentences, the one a result says.
  *
- * It reads the way a result reads: For sale at → Offer up to → Put in → Sells for about → You make about.
+ * It reads the way a result reads: For sale at → Offer up to → Put in → Sells for about → You make about. As there,
+ * the first step is "Your price" once the price has left the asking price, and a figure is signed and worded by the
+ * dollars it rounds to.
  *
  * It is a sample: nothing here is a real house. A result on a real house carries what the sample cannot: on real sold
  * prices it is marked UNTESTED and its verdict says CHECK FIRST, never GO (lib/engine/gate.ts), and the panel says so
@@ -53,8 +55,17 @@ const MAX = 500_000;
 const CREW = 0.85;
 
 const money = (n: number) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
-const signed = (n: number) => `${n < 0 ? "−" : ""}${money(n)}`;
-const short = (n: number) => `${n < 0 ? "−" : ""}$${(Math.abs(n) / 1000).toFixed(1)}k`;
+/**
+ * The dollars a figure rounds to. A figure is signed, and worded ("loses", "Short by"), by these, as the live line does
+ * (lib/engine/deal-line.ts usd): a loss of forty cents is "$0" and "nothing", never "−$0" or "loses $0".
+ */
+const dollars = (n: number) => Math.round(n);
+const signed = (n: number) => `${dollars(n) < 0 ? "−" : ""}${money(n)}`;
+/** In thousands, one decimal: signed only when what is shown is not zero. */
+const short = (n: number) => {
+  const k = (Math.abs(n) / 1000).toFixed(1);
+  return `${n < 0 && Number(k) !== 0 ? "−" : ""}$${k}k`;
+};
 
 interface Scenario {
   strategy: Strategy;
@@ -173,10 +184,14 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
   // Where the sale price goes: the three costs and what is left, as shares of the sale price (of the costs, when they are more).
   const whole = Math.max(deal.arv, deal.totalCost);
   const share = (n: number) => `${Math.max(0, (n / whole) * 100)}%`;
+  // What is left, in the dollars the screen shows: "Left for you", "Nothing left" or "Short by".
+  const left = dollars(deal.profit);
   const insight =
-    s.downside <= 0
+    dollars(s.downside) < 0
       ? { title: "The downside loses money.", detail: `With resale 10% lower and the work 20% higher, the sample loses ${money(s.downside)}.` }
-      : s.downsideLater <= 0
+      : dollars(s.downside) === 0
+        ? { title: "The downside leaves nothing.", detail: "With resale 10% lower and the work 20% higher, the sample makes nothing." }
+        : dollars(s.downsideLater) <= 0
         ? { title: "One extra month could erase the downside cushion.", detail: `Resale −10% and renovation +20% leave ${money(s.downside)}. One more month adds ${money(s.monthCost)} in holding and loan costs, leaving ${signed(s.downsideLater)}.` }
         : { title: "The downside holds, even a month late.", detail: `Resale −10% and renovation +20% leave ${money(s.downside)}. One more month adds ${money(s.monthCost)} in holding and loan costs, leaving ${signed(s.downsideLater)}.` };
   return (
@@ -197,8 +212,12 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
 
       {/* The line a result reads by. */}
       <div className="grid grid-cols-1 px-5 pt-2 sm:px-6 lg:grid-cols-5 lg:gap-x-5 lg:pb-1 lg:pt-6" data-sample-line>
-        <Step hook="asking" label="For sale at" note="What the sample's listing asks">
-          <strong className={`${BIG} text-[#141820]`}>{money(ASKING)}</strong>
+        {/* As the live line's first step (components/report/deal-line.tsx): the price the deal is worked at. Moved off
+            the asking price it is "Your price", and says under it what the listing asks. */}
+        <Step hook="asking" label={price === ASKING ? "For sale at" : "Your price"} note={price === ASKING ? "What the sample's listing asks" : `The sample's listing asks ${money(ASKING)}`}>
+          <strong className={`${BIG} text-[#141820]`} data-sample-price-shown>
+            {money(price)}
+          </strong>
         </Step>
         <Step hook="max" label="Offer up to" note={gap.kind === "none" ? `No price works for a ${money(target)} profit` : `For a ${money(target)} profit`}>
           <strong className={`${BIG} text-[#141820]`}>{gap.kind === "none" ? "None" : money(offer)}</strong>
@@ -237,7 +256,7 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
       {/* Under the sample's sentence: what a real house's result carries besides. */}
       <p className="mx-5 mt-2 px-1 text-xs leading-relaxed text-[#626a77] sm:mx-6" data-sample-real>
         {realSales
-          ? "That is this sample's made-up arithmetic. A result on a real house reads the same way; built on real sold prices it is also marked UNTESTED and its verdict says CHECK FIRST, never GO: the estimate behind it has not been accuracy-tested yet."
+          ? "That is this sample's made-up arithmetic. A result on a real house reads the same way; built on real sold prices it is also marked UNTESTED, and where the numbers alone would say GO, it says CHECK FIRST: the estimate behind it has not been accuracy-tested yet."
           : "That is this sample's made-up arithmetic. A result on a real house reads the same way; on this site its resale numbers rest on demo sales, and it is marked DEMO."}
       </p>
 
@@ -268,7 +287,7 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
           ))}
           <li className="flex items-center gap-1.5">
             <span className={`h-2 w-2 rounded-full ${t.bar}`} aria-hidden />
-            {deal.profit > 0 ? "Left for you" : "Short by"} <span className={`tabular font-semibold ${t.text}`}>{money(deal.profit)}</span>
+            {left > 0 ? "Left for you" : left === 0 ? "Nothing left" : "Short by"} <span className={`tabular font-semibold ${t.text}`}>{money(deal.profit)}</span>
           </li>
           <li className="flex items-center gap-1.5 text-[#626a77]">
             Cash needed, with the sample&apos;s loan: <span className="tabular font-semibold text-[#141820]" data-sample-cash>{money(s.cash)}</span>
@@ -331,7 +350,7 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
         </div>
         <div className="flex items-baseline gap-2.5 pl-8 sm:block sm:pl-0 sm:text-right">
           <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">If things go wrong</span>
-          <strong className={`tabular block text-[22px] font-semibold leading-tight tracking-tight motion-safe:transition-colors ${s.downside <= 0 ? TONE.bad.text : "text-[#141820]"}`} data-sample-downside>
+          <strong className={`tabular block text-[22px] font-semibold leading-tight tracking-tight motion-safe:transition-colors ${dollars(s.downside) < 0 ? TONE.bad.text : "text-[#141820]"}`} data-sample-downside>
             {signed(s.downside)}
           </strong>
         </div>
