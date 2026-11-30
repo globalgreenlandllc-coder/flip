@@ -16,7 +16,7 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
   // it sold for where that is more (lib/data/deal-finder.ts screenTerms), and the page says so.
   const { userId } = await auth();
   const person = await numbersOf(userId);
-  const target = { dollars: person.money.target.dollars, share: usesMoney(person) ? person.money.target.share : 0 };
+  const target = { dollars: person.money.target.dollars, share: usesMoney(person) ? person.money.target.share : 0, saved: person.saved };
   return (
     <div>
       <div className="mb-7">

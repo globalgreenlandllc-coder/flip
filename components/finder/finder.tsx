@@ -37,7 +37,7 @@ const shownScreen = (h: FoundHome): ScreenResult => (h.checked?.status === "ok" 
  * searched until the person searches. `target`: the person's own (My numbers): the profit field starts on its dollars,
  * and where they also hold a share of the resale, a home is held to the greater (the rule under the results says so).
  */
-export function Finder({ connected, tiles, startZips = "", target: mine = { dollars: 60_000, share: 0 } }: { connected: boolean; tiles: MapTiles | null; startZips?: string; target?: { dollars: number; share: number } }) {
+export function Finder({ connected, tiles, startZips = "", target: mine = { dollars: 60_000, share: 0, saved: false } }: { connected: boolean; tiles: MapTiles | null; startZips?: string; target?: { dollars: number; share: number; saved: boolean } }) {
   const [zips, setZips] = useState(startZips);
   const [min, setMin] = useState("150000");
   const [max, setMax] = useState("600000");
@@ -258,7 +258,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
               </span>
               {homes.length > 0 && ` · ${count("hot")} hot · ${count("warm")} warm`}
               <span className="block text-xs text-ink-500" data-finder-rule>
-                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with your numbers. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
+                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
               </span>
               {answer.inRange > homes.length && <span className="block text-xs text-ink-500">Showing the {homes.length.toLocaleString("en-US")} most promising of {answer.inRange.toLocaleString("en-US")}.</span>}
               <span className="block text-xs text-ink-500">
