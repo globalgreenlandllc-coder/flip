@@ -47,6 +47,9 @@ interface Reply {
   subjectSources: Record<string, string>;
   photosUsed: { uploaded: number; fromListing: number; failed: number; leftOut: number };
   photoSources: PhotoSource[];
+  /** A deal finder home none of whose photos could be had: the repair it was worked on, why, and the note said. */
+  noPhotos: { repair: string; why: string | null; note: string };
+  seal: string;
 }
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]).toString("base64");
@@ -1299,6 +1302,117 @@ test("analyze: a page found by a finder home's address is used only when it says
       assert.deepEqual([r.seen.photoFetches, res.body.listing.address, res.body.listing.price], [[["https://photos.example/p-1.jpg"]], "608 Sample St, Fixture Falls, WA 98000", 245_000], name);
     }
   }
+});
+
+// ---- A deal finder home without photos: the analysis never stops (2026-11-30) ----
+
+/** The finder's home on the real-data fixtures: their subject's address and an asking price the numbers work at. */
+const FINDER_REAL = { ...FROM_FINDER, address: SUBJECT_ADDRESS, price: 250_000 };
+
+test("analyze: a finder home none of whose photos can be had runs on the search's repair choice, is never a GO, and counts once", async () => {
+  const { RESEARCHED_LIST, priceHouse, repairFor } = await import("../engine/prices.ts");
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)]);
+  const res = await r.analyze({ listing: FINDER_REAL, repair: "medium" });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  // It was looked for by its address first, and nothing was found; the AI was not asked.
+  assert.deepEqual([r.seen.resolved, r.seen.ai.length], [[SUBJECT_ADDRESS], 0]);
+  // The work is the medium repair: the condition it stands for, no rooms read, and the list's jobs for this home.
+  assert.deepEqual([res.body.assessment.overallCondition, res.body.report.subject.condition, res.body.assessment.rooms], ["dated", "dated", []]);
+  assert.match(res.body.assessment.summary, /^No photos were read\. The work is your medium repair choice from the deal finder: the kitchen remodeled, /);
+  const house = priceHouse(RESEARCHED_LIST, { sqft: 1_800, baths: 2, yearBuilt: 1984 });
+  assert.equal(Math.round(res.body.plan.rehab.likely), Math.round(repairFor("dated", house)[1]));
+  // Never a GO: at $250,000 the same home with photos is a GO (below), and this one says why it is not.
+  const { deal } = res.body.report;
+  assert.equal(deal.verdict, "CHECK FIRST");
+  assert.deepEqual(deal.withheld?.map((w) => w.code), ["NO_PHOTOS"]);
+  assert.match(deal.decidingFactor, /It is not a GO yet: No photos were read, so the work is your medium repair choice from the deal finder, not what the house needs\.$/);
+  assert.deepEqual(res.body.report.noPhotos, { repair: "medium" });
+  assert.deepEqual(res.body.noPhotos, { repair: "medium", why: `RenoFlip could not find this listing's photos online by its address (${SUBJECT_ADDRESS}).`, note: "No photos read: the work is your Medium repair choice from the deal finder, not read from the house." });
+  assert.equal(res.body.photosUsed.fromListing + res.body.photosUsed.uploaded, 0);
+  // Counted once, as any run that gives a result: no photos, no AI.
+  assert.deepEqual(r.store.runs.map((run) => [run.outcome.status, run.outcome.photos ?? 0, run.outcome.model ?? null]), [["ok", 0, null]]);
+  assert.equal(res.body.usage.used, 1);
+
+  // The same home with photos of its own is read from them, whatever repair the finder sent: a GO.
+  const withPhotos = withRentcast([subjectRecord(), ...soldHomes(40)]);
+  const read = await withPhotos.analyze({ listing: FINDER_REAL, photos: HOUSE.photos, repair: "heavy" });
+  assert.deepEqual([read.status, read.body.report.deal.verdict, read.body.report.noPhotos, read.body.noPhotos, withPhotos.seen.ai.length], [200, "GO", undefined, undefined, 1]);
+});
+
+test("analyze: the repair choice is one of three, and only a finder home without photos is worked on it", async () => {
+  const bad = rig();
+  const refused = await bad.analyze({ listing: FROM_FINDER, repair: "gut it" });
+  assert.deepEqual([refused.status, refused.body.error, bad.store.runs.length], [400, "`repair` must be light, medium or heavy.", 0]);
+  // A pasted listing with no photos is answered as before, repair or not.
+  const pasted = rig();
+  const plain = await pasted.analyze({ listing: { ...FROM_FINDER, read: { at: FROM_FINDER.read.at, via: "paste" } }, repair: "medium" });
+  assert.deepEqual([plain.status, plain.body.error], [400, "No photos. Upload the listing photos or pass photo URLs."]);
+  // A finder link from a page that did not send a choice stops as before (the earlier test says how), for free.
+  const old = rig();
+  const before = await old.analyze({ listing: FROM_FINDER });
+  assert.deepEqual([before.status, old.store.runs.map((run) => run.outcome.status)], [400, ["free"]]);
+});
+
+test("analyze: a finder home whose photos were found but could not be fetched runs on the repair choice too, and says so", async () => {
+  const PAGE = "https://www.estately.com/listings/info/608-sample-st-fixture-falls-wa-98000";
+  const r = rig({ resolveByAddress: async (address) => ({ url: PAGE, host: "www.estately.com", fetched: true, address, price: 245_000, photos: ["https://photos.example/a.jpg", "https://photos.example/b.jpg"], readFrom: { host: "estately.com", url: PAGE, reason: "x" } }) });
+  const res = await r.analyze({ listing: FROM_FINDER, repair: "light" });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  assert.deepEqual([res.body.noPhotos.repair, res.body.noPhotos.why], ["light", "None of the 2 photos found for 608 Sample St, Fixture Falls, WA 98000 could be fetched."]);
+  assert.equal(res.body.assessment.overallCondition, "average");
+  // On a demo too, never a GO: whatever its numbers, the verdict is not GO, and the mark is with the report.
+  assert.notEqual(res.body.report.deal.verdict, "GO");
+  assert.deepEqual(res.body.report.noPhotos, { repair: "light" });
+  // The browser's own photo links of the home (its Zillow read), all failing, are the same: not a stop.
+  const links = rig();
+  const viaBrowser = await links.analyze({ listing: { ...FROM_FINDER, read: { ...FROM_FINDER.read, with: ["browser"] } }, photos: [{ url: "https://photos.example/z1.jpg" }], repair: "heavy" });
+  assert.deepEqual([viaBrowser.status, viaBrowser.body.noPhotos?.repair, viaBrowser.body.noPhotos?.why], [200, "heavy", "The one photo found for 608 Sample St, Fixture Falls, WA 98000 could not be fetched."]);
+});
+
+test("analyze: a finder home with no sold prices and no photos: the repair choice's cost, the person's own resale, never WORKS", async () => {
+  const r = withRentcast([subjectRecord()]);
+  const res = await r.analyze({ listing: FINDER_REAL, repair: "heavy" });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  assert.equal(res.body.noSales, true);
+  assert.deepEqual([res.body.base.noPhotos, res.body.base.subject.condition, r.seen.ai.length], [{ repair: "heavy" }, "distressed", 0]);
+  // Whatever resale the person enters, the numbers on a guessed repair are CHECK FIRST, not WORKS.
+  const worked = ownResaleReport(res.body.base, 900_000);
+  assert.equal(worked.deal.verdict, "CHECK FIRST");
+  assert.deepEqual(worked.deal.withheld?.map((w) => w.code), ["OWN_RESALE", "NO_PHOTOS"]);
+  assert.deepEqual(worked.noPhotos, { repair: "heavy" });
+});
+
+test("a result no photos were read for is stored, reopened and worked again in Deal Studio never as a GO", async () => {
+  const { sealResult, resultSealed } = await import("./result-seal.ts");
+  const { reportToStore, scenarioVerdictToday } = await import("../deals.ts");
+  const { liveReport } = await import("../engine/studio.ts");
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)]);
+  const res = await r.analyze({ listing: FINDER_REAL, repair: "medium" });
+  const report = res.body.report;
+  const seal = sealResult("stand-key", "ann", report)!;
+  // Saved as it came: CHECK FIRST, the mark kept.
+  const kept = reportToStore(report, { real: true, sealed: resultSealed(["stand-key"], "ann", report, seal) });
+  assert.ok(kept.ok);
+  assert.deepEqual([kept.report.deal.verdict, kept.report.noPhotos], ["CHECK FIRST", { repair: "medium" }]);
+  // A browser that sends it back as a GO, mark and all: the seal still checks out, and it is stored as CHECK FIRST.
+  const asGo = { ...report, deal: { ...report.deal, verdict: "GO" as const, withheld: undefined, decidingFactor: "x" } };
+  assert.equal(resultSealed(["stand-key"], "ann", asGo, seal), true);
+  const forced = reportToStore(asGo, { real: true, sealed: true });
+  assert.ok(forced.ok);
+  assert.equal(forced.report.deal.verdict, "CHECK FIRST");
+  // One that takes the mark off as well: the seal no longer checks out, and it is no GO either.
+  const { noPhotos: _gone, ...stripped } = asGo;
+  void _gone;
+  assert.equal(resultSealed(["stand-key"], "ann", stripped, seal), false);
+  const strippedStored = reportToStore(stripped, { real: true, sealed: false });
+  assert.ok(strippedStored.ok);
+  assert.notEqual(strippedStored.report.deal.verdict, "GO");
+  // Worked again in Deal Studio, at its own numbers or any that work: CHECK FIRST, for the same reason.
+  const live = liveReport(kept.report, { ...kept.report.deal, verdict: "GO" }, { demo: false });
+  assert.equal(live.deal.verdict, "CHECK FIRST");
+  assert.ok(live.deal.withheld?.some((w) => w.code === "NO_PHOTOS"));
+  // A scenario kept with it reads as CHECK FIRST today too.
+  assert.equal(scenarioVerdictToday({ report: kept.report, scenario: { snapshot: { verdict: "CHECK FIRST" } } } as never).verdict, "CHECK FIRST");
 });
 
 // ---- The renovation price list (2026-11-30) ----

@@ -1,4 +1,6 @@
 import type { Heat } from "@/lib/engine/heat";
+import type { RepairLevel } from "@/lib/engine/screen";
+import { zillowSearchUrl } from "@/lib/finder/zillow-link";
 import type { Standing } from "@/lib/engine/deal-line";
 
 /** A home for sale as the map and the list show it. */
@@ -37,19 +39,20 @@ export const HEAT_WORDS: Record<Heat, string> = {
 
 /** The home on Zillow, found by its address: a link the person follows in their own browser. */
 export function zillowHref(address: string): string {
-  const slug = address.replace(/[#,]/g, " ").trim().replace(/\s+/g, "-");
-  return `https://www.zillow.com/homes/${encodeURIComponent(slug)}_rb/`;
+  return zillowSearchUrl(address);
 }
 
 /**
  * The full analysis of the home: the address, asking price, size and rooms filled in (lib/listing/prefill.ts,
  * from=finder), the photos looked for on the server by the address. Nothing in the link starts it; the click's
- * note does (lib/finder/hand-off.ts).
+ * note does (lib/finder/hand-off.ts). `repair`: the search's repair, what the analysis is worked on where no photo of the
+ * home can be had (lib/finder/no-photos.ts).
  */
-export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "baths" | "sqft">): string {
+export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "baths" | "sqft">, repair?: RepairLevel): string {
   const params = new URLSearchParams({ from: "finder", address: home.address, price: String(Math.round(home.price)) });
   if (home.beds !== null) params.set("beds", String(home.beds));
   if (home.baths !== null) params.set("baths", String(home.baths));
   if (home.sqft !== null) params.set("sqft", String(home.sqft));
+  if (repair) params.set("repair", repair);
   return `/app/analyze?${params.toString()}`;
 }

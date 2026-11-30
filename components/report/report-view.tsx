@@ -83,7 +83,7 @@ const NAMES: Record<SubjectKey, string> = { sqft: "living area", beds: "bedrooms
  * is made up, its part carries the DEMO tag and the rest does not. A fact
  * nobody gave is named as not known, never shown as a number.
  */
-export function SubjectLine({ subject, sources, conditionFrom, demo, record, noSales = false }: { subject: PropertyFacts; sources?: SubjectSources; conditionFrom?: "photos" | "record"; demo: boolean; record?: string; /** No sold prices could be had: the record may not have been read at all, and there are no sold homes to adjust. */ noSales?: boolean }) {
+export function SubjectLine({ subject, sources, conditionFrom, demo, record, noSales = false }: { subject: PropertyFacts; sources?: SubjectSources; /** "choice": no photos read, the repair chosen in the deal finder. */ conditionFrom?: "photos" | "record" | "choice"; demo: boolean; record?: string; /** No sold prices could be had: the record may not have been read at all, and there are no sold homes to adjust. */ noSales?: boolean }) {
   const words: Record<SubjectKey, string | null> = {
     sqft: `${subject.sqft.toLocaleString("en-US")} sqft`,
     beds: subject.beds === null ? null : `${subject.beds} bd`,
@@ -101,7 +101,7 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record, noS
           <>
             <DemoTag className="ml-2" />{" "}
             <span className="text-xs">
-              {conditionFrom === "photos" ? "the year built, the area and anything the listing did not give are from a made-up property record; the condition is read off the photos" : "a made-up property record"}
+              {conditionFrom === "photos" ? "the year built, the area and anything the listing did not give are from a made-up property record; the condition is read off the photos" : conditionFrom === "choice" ? "the year built, the area and anything the listing did not give are from a made-up property record; the condition is your repair choice" : "a made-up property record"}
             </span>
           </>
         )}
@@ -117,7 +117,7 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record, noS
   // A real record's area is its zip code; one without a zip has nothing to say here.
   const area = !real ? [`area ${subject.submarket}`] : /^\d{5}$/.test(subject.submarket) ? [`zip code ${subject.submarket}`] : [];
   // With no sold prices the record line holds only what a record that was read said (the area is the address's own).
-  const recorded = noSales ? from("record") : [...from("record"), ...(conditionFrom === "photos" ? [] : [`${subject.condition} condition`]), ...area];
+  const recorded = noSales ? from("record") : [...from("record"), ...(conditionFrom === "photos" || conditionFrom === "choice" ? [] : [`${subject.condition} condition`]), ...area];
   const unknown = order.filter((k) => words[k] === null).map((k) => NAMES[k]);
   return (
     <div className="space-y-1.5 text-sm leading-relaxed text-ink-500" data-subject>
@@ -134,6 +134,11 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record, noS
       {conditionFrom === "photos" && (
         <p>
           <span className="font-semibold text-ink-700">From the photos:</span> {subject.condition} condition
+        </p>
+      )}
+      {conditionFrom === "choice" && (
+        <p data-subject-choice>
+          <span className="font-semibold text-ink-700">From your repair choice in the deal finder (no photos read):</span> {subject.condition} condition
         </p>
       )}
       {(!noSales || recorded.length > 0) && (

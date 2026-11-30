@@ -3,7 +3,8 @@
  * keeps (lib/api/result-seal-store.ts), of the person's account id and a digest of what the result's verdict rests on:
  * the comparable sales (each sale's id, address, price and day, and what the engine made of it: its adjusted price,
  * weight, distance and age), the value drawn from them (its middle, its range, its spread, its confidence, how far the
- * search went), and the deal's basis (the resale it was worked on, the price, the terms, the low end of the range).
+ * search went), and the deal's basis (the resale it was worked on, the price, the terms, the low end of the range), and
+ * whether no photos were read for it (Report.noPhotos).
  *
  * The analysis seals each such result it sends to that person's browser. When the person saves it, the save action
  * stores a GO only where the seal checks out for them (lib/deals.ts reportToStore): a GO cannot be made in a browser,
@@ -26,6 +27,9 @@ export function resultDigest(report: Report): string | null {
     arv: [arv.compBased, arv.point, arv.low, arv.high, arv.spreadPct, arv.confidence, arv.criteriaUsed?.radiusMiles ?? null, arv.criteriaUsed?.months ?? null, !!arv.cappedByCeiling],
     comps,
     deal: [deal.arv, deal.purchasePrice, deal.resaleBasis ?? null, deal.fullyRenovated ?? null, deal.careful ?? null, deal.lowEnd ?? null, deal.terms ?? null],
+    // No photos read (a deal finder home on the person's repair choice): covered, so the mark cannot be taken off a result
+    // to make it a GO. Only where it is there: every seal made before it reads as it did.
+    ...(report.noPhotos ? { noPhotos: report.noPhotos.repair ?? null } : {}),
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }

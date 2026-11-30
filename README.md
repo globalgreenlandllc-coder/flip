@@ -824,21 +824,33 @@ the browser can see to it (`lib/finder/hand-off.ts`). A reload, Back, the
 second tab of a double click, or the same link from anywhere else finds no
 note, and the form waits for the button: no one can spend a person's
 analyses by sending a link, and one click is one run. RentCast gives no
-photos, so the server looks for the home's listing by its address on
+photos. Where the RenoFlip browser button is installed, the page first reads
+the home's Zillow page through the person's own browser (`lib/finder/zillow-read.ts`:
+Zillow's search for the address, which opens the home's own page or a page of
+results whose links spell the address; that page is used only when it says it
+is this home at about this price, with photos; 15 seconds in all, free), and
+its photos go in as a pasted page's would. Otherwise the server looks for the home's listing by its address on
 Estately (`lib/listing/resolve.ts`, as for a link a portal will not let it
 read) and uses that page's photos and description only when the page says
-itself that it is this home (`notThisHome` in `lib/api/analyze.ts`): its own
+itself that it is this home (`notThisHome` in `lib/listing/same-home.ts`): its own
 address, with the home's number, the first word of its street and its zip
 code, the same unit and directions when either address gives them, the same
 street type when both do (`streetDetails` in `lib/listing/address.ts`), and,
 when it gives a price, one within 15% of the asking price (another price may
 mean an older listing, with older photos). The finder's price, size and rooms stand over the
-page's. When no page is found, or the one found is not used, the run ends
-before the AI is asked (it costs nothing and does not count against the
-month) and says which, and why: the box links to the home on Zillow, to drag
-its photos into the drop zone. A run that reaches the AI is one of the
-person's analyses for the month. The data the closer look read is used again
-at no cost.
+page's. When no photo of the home can be had (no page found, the one found
+not used, or none of its photos fetched), the analysis does not stop
+(2026-11-30, the owner's "Full analysis never stops"): the link carries the
+search's repair (`repair=light|medium|heavy`), and the work is that repair,
+the price list's jobs for it, the same the first look priced
+(`lib/finder/no-photos.ts`). No AI is asked. The result says so in one note
+with "Add photos", and is never a GO: the gate's reason `NO_PHOTOS` (CHECK
+FIRST, `lib/engine/gate.ts`) rests on `Report.noPhotos`, which the result's seal
+covers, so a saved deal, Deal Studio and a kept scenario keep it; on the
+person's own resale value too (never WORKS). It counts as one of the person's
+analyses, as any run with a result does. A finder link without a repair (from
+a page before it) ends before the AI as it did, at no cost, and says why. The
+data the closer look read is used again at no cost.
 
 **The map** (`components/finder/deal-map.tsx`, Leaflet). Its background is
 CARTO's Voyager map when `MAP_TILES_CARTO_KEY` is set (free for commercial

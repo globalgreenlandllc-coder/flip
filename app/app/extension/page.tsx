@@ -8,7 +8,7 @@ const STEPS = [
   { t: "Download the extension", d: "It is a small folder of three scripts. Unzip it somewhere you will keep it." },
   { t: "Open chrome://extensions", d: "Paste that address into Chrome. Turn on Developer mode with the switch in the top-right corner." },
   { t: "Load unpacked", d: "Click Load unpacked and choose the unzipped folder. The extension shows up in the list." },
-  { t: "Done", d: "Paste a listing link into Check a house and press Analyze. You will also see an Analyze in RenoFlip button on Zillow and Redfin pages." },
+  { t: "Done", d: "Paste a listing link into Check a house and press Analyze. Full analysis in Find deals reads the home's Zillow photos through it by itself. You will also see an Analyze in RenoFlip button on Zillow and Redfin pages." },
 ];
 
 export default function ExtensionPage() {

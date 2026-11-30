@@ -1,4 +1,4 @@
-import { confirmedToStore, gateReasons, gatedToStore, notStoredAsGo, regated } from "@/lib/engine/gate";
+import { confirmedToStore, gateReasons, gatedToStore, gatedVerdict, notStoredAsGo, regated } from "@/lib/engine/gate";
 import { evaluateDeal } from "@/lib/engine/deal";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -202,6 +202,8 @@ export function scenarioVerdictToday(payload: DealPayload | null | undefined): {
   const full = worked.report.deal.fullyRenovated;
   if (resale?.basis === "mine" && typeof resale.value === "number" && typeof full === "number" && resale.value > full + 0.5) return { verdict, why: "resale-above-full" };
   if ((worked.report.deal.withheld ?? []).some((r) => r?.code === "SAVED_BEFORE")) return { verdict, why: "saved-before" };
-  // Weak comparable sales, or ones not confirmed when the deal was saved (lib/engine/gate.ts gateReasons): never a GO.
-  return { verdict: gateReasons(worked.report).length ? "CHECK THE COMPS" : "GO", why: null };
+  // Weak comparable sales, ones not confirmed when the deal was saved, or no photos read (lib/engine/gate.ts
+  // gateReasons): never a GO.
+  const reasons = gateReasons(worked.report);
+  return { verdict: reasons.length ? gatedVerdict(reasons) : "GO", why: null };
 }

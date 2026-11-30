@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 import type { CircleMarker, LayerGroup, Map as LeafletMap } from "leaflet";
 import type { Heat } from "@/lib/engine/heat";
+import type { RepairLevel } from "@/lib/engine/screen";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { analyzeHref, money, zillowHref, type MapHome } from "./shared";
 import { wholeOffer, type Standing } from "@/lib/engine/deal-line";
@@ -38,7 +39,7 @@ const POPUP_WORDS: Record<Standing, string> = {
 const POPUP_TONE: Record<Standing, string> = { makes: "font-medium text-good", comps: "font-medium text-thin", check: "font-medium text-thin", downside: "font-medium text-thin", short: "text-thin", none: "text-bad", loss: "text-bad" };
 
 /** The popup of a pin, built as elements: every word in it came from a listing record and is set as text, never as markup. */
-function popupContent(home: MapHome): HTMLElement {
+function popupContent(home: MapHome, repair?: RepairLevel): HTMLElement {
   const box = document.createElement("div");
   box.className = "space-y-1 text-[13px]";
   const line = (text: string, cls = "") => {
@@ -62,7 +63,7 @@ function popupContent(home: MapHome): HTMLElement {
   links.className = "flex gap-3 pt-1";
   // Both in a new tab: the search stays where it is. Full analysis's click leaves the note that starts the analysis
   // there (lib/finder/hand-off.ts).
-  for (const [href, text, rel, full] of [[zillowHref(home.address), "See on Zillow", "noreferrer noopener", false], [analyzeHref(home), "Full analysis", "noopener", true]] as const) {
+  for (const [href, text, rel, full] of [[zillowHref(home.address), "See on Zillow", "noreferrer noopener", false], [analyzeHref(home, repair), "Full analysis", "noopener", true]] as const) {
     const a = document.createElement("a");
     a.href = href;
     a.textContent = text;
@@ -83,7 +84,7 @@ function popupContent(home: MapHome): HTMLElement {
   return box;
 }
 
-export function DealMap({ homes, selected, onSelect, tiles }: { homes: MapHome[]; selected: string | null; onSelect: (id: string) => void; tiles: MapTiles | null }) {
+export function DealMap({ homes, selected, onSelect, tiles, repair }: { homes: MapHome[]; selected: string | null; onSelect: (id: string) => void; tiles: MapTiles | null; /** The search's repair, sent with "Full analysis". */ repair?: RepairLevel }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const layer = useRef<LayerGroup | null>(null);
@@ -130,7 +131,7 @@ export function DealMap({ homes, selected, onSelect, tiles }: { homes: MapHome[]
           // A heat this page does not know is drawn as a home it cannot value, never not at all.
           const style = PIN[home.heat] ?? PIN.unknown;
           const pin = L.circleMarker([home.lat, home.lng], { radius: style.radius, color: style.color, weight: style.weight, fillColor: style.fill, fillOpacity: style.fillOpacity, ...(style.dashArray ? { dashArray: style.dashArray } : {}) })
-            .bindPopup(() => popupContent(home), { maxWidth: 280 })
+            .bindPopup(() => popupContent(home, repair), { maxWidth: 280 })
             .on("click", () => select.current(home.id));
           pin.addTo(layer.current);
           (pin.getElement?.() as SVGElement | undefined)?.setAttribute("data-heat", home.heat);
@@ -144,7 +145,7 @@ export function DealMap({ homes, selected, onSelect, tiles }: { homes: MapHome[]
     return () => {
       gone = true;
     };
-  }, [homes]);
+  }, [homes, repair]);
 
   // The home chosen in the list: its pin's popup opened.
   useEffect(() => {

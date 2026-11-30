@@ -324,7 +324,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
             </div>
           )}
 
-          {homes.length > 0 && <DealMap homes={mapHomes} selected={selected} onSelect={setSelected} tiles={tiles} />}
+          {homes.length > 0 && <DealMap homes={mapHomes} selected={selected} onSelect={setSelected} tiles={tiles} repair={answer.search.repair} />}
 
           {homes.length > 0 ? (
             <>
@@ -381,7 +381,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums" data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-xs">
-                            <HomeLinks home={h} attr="data-finder-analyze" />
+                            <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" />
                           </td>
                         </tr>
                       );
@@ -413,7 +413,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                         <CardFigure label="Most to pay" est value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
                       </dl>
                       <div className="mt-3 text-xs">
-                        <HomeLinks home={h} attr="data-finder-card-analyze" />
+                        <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" />
                       </div>
                     </li>
                   );
@@ -477,7 +477,7 @@ function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
   );
 }
 
-function HomeLinks({ home: h, attr }: { home: FoundHome; attr: "data-finder-analyze" | "data-finder-card-analyze" }) {
+function HomeLinks({ home: h, repair, attr }: { home: FoundHome; repair: DealSearch["repair"]; attr: "data-finder-analyze" | "data-finder-card-analyze" }) {
   const l = h.listing;
   return (
     <>
@@ -486,7 +486,7 @@ function HomeLinks({ home: h, attr }: { home: FoundHome; attr: "data-finder-anal
       </a>
       {/* A new tab, so that the search stays where it is. The click leaves the note that starts the analysis there (lib/finder/hand-off.ts). */}
       <a
-        href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft })}
+        href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair)}
         target="_blank"
         rel="noopener"
         className="ml-3 font-medium underline"

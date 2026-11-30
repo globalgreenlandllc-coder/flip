@@ -37,6 +37,20 @@ import { resaleIsEstimate as scopeResaleIsEstimate } from "@/lib/engine/advisor"
 import type { OpenScenario } from "@/lib/api/scenario";
 import { dealTitle, type DealPayload } from "@/lib/deals";
 import { SaveDealButton } from "@/components/app/save-deal-button";
+import type { FinderRepair } from "@/lib/engine/types";
+import { REPAIR_NAME, noPhotosNote, repairWords } from "@/lib/finder/no-photos";
+import { analyzeHref } from "@/components/finder/shared";
+
+/**
+ * A new analysis of the same home, the form filled and waiting (no note of a click: nothing starts by itself), for a
+ * saved deal no photos were read for. Null without the home's address.
+ */
+function againHref(listing: ListingInfo | null | undefined, report: Report): string | null {
+  const address = listing?.address;
+  if (!address || !report.noPhotos) return null;
+  const s = report.subject;
+  return analyzeHref({ address, price: listing?.price ?? report.deal.purchasePrice, beds: s.beds, baths: s.baths, sqft: s.sqft > 0 ? s.sqft : null }, report.noPhotos.repair);
+}
 
 export interface PhotosUsed {
   uploaded: number;
@@ -108,7 +122,16 @@ export interface ResultViewProps {
    * this result was saved as on this screen, when it was.
    */
   own?: { resale: number | null; why?: string; quick?: boolean; set: (value: number, dealId: string | null) => void; saving?: { status: "idle" | "saving" | "saved" | "error"; message?: string } };
+  /**
+   * No photos were read (Report.noPhotos: a deal finder home whose photos could not be had): why, as the analysis found
+   * it, on a new result; and what "Add photos" does there (the form above takes them). A saved deal links to a new
+   * analysis of the same home instead.
+   */
+  noPhotos?: { why?: string | null; onAddPhotos?: () => void };
 }
+
+/** Where the condition, and so the work, came from: the photos, the property record (Quick numbers), or the repair chosen in the deal finder. */
+export type ConditionFrom = "photos" | "record" | "choice";
 
 type TabKey = "overview" | "plan" | "comps" | "risk";
 
@@ -132,7 +155,7 @@ function houseLine(subject: Report["subject"], sources: SubjectSources | undefin
 }
 
 /** The person's own photos, or a quiet panel saying what was read. A listing's photos are shown room by room, in the room views. */
-function PhotoPanel({ previews, photosUsed, assessment, conditionFrom }: { previews?: string[]; photosUsed?: PhotosUsed | null; assessment?: PhotoAssessment | null; conditionFrom: "photos" | "record" }) {
+function PhotoPanel({ previews, photosUsed, assessment, conditionFrom }: { previews?: string[]; photosUsed?: PhotosUsed | null; assessment?: PhotoAssessment | null; conditionFrom: ConditionFrom }) {
   const [shown, setShown] = useState(0);
   const read = photosUsed ? photosUsed.uploaded + photosUsed.fromListing : 0;
   if (previews && previews.length > 0) {
@@ -182,6 +205,39 @@ function PhotoPanel({ previews, photosUsed, assessment, conditionFrom }: { previ
 }
 
 /**
+ * No photos were read for this home (2026-11-30, "Full analysis never stops"): what the work is instead, one short note,
+ * and the way to add the photos. The note is the only place it is said besides the verdict's own reason.
+ */
+function NoPhotosPanel({ repair, why, onAddPhotos, again }: { repair: FinderRepair; why?: string | null; onAddPhotos?: () => void; again: string | null }) {
+  return (
+    <div className="relative flex min-h-[220px] flex-col justify-end overflow-hidden rounded-[15px] bg-gradient-to-br from-[#f3f1ec] via-[#e6e3dc] to-[#d7d3ca] p-6" data-photo-panel="choice" data-no-photos={repair}>
+      <Icon name="home" className="absolute -right-6 -top-4 h-56 w-56 text-white/55" strokeWidth={1} />
+      <div className="relative">
+        <p className="eyebrow text-[#b9411d]">No photos read</p>
+        <p className="mt-2 max-w-md text-lg font-bold leading-snug tracking-tight text-ink-900">{REPAIR_NAME[repair]} repair: your choice in the deal finder.</p>
+        <p className="mt-1.5 max-w-xl text-sm text-ink-700" data-no-photos-note>
+          {noPhotosNote(repair)} It is {repairWords(repair)}.{why ? ` ${why}` : ""}
+        </p>
+        {(onAddPhotos || again) && (
+          <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {onAddPhotos ? (
+              <button type="button" onClick={onAddPhotos} className="btn-secondary px-3 py-1.5 text-sm" data-add-photos>
+                Add photos
+              </button>
+            ) : (
+              <Link href={again!} className="btn-secondary px-3 py-1.5 text-sm" data-add-photos>
+                Add photos
+              </Link>
+            )}
+            <span className="text-xs text-ink-500">Running it again with the photos uses one analysis.</span>
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * The target the most-to-offer was solved for, in words: the amount the deal used (a full analysis always uses the
  * default; Quick numbers the one typed, which is the person's). A deal saved before the target was kept says only
  * "the profit target".
@@ -208,6 +264,8 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
   // comps are what to check.
   else if (deal.verdict === "CHECK THE COMPS") text = deal.careful ? `The deal meets ${the} at the low end of the resale range. Check the comps.` : `The deal meets ${the}, but the comparable sales are weak. Check the comps.`;
   else if (deal.verdict === "PASS") text = "Not at this price: it loses money.";
+  // No photos read: the numbers work on the repair the person chose, not on what the house was seen to need.
+  else if (deal.verdict === "CHECK FIRST" && (deal.withheld ?? []).some((r) => r?.code === "NO_PHOTOS")) text = `The deal meets ${the} on your repair choice. No photos were read: check the house.`;
   else if (deal.verdict === "TIGHT") {
     const metTarget = typeof t === "number" ? deal.profit >= t : deal.worstCaseProfit > 0 ? false : null;
     text = metTarget === true ? `It meets ${the}, but not on the downside.` : metTarget === false ? `Profitable, but short of ${the}.` : "A thin deal at this price.";
@@ -352,6 +410,8 @@ export function ResultView(p: ResultViewProps) {
   // An old deal's stored sentences in today's words, so one card never says a negative offer beside "no price works"
   // (lib/engine/deal.ts inTodaysWords: display only, the figures and the stored row stay as they are).
   const report = useMemo(() => inTodaysWords(p.report), [p.report]);
+  // Where the work came from: no photos read for a deal finder home (Report.noPhotos) is the repair chosen there.
+  const conditionFrom: ConditionFrom = report.noPhotos ? "choice" : p.conditionFrom;
   // No sold prices: the result is worked on the person's own resale value, or (pending) has none yet.
   const own = p.own ?? null;
   const pending = needsResale(report.deal);
@@ -604,9 +664,13 @@ export function ResultView(p: ResultViewProps) {
           </>
         ) : (
           <>
-            <p className="mt-1 text-sm text-ink-500">{p.conditionFrom === "photos" ? "Your photos, and what was read from them; the plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
+            <p className="mt-1 text-sm text-ink-500">{conditionFrom === "photos" ? "Your photos, and what was read from them; the plan is under Renovation budget." : conditionFrom === "choice" ? "No photos were read for this one: the work is the repair you chose in the deal finder; the plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
             <div className="mt-5">
-              <PhotoPanel previews={p.previews} photosUsed={p.photosUsed} assessment={p.assessment} conditionFrom={p.conditionFrom} />
+              {report.noPhotos ? (
+                <NoPhotosPanel repair={report.noPhotos.repair} why={p.noPhotos?.why} onAddPhotos={p.noPhotos?.onAddPhotos} again={p.noPhotos?.onAddPhotos ? null : againHref(p.listing, report)} />
+              ) : (
+                <PhotoPanel previews={p.previews} photosUsed={p.photosUsed} assessment={p.assessment} conditionFrom={conditionFrom} />
+              )}
             </div>
           </>
         )}
@@ -662,9 +726,10 @@ export function ResultView(p: ResultViewProps) {
       <div {...panel("plan")} className="space-y-8">
         <h3 className="hidden text-xl font-bold text-ink-950 print:block">Renovation budget</h3>
         {studio.advisor && <AdvisorPanel studio={studio} report={report} demo={demo} untested={untested} />}
-        {p.assessment && <AssessmentView assessment={p.assessment} />}
+        {/* No photos read: there is no reading to show (the note at the top says what the work is instead). */}
+        {p.assessment && !report.noPhotos && <AssessmentView assessment={p.assessment} />}
         {studio.advisor ? null : p.plan ? (
-          <PlanView plan={p.plan} demo={demo} untested={untested} costOnly={!!own} />
+          <PlanView plan={p.plan} demo={demo} untested={untested} costOnly={!!own} choice={report.noPhotos?.repair} />
         ) : own?.quick ? (
           <div className="card p-5 text-sm leading-relaxed text-ink-700" data-plan-none>
             No photos were read for these numbers, so there is no room-by-room plan. The deal uses the renovation you entered plus a reserve for what photos cannot show: {money(shown.deal.rehabWithReserve)} in all.
@@ -704,7 +769,7 @@ export function ResultView(p: ResultViewProps) {
                 {pending ? "So there is no resale value yet: enter the one you expect at the top of the page." : `The deal is worked on your resale value, ${money(shown.deal.arv)}, and nothing here checks it.`} RenoFlip shows no made-up sales in their place.
               </p>
             </div>
-            {!own.quick && <SubjectLine subject={subject} sources={p.sources} conditionFrom={p.conditionFrom} demo={demo} record={undefined} noSales />}
+            {!own.quick && <SubjectLine subject={subject} sources={p.sources} conditionFrom={conditionFrom} demo={demo} record={undefined} noSales />}
           </div>
         ) : (
           <>
@@ -713,7 +778,7 @@ export function ResultView(p: ResultViewProps) {
                 <h3 className="text-[17px] font-bold tracking-tight text-ink-900">See what supports the resale.</h3>
                 <p className="mt-1 text-sm text-ink-500">The house as it was read, the value drawn from homes like it that sold, and every adjustment.</p>
               </div>
-              <SubjectLine subject={subject} sources={p.sources} conditionFrom={p.conditionFrom} demo={demo} record={p.data?.name} />
+              <SubjectLine subject={subject} sources={p.sources} conditionFrom={conditionFrom} demo={demo} record={p.data?.name} />
               <ValueStats report={shown} demo={demo} untested={untested} analysed={studio.changed ? report.deal : undefined} />
             </div>
             {studio.advisor && <CompsForPlan studio={studio} report={report} demo={demo} untested={untested} />}

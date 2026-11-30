@@ -1,6 +1,7 @@
 import { dedupePhotos, parsePastedListing, type ListingInfo } from "./fetch-listing";
 import { hostOf } from "./house";
 import { saneFact } from "./listing-facts";
+import type { FinderRepair } from "@/lib/engine/types";
 
 /**
  * What the analyzer form can be pre-filled with: from the "flip it" bookmark
@@ -17,13 +18,18 @@ export interface Prefill {
   address?: string;
   /** The page as far as it was handed over, read like any other: its facts with their sources. */
   listing: ListingInfo;
+  /**
+   * From the deal finder: the repair its search expected (repair=light|medium|heavy). Where the home's photos cannot be
+   * had, the analysis runs on it (lib/finder/no-photos.ts). Absent: anything else, or a finder link that did not send one.
+   */
+  repair?: FinderRepair;
 }
 
 const isHttp = (u: string) => /^https?:\/\/\S+$/i.test(u);
 /** The button sends 2,000 characters; a query string is not the place for more. */
 const MAX_TEXT_CHARS = 4_000;
 
-/** Query string from the bookmark: listing, photos (comma-separated), text (page text), price. From the deal finder: from=finder, address, price, beds, baths, sqft. */
+/** Query string from the bookmark: listing, photos (comma-separated), text (page text), price. From the deal finder: from=finder, address, price, beds, baths, sqft, repair. */
 export function prefillFromParams(params: Record<string, string | string[] | undefined>, now: Date = new Date()): Prefill | null {
   const one = (k: string) => {
     const v = params[k];
@@ -71,5 +77,6 @@ function fromFinder(one: (k: string) => string | undefined, now: Date): Prefill 
     facts,
     read: { at: now.toISOString(), via: "finder" },
   };
-  return { photos: [], price: listing.price, beds: listing.beds, baths: listing.baths, sqft: listing.sqft, address: listing.address, listing };
+  const repair = one("repair");
+  return { photos: [], price: listing.price, beds: listing.beds, baths: listing.baths, sqft: listing.sqft, address: listing.address, listing, ...(repair === "light" || repair === "medium" || repair === "heavy" ? { repair } : {}) };
 }

@@ -272,9 +272,10 @@ export interface GateReason {
    * the fully renovated value. OWN_RESALE: no sold prices could be had for the house, and the deal is worked on the
    * resale value the person entered (own-resale.ts). AREA_UNTESTED is on deals saved before 2026-11-30 only: until then
    * no result on real sold prices was a GO. SAVED_BEFORE: a deal saved before 28 November (gate.ts regated). NOT_SEALED:
-   * a saved result whose seal did not check out when it was saved (ArvEstimate.unconfirmed).
+   * a saved result whose seal did not check out when it was saved (ArvEstimate.unconfirmed). NO_PHOTOS: a deal finder
+   * home whose photos could not be had, worked on the person's repair choice (Report.noPhotos).
    */
-  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE" | "SAVED_BEFORE" | "NOT_SEALED";
+  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE" | "SAVED_BEFORE" | "NOT_SEALED" | "NO_PHOTOS";
   /** What is open, in plain words. */
   message: string;
   /** What would clear it. */
@@ -402,4 +403,19 @@ export interface Report {
   riskFlags: RiskFlag[];
   /** Plain-language reasons, in the order they should be read. */
   narrative: string[];
+  /**
+   * No photos were read (2026-11-30, the owner's "Full analysis never stops"): a home handed over by the deal finder
+   * whose photos could not be had is worked on the repair the person chose in the finder (prices.ts REPAIR_RECIPES), not
+   * on what the house needs. Such a result is never a GO (gate.ts NO_PHOTOS). Absent: the work was read from photos, or
+   * (Quick numbers) from the condition the person gave.
+   */
+  noPhotos?: NoPhotos;
+}
+
+/** The repair a deal finder search expects: the work a home without photos is worked on (screen.ts REPAIR_CONDITION). */
+export type FinderRepair = "light" | "medium" | "heavy";
+
+/** What a result says when no photos were read for it: the repair it was worked on instead. */
+export interface NoPhotos {
+  repair: FinderRepair;
 }
