@@ -6,6 +6,7 @@ import { BLOCKED_WORDS } from "@/lib/billing/checkout";
 import { buyingFor, billingMode, myPlan, myUsage } from "@/lib/billing/me";
 import { prismaBillingStore } from "@/lib/billing/prisma-store";
 import { revoked } from "@/lib/billing/rules";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 import type { Purchase } from "@/lib/billing/store";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import { REPORT_CREDIT_MONTHS, analysesWords, money } from "@/lib/plans/settings";
@@ -62,6 +63,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const open = (purchases ?? []).filter((p) => p.status === "paid" && p.used < p.credits && p.expiresAt > now);
   const sale = !buy.allowed ? "soon" : buy.test ? "test" : "open";
   const month = sub ? "this billing month" : "this month";
+  // Find deals exists where real sold prices are connected (its houses may have no photos: see below).
+  const finder = rentcastFromEnv() !== null;
 
   return (
     <div className="flex min-w-0 flex-col gap-7" data-billing>
@@ -182,7 +185,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         />
         {sale !== "soon" && (
           <p className="max-w-3xl text-xs leading-relaxed text-ink-500" data-billing-honest>
-            What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when the photos are read, whatever the result says. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
+            What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when a run gives a result{finder ? " (a house from Find deals with no photos, worked from your repair choice, included)" : ""} or when its photos are read; a run that ends before either gives it back. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
           </p>
         )}
       </section>

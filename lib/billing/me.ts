@@ -10,10 +10,11 @@ import { planSettings } from "@/lib/plans/store";
 import type { PlanSettings } from "@/lib/plans/settings";
 import { usageSummary, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
-import { personPlan, type PersonPlan } from "./allowance";
+import type { PersonPlan } from "./allowance";
+import { readPlan, storedPictureLimits, type PlanReadDeps } from "./plan-read";
 import { prismaBillingStore } from "./prisma-store";
 import { refreshPlans, type Asked } from "./refresh";
-import { buying, type StripeMode, type Sub } from "./rules";
+import { buying, type StripeMode } from "./rules";
 import { stripeConfig, stripeGateway } from "./stripe";
 import { usageWithCredits } from "./usage";
 
@@ -33,36 +34,30 @@ export async function buyingFor(userId: string | null, settings?: PlanSettings):
 const memory = globalThis as unknown as { __renoflipPlansAsked?: Asked };
 const asked = (memory.__renoflipPlansAsked ??= new Map());
 
-/**
- * What is kept of this person's plans, freshened where it may be stale (refresh.ts). Never throws: a Stripe that
- * cannot be asked changes nothing. The tasks at Stripe are never run here, while a page is being made (the re-check of
- * 2026-11-30): only after the webhook has answered, and from Admin → Payments (tasks.ts).
- */
-async function freshPlans(userId: string, mode: StripeMode, now: Date): Promise<Sub[]> {
-  let subs = await prismaBillingStore.subscriptionsOf(userId, mode);
-  const config = stripeConfig();
-  if (!config) return subs;
-  const gateway = stripeGateway(config);
-  if (await refreshPlans(prismaBillingStore, (id) => gateway.subscription(id), mode, subs, now, asked)) subs = await prismaBillingStore.subscriptionsOf(userId, mode);
-  return subs;
+/** The plan reader's real surroundings (plan-read.ts). */
+const planDeps: PlanReadDeps = {
+  settings: () => planSettings(),
+  mode: billingMode,
+  isAdmin: (userId) => isAdminId(userId),
+  subscriptions: (userId, mode) => prismaBillingStore.subscriptionsOf(userId, mode),
+  // What is kept of the person's plans, freshened where it may be stale (refresh.ts). The tasks at Stripe are never run
+  // here, while a page is being made (the re-check of 2026-11-30): only after the webhook has answered, and from Admin →
+  // Payments (tasks.ts).
+  refresh: async (subs, mode, now) => {
+    const config = stripeConfig();
+    if (!config) return false;
+    const gateway = stripeGateway(config);
+    return refreshPlans(prismaBillingStore, (id) => gateway.subscription(id), mode, subs, now, asked);
+  },
+};
+
+/** The plan this person is on and the limits it gives, with a plan that may be stale asked of Stripe first. */
+export async function myPlan(userId: string, now: Date = new Date()): Promise<PersonPlan> {
+  return readPlan(planDeps, userId, now, { refresh: true });
 }
 
-/** The plan this person is on and the limits it gives. */
-export async function myPlan(userId: string, now: Date = new Date()): Promise<PersonPlan> {
-  const settings = await planSettings();
-  const mode = billingMode();
-  const admin = await isAdminId(userId);
-  let subs: Sub[] = [];
-  if (mode) {
-    try {
-      subs = await freshPlans(userId, mode, now);
-    } catch (err) {
-      console.error("[billing] the person's plan could not be read; the free plan stands", err instanceof Error ? err.name : err);
-      subs = [];
-    }
-  }
-  return personPlan({ settings, subs, admin, now, buying: buying({ mode, selling: settings.selling, admin }) });
-}
+/** For the picture routes: the picture limits from the plan as stored, never asking Stripe (plan-read.ts). */
+export const myPictureLimits = storedPictureLimits(planDeps);
 
 /** Where the person's month stands, with their report credits. */
 export async function myUsage(userId: string, now: Date = new Date()): Promise<UsageSummary> {

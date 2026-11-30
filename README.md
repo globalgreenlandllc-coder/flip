@@ -458,7 +458,7 @@ what makes "Cancel any time; the plan runs to the end of the month paid for" tru
 **Counting** stays written-then-counted (`lib/usage/limits.ts admit`). A run past the period's own allowance is
 settled under a lock that takes one person's runs one at a time (`prisma-store.ts settle`): it is within the allowance
 after all, or takes a credit, or is turned away and taken off the record at once, so of a burst at the edge exactly as
-many get in as there is room and credit for. A run that ends without the AI having answered gives its credit back.
+many get in as there is room and credit for. A run uses an analysis, or a credit, when it gives a result (a house from Find deals with no photos, worked from the repair choice, included) or once its photos are read; a run that ends before either (turned away, or stopped before the AI answered) gives its credit back.
 After a plan ends within a calendar month, the free month counts from that moment: runs made on the plan do not use it
 up (so a plan ending gives at most one fresh free allowance in that month). The daily ceiling for everyone together
 stops paid analyses too: the pricing says so, and the owner's steps say to raise it before selling.

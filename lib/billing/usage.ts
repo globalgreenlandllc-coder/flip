@@ -1,7 +1,9 @@
 /**
  * The usage record with report credits joined on (lib/usage/limits.ts UsageStore, the three optional methods): the
- * runs stay where they were (the UsageRun table), the credits are the billing store's. A run that ends without the AI
- * having answered, or that is taken off the record, gives its credit back.
+ * runs stay where they were (the UsageRun table), the credits are the billing store's. A run counts, and keeps its
+ * credit, when it gives a result (a house from Find deals with no photos, worked from the repair choice, included) or
+ * once the AI has read its photos; one that ends before either ("free", "refused"), or is taken off the record, gives
+ * its credit back.
  */
 import type { UsageStore } from "../usage/limits";
 import type { StripeMode } from "./rules";
