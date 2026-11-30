@@ -19,8 +19,8 @@ import { mergeListings } from "./subject";
  * again when the reading is set aside, and the asking price with it, typed or
  * not: a price is a house's. Photos the person added themselves (dropped
  * links, uploaded files) are theirs to keep or remove: the form does not
- * guess, it says they are still there and does not start by itself while
- * they are. These are plain functions over a plain value so that every one
+ * guess, it says they are still there when a link is pasted beside them.
+ * These are plain functions over a plain value so that every one
  * of those moves can be tested without a browser.
  */
 export interface HouseForm {
@@ -50,7 +50,7 @@ const NOTICE = {
   otherLink: "This link is a different listing from the page that was read before, so that page, its photo links and the asking price were taken out.",
   otherLinkNoPage: "This link is a different listing from the last one, so the asking price was taken out.",
   cannotTell: "RenoFlip could not tell whether the page you pasted is this link's listing, so that page, its photo links and the asking price were taken out. To use it, paste the page again now that the link is in the form.",
-  held: "The link is in. The analysis did not start by itself because the form holds photos or a price you added yourself: press Analyze when they are this house's.",
+  held: "The link is in. The form also holds photos or a price you added yourself: press Analyze when they are this house's.",
 };
 
 const words = (box: string) => box.split(/\s+/).filter(Boolean);
@@ -190,15 +190,17 @@ export function linkGiven(form: HouseForm, given: string, uploads = 0): HouseFor
 }
 
 /**
- * A link pasted into the link field starts its analysis by itself, but only
- * when everything in the form is that link's: no photos or price the person
- * put in themselves, which may be another house's. Then the form waits for
- * them to press Analyze, and says why.
+ * A link pasted into the link field. It fills the form and waits: nothing
+ * starts without the Analyze button (2026-11-30; until then a paste started
+ * the analysis by itself, and a person following "paste the link, check the
+ * price, analyze" had spent one of their month's analyses at the first step).
+ * When the form holds photos or a price the person put in themselves, which
+ * may be another house's, it says so.
  */
-export function linkPasted(form: HouseForm, link: string, uploads = 0): { form: HouseForm; start: boolean } {
+export function linkPasted(form: HouseForm, link: string, uploads = 0): HouseForm {
   const next = linkGiven(form, link, uploads);
   const own = ownPhotoLinks(next).length + uploads > 0 || (next.price.trim() !== "" && next.price !== next.filled.price);
-  return own ? { form: { ...next, notice: next.notice ?? NOTICE.held }, start: false } : { form: next, start: true };
+  return own ? { ...next, notice: next.notice ?? NOTICE.held } : next;
 }
 
 /** The link's page as the person's browser fetched it (the extension). It joins a page already pasted for this link instead of replacing it. */

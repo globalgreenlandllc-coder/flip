@@ -7,6 +7,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { MAX_ZIPS } from "@/lib/finder/start";
 import { typedZips } from "@/lib/finder/zips";
+import { linkBoxNote } from "@/lib/usage/progress";
 
 /**
  * Home's "Start here": the two ways a house comes into RenoFlip, side by side, each a form that works.
@@ -18,9 +19,9 @@ import { typedZips } from "@/lib/finder/zips";
  *                            month's full analyses, and the button and the line under it say so.
  *
  * `finder`: real sold prices are connected, so Find deals can search. `left`: the full analyses left this month, when
- * the month could be read.
+ * the month could be read. `off`: full analyses are switched off on this site (a month of 0), which is not "used up".
  */
-export function HomeStart({ finder, left, returning }: { finder: boolean; left: number | null; returning: boolean }) {
+export function HomeStart({ finder, left, off = false, returning }: { finder: boolean; left: number | null; off?: boolean; returning: boolean }) {
   return (
     <section id="start" aria-labelledby="start-title" className="scroll-mt-24" data-home-start>
       <div className="mb-4">
@@ -31,7 +32,7 @@ export function HomeStart({ finder, left, returning }: { finder: boolean; left: 
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <FindWay finder={finder} />
-        <CheckWay left={left} />
+        <CheckWay left={left} off={off} />
       </div>
     </section>
   );
@@ -61,11 +62,11 @@ function FindWay({ finder }: { finder: boolean }) {
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const { zips, bad } = typedZips(text, MAX_ZIPS);
-    if (zips.length === 0 || bad.length > 0) {
-      setError(bad.length > 0 ? `“${bad[0]}” is not a ZIP code. A ZIP code has five digits, like 98103.` : "Type a ZIP code: five digits, like 98103.");
-      return;
-    }
+    const { zips, bad, more } = typedZips(text, MAX_ZIPS);
+    if (bad.length > 0) return setError(`“${bad[0]}” is not a ZIP code. A ZIP code has five digits, like 98103.`);
+    if (zips.length === 0) return setError("Type a ZIP code: five digits, like 98103.");
+    // More than the finder takes: said, not searched as if the first five were all.
+    if (more > 0) return setError(`Up to ${MAX_ZIPS} ZIP codes at a time: you typed ${zips.length + more}.`);
     // The codes only fill in the finder's form (lib/finder/start.ts): the search is its own button there.
     router.push(`/app/find?zips=${zips.join(",")}`);
   }
@@ -123,7 +124,7 @@ function FindWay({ finder }: { finder: boolean }) {
   );
 }
 
-function CheckWay({ left }: { left: number | null }) {
+function CheckWay({ left, off }: { left: number | null; off: boolean }) {
   const router = useRouter();
   const [link, setLink] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -181,7 +182,7 @@ function CheckWay({ left }: { left: number | null }) {
         )}
         <div id="home-link-note" className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs leading-relaxed text-ink-500">
           <span data-home-check-note>
-            {left === 0 ? "You have used this month's full analyses, so this one will be turned away. Quick numbers still works." : "The button starts a full analysis: one of your month's."}
+            {linkBoxNote(left, off)}
           </span>
           <Link href="/app/analyze" className="inline-flex items-center gap-1 font-semibold text-ink-950 underline-offset-4 hover:underline" data-home-photos>
             Or use photos <Icon name="chevron-right" className="h-3.5 w-3.5" />

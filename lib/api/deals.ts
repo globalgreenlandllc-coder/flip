@@ -19,6 +19,12 @@ import { json } from "./analyze";
 export interface DealsDeps {
   userId: () => Promise<string | null>;
   finder: DealFinder;
+  /**
+   * Called once a search of this person's was answered with at least one zip code read (from the provider or from
+   * what was kept): Home's first step is marked from it (lib/usage/progress-store.ts). Not for an estimate, a search
+   * that failed, or one where no zip code could be read. What it does may fail without failing the search.
+   */
+  searched?: (userId: string) => Promise<void>;
 }
 
 class BadSearch extends Error {}
@@ -71,7 +77,11 @@ export function createFindHandler(deps: DealsDeps) {
     }
     try {
       if (estimateOnly) return json({ search, estimate: await deps.finder.estimate(search, userId) });
-      return json({ untested: true, search, ...(await deps.finder.find(search, userId)) });
+      const answer = await deps.finder.find(search, userId);
+      if (deps.searched && answer.connected && answer.areas.some((a) => a.status === "ok")) {
+        await deps.searched(userId).catch((err) => console.error("[deals] the search could not be noted", err instanceof Error ? err.name : typeof err));
+      }
+      return json({ untested: true, search, ...answer });
     } catch (err) {
       console.error("[deals] find failed", err instanceof Error ? err.name : typeof err);
       return json({ error: "The search failed. Try again in a minute." }, 500);

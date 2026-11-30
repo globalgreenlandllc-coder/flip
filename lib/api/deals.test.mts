@@ -13,12 +13,13 @@ function rig(user: string | null = "ann", connected = true) {
   const store = new MemoryDataStore();
   const settings = () => (connected ? { key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } } : null);
   const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
-  const deps = { userId: async () => user, finder };
+  const searched: string[] = [];
+  const deps = { userId: async () => user, finder, searched: async (who: string) => void searched.push(who) };
   const call = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
     const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }));
     return { status: res.status, body: await res.json() };
   };
-  return { api, store, find: (body: unknown) => call(createFindHandler(deps), body), check: (body: unknown) => call(createCheckHandler(deps), body) };
+  return { api, store, searched, find: (body: unknown) => call(createFindHandler(deps), body), check: (body: unknown) => call(createCheckHandler(deps), body) };
 }
 
 test("deals: a signed-out caller gets 401 and nothing is asked", async () => {
@@ -93,4 +94,43 @@ test("deals: what a search may cost is answered first, asking nothing", async ()
   const real = await r.find({ ...GOOD, estimate: "yes" });
   assert.equal(real.body.estimate, undefined);
   assert.equal(real.body.untested, true);
+});
+
+test("deals: a person is noted as having searched only when a search of theirs was answered", async () => {
+  // An estimate asks what a search may use: it is not a search.
+  const r = rig();
+  assert.equal((await r.find({ ...GOOD, estimate: true })).status, 200);
+  assert.deepEqual(r.searched, []);
+  // A search that reads its zip code: noted, once a search.
+  assert.equal((await r.find(GOOD)).status, 200);
+  assert.deepEqual(r.searched, ["ann"]);
+  // The same search again is answered from what was kept (no lookup): still a search of theirs.
+  const calls = r.api.calls.length;
+  assert.equal((await r.find(GOOD)).status, 200);
+  assert.deepEqual([r.api.calls.length, r.searched], [calls, ["ann", "ann"]]);
+  // A search that is refused, and one on a site with no sold prices connected: nothing is noted.
+  assert.equal((await r.find({ ...GOOD, zips: [] })).status, 400);
+  assert.deepEqual(r.searched, ["ann", "ann"]);
+  const off = rig("bea", false);
+  const none = await off.find(GOOD);
+  assert.deepEqual([none.status, none.body.connected, off.searched], [200, false, []]);
+});
+
+test("deals: a search where no zip code could be read is not noted as a search, and noting may fail without failing the search", async () => {
+  // The provider does not answer: the zip code is not read.
+  const down = rig("cy");
+  down.api.fail = { status: 500 };
+  const failed = await down.find(GOOD);
+  assert.equal(failed.status, 200);
+  assert.notEqual(failed.body.areas[0].status, "ok");
+  assert.deepEqual(down.searched, []);
+  // The note cannot be written: the search is answered all the same.
+  const api = fakeRentcast([...soldHomes(40)], [listing(501, { asking: 250_000, north: 0.1 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } });
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+  const handler = createFindHandler({ userId: async () => "dee", finder, searched: async () => { throw new Error("no database"); } });
+  const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(GOOD) }));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).areas[0].status, "ok");
 });

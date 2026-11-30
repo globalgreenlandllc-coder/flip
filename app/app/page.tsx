@@ -2,22 +2,21 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
-import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
+import { isDemoProvider } from "@/lib/data/demo";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { limitsFor, limitsFromEnv, usageSummary, type UsageSummary } from "@/lib/usage/limits";
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { LOOK_WORDS, NOTHING_DONE, bestDeals, monthWords, needsALook, pathSteps } from "@/lib/usage/progress";
-import { readDone } from "@/lib/usage/progress-store";
+import { readDone, scenarioFacts, type ScenarioFacts } from "@/lib/usage/progress-store";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
-import { dealsWithOpenReview, dealsWithScenario } from "@/lib/deal-scenarios";
 import type { DealSummary } from "@/components/app/deal-card";
 import { HomeStart } from "@/components/app/home-start";
 import { HomePath } from "@/components/app/home-path";
 import { MiniDeal } from "@/components/app/mini-deal";
-import { DemoBanner, UntestedBanner } from "@/components/ui/demo";
+import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 
 export const metadata = { title: "Home" };
@@ -61,7 +60,7 @@ async function savedDeals(userId: string | null): Promise<{ list: DealSummary[];
  * Home (2026-11-30, the owner: "still hard to understand flow at dash boart make better"): what RenoFlip is in one
  * line; for someone with a saved deal, that deal first ("Continue where you left off"); the two ways to bring a house
  * in; the four steps a deal goes through with the person's own progress; then the rest of what is theirs: their other
- * deals, best first, their month, and anything that needs a look.
+ * deals, best first, their month, and a plain list of what to check.
  *
  * Every number on it is the person's own (their saved deals as analysed, their month as the limits count it) and
  * keeps its DEMO or UNTESTED mark; the one colour rule is the deal line's (lib/engine/deal-line.ts). Opening Home
@@ -89,19 +88,25 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const unread = deals === null;
   const latest = list[0] ?? null;
   const rest = bestDeals(list.slice(1), 3);
-  const [done, withScenario, reviewOpen] = await Promise.all([
-    userId ? readDone(userId, deals?.total ?? 0) : Promise.resolve(NOTHING_DONE),
-    userId ? dealsWithScenario(userId, [latest, ...rest].filter((d): d is DealSummary => d !== null).map((d) => d.id)) : Promise.resolve(new Set<string>()),
-    userId ? dealsWithOpenReview(userId, list.map((d) => d.id)) : Promise.resolve(new Set<string>()),
-  ]);
-  const withBadge = (d: DealSummary): DealSummary => ({ ...d, scenario: withScenario.has(d.id) });
+  // The scenarios of their latest deals, in one bounded question (lib/usage/progress-store.ts): the badge, the third
+  // step and the list of what to check all read from it.
+  const scenarios = userId && list.length > 0 ? await scenarioFacts(userId) : new Map<string, ScenarioFacts>();
+  const done = userId ? await readDone(userId, deals?.total ?? 0, [...scenarios.values()].some((f) => f.scenario)) : NOTHING_DONE;
+  const withBadge = (d: DealSummary): DealSummary => ({ ...d, scenario: scenarios.get(d.id)?.scenario === true });
   const steps = pathSteps(done, { latestDeal: latest?.id ?? null, pictures });
   const month = monthWords(usage, pictureLeft);
-  const look = needsALook(list, reviewOpen, 4);
+  const look = needsALook(list, scenarios, 4);
   const returning = steps.some((s) => s.state === "done");
   // The Admin strip shows to whoever the Admin link shows to; the pages themselves check again.
   const admin = isAdmin(user, adminEmails());
   const pct = month.bar ? Math.min(100, Math.round((month.bar.used / month.bar.limit) * 100)) : 0;
+  // What a DEMO mark means, once, in a line over the deals it concerns. The marks themselves stay on each figure.
+  const demoLine = (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-ink-500" data-home-demo-line>
+      <DemoTag />
+      <span>Worked out from made-up sales, not a real valuation: a demo deal&apos;s offer, profit and verdict are not real.</span>
+    </p>
+  );
 
   return (
     <div className="space-y-9" data-home={returning ? "returning" : "new"}>
@@ -147,14 +152,13 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
               View all {deals && deals.total > 1 ? `${deals.total} deals` : "deals"} <Icon name="chevron-right" className="h-4 w-4" />
             </Link>
           </div>
-          {/* The same notices My deals shows: a profit here may be made up or untested, and its mark alone is small. */}
-          {isUntestedProvider(latest.provider) && <UntestedBanner kind="list" />}
-          {isDemoProvider(latest.provider) && <DemoBanner kind="list" />}
+          {/* One small line where a demo deal is shown (2026-11-30, the owner: no banners here); each figure keeps its mark. */}
+          {isDemoProvider(latest.provider) && demoLine}
           <MiniDeal deal={withBadge(latest)} lead />
         </section>
       )}
 
-      <HomeStart finder={finder} left={usage ? Math.max(0, usage.limit - usage.used) : null} returning={returning} />
+      <HomeStart finder={finder} left={usage ? Math.max(0, usage.limit - usage.used) : null} off={usage?.limit === 0} returning={returning} />
 
       <HomePath steps={steps} />
 
@@ -166,9 +170,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             </h2>
             <p className="mt-1 text-sm text-ink-500">Deals on real sold prices come before demo ones; then the ones on target, then by profit.</p>
           </div>
-          {/* Said once: a notice the deal above already carries is not repeated here. */}
-          {!isUntestedProvider(latest?.provider) && rest.some((d) => isUntestedProvider(d.provider)) && <UntestedBanner kind="list" />}
-          {!(latest && isDemoProvider(latest.provider)) && rest.some((d) => isDemoProvider(d.provider)) && <DemoBanner kind="list" />}
+          {/* Said once on the page: not again here when the deal above is a demo too. */}
+          {!(latest && isDemoProvider(latest.provider)) && rest.some((d) => isDemoProvider(d.provider)) && demoLine}
           <div className="grid gap-3">
             {rest.map((d) => (
               <MiniDeal key={d.id} deal={withBadge(d)} />
@@ -200,21 +203,24 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       </section>
 
       {look.length > 0 && (
-        <section aria-labelledby="look-title" className="rounded-[14px] border border-thin-line bg-thin-soft p-5 sm:p-6" data-home-look>
-          <h2 id="look-title" className="flex items-center gap-2 text-lg font-bold tracking-tight text-ink-900">
-            <Icon name="alert" className="h-5 w-5 text-thin" />
-            Needs a look
+        <section aria-labelledby="look-title" className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-home-look>
+          <h2 id="look-title" className="text-lg font-bold tracking-tight text-ink-900">
+            To check
           </h2>
-          <ul className="mt-3 divide-y divide-thin-line border-t border-thin-line">
+          <p className="mt-1 text-sm text-ink-500">Saved deals with something open before you offer.</p>
+          <ul className="mt-3 divide-y divide-ink-200 border-t border-ink-200">
             {look.map(({ deal: d, why }) => (
               <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3" data-home-look-deal={why.join(" ")}>
-                <div className="min-w-0">
-                  <p className="break-words text-sm font-bold text-ink-900">{d.title}</p>
-                  {why.map((w) => (
-                    <p key={w} className="text-xs leading-relaxed text-ink-700">
-                      {LOOK_WORDS[w]}
-                    </p>
-                  ))}
+                <div className="flex min-w-0 items-start gap-3">
+                  <Icon name="file" className="mt-0.5 h-[18px] w-[18px] text-ink-500" />
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-bold text-ink-900">{d.title}</p>
+                    {why.map((w) => (
+                      <p key={w} className="text-xs leading-relaxed text-ink-700">
+                        {LOOK_WORDS[w]}
+                      </p>
+                    ))}
+                  </div>
                 </div>
                 <Link href={`/app/deals/${d.id}`} className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-ink-950 underline-offset-4 hover:underline">
                   Open <Icon name="chevron-right" className="h-4 w-4" />

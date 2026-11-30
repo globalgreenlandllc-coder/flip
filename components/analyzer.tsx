@@ -74,6 +74,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   const [files, setFiles] = useState<{ file: File; url: string }[]>([]);
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  // A pasted link's page is being read through the person's browser (free; see readThroughBrowser).
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<ListingInfo | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
@@ -88,22 +90,6 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     let alive = true;
     detectExtension().then((v) => { if (alive) setExtension(v); });
     return () => { alive = false; };
-  }, []);
-
-  // Opened by the deal finder's "Full analysis" or Home's "Analyze this house": the analysis starts by itself,
-  // once, when this browser holds the note of that click, which it takes (lib/finder/hand-off.ts): the finder's note
-  // is the home's address (its photos are looked for on the server by it), Home's the link. A reload, Back,
-  // a second tab, or a link from anywhere else finds no note: the form is filled and waits for the button.
-  const autoRan = useRef(false);
-  useEffect(() => {
-    const key = house.read?.read?.via === "finder" ? house.read.address : startLink && house.link === startLink ? startLink : undefined;
-    if (autoRan.current || !key) return;
-    autoRan.current = true;
-    void takeFullAnalysisOnce(browserNotes(), key, Date.now()).then((clicked) => {
-      if (clicked) void analyze(linkGiven(house, house.link, 0));
-    });
-    // Once, on arrival: what the form holds then is the finder's home.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const addFiles = useCallback((list: FileList | File[] | null) => {
@@ -145,7 +131,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     await analyze(linkGiven(house, house.link, files.length));
   }
 
-  /** The analysis itself, for a form already settled on its link (linkGiven); passed in so a pasted link can start it before state settles. */
+  /** The analysis itself, for a form already settled on its link (linkGiven); passed in so a hand-off can start it before state settles. */
   async function analyze(settled: HouseForm) {
     setError(null);
     setBlocked(null);
@@ -229,6 +215,46 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     }
   }
 
+  // Opened by the deal finder's "Full analysis" or Home's "Analyze this house": the analysis starts by itself,
+  // once, when this browser holds the note of that click, which it takes (lib/finder/hand-off.ts): the finder's note
+  // is the home's address (its photos are looked for on the server by it), Home's the link. A reload, Back,
+  // a second tab, or a link from anywhere else finds no note: the form is filled and waits for the button.
+  const autoRan = useRef(false);
+  useEffect(() => {
+    const key = house.read?.read?.via === "finder" ? house.read.address : startLink && house.link === startLink ? startLink : undefined;
+    if (autoRan.current || !key) return;
+    autoRan.current = true;
+    void takeFullAnalysisOnce(browserNotes(), key, Date.now()).then((clicked) => {
+      if (clicked) void analyze(linkGiven(house, house.link, 0));
+    });
+    // Once, on arrival: what the form holds then is the finder's home.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * A pasted link's page, read through the person's own browser when the extension is there: its price, its facts and
+   * its photo links go into the form, where the person sees them before pressing Analyze. It costs nothing: no
+   * analysis, no lookup, nothing asked of RenoFlip's server. Without the extension there is nothing to read here, and
+   * the server reads the link when the analysis runs.
+   */
+  async function readThroughBrowser(form: HouseForm) {
+    const link = webLink(form.link);
+    if (!extension || !link || form.photoLinks.trim() || files.length) return;
+    setReading(true);
+    try {
+      const r = await fetchViaExtension(form.link);
+      const fetched = r?.ok && r.html ? { ...parseFetchedListing(form.link, r.html), read: { at: new Date().toISOString(), via: "browser" as const } } : null;
+      if (!fetched?.fetched) return;
+      // Only while the form is still about this link, and has nothing the person put in since.
+      setHouse((now) => (now.link.trim() === form.link.trim() && !now.photoLinks.trim() ? browserRead(now, fetched) : now));
+      if (fetched.photos.length) setShowLinks(true);
+    } catch {
+      /* the analysis reads it when it runs */
+    } finally {
+      setReading(false);
+    }
+  }
+
   function handlePaste(e: React.ClipboardEvent) {
     const items = Array.from(e.clipboardData.files);
     if (items.length) { e.preventDefault(); addFiles(items); return; }
@@ -236,17 +262,18 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     const text = e.clipboardData.getData("text/plain");
     const tag = (e.target as HTMLElement).tagName;
     const singleLink = /^\s*https?:\/\/\S+\s*$/.test(text);
-    // A link pasted into the listing field starts the analysis by itself.
+    // A link pasted into the listing field fills the form and waits: nothing starts without the Analyze button
+    // (2026-11-30). What can be read of the listing for free is read at once: with the extension, its page through
+    // the person's own browser.
     if (tag === "INPUT" && (e.target as HTMLInputElement).id === "listing" && singleLink) {
       e.preventDefault();
-      // It starts by itself only when everything in the form is this link's. Photos or a price
-      // the person put in themselves may be another house's: then the form waits, and says why.
-      // Nor while a run is going: a second run for the same house would pay for its data and its photos twice.
-      // The link is taken, and the person is told what the run that is still going is for.
       const pasted = linkPasted(house, text.trim(), files.length);
-      if (pasted.start && !status) void analyze(pasted.form);
-      else if (pasted.start) setHouse({ ...pasted.form, notice: "An analysis is still running, for the house that was in the form before. When its result is up, press Analyze for this link." });
-      else setHouse(pasted.form);
+      // While a run is going, the person is told what that run is for.
+      if (status) setHouse({ ...pasted, notice: "An analysis is still running, for the house that was in the form before. When its result is up, press Analyze for this link." });
+      else {
+        setHouse(pasted);
+        void readThroughBrowser(pasted);
+      }
       return;
     }
     // A link pasted into another field is just a link. Anything bigger is a copied listing page.
@@ -281,8 +308,9 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                 onChange={(e) => { const link = e.target.value; setHouse((now) => ({ ...now, link })); }}
               />
               <p className="mt-1.5 text-xs text-ink-500">
-                Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site and the analysis starts by itself.
-                {extension ? " Chrome extension detected: pages are read through your browser." : ""}
+                Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site, then press Analyze this house. Nothing runs until you press it.
+                {extension ? " Chrome extension detected: the listing is read through your browser as soon as you paste its link." : ""}
+                {reading ? <span data-form-reading> Reading the listing through your browser…</span> : null}
               </p>
             </div>
 

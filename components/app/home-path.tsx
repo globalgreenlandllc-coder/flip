@@ -60,7 +60,7 @@ export function HomePath({ steps }: { steps: PathStep[] }) {
           <h2 id="path-title" className="text-xl font-bold tracking-tight text-ink-900">
             How a deal comes together
           </h2>
-          <p className="mt-1 text-sm text-ink-500">Four steps, in order. {done === steps.length ? "You have been through all of them." : done === 0 ? "None done yet." : `${done} of ${steps.length} done.`}</p>
+          <p className="mt-1 text-sm text-ink-500">Four steps, in order. {done === 0 ? "None done yet." : `${done} of ${steps.length} done.`}</p>
         </div>
       </div>
       <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

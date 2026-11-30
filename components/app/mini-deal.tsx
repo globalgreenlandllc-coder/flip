@@ -62,12 +62,12 @@ export function MiniDeal({ deal: d, lead = false }: { deal: DealSummary; lead?: 
             {money(d.askingPrice)}
           </dd>
         </div>
-        <div className="flex items-baseline justify-between gap-3 border-t border-ink-200 py-2.5 sm:block sm:border-l sm:border-t-0 sm:px-4 sm:py-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-ink-200 py-2.5 sm:block sm:border-l sm:border-t-0 sm:px-4 sm:py-4">
           <dt className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-ink-700">Offer up to {marks}</dt>
           <dd className={`tabular font-bold tracking-[-0.04em] text-ink-950 sm:mt-1 ${size}`} data-mini-offer>
             {noOffer ? "None" : money(wholeOffer(d.maxOffer))}
           </dd>
-          {noOffer && <dd className="hidden text-xs text-ink-500 sm:block">No price reaches the target</dd>}
+          {noOffer && <dd className="basis-full text-right text-xs text-ink-500 sm:text-left">No price reaches the target</dd>}
         </div>
         <div className="flex items-start justify-between gap-3 border-t border-ink-200 py-2.5 sm:block sm:border-l sm:border-t-0 sm:py-4 sm:pl-4">
           <dt className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-ink-700">You make about {marks}</dt>

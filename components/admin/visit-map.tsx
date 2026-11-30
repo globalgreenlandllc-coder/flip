@@ -6,7 +6,7 @@ import type * as LeafletNs from "leaflet";
 import type { LayerGroup, Map as LeafletMap } from "leaflet";
 import type { MapTiles } from "@/lib/map-tiles";
 import type { Pin } from "@/lib/admin/stats";
-import { cooperate, createMap, removeMap, trackMoves, whereIs } from "./map-kit";
+import { cooperate, createMap, pinKeyboard, removeMap, trackMoves, whereIs } from "./map-kit";
 
 type L = typeof LeafletNs;
 
@@ -40,12 +40,21 @@ export function VisitMap({ pins, tiles }: { pins: Pin[]; tiles: MapTiles | null 
   const map = useRef<LeafletMap | null>(null);
   const layer = useRef<LayerGroup | null>(null);
   const auto = useRef<(move: () => void) => void>((move) => move());
+  const keys = useRef<ReturnType<typeof pinKeyboard> | null>(null);
+  const dots = useRef<SVGElement[]>([]);
   const latest = useRef(pins);
-  const [ready, setReady] = useState(false);
+  // The map as it was made, counted: a map made again gets its pins again (see below).
+  const [made, setMade] = useState(0);
   const [moved, setMoved] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   // The pins as what they say: the map is drawn and fitted again only when they change, not when the page re-renders.
-  const shape = pins.map((p) => `${p.lat},${p.lng},${p.visitors},${p.visits}`).join(";");
+  const shape = pins.map((p) => `${p.lat},${p.lng},${p.visitors},${p.visits},${p.place}`).join(";");
+  // The background by what it is, not by the object that says it. The page's 7 / 30 / 90 days links render it again
+  // on the server and hand over an equal object of a new identity: the map must not be made again for that, and
+  // when it is made again for a real reason it must get its pins (the review of 2026-11-30: with a background on, as
+  // in production, the map came back empty after a range was pressed).
+  const tileUrl = tiles?.url ?? null;
+  const tileCredit = tiles?.attribution ?? "";
 
   useEffect(() => {
     latest.current = pins;
@@ -70,43 +79,54 @@ export function VisitMap({ pins, tiles }: { pins: Pin[]; tiles: MapTiles | null 
   useEffect(() => {
     let gone = false;
     let off = () => {};
+    const host = el.current;
     void import("leaflet").then((L) => {
-      if (gone || !el.current || !frame.current || map.current) return;
-      const m = createMap(L, el.current, tiles, { center: [39.5, -98.35], zoom: 3, maxZoom: 12 });
+      if (gone || !host || !frame.current || map.current) return;
+      const m = createMap(L, host, tileUrl ? { url: tileUrl, attribution: tileCredit } : null, { center: [39.5, -98.35], zoom: 3, maxZoom: 12 });
       leaflet.current = L;
       layer.current = L.layerGroup().addTo(m);
       map.current = m;
       const moves = trackMoves(m, () => setMoved(true));
       auto.current = moves.auto;
+      keys.current = pinKeyboard(m, () => auto.current, () => dots.current);
       const quiet = cooperate(m, frame.current, setHint);
       m.on("moveend", note);
       off = () => {
         moves.off();
         quiet();
         m.off("moveend", note);
+        removeMap(L, m);
       };
-      el.current.dataset.ready = "true";
-      setReady(true);
+      host.dataset.ready = "true";
+      setMade((n) => n + 1);
     });
     return () => {
       gone = true;
       off();
-      removeMap(map.current);
+      if (host) {
+        delete host.dataset.ready;
+        delete host.dataset.pins;
+      }
       map.current = null;
       layer.current = null;
       leaflet.current = null;
+      keys.current = null;
+      dots.current = [];
+      auto.current = (move) => move();
     };
-  }, [tiles, note]);
+  }, [tileUrl, tileCredit, note]);
 
   useEffect(() => {
     const L = leaflet.current;
     const group = layer.current;
-    if (!ready || !L || !map.current || !group) return;
+    if (made === 0 || !L || !map.current || !group) return;
     const all = latest.current;
     group.clearLayers();
+    dots.current = [];
     const most = all[0]?.visitors ?? 1;
+    const drawn: { dot: SVGElement; order: number }[] = [];
     // The busiest last, so they lie on top.
-    for (const pin of [...all].reverse()) {
+    [...all].reverse().forEach((pin, back) => {
       const marker = L.circleMarker([pin.lat, pin.lng], { radius: radius(pin.visitors, most), color: "#ffffff", weight: 2, fillColor: "#e0522a", fillOpacity: 0.85 })
         .bindPopup(() => box(pin), { maxWidth: 260 })
         .bindTooltip(() => box(pin), { direction: "top", offset: [0, -8], opacity: 1 })
@@ -116,23 +136,20 @@ export function VisitMap({ pins, tiles }: { pins: Pin[]; tiles: MapTiles | null 
         if (marker.isPopupOpen()) queueMicrotask(() => marker.closeTooltip());
       });
       const dot = marker.getElement?.() as SVGElement | undefined;
-      if (!dot) continue;
-      dot.setAttribute("tabindex", "0");
+      if (!dot) return;
       dot.setAttribute("role", "button");
-      dot.setAttribute("aria-label", words(pin).join(": "));
-      dot.addEventListener("focus", () => marker.openTooltip());
-      dot.addEventListener("blur", () => marker.closeTooltip());
-      dot.addEventListener("keydown", (ev) => {
-        if (ev.key !== "Enter" && ev.key !== " ") return;
-        ev.preventDefault();
-        marker.openPopup();
-      });
-    }
+      dot.setAttribute("aria-label", `${words(pin).join(": ")}. Press Enter for more; the arrow keys go to the next city.`);
+      keys.current?.add(dot, marker, () => auto.current(() => marker.openPopup()));
+      drawn.push({ dot, order: all.length - 1 - back });
+    });
+    // One tab stop for all the cities; the arrow keys go through them, the busiest first.
+    dots.current = drawn.sort((a, b) => a.order - b.order).map((d) => d.dot);
+    keys.current?.refresh();
     // Other days are another picture: the map fits to them, whatever was done to the last one.
     setMoved(false);
     fit();
     if (el.current) el.current.dataset.pins = String(all.length);
-  }, [shape, ready, fit]);
+  }, [shape, made, fit]);
 
   return (
     <div ref={frame} className="flex min-w-0 flex-col gap-2" data-visit-map-frame data-moved={moved ? "true" : "false"}>
@@ -156,7 +173,13 @@ export function VisitMap({ pins, tiles }: { pins: Pin[]; tiles: MapTiles | null 
       </div>
       {/* Its own stacking context: the map's layers stay under the page's header, and the hint over the map. */}
       <div className="relative isolate min-w-0">
-        <div ref={el} className="h-[380px] w-full overflow-hidden rounded-[14px] border border-ink-200 bg-ink-100 sm:h-[460px]" data-visit-map role="region" aria-label="Map of where visitors came from. Drag to move it; double-click or use the plus and minus buttons to zoom." />
+        <div
+          ref={el}
+          className="h-[380px] w-full overflow-hidden rounded-[14px] border border-ink-200 bg-ink-100 sm:h-[460px]"
+          data-visit-map
+          role="region"
+          aria-label="Map of where visitors came from. Drag to move it; double-click or use the plus and minus buttons to zoom. Tab reaches a city's pin, and the arrow keys go from pin to pin."
+        />
         {hint && (
           <p className="pointer-events-none absolute inset-x-0 top-1/2 z-[1100] mx-auto w-fit max-w-[90%] -translate-y-1/2 rounded-[10px] bg-ink-950/90 px-4 py-2.5 text-center text-sm font-semibold text-white" role="status" data-visit-map-hint>
             {hint}

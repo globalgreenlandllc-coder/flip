@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LOOK_WORDS, NOTHING_DONE, bestDeals, monthWords, needsALook, pathSteps, savedStanding, type DealFigures, type Done, type PathStep } from "./progress.ts";
+import { LOOK_WORDS, NOTHING_DONE, bestDeals, linkBoxNote, monthWords, needsALook, pathSteps, savedStanding, type DealFigures, type Done, type PathStep } from "./progress.ts";
 import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, limitsFor, limitsFromEnv, usageSummary } from "./limits.ts";
 import { DEFAULT_PICTURE_LIMITS, allowanceOf, unreadAllowance } from "./pictures.ts";
 import { dealStanding } from "../engine/deal-line.ts";
@@ -20,6 +20,8 @@ test("a new person: nothing is done, and step 1 says Start here", () => {
   assert.ok(steps.every((s) => s.note === null));
   // Step 1 is on the page itself; the others happen on a result, which a new person does not have yet.
   assert.equal(step(steps, "house").href, "#start");
+  // "Start here" stands above the steps on the page: the link says where it goes, not "below".
+  assert.equal(step(steps, "house").go, "Go to Start here");
   assert.equal(step(steps, "line").href, "/app/analyze");
   assert.equal(step(steps, "save").href, "/app/analyze");
 });
@@ -29,6 +31,7 @@ test("someone who only searched Find deals has found a house to look at, and rea
   assert.equal(states(steps), "1 done, 2 next, 3 later, 4 later");
   assert.deepEqual(words(steps), ["Done", "Next", "Later", "Later"]);
   assert.equal(step(steps, "house").note, "You have searched Find deals.");
+  assert.equal(step(steps, "house").go, "Start another house");
 });
 
 test("analysed but not saved: the house and the line are done, the plan is next, nothing is said to be saved", () => {
@@ -172,17 +175,37 @@ test("the deals shown first: real sold prices before demo, on target before thin
   assert.deepEqual(bestDeals([deal("old", { provider: null, profit: 500_000 }), deal("real", { profit: 1 })], 1).map((d) => d.id), ["real"]);
 });
 
-test("needs a look: a CHECK FIRST verdict, or a scenario whose resale is not confirmed; nothing else", () => {
-  const list = [deal("go"), deal("check", { verdict: "CHECK FIRST" }), deal("tight", { verdict: "TIGHT" }), deal("review"), deal("both", { verdict: "CHECK FIRST" })];
-  const look = needsALook(list, new Set(["review", "both"]));
+test("to check: a CHECK FIRST verdict, a scenario that comes to CHECK FIRST, or a scenario whose resale is not confirmed; nothing else", () => {
+  const list = [deal("go"), deal("check", { verdict: "CHECK FIRST" }), deal("tight", { verdict: "TIGHT" }), deal("review"), deal("both", { verdict: "CHECK FIRST" }), deal("scenario")];
+  const marks = new Map([
+    ["review", { reviewOpen: true, verdict: "GO" }],
+    ["both", { reviewOpen: true, verdict: "CHECK FIRST" }],
+    // The analysis says GO (a demo's), and the person's own scenario comes to CHECK FIRST.
+    ["scenario", { reviewOpen: false, verdict: "CHECK FIRST" }],
+    ["go", { reviewOpen: false, verdict: "GO" }],
+  ]);
+  const look = needsALook(list, marks, 9);
   assert.deepEqual(look.map((l) => [l.deal.id, l.why]), [
     ["check", ["check-first"]],
     ["review", ["review-resale"]],
+    // Said once: the deal's own CHECK FIRST, not the scenario's as well.
     ["both", ["check-first", "review-resale"]],
+    ["scenario", ["scenario-check-first"]],
   ]);
   // Never more than asked for; nothing when nothing is open.
-  assert.equal(needsALook(list, new Set(["review", "both"]), 2).length, 2);
-  assert.deepEqual(needsALook([deal("go"), deal("pass", { verdict: "PASS" })], new Set()), []);
+  assert.equal(needsALook(list, marks, 2).length, 2);
+  assert.deepEqual(needsALook([deal("go"), deal("pass", { verdict: "PASS" })], new Map()), []);
   assert.match(LOOK_WORDS["check-first"], /^Check first/);
+  assert.match(LOOK_WORDS["scenario-check-first"], /^Your scenario says check first/);
   assert.match(LOOK_WORDS["review-resale"], /confirm the resale/);
+});
+
+test("the link box says its press is an analysis; when it would be turned away it says why, and 'switched off' is not 'used up'", () => {
+  assert.equal(linkBoxNote(3, false), "The button starts a full analysis: one of your month's.");
+  // The month could not be read: nothing is claimed about what is left.
+  assert.equal(linkBoxNote(null, false), "The button starts a full analysis: one of your month's.");
+  assert.match(linkBoxNote(0, false), /^You have used this month's full analyses, so this one will be turned away\./);
+  // A month of 0 (FLIP_MONTHLY_ANALYSES=0): nothing was used; analyses are off.
+  assert.match(linkBoxNote(0, true), /^Full analyses are switched off just now, so this one will be turned away\./);
+  assert.doesNotMatch(linkBoxNote(0, true), /You have used/);
 });

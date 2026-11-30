@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { RepairLevel, ScreenResult } from "@/lib/engine/screen";
 import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeType } from "@/lib/data/deal-finder";
 import { parseMoney } from "@/lib/finder/money";
+import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { DealMap, type MapTiles } from "./deal-map";
 import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
@@ -56,11 +57,13 @@ export function Finder({ connected, tiles, startZips = "" }: { connected: boolea
 
   /** The form as a search, or a sentence saying what is wrong with it. */
   function searchFromForm(): Record<string, unknown> | string {
-    // A phone's number pad has no comma or space: codes typed in a row ("9810398117") are read as the codes they are.
-    const list = zips.replace(/\d{10,}/g, (run) => (run.length % 5 === 0 ? (run.match(/\d{5}/g) ?? [run]).join(" ") : run)).split(/[\s,;]+/).filter(Boolean);
-    if (list.length === 0) return "Type one or more zip codes, like 98103, 98117.";
-    if (list.some((z) => !/^\d{5}$/.test(z))) return "A zip code is five digits.";
-    if (list.length > 5) return "Search at most 5 zip codes at a time.";
+    // The ZIP codes are read as Home's box reads them (lib/finder/zips.ts): typed in a row as a phone's number pad
+    // leaves them ("9810398117"), or as ZIP+4, they are the codes they are.
+    const typed = typedZips(zips, 5);
+    const list = typed.zips;
+    if (list.length === 0 && typed.bad.length === 0) return "Type one or more zip codes, like 98103, 98117.";
+    if (typed.bad.length > 0) return "A zip code is five digits.";
+    if (typed.more > 0) return "Search at most 5 zip codes at a time.";
     const [low, high, wanted] = [parseMoney(min), parseMoney(max), parseMoney(target)];
     if (low === null || high === null) return "Type the prices as numbers, like 250000 or 250k.";
     if (low > high) return "The lowest price is above the highest.";

@@ -6,11 +6,12 @@ import type * as LeafletNs from "leaflet";
 import type { CircleMarker, LayerGroup, Map as LeafletMap, Marker } from "leaflet";
 import type { MapTiles } from "@/lib/map-tiles";
 import { AD_RING, STAGE_COLOR, STAGE_LABEL, type MapPin } from "@/lib/admin/traffic-shared";
-import { cooperate, createMap, removeMap, spreadOffset, trackMoves, whereIs } from "./map-kit";
+import { groupWords, placeGroups } from "@/lib/admin/map-spread";
+import { coarsePointer, cooperate, createMap, pinKeyboard, reading, removeMap, spreadOffset, trackMoves, whereIs, zooming } from "./map-kit";
 
 type L = typeof LeafletNs;
 
-/** A city with this many visitors or more shows one badge with their number; pressing it lays them out. */
+/** A spot with this many visitors or more shows one badge with their number; pressing it lays them out. */
 const GROUP_FROM = 7;
 
 interface Entry {
@@ -22,31 +23,15 @@ interface Entry {
   shown: boolean;
 }
 
-/**
- * The visitors of one city, as one group: they share the city's middle (as Vercel reads it), each moved a hair by the
- * server so they are not one dot (lib/admin/traffic.ts mapPins). At the zoom a country is seen at that hair is under a
- * pixel, so the map lays a city's visitors out itself. The city is told by its name; two places that happen to share a
- * name but lie apart (more than a tenth of a degree) are two groups.
- */
-function spots(pins: MapPin[]): Map<string, MapPin[]> {
-  const out = new Map<string, MapPin[]>();
-  for (const pin of pins) {
-    let key = pin.place;
-    for (let n = 2; ; n++) {
-      const first = out.get(key)?.[0];
-      if (!first || (Math.abs(first.lat - pin.lat) < 0.1 && Math.abs(first.lng - pin.lng) < 0.1)) break;
-      key = `${pin.place} #${n}`;
-    }
-    out.set(key, [...(out.get(key) ?? []), pin]);
-  }
-  return out;
-}
-
 function lines(pin: MapPin, who: string | undefined): string[] {
   return [...(who ? [who] : []), STAGE_LABEL[pin.stage] + (pin.now ? " · on the site now" : ""), pin.place];
 }
 
-/** The tooltip and the popup, built as elements: a name and a place are set as text, never as markup. */
+/**
+ * A tooltip's or a popup's content, built as elements. Every string that reaches the map from the data (a name, a
+ * place, a source) goes through here and is set as text: Leaflet makes markup of a string given to it as content, and
+ * a place's name comes from a request header.
+ */
 function box(texts: string[]): HTMLElement {
   const el = document.createElement("div");
   el.className = "space-y-0.5 text-[13px] leading-snug";
@@ -66,8 +51,9 @@ function box(texts: string[]): HTMLElement {
  * It moves like a map and stays where the owner put it (2026-11-30): it fits to the pins when it opens and when the
  * time or the filter changes (`fitKey`), and follows new visitors only until he drags or zooms. After that a refresh
  * adds and removes pins and never moves the map; "Show everyone" fits it again, and the line over the map says how
- * many visitors are outside the view. A refresh changes only the pins that changed: the others, an open popup and a
- * tooltip stay as they are.
+ * many visitors are outside the view. Pressing a pin is not moving the map: the little the map shifts to bring the
+ * pin's popup into view does not count, and while a popup is open the map is not fitted again under it. A refresh
+ * changes only the pins that changed: the others, an open popup and a tooltip stay as they are.
  *
  * `names`: who each signed-in visitor is, for the tooltip, from the list under the map (nobody else has a name).
  */
@@ -101,7 +87,9 @@ export function TrafficMap({
   /** Which group each visitor is in, as the last layout had it. */
   const where = useRef(new Map<string, string>());
   const auto = useRef<(move: () => void) => void>((move) => move());
+  const keys = useRef<ReturnType<typeof pinKeyboard> | null>(null);
   const movedRef = useRef(false);
+  const fullRef = useRef(false);
   const fittedFor = useRef<string | null>(null);
   /** The picture on the map has not been fitted to yet (a new time or filter, or no pins so far). */
   const needsFit = useRef(true);
@@ -110,11 +98,16 @@ export function TrafficMap({
   /** The layout, for a badge to call when it is pressed (it is made inside the layout itself). */
   const again = useRef<() => void>(() => {});
   const latest = useRef({ pins, names, onSelect, selected });
-  const [ready, setReady] = useState(false);
+  // The map as it was made, counted: a map made again (another background, a second mount) gets its pins again.
+  const [made, setMade] = useState(0);
   const [moved, setMoved] = useState(false);
   const [outside, setOutside] = useState(0);
   const [hint, setHint] = useState<string | null>(null);
   const [full, setFull] = useState(false);
+  // The background by what it is, not by the object that says it: a page rendered again on the server hands over an
+  // equal object of a new identity, and that must not make the map again (the review of 2026-11-30).
+  const tileUrl = tiles?.url ?? null;
+  const tileCredit = tiles?.attribution ?? "";
 
   useEffect(() => {
     latest.current = { pins, names, onSelect, selected };
@@ -136,32 +129,31 @@ export function TrafficMap({
     const at = whereIs(m);
     el.current.dataset.center = at.center;
     el.current.dataset.zoom = at.zoom;
+    // What the map holds, for the walks: every pin, pulse and badge it was given and has not given back.
+    if (layer.current) el.current.dataset.layers = String(layer.current.getLayers().length);
   }, []);
 
   /** The pin's element as a thing that can be reached: by a walk (data-*), by the keyboard and by a screen reader. */
-  const dress = useCallback((e: Entry) => {
-    const dot = e.marker.getElement?.() as SVGElement | undefined;
-    if (!dot) return;
-    const text = lines(e.pin, latest.current.names.get(e.pin.visitor)).join(" · ");
-    dot.setAttribute("data-stage", e.pin.stage);
-    dot.setAttribute("data-visitor", e.pin.visitor);
-    dot.setAttribute("data-now", e.pin.now ? "true" : "false");
-    dot.setAttribute("tabindex", "0");
-    dot.setAttribute("role", "button");
-    dot.setAttribute("aria-label", `${text}. Press Enter for more.`);
-    if (dot.dataset.dressed) return;
-    dot.dataset.dressed = "true";
-    dot.addEventListener("focus", () => e.marker.openTooltip());
-    dot.addEventListener("blur", () => e.marker.closeTooltip());
-    dot.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter" && ev.key !== " ") return;
-      ev.preventDefault();
-      choose(e.pin.visitor);
-      e.marker.openPopup();
-    });
-  }, [choose]);
+  const dress = useCallback(
+    (e: Entry) => {
+      const dot = e.marker.getElement?.() as SVGElement | undefined;
+      if (!dot) return;
+      const text = lines(e.pin, latest.current.names.get(e.pin.visitor)).join(" · ");
+      dot.setAttribute("data-stage", e.pin.stage);
+      dot.setAttribute("data-visitor", e.pin.visitor);
+      dot.setAttribute("data-now", e.pin.now ? "true" : "false");
+      dot.setAttribute("role", "button");
+      dot.setAttribute("aria-label", `${text}. Press Enter for more; the arrow keys go to the next visitor.`);
+      // One tab stop for all the pins, the arrow keys between them, and the map goes to a pin that is out of view.
+      keys.current?.add(dot, e.marker, () => {
+        choose(e.pin.visitor);
+        auto.current(() => e.marker.openPopup());
+      });
+    },
+    [choose],
+  );
 
-  /** Each visitor on their place: alone on the city's spot, a few in a ring around it, a crowd behind one badge. */
+  /** Each visitor on their place: alone on the spot, a few in a ring around it, a crowd behind one badge. */
   const layout = useCallback(() => {
     const L = leaflet.current;
     const m = map.current;
@@ -171,7 +163,7 @@ export function TrafficMap({
     // Oldest first: a visitor keeps their place in the ring when newer ones arrive.
     const groups = new Map<string, Entry[]>();
     where.current.clear();
-    for (const [key, members] of spots([...latest.current.pins].reverse())) {
+    for (const [key, members] of placeGroups([...latest.current.pins].reverse())) {
       const there = members.flatMap((pin) => entries.current.get(pin.visitor) ?? []);
       if (there.length) groups.set(key, there);
       for (const pin of members) where.current.set(pin.visitor, key);
@@ -180,18 +172,18 @@ export function TrafficMap({
       if (e.shown === on) return;
       e.shown = on;
       if (on) {
-        if (e.halo) e.halo.addTo(group);
-        e.marker.addTo(group);
-        dress(e);
+        if (e.halo) group.addLayer(e.halo);
+        group.addLayer(e.marker);
       } else {
         e.marker.closePopup();
-        e.marker.remove();
-        e.halo?.remove();
+        // Given back to the group, not only taken off the map: the group would keep it for ever.
+        group.removeLayer(e.marker);
+        if (e.halo) group.removeLayer(e.halo);
       }
     };
     const wanted = new Set<string>();
     for (const [key, members] of groups) {
-      // The city's middle: the middle of its visitors, who each stand a hair off it.
+      // The spot's middle: the middle of its visitors, who each stand a hair off it.
       const center = L.latLng(members.reduce((sum, e) => sum + e.pin.lat, 0) / members.length, members.reduce((sum, e) => sum + e.pin.lng, 0) / members.length);
       const crowd = members.length >= GROUP_FROM;
       const open = !crowd || opened.current.has(key);
@@ -203,11 +195,12 @@ export function TrafficMap({
         const at = m.unproject(origin.add([dx, dy]), zoom);
         e.marker.setLatLng(at);
         e.halo?.setLatLng(at);
+        dress(e);
       });
       if (!crowd) continue;
       wanted.add(key);
       const now = members.filter((e) => e.pin.now).length;
-      const words = `${members.length} visitors in ${members[0].pin.place}${now ? ` · ${now} on the site now` : ""}. ${open ? "Press to close." : "Press to show each."}`;
+      const words = `${members.length} visitors ${groupWords(members.map((e) => e.pin))}${now ? ` · ${now} on the site now` : ""}. ${open ? "Press to close." : "Press to show each."}`;
       let badge = badges.current.get(key);
       badge?.setLatLng(center);
       if (!badge) {
@@ -227,8 +220,8 @@ export function TrafficMap({
         });
         badge = L.marker(center, { icon: L.divIcon({ className: "rf-map-badge", html: face, iconSize: [36, 36], iconAnchor: [18, 18] }), keyboard: false, zIndexOffset: 500 });
         badge.on("click", toggle);
-        badge.bindTooltip("", { direction: "top", offset: [0, -16] });
-        badge.addTo(group);
+        badge.bindTooltip(box([words]), { direction: "top", offset: [0, -16] });
+        group.addLayer(badge);
         badges.current.set(key, badge);
       }
       const face = badge.getElement()?.firstElementChild as HTMLElement | null;
@@ -239,14 +232,16 @@ export function TrafficMap({
         face.setAttribute("aria-label", words);
         face.setAttribute("aria-expanded", open ? "true" : "false");
       }
-      badge.setTooltipContent(words);
+      // As an element, never as a string: the place in the words comes from a request header.
+      badge.setTooltipContent(box([words]));
     }
     for (const [key, badge] of badges.current) {
       if (wanted.has(key)) continue;
-      badge.remove();
+      group.removeLayer(badge);
       badges.current.delete(key);
       opened.current.delete(key);
     }
+    keys.current?.refresh();
     if (el.current) el.current.dataset.shown = String([...entries.current.values()].filter((e) => e.shown).length);
   }, [dress]);
 
@@ -263,15 +258,18 @@ export function TrafficMap({
     auto.current(() => m.fitBounds(L.latLngBounds(all.map((p) => [p.lat, p.lng] as [number, number])).pad(0.3), { maxZoom: 9, animate: false }));
   }, []);
 
-  // The map itself, once. Leaflet reads the window, so it is loaded in the browser only.
+  // The map itself. Leaflet reads the window, so it is loaded in the browser only.
   useEffect(() => {
     let gone = false;
     let off = () => {};
+    const host = el.current;
     const placed = entries.current;
     const counted = badges.current;
+    const open = opened.current;
+    const places = where.current;
     void import("leaflet").then((L) => {
-      if (gone || !el.current || !frame.current || map.current) return;
-      const m = createMap(L, el.current, tiles, { center: [39.5, -98.35], zoom: 3, maxZoom: 12 });
+      if (gone || !host || !frame.current || map.current) return;
+      const m = createMap(L, host, tileUrl ? { url: tileUrl, attribution: tileCredit } : null, { center: [39.5, -98.35], zoom: 3, maxZoom: 12 });
       leaflet.current = L;
       layer.current = L.layerGroup().addTo(m);
       map.current = m;
@@ -280,52 +278,79 @@ export function TrafficMap({
         setMoved(true);
       });
       auto.current = moves.auto;
-      const quiet = cooperate(m, frame.current, setHint);
+      // The pins in the order of the list: newest first.
+      keys.current = pinKeyboard(
+        m,
+        () => auto.current,
+        () =>
+          latest.current.pins.flatMap((p) => {
+            const e = entries.current.get(p.visitor);
+            const dot = e?.shown ? (e.marker.getElement?.() as SVGElement | undefined) : undefined;
+            return dot ? [dot] : [];
+          }),
+      );
+      const quiet = cooperate(m, frame.current, setHint, () => fullRef.current);
       const settle = () => {
         layout();
         measure();
       };
+      // A popup closed on a map that was never moved: it shows everyone again at once (it was held while it was read).
+      const closed = () => {
+        if (movedRef.current) return;
+        const bounds = m.getBounds();
+        if (latest.current.pins.some((p) => !bounds.contains([p.lat, p.lng]))) fit();
+        settle();
+      };
       m.on("zoomend", settle);
       m.on("moveend", measure);
+      m.on("popupclose", closed);
       off = () => {
         moves.off();
         quiet();
         m.off("zoomend", settle);
         m.off("moveend", measure);
+        m.off("popupclose", closed);
+        removeMap(L, m);
       };
-      el.current.dataset.ready = "true";
-      setReady(true);
+      host.dataset.ready = "true";
+      setMade((n) => n + 1);
     });
     return () => {
       gone = true;
       off();
-      removeMap(map.current);
+      if (host) delete host.dataset.ready;
       map.current = null;
       layer.current = null;
       leaflet.current = null;
+      keys.current = null;
+      auto.current = (move) => move();
       placed.clear();
       counted.clear();
+      open.clear();
+      places.clear();
       drawn.current = false;
       fittedFor.current = null;
       needsFit.current = true;
       movedRef.current = false;
     };
-  }, [tiles, layout, measure]);
+  }, [tileUrl, tileCredit, layout, measure, fit]);
 
   // The pins: only what changed since the last refresh is touched.
   useEffect(() => {
     const L = leaflet.current;
     const m = map.current;
     const group = layer.current;
-    if (!ready || !L || !m || !group) return;
+    if (made === 0 || !L || !m || !group) return;
     latest.current = { ...latest.current, pins, names };
     // A new time or filter is a new picture: the map fits to it, whatever was done to the old one.
     const newPicture = fittedFor.current !== fitKey;
     const here = new Set(pins.map((p) => p.visitor));
     for (const [visitor, e] of entries.current) {
       if (here.has(visitor)) continue;
-      e.marker.remove();
-      e.halo?.remove();
+      // A visitor who left: given back to the group (it holds every layer it was given until told otherwise).
+      group.removeLayer(e.marker);
+      if (e.halo) group.removeLayer(e.halo);
+      e.marker.unbindPopup().unbindTooltip().off();
       entries.current.delete(visitor);
     }
     // Oldest first, so the newest lie on top.
@@ -335,18 +360,18 @@ export function TrafficMap({
       if (!e) {
         // A pin that arrives on a refresh eases in; the ones a picture opens with are simply there.
         const marker = L.circleMarker([pin.lat, pin.lng], { ...style, className: drawn.current && !newPicture ? "rf-pin-in" : "", bubblingMouseEvents: false });
-        const made: Entry = { pin, marker, halo: null, shown: false };
+        const fresh: Entry = { pin, marker, halo: null, shown: false };
         marker
-          .bindPopup(() => box([...lines(made.pin, latest.current.names.get(made.pin.visitor)), `From ${made.pin.source}${made.pin.ad ? " · an ad" : ""}`]), { maxWidth: 260 })
-          .bindTooltip(() => box(lines(made.pin, latest.current.names.get(made.pin.visitor))), { direction: "top", offset: [0, -10], opacity: 1 })
-          .on("click", () => choose(made.pin.visitor))
+          .bindPopup(() => box([...lines(fresh.pin, latest.current.names.get(fresh.pin.visitor)), `From ${fresh.pin.source}${fresh.pin.ad ? " · an ad" : ""}`]), { maxWidth: 260 })
+          .bindTooltip(() => box(lines(fresh.pin, latest.current.names.get(fresh.pin.visitor))), { direction: "top", offset: [0, -10], opacity: 1 })
+          .on("click", () => choose(fresh.pin.visitor))
           // The popup says what the tooltip says, and more: the two are never open over each other.
           .on("popupopen", () => marker.closeTooltip())
           .on("tooltipopen", () => {
             if (marker.isPopupOpen()) queueMicrotask(() => marker.closeTooltip());
           });
-        entries.current.set(pin.visitor, made);
-        e = made;
+        entries.current.set(pin.visitor, fresh);
+        e = fresh;
       } else {
         const was = e.pin;
         e.pin = pin;
@@ -355,11 +380,11 @@ export function TrafficMap({
       if (pin.now && !e.halo) {
         e.halo = L.circleMarker([pin.lat, pin.lng], { radius: 15, stroke: false, fillColor: STAGE_COLOR[pin.stage], fillOpacity: 0.22, className: "rf-pulse", interactive: false });
         if (e.shown) {
-          e.halo.addTo(group);
+          group.addLayer(e.halo);
           e.halo.bringToBack();
         }
       } else if (!pin.now && e.halo) {
-        e.halo.remove();
+        group.removeLayer(e.halo);
         e.halo = null;
       } else if (e.halo) {
         e.halo.setStyle({ fillColor: STAGE_COLOR[pin.stage] });
@@ -372,61 +397,87 @@ export function TrafficMap({
       setMoved(false);
     }
     // Until the owner moves the map it shows everyone: it fits to a new picture's first pins, and again whenever
-    // someone turns up outside the view.
+    // someone turns up outside the view. Not under a popup that is open: someone is reading it.
     if (pins.length > 0 && !movedRef.current) {
       const bounds = m.getBounds();
-      if (needsFit.current || pins.some((p) => !bounds.contains([p.lat, p.lng]))) fit();
+      if (needsFit.current || (!reading(m) && pins.some((p) => !bounds.contains([p.lat, p.lng])))) fit();
       needsFit.current = false;
     }
     layout();
-    for (const e of entries.current.values()) if (e.shown) dress(e);
     measure();
     drawn.current = true;
     if (el.current) el.current.dataset.pins = String(pins.length);
-  }, [pins, names, fitKey, ready, fit, layout, measure, dress, choose]);
+  }, [pins, names, fitKey, made, fit, layout, measure, choose]);
 
   // A person chosen in the list: the map goes to their pin and opens it. One chosen on the map itself moves nothing.
   useEffect(() => {
-    if (!selected || !ready) return;
+    if (!selected || made === 0) return;
     const m = map.current;
-    const e = entries.current.get(selected);
-    if (!m || !e) return;
+    if (!m || !entries.current.has(selected)) return;
     if (fromMap.current) {
       fromMap.current = false;
       return;
     }
-    // Inside a closed group: the group opens, so their pin is there to go to.
-    if (!e.shown) {
-      const group = where.current.get(selected);
-      if (group) opened.current.add(group);
+    const go = () => {
+      const e = entries.current.get(selected);
+      if (map.current !== m || !e || latest.current.selected !== selected) return;
+      // Inside a closed group: the group opens, so their pin is there to go to.
+      if (!e.shown) {
+        const group = where.current.get(selected);
+        if (group) opened.current.add(group);
+        layout();
+      }
+      // From here the map is where he asked it to be: a refresh does not take it back to everyone.
+      movedRef.current = true;
+      setMoved(true);
+      auto.current(() => {
+        m.setView([e.pin.lat, e.pin.lng], Math.max(m.getZoom(), 7), { animate: false });
+      });
+      // On the new zoom each pin has its place; the view then goes to where this one really stands.
       layout();
-    }
-    // From here the map is where he asked it to be: a refresh does not take it back to everyone.
-    movedRef.current = true;
-    setMoved(true);
-    auto.current(() => {
-      m.setView([e.pin.lat, e.pin.lng], Math.max(m.getZoom(), 7), { animate: false });
-    });
-    // On the new zoom each pin has its place; the view then goes to where this one really stands.
-    layout();
-    auto.current(() => m.panTo(e.marker.getLatLng(), { animate: false }));
-    auto.current(() => e.marker.openPopup());
-    measure();
-  }, [selected, ready, layout, measure]);
+      auto.current(() => m.panTo(e.marker.getLatLng(), { animate: false }));
+      auto.current(() => e.marker.openPopup());
+      measure();
+    };
+    // In the middle of an eased zoom the move would be undone when the zoom ends: it waits for that.
+    if (zooming(m)) m.once("zoomend", () => queueMicrotask(go));
+    else go();
+  }, [selected, made, layout, measure]);
 
   // Full screen: the map takes the window, the page under it does not scroll, Escape gives the page back.
   useEffect(() => {
+    fullRef.current = full;
     const m = map.current;
+    // On a phone the page cannot scroll under a map that fills it: one finger moves the map there.
+    if (m && coarsePointer()) {
+      if (full) m.dragging.enable();
+      else m.dragging.disable();
+    }
     const raf = requestAnimationFrame(() => {
-      if (!m) return;
+      if (!m || map.current !== m) return;
       auto.current(() => m.invalidateSize({ pan: false }));
+      // An untouched map still shows everyone, in the room it has now.
+      if (!movedRef.current) fit();
+      layout();
       measure();
     });
     if (!full) return () => cancelAnimationFrame(raf);
     const before = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFull(false);
+      if (e.key === "Escape") {
+        setFull(false);
+        return;
+      }
+      if (e.key !== "Tab" || !frame.current) return;
+      // Tab stays inside: there is nothing else on the screen to go to.
+      const stops = [...frame.current.querySelectorAll<HTMLElement | SVGElement>('button, a[href], [tabindex="0"]')].filter((s) => s.getClientRects().length > 0);
+      if (stops.length === 0) return;
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const to = e.shiftKey ? (at <= 0 ? stops[stops.length - 1] : null) : at === -1 || at === stops.length - 1 ? stops[0] : null;
+      if (!to) return;
+      e.preventDefault();
+      to.focus({ preventScroll: true });
     };
     // On its way down: the map takes Escape for itself when it closes a popup, and this one must still leave.
     window.addEventListener("keydown", onKey, true);
@@ -435,7 +486,7 @@ export function TrafficMap({
       document.documentElement.style.overflow = before;
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [full, measure]);
+  }, [full, fit, layout, measure]);
 
   const everyone = () => {
     movedRef.current = false;
@@ -454,7 +505,10 @@ export function TrafficMap({
         ? outside > 0
           ? `${outside} more outside this view. The map stays where you put it.`
           : "Everyone is in this view. The map stays where you put it."
-        : "Showing everyone. Drag or zoom, and the map stays where you put it.";
+        : outside > 0
+          ? // Only while a pin's card is open: the map is not fitted again under what is being read.
+            `${outside} more outside this view while a visitor's card is open. Close it and the map shows everyone again.`
+          : "Showing everyone. Drag or zoom, and the map stays where you put it.";
 
   return (
     <div
@@ -475,13 +529,8 @@ export function TrafficMap({
               Show everyone
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setFull((v) => !v)}
-            aria-pressed={full}
-            className="inline-flex min-h-9 items-center rounded-[8px] border border-ink-200 bg-white px-3 text-[13px] font-semibold text-ink-700 hover:border-ink-400"
-            data-traffic-map-full
-          >
+          {/* Its words say which way it goes; it is not a switch that is "pressed". */}
+          <button type="button" onClick={() => setFull((v) => !v)} className="inline-flex min-h-9 items-center rounded-[8px] border border-ink-200 bg-white px-3 text-[13px] font-semibold text-ink-700 hover:border-ink-400" data-traffic-map-full>
             {full ? "Close full screen" : "Full screen"}
           </button>
         </div>
@@ -493,7 +542,7 @@ export function TrafficMap({
           className={`w-full overflow-hidden rounded-[14px] border border-ink-200 bg-ink-100 ${full ? "h-full" : "h-[440px] sm:h-[560px]"}`}
           data-traffic-map
           role="region"
-          aria-label="Map of the visitors, coloured by what each is doing. Drag to move it; double-click or use the plus and minus buttons to zoom."
+          aria-label="Map of the visitors, coloured by what each is doing. Drag to move it; double-click or use the plus and minus buttons to zoom. Tab reaches a visitor's pin, and the arrow keys go from pin to pin."
         />
         {hint && (
           <p className="pointer-events-none absolute inset-x-0 top-1/2 z-[1100] mx-auto w-fit max-w-[90%] -translate-y-1/2 rounded-[10px] bg-ink-950/90 px-4 py-2.5 text-center text-sm font-semibold text-white" role="status" data-traffic-map-hint>

@@ -16,7 +16,7 @@ import { isDemoProvider } from "../data/demo";
 
 /** What this person has done so far. */
 export interface Done {
-  /** A search of theirs in Find deals reached the sold-price service. */
+  /** A search of theirs in Find deals was answered: at least one ZIP code read, from the provider or from what was kept (lib/usage/progress-store.ts noteSearched). A search that failed is not one. */
   searched: boolean;
   /** A full analysis or a Quick numbers run of theirs finished. */
   analysed: boolean;
@@ -54,7 +54,7 @@ export interface PathStep {
 /**
  * The four steps, each marked from the person's own data:
  *
- *   1 Find or bring a house     done once they searched Find deals, ran an analysis or Quick numbers, or saved a deal
+ *   1 Find or bring a house     done once a search of theirs in Find deals was answered, or step 2 is done
  *   2 Read the deal line        done once an analysis or Quick numbers run of theirs finished (a saved deal is one)
  *   3 Tune the plan (and see it renovated, where AI pictures are set up)
  *                               done once a deal of theirs holds a scenario, or a picture was made for them
@@ -92,8 +92,9 @@ export function pathSteps(done: Done, at: { latestDeal?: string | null; pictures
       title: "Find or bring a house",
       what: "Search the homes for sale in your ZIP codes, or paste the link of one you found.",
       note: brought ? "You have brought a house." : done.searched ? "You have searched Find deals." : null,
+      // "Start here" stands above the steps on the page.
       href: "#start",
-      go: is.house ? "Start another" : "Start below",
+      go: is.house ? "Start another house" : "Go to Start here",
     },
     {
       key: "line",
@@ -170,6 +171,17 @@ export function monthWords(analyses: UsageSummary | null, pictures: PictureAllow
   return { sentence: parts.join(" · "), bar, detail };
 }
 
+/**
+ * What Home's link box says under its button: that the press is a full analysis, one of the month's; or, when it would
+ * be turned away, why. A month of 0 is analyses switched off, which is not the same as a month used up.
+ * `left`: the full analyses left this month (null when the month could not be read). `off`: the month's limit is 0.
+ */
+export function linkBoxNote(left: number | null, off: boolean): string {
+  if (off) return "Full analyses are switched off just now, so this one will be turned away. Quick numbers still works.";
+  if (left === 0) return "You have used this month's full analyses, so this one will be turned away. Quick numbers still works.";
+  return "The button starts a full analysis: one of your month's.";
+}
+
 /** What a list needs of a saved deal to say where it stands (the Deal table's columns). */
 export interface DealFigures {
   askingPrice: number;
@@ -200,20 +212,34 @@ export function bestDeals<T extends DealFigures>(deals: T[], most = 3): T[] {
     .map((x) => x.d);
 }
 
-/** Why a saved deal is on the "Needs a look" list. */
-export type LookReason = "check-first" | "review-resale";
+/** Why a saved deal is on Home's "To check" list. */
+export type LookReason = "check-first" | "scenario-check-first" | "review-resale";
+
+/** What Home knows of a saved deal's scenario (lib/usage/progress-store.ts scenarioFacts). */
+export interface ScenarioMarks {
+  reviewOpen: boolean;
+  /** The verdict the scenario's own numbers came to, when it says one. */
+  verdict: string | null;
+}
 
 /**
- * The saved deals with something open: a verdict of CHECK FIRST (a result on real sold prices whose numbers alone
- * would say GO; what would clear it is listed under its verdict), or a scenario whose scope was changed and whose
- * resale has not been confirmed for it (`reviewOpen`: the ids of those). In the order given, never more than `most`.
+ * The saved deals with something to check, each with why:
+ *
+ *   check-first            the analysis' verdict is CHECK FIRST (a result on real sold prices whose numbers alone would
+ *                          say GO; what would clear it is listed under its verdict);
+ *   scenario-check-first   the analysis says something else, and the person's own scenario comes to CHECK FIRST;
+ *   review-resale          the scenario changed the work and the resale it is worked on has not been confirmed.
+ *
+ * In the order given, never more than `most`.
  */
-export function needsALook<T extends { id: string; verdict: string }>(deals: T[], reviewOpen: ReadonlySet<string>, most = 4): { deal: T; why: LookReason[] }[] {
+export function needsALook<T extends { id: string; verdict: string }>(deals: T[], scenarios: ReadonlyMap<string, ScenarioMarks>, most = 4): { deal: T; why: LookReason[] }[] {
   const out: { deal: T; why: LookReason[] }[] = [];
   for (const deal of deals) {
     const why: LookReason[] = [];
+    const scenario = scenarios.get(deal.id);
     if (deal.verdict === "CHECK FIRST") why.push("check-first");
-    if (reviewOpen.has(deal.id)) why.push("review-resale");
+    else if (scenario?.verdict === "CHECK FIRST") why.push("scenario-check-first");
+    if (scenario?.reviewOpen) why.push("review-resale");
     if (why.length) out.push({ deal, why });
     if (out.length === most) break;
   }
@@ -222,5 +248,6 @@ export function needsALook<T extends { id: string; verdict: string }>(deals: T[]
 
 export const LOOK_WORDS: Record<LookReason, string> = {
   "check-first": "Check first: what would clear it is listed under its verdict.",
+  "scenario-check-first": "Your scenario says check first: what would clear it is listed under its verdict.",
   "review-resale": "Your scenario changed the work: confirm the resale it is worked on.",
 };
