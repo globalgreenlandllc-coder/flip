@@ -5,7 +5,7 @@ export { estimateArv } from "./arv";
 export type { ArvOptions } from "./arv";
 export { selectComps, adjustComp, compareToComp, countedLotSqft, timeAdjust, RELAXATION_TIERS } from "./comps";
 export { neighborhoodCeiling } from "./ceiling";
-export { evaluateDeal, maxAllowableOffer, costsAt, fmt } from "./deal";
+export { evaluateDeal, maxAllowableOffer, wholeOffer, costsAt, fmt } from "./deal";
 export { gateReasons, withGate } from "./gate";
 export type { GateContext } from "./gate";
 export { rehabFromCondition } from "./rehab";

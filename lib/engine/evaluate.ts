@@ -1,7 +1,7 @@
 import type { CompCriteria, DealInputs, MarketConfig, PropertyFacts, Report, RiskFlag, Sale } from "./types";
 import { estimateArv } from "./arv";
 import { RELAXATION_TIERS } from "./comps";
-import { evaluateDeal, fmt } from "./deal";
+import { evaluateDeal, fmt, wholeOffer } from "./deal";
 import { rehabFromCondition } from "./rehab";
 
 export interface EvaluateOptions {
@@ -149,7 +149,7 @@ export function evaluate(opts: EvaluateOptions): Report {
   narrative.push(
     `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against ${resaleName} $${fmt(deal.arv)}.`,
   );
-  narrative.push(`Max allowable offer at $${fmt(dealInputs.targetProfit)} target profit: $${fmt(deal.maxAllowableOffer)}.`);
+  narrative.push(`Max allowable offer at $${fmt(dealInputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`);
 
   return { subject, asOf, arv, rehab, deal, riskFlags, narrative };
 }

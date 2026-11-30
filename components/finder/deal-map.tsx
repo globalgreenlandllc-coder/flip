@@ -6,6 +6,7 @@ import type { CircleMarker, LayerGroup, Map as LeafletMap } from "leaflet";
 import type { Heat } from "@/lib/engine/screen";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { analyzeHref, money, zillowHref, type MapHome } from "./shared";
+import { wholeOffer, type Standing } from "@/lib/engine/deal-line";
 
 import type { MapTiles } from "@/lib/map-tiles";
 
@@ -18,6 +19,16 @@ const PIN: Record<Heat, { radius: number; color: string; fill: string; fillOpaci
   cold: { radius: 6, color: "#ffffff", fill: "#94a3b8", fillOpacity: 0.85, weight: 1.5 },
   unknown: { radius: 6, color: "#94a3b8", fill: "#ffffff", fillOpacity: 0.9, weight: 2 },
 };
+
+/** What a pin's popup says of the profit at the asking price, and its colour: the one rule's words, for a first look. */
+const POPUP_WORDS: Record<Standing, string> = {
+  makes: "Your target is reached",
+  downside: "Your target is reached, but not on the downside (value 10% lower, repair 20% higher)",
+  short: "Some profit, short of your target",
+  none: "No profit at the asking price",
+  loss: "No profit at the asking price",
+};
+const POPUP_TONE: Record<Standing, string> = { makes: "font-medium text-good", downside: "font-medium text-thin", short: "text-thin", none: "text-bad", loss: "text-bad" };
 
 /** The popup of a pin, built as elements: every word in it came from a listing record and is set as text, never as markup. */
 function popupContent(home: MapHome): HTMLElement {
@@ -32,9 +43,11 @@ function popupContent(home: MapHome): HTMLElement {
   line(home.address, "font-semibold");
   line(`Asking ${money(home.price)}${home.listingType && home.listingType !== "Standard" ? ` · ${home.listingType}` : ""}`);
   if (home.value) line(`Similar homes sold for ${money(home.value.point)} (${home.value.sales} sale${home.value.sales === 1 ? "" : "s"}, ${home.value.confidence} confidence)`);
-  if (home.profit !== null) line(`${home.heat === "hot" ? "Your target is reached" : home.profit > 0 ? "Some profit, short of your target" : "No profit at the asking price"}: ${money(home.profit)} left at asking`, home.heat === "hot" ? "font-medium text-orange-700" : "");
+  // Where it stands, by the one rule (components/finder/finder.tsx gives it): green only where the target is reached
+  // and the downside still leaves a profit. The pin keeps its heat colour.
+  if (home.profit !== null && home.standing) line(`${POPUP_WORDS[home.standing]}: ${money(home.profit)} left at asking`, POPUP_TONE[home.standing]);
   else line(home.why ?? "Cannot be valued.", "text-ink-500");
-  if (home.maxOffer !== null) line(`Most you could pay for your target, on that value: ${money(home.maxOffer)}`);
+  if (home.maxOffer !== null) line(`Most you could pay for your target, on that value: ${home.maxOffer < 0 ? "none" : money(wholeOffer(home.maxOffer))}`);
   line("A first look: the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.", "text-[11px] text-ink-500");
   const links = document.createElement("div");
   links.className = "flex gap-3 pt-1";

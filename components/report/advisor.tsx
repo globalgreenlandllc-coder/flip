@@ -6,6 +6,8 @@ import type { CategoryKey, PlanItem, ScopeOption } from "@/lib/engine/renovation
 import { ADVISOR_BOUNDS, APPROACHES, approaches, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
 import { DemoTag, EstimateTag, UntestedTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
+import { StandingChip, TONE } from "@/components/ui/tone";
+import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
 import { NumberField, type Studio } from "./studio";
 import { Block } from "./report-view";
 import { ScopeLadder } from "./plan-view";
@@ -113,17 +115,18 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                   <dd className="tabular font-semibold">{pct(c.live.margin)}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt>Maximum buy price</dt>
-                  <dd className="tabular font-semibold">{noPrice ? "None" : money(c.live.deal.maxAllowableOffer)}</dd>
+                  <dt>Offer up to</dt>
+                  <dd className="tabular font-semibold">{noPrice ? "None" : money(wholeOffer(c.live.deal.maxAllowableOffer))}</dd>
                 </div>
               </dl>
               <div className={`mt-4 border-t pt-3 ${selected ? "border-white/15" : "border-ink-200"}`}>
                 <p className={`text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>Potential profit</p>
-                <p className={`tabular text-[28px] font-bold tracking-[-0.04em] ${c.live.deal.profit < 0 ? (selected ? "text-[#ff9a8a]" : "text-pass") : ""}`} data-approach-profit>
+                <p className={`tabular text-[28px] font-bold tracking-[-0.04em] ${selected ? TONE[toneOf(dealStanding(c.live.deal))].tint : TONE[toneOf(dealStanding(c.live.deal))].text}`} data-approach-profit data-tone={toneOf(dealStanding(c.live.deal))}>
                   {money(c.live.deal.profit)}
                 </p>
+                <StandingChip standing={dealStanding(c.live.deal)} onDark={selected} className="mt-1" />
                 {c.belowTypical.length > 0 && (
-                  <p className={`mt-1 text-xs font-semibold ${selected ? "text-[#ffb59a]" : "text-[#b9411d]"}`} data-approach-below-typical>
+                  <p className={`mt-1 text-xs font-semibold ${selected ? "text-thin-tint" : "text-thin"}`} data-approach-below-typical>
                     Your crew&apos;s discount takes {c.belowTypical.map((l) => l.label).join(", ")} below the typical range for the work.
                   </p>
                 )}
@@ -163,7 +166,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 </p>
               )}
               {shownBest.belowTypical.length > 0 && (
-                <p className="text-xs font-semibold text-[#b9411d]" data-best-below-typical>
+                <p className="text-xs font-semibold text-thin" data-best-below-typical>
                   It rests on costs below the typical range for the work: {belowTypicalWords(shownBest.belowTypical)}.
                 </p>
               )}
@@ -203,7 +206,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
             </p>
           )}
           {a.state.resale.basis === "mine" && resaleNow > a.base.fullValue + 0.5 && (
-            <p className="mt-2 font-semibold text-[#b9411d]" data-review-above-full>
+            <p className="mt-2 font-semibold text-thin" data-review-above-full>
               Your resale is above this house&apos;s fully renovated value from the comparable sales, {money(a.base.fullValue)}. No GO rests on it: while it is in use, the verdict is CHECK FIRST at best.
             </p>
           )}
@@ -373,7 +376,7 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
             <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} hint={`Typical ${money(item.costLow)}–${money(item.costHigh)}`} />
             {/* The owner's decision (2026-11-28): any line may be priced below the typical range, said plainly. */}
             {belowTypical([cost]).length > 0 && (
-              <p className="mt-1 text-[11px] font-semibold text-[#b9411d]" data-line-below-typical>
+              <p className="mt-1 text-[11px] font-semibold text-thin" data-line-below-typical>
                 {cost.edited !== null ? "Your cost" : "With your crew's discount, the cost"} is below the typical range for this work ({money(cost.costLow)}–{money(cost.costHigh)}).
               </p>
             )}
