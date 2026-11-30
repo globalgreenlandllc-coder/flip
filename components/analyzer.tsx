@@ -173,6 +173,9 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     // The address the page read, or else the words of the address in the link, without commas: where a link's city
     // ends cannot always be told from the link alone ("Fixture-Falls"), and a comma in the wrong place would be wrong.
     setRunningFor(form.read?.address ?? (form.link ? (addressFromUrl(form.link)?.replace(/,/g, "") ?? null) : null));
+    // The run is under way from here: the button is off (it is off while there is a status) before anything is waited
+    // for, so a press while the page waits for the browser button's hello cannot start a second, counted run.
+    setStatus("Starting…");
     const listingUrl = form.link;
     try {
       const photos: Photo[] = form.photoLinks

@@ -2,6 +2,7 @@ import type { ArvEstimate, CompResult, FinderRepair, GateReason, Report } from "
 import { weightedMedian, weightedPercentile } from "./math";
 import { fmt, wholeOffer } from "./deal";
 import { weakComps } from "./confidence";
+import { keptNoPhotos } from "./no-photos-mark";
 
 /**
  * What stands where the deal math says GO (2026-11-30, the owner's decision "Confidence per house").
@@ -65,10 +66,13 @@ export function noPhotosReason(repair: FinderRepair): GateReason {
   };
 }
 
-/** The no-photos reason, where the report says no photos were read for it (Report.noPhotos); else none. */
-export function photoReasons(report: Pick<Report, "noPhotos"> | null | undefined): GateReason[] {
-  const repair = report?.noPhotos?.repair;
-  return repair === "light" || repair === "medium" || repair === "heavy" ? [noPhotosReason(repair)] : [];
+/**
+ * The no-photos reason, where the report says no photos were read for it (Report.noPhotos); else none. A mark of any
+ * shape counts (no-photos-mark.ts keptNoPhotos): a mark that is there never lets the result be a GO.
+ */
+export function photoReasons(report: Pick<Report, "noPhotos"> & { subject?: { condition?: unknown } } | null | undefined): GateReason[] {
+  const mark = keptNoPhotos(report?.noPhotos, report?.subject?.condition);
+  return mark ? [noPhotosReason(mark.repair)] : [];
 }
 
 /** The reason a GO is not stored where the report's comparable sales are not solid by its own figures. */

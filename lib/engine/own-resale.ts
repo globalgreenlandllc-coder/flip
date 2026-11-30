@@ -18,6 +18,7 @@ import { evaluateDeal, fmt, wholeOffer } from "./deal";
 import { OWN_RESALE_REASON, worksByOwnResale } from "./gate";
 import type { RenovationPlan } from "./renovation";
 import { clampMoney, type HouseMoney, type MonthsRule } from "./money";
+import { keptNoPhotos } from "./no-photos-mark";
 
 /** What a no-sold-prices result is worked from: everything a report holds that needs no sale. */
 export interface NoSalesBase {
@@ -214,9 +215,10 @@ export function readNoSalesBase(raw: unknown): NoSalesBase | null {
     riskFlags.push({ code: fl.code.slice(0, 60), message: fl.message.slice(0, 2_000), ...(basis ? { basis } : {}) });
   }
   const narrative = (Array.isArray(b.narrative) ? b.narrative : []).filter((x): x is string => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 2_000));
-  // No photos read (a deal finder home): kept only as one of the three repair levels; anything else is not a mark.
-  const repair = (b.noPhotos as { repair?: unknown } | null | undefined)?.repair;
-  const noPhotos: { noPhotos?: NoPhotos } = repair === "light" || repair === "medium" || repair === "heavy" ? { noPhotos: { repair } } : {};
+  // No photos read (a deal finder home): a mark is kept as one of the three repairs, whatever shape it came in; one that
+  // is there is never dropped (no-photos-mark.ts).
+  const mark = keptNoPhotos(b.noPhotos, s.condition);
+  const noPhotos: { noPhotos?: NoPhotos } = mark ? { noPhotos: mark } : {};
   return {
     subject: { id: s.id.slice(0, 200), lat: s.lat, lng: s.lng, submarket: s.submarket.slice(0, 100), sqft: s.sqft, lotSqft: s.lotSqft, beds: s.beds, baths: s.baths, yearBuilt: s.yearBuilt, garage: s.garage, condition: s.condition as PropertyFacts["condition"] },
     asOf: b.asOf,

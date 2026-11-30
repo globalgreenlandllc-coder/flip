@@ -39,17 +39,18 @@ import { dealTitle, type DealPayload } from "@/lib/deals";
 import { SaveDealButton } from "@/components/app/save-deal-button";
 import type { FinderRepair } from "@/lib/engine/types";
 import { REPAIR_NAME, noPhotosNote, repairWords } from "@/lib/finder/no-photos";
+import { keptNoPhotos } from "@/lib/engine/no-photos-mark";
 import { analyzeHref } from "@/components/finder/shared";
 
 /**
  * A new analysis of the same home, the form filled and waiting (no note of a click: nothing starts by itself), for a
  * saved deal no photos were read for. Null without the home's address.
  */
-function againHref(listing: ListingInfo | null | undefined, report: Report): string | null {
+function againHref(listing: ListingInfo | null | undefined, report: Report, repair: FinderRepair): string | null {
   const address = listing?.address;
-  if (!address || !report.noPhotos) return null;
+  if (!address) return null;
   const s = report.subject;
-  return analyzeHref({ address, price: listing?.price ?? report.deal.purchasePrice, beds: s.beds, baths: s.baths, sqft: s.sqft > 0 ? s.sqft : null }, report.noPhotos.repair);
+  return analyzeHref({ address, price: listing?.price ?? report.deal.purchasePrice, beds: s.beds, baths: s.baths, sqft: s.sqft > 0 ? s.sqft : null }, repair);
 }
 
 export interface PhotosUsed {
@@ -410,8 +411,10 @@ export function ResultView(p: ResultViewProps) {
   // An old deal's stored sentences in today's words, so one card never says a negative offer beside "no price works"
   // (lib/engine/deal.ts inTodaysWords: display only, the figures and the stored row stay as they are).
   const report = useMemo(() => inTodaysWords(p.report), [p.report]);
-  // Where the work came from: no photos read for a deal finder home (Report.noPhotos) is the repair chosen there.
-  const conditionFrom: ConditionFrom = report.noPhotos ? "choice" : p.conditionFrom;
+  // Where the work came from: no photos read for a deal finder home (Report.noPhotos) is the repair chosen there. The
+  // mark is read as it may be kept (a saved deal is the browser's copy): one of the three repairs, whatever came.
+  const noPhotos = useMemo(() => keptNoPhotos(report.noPhotos, report.subject?.condition), [report]);
+  const conditionFrom: ConditionFrom = noPhotos ? "choice" : p.conditionFrom;
   // No sold prices: the result is worked on the person's own resale value, or (pending) has none yet.
   const own = p.own ?? null;
   const pending = needsResale(report.deal);
@@ -666,8 +669,8 @@ export function ResultView(p: ResultViewProps) {
           <>
             <p className="mt-1 text-sm text-ink-500">{conditionFrom === "photos" ? "Your photos, and what was read from them; the plan is under Renovation budget." : conditionFrom === "choice" ? "No photos were read for this one: the work is the repair you chose in the deal finder; the plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
             <div className="mt-5">
-              {report.noPhotos ? (
-                <NoPhotosPanel repair={report.noPhotos.repair} why={p.noPhotos?.why} onAddPhotos={p.noPhotos?.onAddPhotos} again={p.noPhotos?.onAddPhotos ? null : againHref(p.listing, report)} />
+              {noPhotos ? (
+                <NoPhotosPanel repair={noPhotos.repair} why={p.noPhotos?.why} onAddPhotos={p.noPhotos?.onAddPhotos} again={p.noPhotos?.onAddPhotos ? null : againHref(p.listing, report, noPhotos.repair)} />
               ) : (
                 <PhotoPanel previews={p.previews} photosUsed={p.photosUsed} assessment={p.assessment} conditionFrom={conditionFrom} />
               )}
@@ -727,9 +730,9 @@ export function ResultView(p: ResultViewProps) {
         <h3 className="hidden text-xl font-bold text-ink-950 print:block">Renovation budget</h3>
         {studio.advisor && <AdvisorPanel studio={studio} report={report} demo={demo} untested={untested} />}
         {/* No photos read: there is no reading to show (the note at the top says what the work is instead). */}
-        {p.assessment && !report.noPhotos && <AssessmentView assessment={p.assessment} />}
+        {p.assessment && !noPhotos && <AssessmentView assessment={p.assessment} />}
         {studio.advisor ? null : p.plan ? (
-          <PlanView plan={p.plan} demo={demo} untested={untested} costOnly={!!own} choice={report.noPhotos?.repair} />
+          <PlanView plan={p.plan} demo={demo} untested={untested} costOnly={!!own} choice={noPhotos?.repair} />
         ) : own?.quick ? (
           <div className="card p-5 text-sm leading-relaxed text-ink-700" data-plan-none>
             No photos were read for these numbers, so there is no room-by-room plan. The deal uses the renovation you entered plus a reserve for what photos cannot show: {money(shown.deal.rehabWithReserve)} in all.

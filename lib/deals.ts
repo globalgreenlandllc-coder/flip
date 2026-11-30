@@ -1,5 +1,6 @@
 import { confirmedToStore, gateReasons, gatedToStore, gatedVerdict, notStoredAsGo, regated } from "@/lib/engine/gate";
 import { evaluateDeal } from "@/lib/engine/deal";
+import { keptNoPhotos } from "@/lib/engine/no-photos-mark";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { isOwnNumbers, ownPlan, ownResaleReport, readNoSalesBase, validOwnResale, type NoSalesBase } from "@/lib/engine/own-resale";
@@ -168,11 +169,22 @@ export function dealHoldsTogether(deal: Report["deal"] | null | undefined): bool
  *     when it is worked again either (Deal Studio, a scenario kept with it, Home).
  * A demo, or a result the person's own resale value is worked on (made here, never sent), is stored as it is.
  */
-export function reportToStore(report: Report, opts: { real: boolean; sealed: boolean }): { ok: true; report: Report } | { ok: false; error: string } {
-  if (!dealHoldsTogether(report?.deal)) return { ok: false, error: NOT_SAVED };
+export function reportToStore(sent: Report, opts: { real: boolean; sealed: boolean }): { ok: true; report: Report } | { ok: false; error: string } {
+  if (!dealHoldsTogether(sent?.deal)) return { ok: false, error: NOT_SAVED };
+  // The no-photos mark is kept only as one of the finder's three repairs; a mark of any other shape is kept as a valid
+  // one, never dropped (lib/engine/no-photos-mark.ts): it is what keeps the result from a GO.
+  const report = withKeptNoPhotos(sent);
   if (!opts.real) return { ok: true, report };
   const gated = gatedToStore(confirmedToStore(report, opts.sealed));
   return { ok: true, report: gated.deal.verdict === "GO" && !opts.sealed ? notStoredAsGo(gated) : gated };
+}
+
+/** The report with its no-photos mark as it may be kept: valid, or absent where there is none. */
+function withKeptNoPhotos(report: Report): Report {
+  if (!report || typeof report !== "object" || !("noPhotos" in report)) return report;
+  const { noPhotos: sentMark, ...rest } = report;
+  const mark = keptNoPhotos(sentMark, report.subject?.condition);
+  return mark ? { ...rest, noPhotos: mark } : rest;
 }
 
 /** Why a scenario's own numbers came to CHECK FIRST, where that is known. */

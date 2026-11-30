@@ -29,7 +29,7 @@ export function resultDigest(report: Report): string | null {
     deal: [deal.arv, deal.purchasePrice, deal.resaleBasis ?? null, deal.fullyRenovated ?? null, deal.careful ?? null, deal.lowEnd ?? null, deal.terms ?? null],
     // No photos read (a deal finder home on the person's repair choice): covered, so the mark cannot be taken off a result
     // to make it a GO. Only where it is there: every seal made before it reads as it did.
-    ...(report.noPhotos ? { noPhotos: report.noPhotos.repair ?? null } : {}),
+    ...(report.noPhotos !== undefined && report.noPhotos !== null ? { noPhotos: typeof report.noPhotos === "object" ? ((report.noPhotos as { repair?: unknown }).repair ?? null) : String(report.noPhotos) } : {}),
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }

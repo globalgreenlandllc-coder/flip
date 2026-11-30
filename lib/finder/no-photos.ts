@@ -2,6 +2,7 @@ import { REPAIR_CONDITION } from "@/lib/engine/screen";
 import { REPAIR_RECIPES } from "@/lib/engine/prices";
 import { SHARED_REASON, type CategoryKey, type CategoryNeeds, type RenovationPlan } from "@/lib/engine/renovation";
 import type { FinderRepair } from "@/lib/engine/types";
+import { isFinderRepair } from "@/lib/engine/no-photos-mark";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 
 /**
@@ -16,19 +17,19 @@ import type { PhotoAssessment } from "@/lib/vision/schema";
 
 export const REPAIRS: FinderRepair[] = ["light", "medium", "heavy"];
 
-export const isRepair = (v: unknown): v is FinderRepair => v === "light" || v === "medium" || v === "heavy";
+export const isRepair = isFinderRepair;
 
 /** The repair level as the finder names it: "Medium". */
 export const REPAIR_NAME: Record<FinderRepair, string> = { light: "Light", medium: "Medium", heavy: "Heavy" };
 
-/** The one short note a result no photos were read for carries. */
+/** The one short note a result no photos were read for carries. (Any value: a repair it does not know is not named.) */
 export function noPhotosNote(repair: FinderRepair): string {
-  return `No photos read: the work is your ${REPAIR_NAME[repair]} repair choice from the deal finder, not read from the house.`;
+  return `No photos read: the work is your ${isFinderRepair(repair) ? `${REPAIR_NAME[repair]} ` : ""}repair choice from the deal finder, not read from the house.`;
 }
 
-/** What the repair choice is, in words: "the kitchen remodeled, the bathrooms refreshed, …". */
+/** What the repair choice is, in words: "the kitchen remodeled, the bathrooms refreshed, …". (A repair it does not know: "the repair you chose".) */
 export function repairWords(repair: FinderRepair): string {
-  return REPAIR_RECIPES[REPAIR_CONDITION[repair]].words;
+  return isFinderRepair(repair) ? REPAIR_RECIPES[REPAIR_CONDITION[repair]].words : "the repair you chose";
 }
 
 const CATEGORIES: CategoryKey[] = ["kitchen", "baths", "flooring", "paint", "exterior", "landscaping", "windows", "roof", "electrical", "plumbing", "hvac", "basement"];

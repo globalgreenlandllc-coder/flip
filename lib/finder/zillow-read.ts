@@ -66,9 +66,25 @@ export function homeLinks(html: string): string[] {
   return out;
 }
 
-/** The link among a search page's that spells this home's address (its number, street and zip), or null. */
+/** Home pages tried from one search page, at most: near twins (units, the same number on N and S) are few. */
+export const MAX_TRIES = 3;
+
+/**
+ * The links among a search page's that spell this home's address (its number, the first word of its street, its zip),
+ * the likeliest first: those whose address also passes the rest of the same-home rule (the unit, the directions, the
+ * street type: same-home.ts) before those that do not, each group in the page's order. A link's address is read from
+ * the link itself, which is not always cut where its city begins, so none is left out on the rest of the rule alone:
+ * each page tried is checked again on its own address.
+ */
+export function linksForHome(html: string, address: string): string[] {
+  const spelled = homeLinks(html).filter((link) => sameAddress(address, addressFromUrl(link)) === "same");
+  const close = spelled.filter((link) => notThisHome({ address }, { address: addressFromUrl(link) }) === null);
+  return [...close, ...spelled.filter((link) => !close.includes(link))];
+}
+
+/** The likeliest of them, or null. */
 export function linkForHome(html: string, address: string): string | null {
-  return homeLinks(html).find((link) => sameAddress(address, addressFromUrl(link)) === "same") ?? null;
+  return linksForHome(html, address)[0] ?? null;
 }
 
 export type ZillowRead = { listing: ListingInfo } | { why: string };
@@ -116,13 +132,24 @@ export async function readZillowByAddress(home: { address: string; price?: numbe
   // The search opened the home's own page.
   const own = canonicalHome(first);
   if (own) return asHome(own, first, home, new Date(clock()));
-  // A search page: the home's own link among its results, and that page.
-  const link = linkForHome(first, home.address);
-  if (!link) return { why: "Zillow's search did not show this home" };
-  const second = await read(link);
-  if (typeof second !== "string") return second;
-  const theirs = canonicalHome(second);
-  // A page that says it is another home than the link it was asked for is not used.
-  if (theirs && zpidFromUrl(theirs) !== zpidFromUrl(link)) return { why: "the page Zillow showed is another home's" };
-  return asHome(link, second, home, new Date(clock()));
+  // A search page: the home's own link among its results, and that page; where near twins match the address, the
+  // likeliest first, each page checked on its own address, until one is this home's (MAX_TRIES, within the budget).
+  const links = linksForHome(first, home.address).slice(0, MAX_TRIES);
+  if (links.length === 0) return { why: "Zillow's search did not show this home" };
+  let last: ZillowRead = { why: "Zillow's search did not show this home" };
+  for (const link of links) {
+    const page = await read(link);
+    // No answer, or turned away: the next page would fare no better within what is left of the time.
+    if (typeof page !== "string") return page;
+    const theirs = canonicalHome(page);
+    // A page that says it is another home than the link it was asked for is not used.
+    if (theirs && zpidFromUrl(theirs) !== zpidFromUrl(link)) {
+      last = { why: "the page Zillow showed is another home's" };
+      continue;
+    }
+    const got = asHome(link, page, home, new Date(clock()));
+    if ("listing" in got) return got;
+    last = got;
+  }
+  return last;
 }

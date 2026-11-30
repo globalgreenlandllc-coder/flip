@@ -64,9 +64,12 @@ test("the hand-off link carries the search's repair; anything else is not a repa
   assert.equal(prefillFromParams({ listing: "https://www.zillow.com/homedetails/x/1_zpid/", repair: "heavy" })?.repair, undefined);
 });
 
-test("a saved base keeps its no-photos mark only as one of the three levels", () => {
+test("a saved base keeps its no-photos mark as one of the three levels, whatever shape it came in, and never drops it", () => {
   const base = { subject: SUBJECT, asOf: "2026-11-30", rehab: { low: 1, likely: 2, high: 3 }, askingPrice: 250_000, terms: { rehab: 2, hiddenRiskReserve: 0.12, holdingMonths: 6, monthlyHolding: 1_400, financing: { rate: 0.11, ltc: 0.85, points: 0.02 }, closingBuyPct: 0.015, closingSellPct: 0.07, targetProfit: 60_000 }, riskFlags: [], narrative: [] };
   assert.deepEqual(readNoSalesBase({ ...base, noPhotos: { repair: "light" } })?.noPhotos, { repair: "light" });
-  assert.equal(readNoSalesBase({ ...base, noPhotos: { repair: "all of it" } })?.noPhotos, undefined);
+  // A mark of another shape is kept, as the repair the house's condition (dated) stands for.
+  assert.deepEqual(readNoSalesBase({ ...base, noPhotos: { repair: "all of it" } })?.noPhotos, { repair: "medium" });
+  assert.deepEqual(readNoSalesBase({ ...base, noPhotos: true })?.noPhotos, { repair: "medium" });
   assert.equal(readNoSalesBase(base)?.noPhotos, undefined);
+  assert.equal(readNoSalesBase({ ...base, noPhotos: null })?.noPhotos, undefined);
 });

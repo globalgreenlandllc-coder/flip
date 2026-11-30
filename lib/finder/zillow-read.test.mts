@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canonicalHome, homeLinks, linkForHome, readZillowByAddress, zillowSearchUrl, type PageFetch } from "./zillow-read.ts";
+import { MAX_TRIES, canonicalHome, homeLinks, linkForHome, linksForHome, readZillowByAddress, zillowSearchUrl, type PageFetch } from "./zillow-read.ts";
 
 // Made-up homes and photos in the shape of Zillow's pages (2026-11-30). No page was copied: the photo host is .example
 // and the homes, prices and identities are invented.
@@ -101,4 +101,40 @@ test("the read is bounded in time: a button that does not answer leaves it in ti
   assert.deepEqual(await readZillowByAddress(HOME, async () => { throw new Error("gone"); }), { why: "Zillow did not answer your browser in time" });
   // One that answers that Zillow turned it away (its check page, a 403): said as that.
   assert.deepEqual(await readZillowByAddress(HOME, button({}).fetchPage), { why: "Zillow turned your browser away" });
+});
+
+test("near twins on a search page: the link whose unit matches is tried first, and a wrong page is passed over for the next", async () => {
+  const APT = { address: "1420 Stand Ave Apt 4, Seattle, WA 98101", price: 549_000 };
+  const apt3 = "https://www.zillow.com/homedetails/1420-Stand-Ave-APT-3-Seattle-WA-98101/77003_zpid/";
+  const apt4 = "https://www.zillow.com/homedetails/1420-Stand-Ave-APT-4-Seattle-WA-98101/77004_zpid/";
+  // Apt 3 comes first in the page; both spell the number, the street's first word and the zip.
+  const page = searchPage([apt3, apt4]);
+  assert.deepEqual(linksForHome(page, APT.address), [apt4, apt3]);
+  assert.equal(linkForHome(page, APT.address), apt4);
+  const b = button({ [zillowSearchUrl(APT.address)]: page, [apt4]: homePage({ zpid: 77004, canonical: apt4, title: "1420 Stand Ave APT 4, Seattle, WA 98101 | Zillow" }) });
+  const got = await readZillowByAddress(APT, b.fetchPage);
+  assert.ok("listing" in got, JSON.stringify(got));
+  assert.deepEqual([got.listing.url, b.asked], [apt4, [zillowSearchUrl(APT.address), apt4]]);
+
+  // NE and SE at the same number: the one whose directions match first.
+  const NE = { address: "2422 126th Ave NE, Bellevue, WA 98005", price: 1_499_000 };
+  const se = "https://www.zillow.com/homedetails/2422-126th-Ave-SE-Bellevue-WA-98005/48987688_zpid/";
+  const ne = "https://www.zillow.com/homedetails/2422-126th-Ave-NE-Bellevue-WA-98005/48987687_zpid/";
+  assert.deepEqual(linksForHome(searchPage([se, ne]), NE.address), [ne, se]);
+
+  // Two links the address alone cannot tell apart: the first page says it is another unit, so the next is tried.
+  const twin = "https://www.zillow.com/homedetails/1420-Stand-Ave-Seattle-WA-98101/77009_zpid/";
+  const b2 = button({ [zillowSearchUrl(HOME.address)]: searchPage([twin, LINK]), [twin]: homePage({ zpid: 77009, canonical: twin, title: "1420 Stand Ave #B, Seattle, WA 98101 | Zillow" }), [LINK]: homePage() });
+  const second = await readZillowByAddress(HOME, b2.fetchPage);
+  assert.ok("listing" in second, JSON.stringify(second));
+  assert.deepEqual([second.listing.url, b2.asked], [LINK, [zillowSearchUrl(HOME.address), twin, LINK]]);
+
+  // Never more than MAX_TRIES pages, and the last reason is said when none is this home's.
+  const many = [1, 2, 3, 4].map((n) => `https://www.zillow.com/homedetails/1420-Stand-Ave-Seattle-WA-98101/7710${n}_zpid/`);
+  const pages: Record<string, string> = { [zillowSearchUrl(HOME.address)]: searchPage(many) };
+  for (const [i, link] of many.entries()) pages[link] = homePage({ zpid: 77101 + i, canonical: link, title: `1420 Stand Ave #${i + 1}, Seattle, WA 98101 | Zillow` });
+  const b3 = button(pages);
+  const none = await readZillowByAddress(HOME, b3.fetchPage);
+  assert.equal(b3.asked.length, 1 + MAX_TRIES);
+  assert.ok("why" in none && /not this home: it is not this home's unit/.test(none.why), JSON.stringify(none));
 });

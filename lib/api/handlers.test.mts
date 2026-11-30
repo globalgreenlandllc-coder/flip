@@ -1415,6 +1415,45 @@ test("a result no photos were read for is stored, reopened and worked again in D
   assert.equal(scenarioVerdictToday({ report: kept.report, scenario: { snapshot: { verdict: "CHECK FIRST" } } } as never).verdict, "CHECK FIRST");
 });
 
+test("a crafted no-photos mark sent back with a save is kept as a valid one: never a GO, and the page can read it", async () => {
+  const { reportToStore, dealReport } = await import("../deals.ts");
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)]);
+  const res = await r.analyze({ listing: FINDER_REAL, repair: "medium" });
+  const report = res.body.report;
+  // Whatever the mark is made into, with a seal taken as good and the verdict said to be GO: CHECK FIRST, the mark
+  // kept as the repair the house's condition (dated) stands for.
+  for (const mark of [{ repair: "x" }, true, "x", {}, { repair: "MEDIUM" }]) {
+    const sent = { ...report, noPhotos: mark, deal: { ...report.deal, verdict: "GO" as const, withheld: undefined, decidingFactor: "x" } } as unknown as Report;
+    const stored = reportToStore(sent, { real: true, sealed: true });
+    assert.ok(stored.ok, JSON.stringify(mark));
+    assert.deepEqual([stored.report.deal.verdict, stored.report.noPhotos], ["CHECK FIRST", { repair: "medium" }], JSON.stringify(mark));
+    // Read back as a saved deal is, it works (the deal page reads it this way).
+    const back = dealReport({ report: stored.report } as never);
+    assert.deepEqual([back?.report.deal.verdict, back?.report.noPhotos], ["CHECK FIRST", { repair: "medium" }]);
+  }
+  // A mark set to nothing is no mark: the key goes.
+  const none = reportToStore({ ...report, noPhotos: null } as unknown as Report, { real: true, sealed: false });
+  assert.ok(none.ok && !("noPhotos" in none.report));
+});
+
+test("Deal Studio on a demo result no photos were read for: never a GO either; a demo without the mark keeps its GO", async () => {
+  const { liveReport } = await import("../engine/studio.ts");
+  const r = rig();
+  const res = await r.analyze({ listing: FROM_FINDER, repair: "medium" });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  assert.deepEqual([res.body.demo, res.body.report.noPhotos], [true, { repair: "medium" }]);
+  const report = res.body.report;
+  // Numbers that work, as Deal Studio would have them.
+  const working = { ...report.deal, verdict: "GO" as const };
+  const live = liveReport(report, working, { demo: true });
+  assert.equal(live.deal.verdict, "CHECK FIRST");
+  assert.deepEqual(live.deal.withheld?.map((w) => w.code), ["NO_PHOTOS"]);
+  // The same demo with no mark keeps its verdict, as every demo does.
+  const { noPhotos: _gone, ...plain } = report;
+  void _gone;
+  assert.equal(liveReport(plain, working, { demo: true }).deal.verdict, "GO");
+});
+
 // ---- The renovation price list (2026-11-30) ----
 
 test("analysis: the renovation is priced from the price list in force, and the plan keeps the prices it was priced with", async () => {
