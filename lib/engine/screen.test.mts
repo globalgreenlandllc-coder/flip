@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, REPAIR_CONDITION, byPromise, heatOf, screenListing } from "./index.ts";
-import type { PropertyFacts, Sale, ScreenResult } from "./index.ts";
+import { DEFAULT_DEAL_TERMS, HEATS, REAL_SALES_CONFIG, REAL_SALES_TIERS, REPAIR_CONDITION, byPromise, gateReasons, heatOf, heatShown, screenListing, screenLowWords } from "./index.ts";
+import type { PropertyFacts, Report, Sale, ScreenResult } from "./index.ts";
+import { carefulResale, weakComps } from "./confidence.ts";
+import { screenStanding } from "./deal-line.ts";
 
 const ASOF = "2026-11-10";
 const MILE = 1 / 69.0;
@@ -75,4 +77,69 @@ test("asked for, a screen lists the sales its value was drawn from; a whole area
   assert.equal(listed.comps?.length, listed.arv?.comps);
   assert.ok(listed.comps!.every((c) => c.address && c.price > 0 && /^\d{4}-\d{2}-\d{2}$/.test(c.saleDate) && c.distanceMiles <= 0.5 && c.adjustedPrice > 0));
   assert.equal(screen(250_000).comps, undefined);
+});
+
+// ── Weak comparable sales: "Check the comps", never hot (2026-11-30, the owner's decision) ───────────────────────────
+
+/** Three sales a quarter of a mile off, all high: a value from them is Low ("few"), and its low end still leaves a profit. */
+const THREE_HIGH = [sale(0, 700_000), sale(1, 720_000), sale(2, 745_000)];
+
+test("a home whose target is reached only on weak comparable sales is 'check', never hot: worked from the low end, the reason kept", () => {
+  const r = screen(400_000, {}, THREE_HIGH);
+  assert.equal(r.arv!.confidence, "LOW");
+  assert.deepEqual(r.arv!.lowBecause, ["few"]);
+  assert.equal(r.careful, true, "worked from the low end of the range");
+  assert.ok(r.profit! >= 60_000, `the low end still reaches the target: ${r.profit}`);
+  assert.equal(r.heat, "check");
+  assert.equal(typeof r.arv!.spreadPct, "number", "how far apart the sales lie is kept, for the reason");
+  assert.deepEqual(screenLowWords(r.arv), ["only 3 comparable sales"]);
+  // Its colour says the same: amber "Check the comps", never green.
+  assert.equal(screenStanding(r, 400_000, 60_000), "comps");
+  // Short of the target on weak sales: warm, as on solid ones; no profit: cold.
+  assert.equal(screen(r.maxOffer! + 20_000, {}, THREE_HIGH).heat, "warm");
+  assert.equal(screen(900_000, {}, THREE_HIGH).heat, "cold");
+  // The same home on solid sales, at a price that reaches the target, is hot.
+  assert.equal(screen(100_000).heat, "hot");
+});
+
+test("one rule for weak comparable sales: the result's CHECK THE COMPS (gate), the low end it is worked from, and Find deals' 'check'", () => {
+  const arv = (confidence: string) => ({ confidence, comps: [], spreadPct: 0.3, criteriaUsed: { radiusMiles: 1, months: 12 }, lowBecause: confidence === "LOW" ? ["few"] : [], low: 400_000 });
+  for (const confidence of ["HIGH", "MEDIUM", "LOW", "own", undefined]) {
+    const a = arv(confidence as string);
+    const report = { deal: { verdict: "GO", resaleBasis: "comps" }, arv: a } as unknown as Report;
+    const gated = gateReasons(report).some((r) => r.code === "LOW_CONFIDENCE");
+    assert.equal(weakComps(a), confidence === "LOW", String(confidence));
+    assert.equal(gated, weakComps(a), `the gate says weak on ${confidence} exactly where the rule does`);
+    assert.equal(heatOf(70_000, 60_000, weakComps(a)), weakComps(a) ? "check" : "hot", String(confidence));
+    assert.equal(heatShown({ heat: "hot", arv: a }), weakComps(a) ? "check" : "hot", String(confidence));
+    assert.equal(carefulResale(a as never, 500_000) !== null, weakComps(a), String(confidence));
+  }
+});
+
+test("a screen kept or sent before the rule reads by it: hot on weak sales is 'check'; an unknown heat, or none, is 'unknown'; nothing throws", () => {
+  // As kept before 2026-11-30: no spreadPct, no target, heat "hot" on a Low value.
+  const old = { heat: "hot", arv: { point: 720_000, low: 705_000, high: 740_000, confidence: "LOW", lowBecause: ["few", "apart"], comps: 3, radiusMiles: 1, months: 12 }, rehab: { low: 0, likely: 0, high: 0 }, profit: 90_000, worstCaseProfit: 20_000, maxOffer: 450_000, careful: true };
+  assert.equal(heatShown(old), "check");
+  assert.deepEqual(screenLowWords(old.arv as never), ["only 3 comparable sales", "comparable sales are far apart in price"]);
+  assert.equal(heatShown({ ...old, arv: { ...old.arv, confidence: "MEDIUM" } }), "hot");
+  assert.equal(heatShown({ heat: "check", arv: null }), "check");
+  for (const odd of [null, undefined, {}, { heat: "boiling" }, { heat: 3 }, { heat: "hot", arv: null }, { heat: "hot", arv: "LOW" }]) {
+    assert.doesNotThrow(() => heatShown(odd as never));
+  }
+  assert.equal(heatShown(null), "unknown");
+  assert.equal(heatShown({ heat: "boiling" }), "unknown");
+  assert.equal(heatShown({ heat: "hot", arv: null }), "hot");
+  // Reasons this code does not know, or none, say nothing; a value that is not Low has no reason to be checked.
+  assert.deepEqual(screenLowWords({ confidence: "LOW", comps: 2, radiusMiles: 1, months: 12, lowBecause: ["mystery", 4] }), []);
+  assert.deepEqual(screenLowWords({ confidence: "LOW", comps: 2, radiusMiles: 1, months: 12 }), []);
+  assert.deepEqual(screenLowWords({ confidence: "MEDIUM", comps: 6, radiusMiles: 1, months: 12, lowBecause: ["few"] }), []);
+  assert.deepEqual(screenLowWords(null), []);
+  assert.deepEqual(screenLowWords({ confidence: "LOW", comps: 9, spreadPct: 0.382, radiusMiles: 2.5, months: 18, lowBecause: ["apart", "wide"] }), ["comparable sales are 38% apart in price", "comparable sales looked for as far as 2.5 miles away and 18 months back"]);
+});
+
+test("the most promising first: hot, then the ones to check the comps of, warm, cold, unknown; a kept 'hot' on weak sales sorts as 'check'", () => {
+  const home = (heat: string, profit: number | null, confidence = "MEDIUM") => ({ screen: { heat, profit, arv: profit === null ? null : { confidence } } as unknown as ScreenResult, name: `${heat}${confidence === "LOW" ? "-low" : ""} ${profit}` });
+  const sorted = [home("warm", 40), home("check", 95, "LOW"), home("hot", 70), home("unknown", null), home("hot", 120, "LOW"), home("cold", -5), home("hot", 90)].sort(byPromise);
+  assert.deepEqual(sorted.map((h) => h.name), ["hot 90", "hot 70", "hot-low 120", "check-low 95", "warm 40", "cold -5", "unknown null"]);
+  assert.deepEqual(HEATS, ["hot", "check", "warm", "cold", "unknown"]);
 });

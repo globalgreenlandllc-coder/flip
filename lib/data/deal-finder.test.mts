@@ -434,3 +434,44 @@ test("a repair level is priced from the price list in force: the owner's own pri
   const researched = repairFor("dated", priceHouse(RESEARCHED_LIST, { sqft: 1_800, baths: 2 }))[1];
   assert.ok(Math.abs(home.screen.rehab.likely - (researched - 15_000)) < 0.01);
 });
+
+/**
+ * The owner's house of 2026-11-30, in small: three homes like it sold within a mile in the last year, all of them high
+ * ($700,000 to $745,000); just over a year back, eight sold nearer to it, and lower (about $430,000). The first look
+ * reads one year of sales: it sees the three, reaches the target on them, and so is "check" (Check the comps), never
+ * hot. A closer look searches as the full analysis does (two and a half miles, eighteen months, as there were too few
+ * within a mile and a year): the prices lie far apart, the low end falls to the lower sales, and the home loses money.
+ */
+function weakArea() {
+  const at = { north: 0, east: 90, zipCode: "98005" };
+  const high = [
+    record(4_001, { north: 0.6, east: 90, zipCode: "98005", soldDaysAgo: 240, soldFor: 700_000 }),
+    record(4_002, { north: -0.7, east: 90.1, zipCode: "98005", soldDaysAgo: 285, soldFor: 720_000 }),
+    record(4_003, { north: 0.2, east: 89.15, zipCode: "98005", soldDaysAgo: 330, soldFor: 745_000 }),
+  ];
+  const older = soldHomes(8, { start: 4_010, around: { north: 0, east: 90 }, fromMiles: 0.25, withinMiles: 0.6, fromDays: 380, withinDays: 410, price: 430_000, made: { zipCode: "98005" } });
+  return { records: [...high, ...older, record(4_000, at)], forSale: [listing(4_000, { ...at, asking: 400_000 })] };
+}
+const WEAK_SEARCH: DealSearch = { ...SEARCH, zips: ["98005"] };
+
+test("a home that reaches the target only on few sales nearby is 'Check the comps', not hot; checking it looks again the way a full analysis does, wider as there are few, and it then loses money", async () => {
+  const { records, forSale } = weakArea();
+  const t = finder(records, forSale);
+  const first = await t.f.find(WEAK_SEARCH, "ann");
+  const home = first.homes[0];
+  assert.equal(first.homes.length, 1);
+  assert.deepEqual([home.screen.heat, home.screen.arv?.confidence, home.screen.arv?.comps, home.screen.arv?.lowBecause, home.screen.arv?.radiusMiles], ["check", "LOW", 3, ["few"], 1]);
+  assert.ok(home.screen.profit! >= 60_000, `the three still reach the target, at the low end of what they sold for: ${home.screen.profit}`);
+  const asked = t.asked().length;
+  const checked = await t.f.check(WEAK_SEARCH, [home.listing.id], "ann");
+  const looked = checked.homes[0].checked!;
+  assert.equal(looked.status, "ok");
+  // Its record, the mile and the year (three sales: too few), then two and a half miles and eighteen months.
+  assert.deepEqual(t.asked().slice(asked), ["property", "sales", "sales"]);
+  assert.deepEqual([looked.source!.search.radiusMiles, looked.source!.search.months], [2.5, 18]);
+  assert.equal(looked.screen!.arv!.confidence, "LOW");
+  assert.deepEqual(looked.screen!.arv!.lowBecause, ["apart", "wide"]);
+  assert.ok(looked.screen!.arv!.low < 460_000, `the low end is the lower sales': ${looked.screen!.arv!.low}`);
+  assert.ok(looked.screen!.profit! < 0, `worked from the low end of the wider search, it loses money: ${looked.screen!.profit}`);
+  assert.equal(looked.screen!.heat, "cold");
+});

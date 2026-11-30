@@ -3,10 +3,12 @@
 import { EstMark } from "@/components/ui/demo";
 import { useMemo, useState } from "react";
 import type { RepairLevel, ScreenResult } from "@/lib/engine/screen";
+import { HEAT_RANK, heatShown, screenLowWords, type Heat } from "@/lib/engine/heat";
 import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeType } from "@/lib/data/deal-finder";
 import { parseMoney } from "@/lib/finder/money";
 import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
+import { keepEarlierChecks } from "@/lib/finder/checked";
 import { DealMap, type MapTiles } from "./deal-map";
 import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
 import { StandingChip, TONE } from "@/components/ui/tone";
@@ -23,8 +25,10 @@ const REPAIRS: { level: RepairLevel; label: string; hint: string }[] = [
   { level: "heavy", label: "Heavy", hint: "Everything replaced, with roof, panel, pipes and furnace" },
 ];
 const TYPES: HomeType[] = ["Single Family", "Townhouse", "Condo"];
-const HEAT_STYLE: Record<MapHome["heat"], string> = {
+const HEAT_STYLE: Record<Heat, string> = {
   hot: "bg-orange-600 text-white",
+  // Reached only on weak comparable sales: the amber of a deal to check (app/globals.css --color-thin), never hot's orange.
+  check: "bg-thin text-white",
   warm: "bg-amber-100 text-amber-900",
   cold: "bg-ink-100 text-ink-600",
   unknown: "bg-white text-ink-500 ring-1 ring-ink-200",
@@ -116,16 +120,36 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
   const homes = useMemo(() => answer?.homes ?? [], [answer]);
   // The profit the search asked for: what a home's standing is told against (lib/engine/deal-line.ts screenStanding).
   const searchTarget = answer?.search.targetProfit ?? 0;
-  const toCheck = homes.filter((h) => h.screen.heat === "hot" && h.checked?.status !== "ok").slice(0, MAX_CHECK);
+  // A closer look: the hot ones first, then the ones whose target is reached only on weak comparable sales ("Check the
+  // comps"), which it looks at again the way a full analysis does, wider where there are few sales
+  // (lib/data/house-data.ts: it widens until five are found). Each by its first look.
+  const toCheck = homes
+    .filter((h) => (heatShown(h.screen) === "hot" || heatShown(h.screen) === "check") && h.checked?.status !== "ok")
+    .sort((a, b) => HEAT_RANK[heatShown(a.screen)] - HEAT_RANK[heatShown(b.screen)])
+    .slice(0, MAX_CHECK);
+  const hotToCheck = toCheck.filter((h) => heatShown(h.screen) === "hot").length;
+  const weakToCheck = toCheck.length - hotToCheck;
+  const checkLabel = weakToCheck === 0 ? `Check the ${toCheck.length} hot one${toCheck.length === 1 ? "" : "s"}` : hotToCheck === 0 ? `Check the comps of ${toCheck.length === 1 ? "1 home" : `${toCheck.length} homes`}` : `Check ${toCheck.length} homes: ${hotToCheck} hot, ${weakToCheck} to check the comps`;
+  const checkWhat =
+    weakToCheck === 0
+      ? toCheck.length === 1 ? "this hot home" : `these ${toCheck.length} hot homes`
+      : hotToCheck === 0
+        ? toCheck.length === 1 ? "this home, whose comparable sales are weak," : `these ${toCheck.length} homes, whose comparable sales are weak,`
+        : `these ${toCheck.length} homes (${hotToCheck} hot, ${weakToCheck} whose comparable sales are weak)`;
   const left = answer?.lookups ? Math.max(0, Math.min(answer.lookups.of - answer.lookups.used, answer.lookups.myShare - answer.lookups.mine)) : null;
 
   async function check() {
     if (!answer) return;
     setConfirming(false);
     setError(null);
-    setBusy(`Looking at ${toCheck.length} hot home${toCheck.length === 1 ? "" : "s"} one by one: each one's own record and the homes sold right around it…`);
+    setBusy(`Looking at ${toCheck.length} home${toCheck.length === 1 ? "" : "s"} one by one: each one's own record and the homes sold right around it…`);
+    const showing = answer;
+    const asked = toCheck.map((h) => h.listing.id);
     try {
-      setAnswer(await post("/api/v1/deals/check", { ...answer.search, price: { min: answer.search.price[0], max: answer.search.price[1] }, ids: toCheck.map((h) => h.listing.id) }));
+      const next = await post("/api/v1/deals/check", { ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] }, ids: asked });
+      // A press marks only the homes it asked about: one checked by an earlier press of the same search stays checked
+      // (lib/finder/checked.ts), so it is neither shown as its first look again nor offered again.
+      setAnswer(keepEarlierChecks(next, showing, asked));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -137,11 +161,12 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
     () =>
       homes.map((h) => {
         const s = shownScreen(h);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat: s.heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, why: h.why };
+        const heat = heatShown(s);
+        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
       }),
     [homes, searchTarget],
   );
-  const count = (heat: MapHome["heat"]) => mapHomes.filter((h) => h.heat === heat).length;
+  const count = (heat: Heat) => mapHomes.filter((h) => h.heat === heat).length;
 
   return (
     <div className="space-y-6">
@@ -225,7 +250,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
           {[
             { t: "Type your ZIP codes and your numbers", d: "The price range you buy in, the profit you want and how much repair you expect." },
             { t: "Press Find deals", d: "RenoFlip first says what the search may use, then looks through the homes for sale there." },
-            { t: "Open the promising ones", d: "Hot homes come first, on a map and in a list. Full analysis on a home reads its photos and prices its work; it uses one of your month's analyses." },
+            { t: "Open the promising ones", d: "Hot homes come first, on a map and in a list, then the ones whose comparable sales to check. Full analysis on a home reads its photos and prices its work; it uses one of your month's analyses." },
           ].map((s, i) => (
             <li key={s.t} className="flex gap-3">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-950 text-xs font-bold text-white" aria-hidden>
@@ -259,9 +284,9 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
               <span className="font-medium text-ink-950">
                 {homes.length} home{homes.length === 1 ? "" : "s"} for sale between {money(answer.search.price[0])} and {money(answer.search.price[1])}
               </span>
-              {homes.length > 0 && ` · ${count("hot")} hot · ${count("warm")} warm`}
+              {homes.length > 0 && ` · ${count("hot")} hot${count("check") > 0 ? ` · ${count("check")} to check the comps` : ""} · ${count("warm")} warm`}
               <span className="block text-xs text-ink-500" data-finder-rule>
-                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
+                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}, on solid comparable sales: 5 or more homes like it sold within a mile in the last year, at prices close together. Check the comps: the same profit, but on weaker sales (fewer of them, or prices far apart), so it is worked from the low end of what they sold for; checking it looks again the way a full analysis does, wider where there are few sales. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
               </span>
               {answer.inRange > homes.length && <span className="block text-xs text-ink-500">Showing the {homes.length.toLocaleString("en-US")} most promising of {answer.inRange.toLocaleString("en-US")}.</span>}
               <span className="block text-xs text-ink-500">
@@ -275,7 +300,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
             </div>
             {toCheck.length > 0 && !confirming && (
               <button type="button" className="btn-secondary" onClick={() => setConfirming(true)} disabled={Boolean(busy)} data-finder-check>
-                Check the {toCheck.length} hot one{toCheck.length === 1 ? "" : "s"}
+                {checkLabel}
               </button>
             )}
           </div>
@@ -289,7 +314,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
           {confirming && (
             <div className="card space-y-3 p-4 text-sm" data-finder-confirm>
               <p>
-                RenoFlip will look at {toCheck.length === 1 ? "this hot home" : `these ${toCheck.length} hot homes`} one by one: each one&apos;s own public record and the homes sold right around it. That uses about 2 lookups a home, up to 5, so about {toCheck.length * 2} to {toCheck.length * 5}
+                RenoFlip will look at {checkWhat} one by one: each one&apos;s own public record and the homes sold right around it, searching wider where too few sold nearby, as a full analysis does. That uses about 2 lookups a home, up to 5, so about {toCheck.length * 2} to {toCheck.length * 5}
                 {left !== null ? `, of the ${left} you have left` : ""}. It works from the search as it was kept, and does not read photos.
               </p>
               <div className="flex gap-2">
@@ -323,10 +348,11 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                       const s = shownScreen(h);
                       const l = h.listing;
                       const standing = screenStanding(s, l.price, searchTarget);
+                      const heat = heatShown(s);
                       return (
-                        <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={s.heat} onClick={() => setSelected(l.id)}>
+                        <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={heat} onClick={() => setSelected(l.id)}>
                           <td className="px-3 py-2">
-                            <HeatBadge heat={s.heat} />
+                            <HeatBadge heat={heat} />
                           </td>
                           <td className="px-3 py-2">
                             <div className="font-medium">{l.address}</div>
@@ -369,14 +395,15 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                   const s = shownScreen(h);
                   const l = h.listing;
                   const standing = screenStanding(s, l.price, searchTarget);
+                  const heat = heatShown(s);
                   return (
-                    <li key={l.id} className={`card p-4 text-sm ${selected === l.id ? "ring-2 ring-ink-950" : ""}`} data-finder-card={s.heat} onClick={() => setSelected(l.id)}>
+                    <li key={l.id} className={`card p-4 text-sm ${selected === l.id ? "ring-2 ring-ink-950" : ""}`} data-finder-card={heat} onClick={() => setSelected(l.id)}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="font-medium">{l.address}</div>
                           <HomeFacts home={h} inCard />
                         </div>
-                        <HeatBadge heat={s.heat} />
+                        <HeatBadge heat={heat} />
                       </div>
                       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
                         <CardFigure label="Asking" value={money(l.price)} />
@@ -409,8 +436,8 @@ const profitTone = (standing: Standing | null) => (standing ? TONE[toneOf(standi
 /** The most to pay as every screen shows the offer: whole dollars, rounded down; none below zero. */
 const offerWords = (maxOffer: number) => (maxOffer < 0 ? "None" : money(wholeOffer(maxOffer)));
 
-function HeatBadge({ heat }: { heat: MapHome["heat"] }) {
-  return <span className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat]}`}>{HEAT_WORDS[heat]}</span>;
+function HeatBadge({ heat }: { heat: Heat }) {
+  return <span className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat] ?? HEAT_STYLE.unknown}`}>{HEAT_WORDS[heat] ?? HEAT_WORDS.unknown}</span>;
 }
 
 /** A home's rooms, size, year and days listed; why it could not be valued; and what its closer look was against. */
@@ -423,12 +450,30 @@ function HomeFacts({ home: h, inCard = false }: { home: FoundHome; inCard?: bool
         {l.listingType && l.listingType !== "Standard" ? <span className="font-medium text-ink-700"> · {l.listingType}</span> : null}
       </div>
       {h.why && <div className="text-xs text-ink-500">{h.why}</div>}
+      <WeakComps home={h} inCard={inCard} />
       {h.checked && (
         <div className="mt-1 text-xs" {...{ [inCard ? "data-finder-card-checked" : "data-finder-checked"]: h.checked.status }}>
           {h.checked.status === "ok" && h.checked.source ? <CheckedLine checked={h.checked} /> : h.checked.message}
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * A home whose target is reached only on weak comparable sales (lib/engine/heat.ts "check"): why they are weak, and
+ * what to do. Before a closer look, the closer look; after one, the sales themselves (listed under it).
+ */
+function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
+  const s = shownScreen(h);
+  if (heatShown(s) !== "check") return null;
+  const words = screenLowWords(s.arv);
+  const checked = h.checked?.status === "ok";
+  return (
+    <div className="mt-1 text-xs font-semibold text-thin" {...{ [inCard ? "data-finder-card-weak" : "data-finder-weak"]: checked ? "checked" : "first-look" }}>
+      Check the comps: {words.length ? words.join(", ") : "the comparable sales are weak"}.{" "}
+      {checked ? "Look at the sales below before you offer." : "Checking it looks again the way a full analysis does, wider where there are few sales."}
+    </div>
   );
 }
 

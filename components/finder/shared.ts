@@ -1,4 +1,4 @@
-import type { Heat } from "@/lib/engine/screen";
+import type { Heat } from "@/lib/engine/heat";
 import type { Standing } from "@/lib/engine/deal-line";
 
 /** A home for sale as the map and the list show it. */
@@ -20,6 +20,8 @@ export interface MapHome {
   /** What similar homes sold for around it, how sure, and from how many sales. */
   /** `low`, `careful`: the low end of what similar homes sold for, and whether the first look is worked from it (weak comparable sales). */
   value: { point: number; low?: number; careful?: boolean; confidence: string; sales: number } | null;
+  /** Why its comparable sales are weak, in a few words each (lib/engine/heat.ts screenLowWords): said where it is "Check the comps". */
+  weak?: string[];
   why?: string;
 }
 
@@ -27,6 +29,7 @@ export const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.round(Math.abs(n
 
 export const HEAT_WORDS: Record<Heat, string> = {
   hot: "Hot",
+  check: "Check the comps",
   warm: "Warm",
   cold: "No profit",
   unknown: "Can't value",

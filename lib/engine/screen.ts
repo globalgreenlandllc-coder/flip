@@ -1,6 +1,7 @@
 import { estimateArv } from "./arv";
-import { carefulResale } from "./confidence";
+import { carefulResale, weakComps } from "./confidence";
 import { evaluateDeal } from "./deal";
+import { HEAT_RANK, heatOf, heatShown, type Heat } from "./heat";
 import { rehabFromCondition } from "./rehab";
 import type { CompCriteria, Condition, Confidence, DealInputs, LowReason, MarketConfig, PropertyFacts, Sale } from "./types";
 
@@ -14,18 +15,23 @@ import type { CompCriteria, Condition, Confidence, DealInputs, LowReason, Market
  * more than they expect looks better here than it is.
  *
  * Nothing here is a verdict. A screen says which homes are worth a closer
- * look ("hot": the target profit is reached at the asking price), which
- * could work at a lower offer ("warm"), and which do not ("cold").
+ * look ("hot": the target profit is reached at the asking price, on solid
+ * comparable sales), which reach it only on weak ones ("check": check the
+ * comps), which could work at a lower offer ("warm"), and which do not
+ * ("cold").
+ *
+ * What each word means, and why a home is never hot on weak comparable
+ * sales: lib/engine/heat.ts.
  */
+
+export { HEATS, HEAT_RANK, heatOf, heatShown, screenLowWords } from "./heat";
+export type { Heat } from "./heat";
 
 export type RepairLevel = "light" | "medium" | "heavy";
 export const REPAIR_LEVELS: RepairLevel[] = ["light", "medium", "heavy"];
 
 /** The repair a level stands for: the price list's jobs for a house in that condition (prices.ts REPAIR_RECIPES, put into MarketConfig.rehabPerSqft per house by the finder). */
 export const REPAIR_CONDITION: Record<RepairLevel, Condition> = { light: "average", medium: "dated", heavy: "distressed" };
-
-/** hot: the target profit is reached at the asking price. warm: some profit, short of the target. cold: none. unknown: nothing to value it against. */
-export type Heat = "hot" | "warm" | "cold" | "unknown";
 
 export interface ScreenInput {
   /** The home, its condition set from the repair level (REPAIR_CONDITION). */
@@ -55,8 +61,12 @@ export interface ScreenComp {
 
 export interface ScreenResult {
   heat: Heat;
-  /** What homes like it sold for around it (the comps, in whatever shape they sold): null when there are none. */
-  arv: { point: number; low: number; high: number; confidence: Confidence; lowBecause: LowReason[]; comps: number; radiusMiles: number; months: number } | null;
+  /**
+   * What homes like it sold for around it (the comps, in whatever shape they sold): null when there are none.
+   * `spreadPct`: how far apart their prices lie (lib/engine/arv.ts), for the reason a value is weak; absent on a screen
+   * kept before 2026-11-30.
+   */
+  arv: { point: number; low: number; high: number; confidence: Confidence; lowBecause: LowReason[]; comps: number; radiusMiles: number; months: number; spreadPct?: number } | null;
   /** The repair the level stands for, before the hidden-risk reserve. */
   rehab: { low: number; likely: number; high: number };
   /** At the asking price, after every cost of the deal. Null with no comps. */
@@ -76,11 +86,6 @@ export interface ScreenResult {
   comps?: ScreenComp[];
 }
 
-/** Hot when the profit wanted is reached (to the dollar: a profit equal to the target is hot), warm with some profit short of it, cold with none. */
-export function heatOf(profit: number, target: number): Exclude<Heat, "unknown"> {
-  return profit >= target ? "hot" : profit > 0 ? "warm" : "cold";
-}
-
 export function screenListing(input: ScreenInput): ScreenResult {
   const { subject, askingPrice, sales, asOf, config, tiers, terms } = input;
   const typical = rehabFromCondition(subject.condition, subject.sqft, config);
@@ -94,8 +99,9 @@ export function screenListing(input: ScreenInput): ScreenResult {
   // middle of a range nobody should lean on.
   const low = carefulResale(arv, arv.point);
   const deal = evaluateDeal(low ?? arv.point, { ...terms, askingPrice, rehab: rehab.likely });
-  // The target the deal itself was held to (with a person's numbers it may be a share of the resale).
-  const heat: Heat = heatOf(deal.profit, deal.targetProfit ?? terms.targetProfit);
+  // The target the deal itself was held to (with a person's numbers it may be a share of the resale). On weak comparable
+  // sales a home that reaches it is "check", never "hot": the gate's rule (confidence.ts weakComps).
+  const heat: Heat = heatOf(deal.profit, deal.targetProfit ?? terms.targetProfit, weakComps(arv));
   return {
     heat,
     arv: {
@@ -107,6 +113,7 @@ export function screenListing(input: ScreenInput): ScreenResult {
       comps: arv.comps.length,
       radiusMiles: arv.criteriaUsed.radiusMiles,
       months: arv.criteriaUsed.months,
+      spreadPct: arv.spreadPct,
     },
     rehab,
     profit: deal.profit,
@@ -120,9 +127,7 @@ export function screenListing(input: ScreenInput): ScreenResult {
   };
 }
 
-const HEAT_ORDER: Record<Heat, number> = { hot: 0, warm: 1, cold: 2, unknown: 3 };
-
-/** Hot first, then warm, cold and unknown; within each, the most profit at the asking price first. */
+/** Hot first, then the ones to check the comps of, warm, cold and unknown; within each, the most profit at the asking price first. */
 export function byPromise<T extends { screen: ScreenResult }>(a: T, b: T): number {
-  return HEAT_ORDER[a.screen.heat] - HEAT_ORDER[b.screen.heat] || (b.screen.profit ?? -Infinity) - (a.screen.profit ?? -Infinity);
+  return HEAT_RANK[heatShown(a.screen)] - HEAT_RANK[heatShown(b.screen)] || (b.screen.profit ?? -Infinity) - (a.screen.profit ?? -Infinity);
 }

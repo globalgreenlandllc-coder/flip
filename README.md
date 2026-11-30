@@ -158,7 +158,7 @@ Both admin maps (`components/admin/traffic-map.tsx`, `visit-map.tsx`) share `com
   one tab stop; the arrow keys, Home and End go from pin to pin, and one out of view is brought into it.
 
 The Find deals map (`components/finder/deal-map.tsx`) is not on these rules yet: it still fits to the homes whenever
-they change, so "Check the hot ones" takes back a map that was dragged.
+they change, so a closer look ("Check the hot ones") takes back a map that was dragged.
 
 ### The look
 
@@ -757,7 +757,9 @@ person's choice, priced at the full analysis's own rates for a house in that
 condition (light $18 to $35 a square foot, medium $30 to $60, heavy $55 to
 $100; the likely figure is used, with the usual 12% reserve). A home is
 *hot* when at least the profit wanted is left at the asking price after the
-repair and every cost of the deal, *warm* with some profit short of it, *no
+repair and every cost of the deal, on solid comparable sales; *check the
+comps* when that profit is left only on weak ones (2026-11-30, the owner's
+decision "Check the comps"); *warm* with some profit short of it, *no
 profit* without, and *can't value* when its listing gives no living area,
 no home of similar size sold within a mile of it, or the homes that did all
 differ from it too much (each said as that). A home's own last sale is not
@@ -776,7 +778,30 @@ API answers `untested: true` and no verdict, and a home that needs more than the
 repair chosen looks better here than it is. The first look does not list
 the sales behind each value; a closer look and a full analysis do.
 
-**A closer look** (`check`, "Check the hot ones"). Up to five homes are then
+**Weak comparable sales: "Check the comps", never hot** (`lib/engine/heat.ts`).
+Solid means what a result's GO needs (Medium confidence: five or more sales
+like the home, within a mile and a year, their prices within 18% of each
+other); anything less is Low, and on a Low value a home is never hot, as a
+result is never a GO (one rule, `lib/engine/confidence.ts` weakComps, used by
+the gate, the low end a deal is worked from, the heat and the colour). Why it
+matters: the first look reads one year of sales in the zip codes searched and
+looks no further than a mile, so where it finds three sales, all high, it
+reaches the target on them; a full analysis of the same home must search
+wider (two and a half miles, eighteen months), may find lower sales there,
+and works from the low end of a range that is now far apart. The owner saw
+exactly that: a home hot in Find deals lost money in its full analysis.
+Such a home is listed after the hot ones, with an amber badge "Check the
+comps", an amber pin with a broken ring, its profit amber "Check the comps",
+and why in a few words ("only 3 comparable sales"); a closer look takes it
+too, and looks again the way the full analysis does (wider where there are few
+sales: it widens until five are found, so a home whose sales are only far apart
+in price is looked at on the same mile and year). A screen kept or sent before
+the rule is read by it (`heatShown`: "hot" on a Low value is "check"; a heat
+the page does not know is "can't value").
+
+**A closer look** (`check`, "Check the hot ones"; with homes to check the
+comps of among them, "Check the comps of 1 home" or "Check 5 homes: 3 hot, 2
+to check the comps"). Up to five homes, the hot ones first, are then
 looked at one by one, as an analysis does before its photos are read: the
 house's own public record, and the homes sold right around it
 (`house-data.ts`, two to five lookups a home), with the listing's size and
