@@ -19,6 +19,7 @@ import { HeroBand } from "@/components/landing/hero-band";
 import { HeroHouse } from "@/components/landing/hero-house";
 import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
+import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
 
 /*
  * The landing page, in the light edition of the owner's design (2026-11-27). Since 2026-11-29 it says in its first
@@ -218,7 +219,7 @@ export default async function Landing() {
         ? "Search up to five ZIP codes for one kind of home in your price range: each home found for sale gets a first look, and the promising ones stand out on a map. Or paste a listing's link, use the browser button, or drop in its photos."
         : "Paste a listing's link, use the browser button on the listing's page, or drop in its photos with the asking price.",
     },
-    { icon: "camera", title: "The photos are read, room by room", text: "Each room gets a condition score, what needs work and what is worth keeping. That becomes a renovation plan, priced line by line at placeholder contractor rates for the Seattle area (type your own), with a reserve for what photos cannot show." },
+    { icon: "camera", title: "The photos are read, room by room", text: `Each room gets a condition score, what needs work and what is worth keeping. That becomes a renovation plan, priced line by line at ${COSTS_IN_GENERAL} (type your own), with a reserve for what photos cannot show.` },
     {
       icon: "calculator",
       title: "The research and the math",

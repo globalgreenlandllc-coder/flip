@@ -34,7 +34,18 @@ test("the refactored planner gives the identical plan the old one did, over 20,0
     const input = randomInput(r);
     const { basis, ...now } = planRenovation(input);
     assert.ok(basis, "the plan keeps its basis");
-    assert.deepEqual(now, planRenovationBefore(input), `house ${n}`);
+    const before = planRenovationBefore(input);
+    // Since the review of 2026-11-30 a line left as it is because it does not pay says so in numbers (marked ESTIMATE);
+    // the old planner said "Costs more than it adds here. Skip." Everything else is identical.
+    for (const [i, item] of before.items.entries()) {
+      if (item.reason !== "Costs more than it adds here. Skip.") continue;
+      const mine = now.items[i];
+      assert.match(mine.reason, /^A refresh \(\$[\d,]+\) is estimated to add \$[\d,]+(: it does not pay for itself here|; a replace \(\$[\d,]+\) about \$[\d,]+\. Neither pays for itself here)\. Left as it is\.$/, `house ${n}: ${mine.reason}`);
+      assert.equal(mine.reasonEstimate, true);
+      mine.reason = item.reason;
+      delete mine.reasonEstimate;
+    }
+    assert.deepEqual(now, before, `house ${n}`);
   }
 });
 

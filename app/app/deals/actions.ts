@@ -12,6 +12,27 @@ import { resultSealed } from "@/lib/api/result-seal";
 import { resultSealKey } from "@/lib/api/result-seal-store";
 import type { Report } from "@/lib/engine/types";
 import { scenarioFor } from "@/lib/api/scenario";
+import { priceListAt } from "@/lib/pricing/store";
+import { prismaPriceDb } from "@/lib/pricing/prisma-price-db";
+import type { PriceList } from "@/lib/engine/prices";
+import type { RenovationPlan } from "@/lib/engine/renovation";
+
+/**
+ * The price list a deal's plan names, as it stood at that version (lib/pricing/store.ts priceListAt): the server prices
+ * the plan again from it for a scenario, never from the prices the browser sent back (lib/pricing/plan-check.ts). Null
+ * when the plan names none, or the list cannot be read (the scenario is then refused in words, not priced from the
+ * browser's numbers).
+ */
+async function listOfPlan(plan: RenovationPlan | null | undefined): Promise<PriceList | null> {
+  const version = plan?.basis?.priceList?.version;
+  if (typeof version !== "number" || version === 0) return null;
+  try {
+    return await priceListAt(prismaPriceDb, version);
+  } catch (err) {
+    console.error("[deals] could not read the price list a plan names", err);
+    return null;
+  }
+}
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
@@ -123,7 +144,7 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   let toStore: DealPayload = base;
   // A scenario needs a deal to be a scenario of: one with no resale value yet has none.
   if (scenario !== undefined && scenario !== null && !waiting) {
-    const kept = scenarioFor(report, scenario, { demo: isDemoProvider(provider), now: new Date(), plan: worked.plan });
+    const kept = scenarioFor(report, scenario, { demo: isDemoProvider(provider), now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
     if (!kept.ok) return { ok: false, error: kept.error };
     if (kept.scenario) toStore = { ...base, scenario: kept.scenario };
   }
@@ -175,7 +196,7 @@ export async function saveScenario(id: string, inputs: unknown): Promise<SaveSce
   const worked = dealReport(isNoSalesProvider(deal.provider) ? payload : { ...payload, noSales: undefined });
   if (!worked) return { ok: false, error: "That deal could not be read." };
   if (worked.own && worked.own.resale === null) return { ok: false, error: "Enter the resale value first: without it there is no deal to keep a scenario of." };
-  const kept = scenarioFor(worked.report, inputs, { demo: isDemoProvider(deal.provider), now: new Date(), plan: worked.plan });
+  const kept = scenarioFor(worked.report, inputs, { demo: isDemoProvider(deal.provider), now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
   if (!kept.ok) return kept;
   const { scenario: _old, ...rest } = payload;
   void _old;
@@ -217,7 +238,7 @@ export async function saveOwnResale(id: string, value: unknown): Promise<SaveOwn
   let next: DealPayload = { ...rest, ownResale: worked.own.resale };
   if (old) {
     // The person's own inputs, worked again on the new value; the numbers kept with them are never carried over.
-    const again = scenarioFor(worked.report, old.advisor ? { inputs: old.inputs, advisor: old.advisor } : old.inputs, { demo: false, now: new Date(), plan: worked.plan });
+    const again = scenarioFor(worked.report, old.advisor ? { inputs: old.inputs, advisor: old.advisor } : old.inputs, { demo: false, now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
     if (again.ok && again.scenario) next = { ...next, scenario: again.scenario };
   }
   const stored = JSON.stringify(next);

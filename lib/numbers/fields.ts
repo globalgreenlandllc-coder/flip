@@ -116,7 +116,7 @@ export const MONEY_GROUPS: MoneyGroup[] = [
     heading: "My crew and my target",
     about: "If your own crew does the work for less (or more) than typical contractor prices, say by how much. And say what a deal must make to be worth your time.",
     fields: [
-      f("crew", "My crew's prices against typical", "pct", B.crew, "15 means your crew does each job for 15% less than the typical price RenoFlip uses; -10 means 10% more. It applies to the whole price of a job until a price list splits labor from materials.", { digits: 0 }),
+      f("crew", "My crew's labor against typical", "pct", B.crew, "15 means your crew's labor costs 15% less than the typical labor in RenoFlip's price list; -10 means 10% more. It moves the labor part of each job (the list says each job's share), never the materials.", { digits: 0 }),
       f("target.dollars", "Profit a deal must make", "usd", B.target.dollars, "The most you can offer is worked out so that this is left after every cost."),
       f("target.share", "…or this share of the resale, if greater", "pct", B.target.share, "Leave 0 to use the dollars alone. With both, a deal must clear the greater.", { digits: 1 }),
       f("reserve", "Reserve for what photos cannot show", "pct", B.reserve, "Added to every renovation budget for surprises behind the walls. Typical: 10% to 15%.", { digits: 0 }),

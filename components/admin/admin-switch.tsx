@@ -7,6 +7,7 @@ import Link from "next/link";
 const VIEWS = [
   { key: "traffic", label: "Traffic", href: "/app/admin/traffic" },
   { key: "statistics", label: "Statistics", href: "/app/admin" },
+  { key: "prices", label: "Renovation prices", href: "/app/admin/prices" },
 ] as const;
 
 /** The admin's two views, as the design's segmented control. Both keep the rail's one Admin item lit. */

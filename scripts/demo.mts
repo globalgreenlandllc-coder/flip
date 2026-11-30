@@ -8,19 +8,22 @@
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, fmt, rehabFromCondition, wholeOffer } from "../lib/engine/index.ts";
 import { generateMarketData } from "../lib/engine/synthetic.ts";
 import { TYPICAL_NUMBERS, dealTermsFor } from "../lib/numbers/terms.ts";
+import { RESEARCHED_LIST, rehabPerSqftFor } from "../lib/engine/prices.ts";
 
 const askingPrice = Number(process.argv[2] ?? 749_000);
 const rough = process.argv[3] === "rough";
 const asOf = "2026-09-01";
 const { subject, sales } = generateMarketData({ seed: 42, count: 600, asOf });
-const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
+// The repair is the price list's own for a house in this condition, as Quick numbers has it (researched values).
+const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(RESEARCHED_LIST, subject) };
+const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, config).likely;
 const terms = rough ? DEFAULT_DEAL_TERMS : dealTermsFor(TYPICAL_NUMBERS, { rehab: typicalRehab, sqft: subject.sqft, house: { places: [subject.submarket], asOf } });
 
 const report = evaluate({
   subject,
   sales,
   asOf,
-  config: DEFAULT_MARKET_CONFIG,
+  config,
   deal: { ...terms, askingPrice },
 });
 

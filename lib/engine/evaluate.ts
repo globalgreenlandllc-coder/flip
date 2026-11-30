@@ -53,7 +53,9 @@ export function evaluate(opts: EvaluateOptions): Report {
   // The renovation priced from the house's condition, at typical prices or at the person's crew's (DealInputs.crew).
   // A renovation the caller gives is theirs as given: the crew is not taken off it again.
   const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, config);
-  const crewOff = opts.deal.rehab === undefined && typeof opts.deal.crew === "number" && Number.isFinite(opts.deal.crew) ? 1 - opts.deal.crew : 1;
+  // The crew moves the labor share of the repair (config.rehabLabor, from the price list), the whole of it where none is known.
+  const laborShare = config.rehabLabor?.[subject.condition] ?? 1;
+  const crewOff = opts.deal.rehab === undefined && typeof opts.deal.crew === "number" && Number.isFinite(opts.deal.crew) ? 1 - opts.deal.crew * laborShare : 1;
   const rehab = crewOff === 1 ? typicalRehab : { low: typicalRehab.low * crewOff, likely: typicalRehab.likely * crewOff, high: typicalRehab.high * crewOff };
   const dealInputs: DealInputs = { ...opts.deal, rehab: opts.deal.rehab ?? rehab.likely };
   // The value the deal is worked out on: what the planned work reaches, or else the fully renovated value.

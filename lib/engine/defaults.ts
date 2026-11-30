@@ -32,6 +32,9 @@ export const DEFAULT_MARKET_CONFIG: MarketConfig = {
   lotSaleBelow: null,
   minComps: 5,
   maxComps: 8,
+  // The repair tiers every estimate without photos used before the price list (2026-11-30). Quick numbers and the deal
+  // finder now put the price list's own repair in their place for each house (prices.ts rehabPerSqftFor); these stay
+  // for what runs with no list at all: the engine's own tests, and the backtest, which measures the resale, not costs.
   rehabPerSqft: {
     distressed: [55, 75, 100],
     dated: [30, 42, 60],

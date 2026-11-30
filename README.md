@@ -1116,7 +1116,7 @@ the resale, the profit, the downside), not on the asking price, which is the lis
 wherever a demo's resale rests on placeholder shares (a scope's estimate, or a plan that leaves part of the house below
 par). On real sold prices one small **est.** stands in place of both (2026-11-30; until then UNTESTED and ESTIMATE): on
 what is built on sold prices, the resale, and the offer, the profit and the downside solved from it; not on "Put in",
-which is priced from the house and placeholder contractor rates. Under the resale stands its confidence (High, Medium
+which is priced from the house and the renovation price list (below). Under the resale stands its confidence (High, Medium
 or Low, the reason, the range; where it is Low, that the deal is worked from the low end and not the middle). A resale
 the person typed in Deal Studio is theirs, not an estimate from sold prices: it, and the offer, the profit and the
 downside solved from it, carry no mark while it is in use (the label says "Your resale"). The same mark stands
@@ -1147,7 +1147,8 @@ value, or types their own. An approach card applies its estimate at once and kee
 **What is estimated.** What each part adds to the resale comes from placeholder shares and condition steps
 (`lib/engine/renovation.ts`, `lib/engine/defaults.ts`), not measured from the sales. Every resale that rests on them is
 marked **ESTIMATE** on a demo and **est.** on real sold prices (beside the range the comparable sales actually give). Costs are
-placeholder contractor rates for the Seattle area. A resale typed above the fully renovated value is warned about and
+typical Seattle–Tacoma prices from the renovation price list (below), not quotes; a deal saved before the list keeps
+the placeholder rates it was priced with, and says so. A resale typed above the fully renovated value is warned about and
 never gives a GO; on real sold prices no result is a GO at all (`lib/engine/gate.ts`). A cost below the typical range
 is allowed and said on the line and on the decision card.
 
@@ -1259,8 +1260,10 @@ is read on the server with the page); it never stands in the way.
   expected: a house that sells for less was still lent against the value expected, and work that runs over is not
   lent more for.
 - *The crew.* The renovation plan keeps typical prices; the deal uses them at the crew's (`DealInputs.crew`), and
-  the advisor opens on the same costs. It applies to the whole price of a job, as Deal Studio's "my crew is cheaper
-  by" always has; splitting labor from materials waits for the price list.
+  the advisor opens on the same costs. Since the price list (2026-11-30, the owner's decision) it moves the LABOR share
+  of each job, never the materials, everywhere: each plan line by its own share, and a repair priced from a house's
+  condition (Quick numbers, the deal finder) by its jobs' shares (`MarketConfig.rehabLabor`). A deal saved before the
+  list carries no labor shares, so its crew still moves the whole price of each job, as when it was saved.
 - *Not modelled:* a transfer tax paid when buying (some states and counties charge the buyer; the rate in My
   numbers is applied to the sale only), a loan's extension fees past its term (the interest is counted for every
   month held, no fee for going past the term), tax on the profit.
@@ -1305,6 +1308,111 @@ both. The stored row is never rewritten, and no figure changes.
 in by `lib/numbers/schema.ts`). `GET`, `PUT` and `DELETE /api/v1/numbers` read, save and reset the session's person's
 row; there is no id to send. The document carries its version (`v: 1`); one of another version, one that cannot be read, or a
 database out of reach gives the typical numbers for that request, never a failed page or analysis.
+## The renovation price list
+
+What the work costs is data, not numbers written into the planner (2026-11-30, the owner's choice "Research, then you
+edit"). The contract:
+
+**Where the prices come from.** `lib/engine/prices.ts` ships the researched starting values (`RESEARCHED_PRICES`):
+typical Seattle–Tacoma prices at flip-grade finishes, one row per job and level (cosmetic refresh, full replace) for
+every line of a plan, and the optional jobs photos cannot show (sewer scope and repair, panel, rewire, repipe,
+furnace, mini-split, water heater, oil tank, foundation, tree, dumpster). Each row has its unit, a price, a typical
+range, the share of the price that is labor, how sure it is (**good**: a sourced figure for the job; **rough**: adjusted
+from a wider source; **guess**: no priced source) and a short note of where the number comes from. Every price is a
+pick from a range; none is a quote, and the screens never call one a quote. The owner's corrections live in the
+database on top (`RenovationPrice`, with every change in `RenovationPriceChange`: who, when, old → new), read by
+`lib/pricing/store.ts`. A fresh database gives the researched list.
+
+**How a job is sized** (`quantitiesFor`). Counted where a fact says: bathrooms by their number (two when it is not
+known, said on the line), floors and paint by the living area. Estimated from the living area where no fact says, and
+said so on the line: windows, one for every 140 sq ft (6 to 40); the roof, as a one-storey roof over the living area
+with a fifth more for pitch and overhangs, in squares of 100 sq ft; siding, 0.9 sq ft for each sq ft of living area; a
+basement, 800 sq ft. Kitchens, exterior paint, the yard and the service-level lines are flat typical prices. A person
+changes an estimated count on its line (see "A person's own count" below).
+
+**Who uses the list.**
+
+- **A full analysis** prices every line from the list as it stands at that moment and keeps those prices with the plan
+  (`RenovationBasis.prices`, with the list's version and day). Deal Studio prices every other scope from the kept
+  prices, in the browser. **A saved deal never changes by itself**: a change to the list reaches new analyses only.
+  A deal saved before the list carries no prices and goes on being priced from the old placeholder ranges
+  (`DEFAULT_RENOVATION_COSTS`), which its screens name as what they were.
+- **Quick numbers and the deal finder**, which read no photos, take a repair to be whole jobs of the list
+  (`REPAIR_RECIPES`): light is a cosmetic pass (kitchen and bathrooms refreshed, floors refinished, paint inside and
+  out, a yard cleanup); medium is the kitchen remodeled, the bathrooms refreshed, new floors, paint inside and out, a
+  yard cleanup and the windows repaired; heavy is everything replaced, with siding, roof, panel, pipes and furnace. The
+  engine reads it as dollars per sq ft for that house (`rehabPerSqftFor`). A kitchen and the outside are flat prices,
+  so a small house's repair is more per sq ft than a large one's.
+- **The landing page's sample** keeps its three renovation totals as declared sample inputs (SAMPLE DATA): they are
+  not read from the list, and the page does not say they are.
+
+**The plan follows the photos** (the owner's decision, 2026-11-30). What a part adds to the resale is still a
+placeholder share of the uplift, not measured from finished flips nearby; weighed against real prices it would have the
+plan leave most of a cheaper house as it is, which is not how flippers work. So the analysis' own plan (Market-ready)
+does the work the photos say each part needs: a refresh where the reading says refresh, a replace where it says
+replace, systems as required, each priced from the list (`RenovationBasis.advice` "photos"). The block's ceiling caps
+what a line adds, and says so; it drops nothing. Each line still shows its cost and what it is estimated to add, marked
+ESTIMATE, and where that rough estimate says the work does not pay for itself the way the deal counts it (the reserve
+and the loan's cost on its cost, the selling costs on what it adds: `RenovationBasis.dealCosts`), one plain line says so:
+"By RenoFlip's rough estimate this adds $13,657 for $15,000; flippers usually do it to sell; your call." The line is
+never called wrong. "Find highest profit" stays the search by that estimate, and says so ("by the rough value
+estimate"): **the plan follows the photos; Find highest profit follows the numbers**, so the two can differ, and where
+the block's ceiling is under the comps' value they often do. The resale and the profit of the plan follow from it as
+before (nothing the photos show is left below par, so its resale is the comps' value under the ceiling). Until the value
+side is measured from finished flips (the next step), this is the rule. A deal saved before the list keeps the plan it
+was advised with (by the estimate then); a saved deal never re-advises itself.
+
+**Condos and townhomes.** A condo's outside (exterior, roof, windows, yard) is usually the association's, and so is a
+townhouse's where it pays an association (2026-11-30 re-check): where the public record or the listing calls a home a
+condo, a co-op or an apartment; or a townhouse with an association fee on the listing or the record; or any home with
+an association fee on a unit address, those lines are left out of its renovation and say so ("Left out: usually the
+association's"). A fee-simple townhouse (no fee given, or a fee of $0) keeps up its own outside, like a house. Left-out
+lines cost no resale (the comps share the same outside) and keep their prices: in Deal Studio the person can always
+put one back ("this home keeps up its own"), and it is then an ordinary line at the work the photos show, kept with the
+scenario (`putBack`); "Leave it out again" takes it back out. The deal finder and Quick numbers use the same rule (Quick
+numbers takes the home's `propertyType` and `hoaMonthly` from its request).
+
+**My crew.** "My crew's labor is cheaper by __%" (from My numbers, or typed in Deal Studio; a minus means dearer) moves
+the labor share of each cost the person did not type, and of the optional jobs they added; never materials, never the
+resale. The analysis, Quick numbers and the deal finder apply the same rule to My numbers' crew. On a deal saved
+before the list (no labor shares) it moves the whole cost, as it did when the deal was saved, and the field says so.
+
+**A person's own count.** Where a line is priced by an estimated quantity (the windows, the roof's squares, the
+siding's or a basement's area, an assumed number of bathrooms), the person can give their own count. It is kept as a
+count (in the scenario): it prices the line at the list's price for one wherever the line is priced by that unit, the
+crew's discount still comes off its labor share, and the typical range is the one for that count. At a level priced
+flat (a window repair) it does not apply, and the line says so. "Back to the estimate" clears it. Windows, bathrooms and
+roofing squares are counted in whole ones (an area may be any number); a bathroom count is taken only where their
+number is not known (the record's number prices them otherwise, on the server too); and a count under half the
+estimate is flagged like a cost below the typical range, with the estimate's range ("1 roofing square, under half the
+estimate of 23"), since the range for so few would not show it.
+
+**Optional jobs.** Under the plan's lines: the jobs photos cannot show, each a typical price for this house. None is
+in a budget unless the person ticks it, and nothing is said about the house: the jobs a house's age makes common are
+put under "Common for houses of this age" ("by the year it was built: RenoFlip's rule of thumb; check"), the rest
+under "Other jobs you can add". With the year built not known, none is called common. A new panel, a repipe and a new
+furnace are the Electrical, Plumbing and Heating lines replaced: while the plan already replaces that line, the job
+cannot be ticked and says "already in the plan as the … line", so it is never paid for twice. Added jobs are counted
+once, outside the reserve (the reserve is for what photos cannot show, and they are that work already). Ticked jobs
+are kept in the deal's scenario by name and priced again on the server from the deal's own kept prices.
+
+**The region.** The prices are Seattle–Tacoma's. A result for a house whose ZIP code is outside 980–984 says so and
+says to adjust the costs; no price for another area is made up. An admin can set one factor every price is multiplied
+by (1 by default).
+
+**Admin → Renovation prices** (`/app/admin/prices`, admins only, "not found" to everyone else): every row with its
+unit, price, range, labor share, confidence and source; rough and guessed rows the owner has not corrected are marked
+"Please check". An edit is held to bounds, previews what it does to a reference house (a dated 1,800 sq ft
+three-bedroom at Cosmetic, Market-ready and Premium, and at a light, medium and heavy repair), and is confirmed in a
+sentence before it is saved; a price more than five times the researched value, or under a fifth of it, needs "I mean
+it" ticked. With a region factor set, the costs' note and the confirm say "× the factor". Every row can go back to its
+researched value. The copy of the server that saved a change takes it up at once (a read under way there is not
+kept); the other copies read the list at most once a minute, so a change reaches every new analysis within a minute.
+If the list cannot be read, an analysis runs on the list read last, or the researched one, and its result says which
+list it used. Quick numbers keeps the list it priced a renovation from (`Report.rehabPrices`) and says so.
+
+**Not in the list.** What a level of work adds to the resale: those shares are still placeholders, marked ESTIMATE.
+A contractor's markup: the prices are installed prices.
 
 ## Layout
 
@@ -1369,11 +1477,14 @@ costs them money.
 Phase 0 plus the listing analyzer and the SaaS shell (auth, saved deals).
 The photo assessment is real. With a RentCast key the property record and
 the sold homes are real too; without one, all market data is synthetic
-(`lib/engine/synthetic.ts`). Either way the adjustment and rehab rates in
-`lib/engine/defaults.ts` / `lib/engine/renovation.ts` are placeholders, and
-the resale estimate has not been measured against completed flips. Each
-result shows how solid its own comparable sales are; nothing here is a
-valuation until the rates are fitted and the accuracy test is passed.
+(`lib/engine/synthetic.ts`). Either way the adjustment rates in
+`lib/engine/defaults.ts` and the shares of the uplift in
+`lib/engine/renovation.ts` are placeholders, and the resale estimate has not
+been measured against completed flips. Renovation costs come from the
+renovation price list: researched starting values, several of them rough or
+plain guesses, for the owner to correct. Each result shows how solid its own
+comparable sales are; nothing here is a valuation until the rates are fitted
+and the accuracy test is passed.
 
 Listing links: paste one, then press Analyze (a paste starts nothing). The page is read for its
 metadata and photos. Zillow, Redfin, Realtor and Trulia block server reads,

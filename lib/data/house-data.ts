@@ -79,6 +79,8 @@ export interface DataSource {
     lastSale: { date: string; price: number } | null;
     /** The day of its last sale on record when the record gives the day and no price. */
     soldOn: string | null;
+    /** The monthly association fee on the record (2026-11-30): it decides whether a townhouse's outside is left out. Absent: none given. */
+    hoaMonthly?: number;
     /** When the record was read from the provider (ISO). */
     readAt: string;
     /** The newest year's property tax on the record, when it gives one (2026-11-30): a deal's holding cost uses a twelfth of it. */
@@ -499,7 +501,7 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
       tiers: REAL_SALES_TIERS.slice(0, went.tiers),
       source: {
         name: "RentCast",
-        record: { address: record.address, propertyType: record.propertyType, county: record.county, lastSale: record.lastSale, soldOn: record.lastSale ? null : (record.soldOn ?? null), readAt: looked.readAt.toISOString(), ...(record.propertyTax ? { propertyTax: record.propertyTax } : {}) },
+        record: { address: record.address, propertyType: record.propertyType, county: record.county, lastSale: record.lastSale, soldOn: record.lastSale ? null : (record.soldOn ?? null), ...(typeof record.hoaMonthly === "number" ? { hoaMonthly: record.hoaMonthly } : {}), readAt: looked.readAt.toISOString(), ...(record.propertyTax ? { propertyTax: record.propertyTax } : {}) },
         search: {
           radiusMiles: went.radiusMiles,
           months: went.months,

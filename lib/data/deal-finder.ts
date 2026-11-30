@@ -3,6 +3,7 @@ import type { DealInputs } from "@/lib/engine/types";
 import type { ScopeWeight } from "@/lib/engine/money";
 import { crewOf, dealTermsFor, type PersonNumbers } from "@/lib/numbers/terms";
 import type { PropertyFacts, RepairLevel, Sale, ScreenResult } from "@/lib/engine";
+import { RESEARCHED_LIST, feeOf, rehabLaborFor, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
 import { addressKey } from "./address-match";
 import { NotAnswered, NotKept, PROVIDER, createAsker, kind, within, type RentcastSettings, type Run } from "./asker";
 import type { DataStore } from "./budget";
@@ -148,6 +149,8 @@ export interface DealFinderDeps {
   /** The most one house of a check may take. Default HOUSE_LIMIT_MS; a test sets it. */
   houseLimitMs?: number;
   bookkeepingMs?: number;
+  /** The renovation price list in force (lib/pricing/store.ts): a repair level is its jobs, priced for each home. Absent: the researched values. */
+  prices?: () => Promise<PriceList>;
   /**
    * The person's own numbers ("My numbers", lib/numbers): each home is screened with them, so "hot" means hot for this
    * person. Absent: the six rough numbers every screen had before.
@@ -324,7 +327,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     }
   }
 
-  function screenAll(search: DealSearch, listings: ListingRecord[], records: PropertyRecord[], asOf: string, person: PersonNumbers | null): { homes: FoundHome[]; inRange: number; outOfRange: number } {
+  function screenAll(search: DealSearch, listings: ListingRecord[], records: PropertyRecord[], asOf: string, person: PersonNumbers | null, list: PriceList): { homes: FoundHome[]; inRange: number; outOfRange: number } {
     // One pool of sold homes for the whole search: a home near the edge of one zip code is valued against the next one's too, if that was searched.
     const byId = new Map<string, Sale>();
     for (const r of records) {
@@ -360,7 +363,9 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const comps = near(listing.lat, listing.lng).filter((s) => s.id !== listing.id && keyOf(s) !== own);
       const subject: PropertyFacts = { id: listing.id, lat: listing.lat, lng: listing.lng, submarket: listing.zip ?? "zip not on record", sqft: listing.sqft, lotSqft: listing.lotSqft, beds: listing.beds, baths: listing.baths, yearBuilt: listing.yearBuilt, garage: null, condition };
       const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: listing.sqft }, asOf);
-      const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: REAL_SALES_CONFIG, tiers, terms, crew });
+      // A condo's outside, or a townhome's that pays an association (the listing's fee), is left out (prices.ts sharedOutside).
+      const shared = sharedOutside({ types: [listing.propertyType ?? search.propertyType], hoaMonthly: feeOf(listing.hoaMonthly), address: listing.address });
+      const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: { ...REAL_SALES_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }), rehabLabor: rehabLaborFor(list, subject, { shared }) }, tiers, terms, crew });
       let why: string | undefined;
       if (screen.heat === "unknown") {
         // Said by what was there: no sale of its size near it, or sales left out for what differs from it.
@@ -402,6 +407,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       read.flatMap((r) => r.sales),
       asOf,
       deps.numbers ? await deps.numbers(userId) : null,
+      deps.prices ? await deps.prices() : RESEARCHED_LIST,
     );
     return { connected: true, areas: read.map((r) => r.area), homes, inRange, outOfRange, lookups: await lookups(settings, userId), asOf };
   }
@@ -441,6 +447,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     if (!found.connected) return found;
     const asked = [...new Set(ids)].slice(0, MAX_CHECK);
     const person = deps.numbers ? await deps.numbers(userId) : null;
+    const checkList = deps.prices ? await deps.prices() : RESEARCHED_LIST;
     const notFound: string[] = [];
     const deadline = deps.checkDeadlineMs ?? CHECK_DEADLINE_MS;
     const houseLimit = deps.houseLimitMs ?? HOUSE_LIMIT_MS;
@@ -466,7 +473,9 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
         continue;
       }
       const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: data.facts.sqft, propertyTax: data.source.record.propertyTax }, found.asOf);
-      const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: data.config, tiers: data.tiers, terms, crew, withComps: true });
+      // A condo's outside, or a townhome's that pays an association (the listing's fee or the record's), is left out.
+      const shared = sharedOutside({ types: [data.source?.record.propertyType, listing.propertyType ?? search.propertyType], hoaMonthly: feeOf(listing.hoaMonthly, data.source?.record.hoaMonthly), address: listing.address });
+      const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: { ...data.config, rehabPerSqft: rehabPerSqftFor(checkList, data.facts, { shared }), rehabLabor: rehabLaborFor(checkList, data.facts, { shared }) }, tiers: data.tiers, terms, crew, withComps: true });
       home.checked = { status: "ok", screen, source: data.source };
     }
     const settings = await deps.rentcast(userId);

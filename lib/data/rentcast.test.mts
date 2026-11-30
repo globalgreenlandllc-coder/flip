@@ -6,12 +6,17 @@ import { SUBJECT_ADDRESS, fakeRentcast, record, soldHomes, subjectRecord } from 
 test("a record is reduced to what RenoFlip uses, and the owner is not among it", () => {
   const kept = recordFrom(subjectRecord({ garageSpaces: 2 }));
   assert.ok(kept);
-  assert.deepEqual(Object.keys(kept).sort(), ["address", "baths", "beds", "county", "garage", "id", "lastSale", "lat", "lng", "lotSqft", "propertyTax", "propertyType", "soldOn", "sqft", "yearBuilt", "zip"]);
+  assert.deepEqual(Object.keys(kept).sort(), ["address", "baths", "beds", "county", "garage", "hoaMonthly", "id", "lastSale", "lat", "lng", "lotSqft", "propertyTax", "propertyType", "soldOn", "sqft", "yearBuilt", "zip"]);
   // The newest year's property tax is kept (2026-11-30: a deal's holding cost uses a twelfth of it); the assessed value is not.
   assert.deepEqual(kept.propertyTax, { year: 2025, total: 5_200 });
   assert.equal(recordFrom({ ...subjectRecord(), propertyTaxes: { "2023": { year: 2023, total: 4_000 }, "2024": { year: 2024, total: 4_400 }, x: { year: 2024, total: "9" }, y: { year: 1800, total: 5 } } })?.propertyTax?.total, 4_400);
   assert.equal(recordFrom({ ...subjectRecord(), propertyTaxes: undefined })?.propertyTax, null);
   assert.equal(recordFrom({ ...subjectRecord(), propertyTaxes: [1, 2] })?.propertyTax, null);
+  // The association fee (2026-11-30): it decides whether a townhouse's outside is the association's. None given: null.
+  assert.equal(kept.hoaMonthly, null);
+  assert.equal(recordFrom({ ...subjectRecord({}), hoa: { fee: 325 } })?.hoaMonthly, 325);
+  assert.equal(recordFrom({ ...subjectRecord({}), hoa: { fee: 0 } })?.hoaMonthly, 0);
+  for (const hoa of [{ fee: -5 }, { fee: "325" }, 325, null, [{ fee: 1 }]]) assert.equal(recordFrom({ ...subjectRecord({}), hoa })?.hoaMonthly, null, JSON.stringify(hoa));
   // The day of the last sale stands by itself too: a record may give the day and not the price.
   assert.equal(kept.soldOn, kept.lastSale?.date);
   const unpriced = recordFrom(subjectRecord({ soldDaysAgo: 400, soldFor: 0 }));

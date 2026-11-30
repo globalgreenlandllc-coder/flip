@@ -91,6 +91,12 @@ export interface MarketConfig {
   maxComps: number;
   /** Rehab $/sqft by starting condition: [low, likely, high]. */
   rehabPerSqft: Record<Condition, [number, number, number]>;
+  /**
+   * The share of each condition's repair that is labor (2026-11-30: the price list's jobs, each job's labor share weighted
+   * by its price; prices.ts rehabLaborFor): what a crew's prices move (DealInputs.crew), on the labor only, as on every
+   * plan line. Absent (a repair not priced from the list): the crew moves the whole repair, as it did before the list.
+   */
+  rehabLabor?: Partial<Record<Condition, number>>;
 }
 
 export interface CompCriteria {
@@ -252,6 +258,11 @@ export interface CostBelowTypical {
   high: number;
   /** True when the person typed it; false when the crew discount took it there. */
   typed: boolean;
+  /**
+   * Flagged because the person's own count is under half the estimate (2026-11-30): their count, the estimate, the unit
+   * ("square", "window", "bath"…). Then low and high are the typical range for the estimate.
+   */
+  count?: { qty: number; estimate: number; unit: string };
 }
 
 /** Why a GO was withheld. */
@@ -374,6 +385,19 @@ export interface Report {
   asOf: string;
   arv: ArvEstimate;
   rehab: RehabRange;
+  /**
+   * Quick numbers (2026-11-30): the renovation nobody typed was priced as the price list's jobs for a house in this
+   * condition (lib/engine/prices.ts REPAIR_RECIPES), from this list. Absent: not priced from the list.
+   */
+  rehabPrices?: {
+    version: number;
+    updatedAt: string;
+    region: string;
+    factor: number;
+    inRegion: boolean | null;
+    /** The outside (exterior, roof, windows, yard) was left out: usually the association's (a condo, a townhome that pays one). */
+    shared?: true;
+  };
   deal: DealResult;
   riskFlags: RiskFlag[];
   /** Plain-language reasons, in the order they should be read. */

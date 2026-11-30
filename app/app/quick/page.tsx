@@ -1,6 +1,8 @@
 import { auth } from "@clerk/nextjs/server";
 import { Evaluator } from "@/components/evaluator";
-import { DEFAULT_MARKET_CONFIG, evaluate } from "@/lib/engine";
+import { evaluate } from "@/lib/engine";
+import { prices } from "@/lib/pricing/prisma-price-db";
+import { quickPricing } from "@/lib/pricing/quick";
 import { rehabFromCondition } from "@/lib/engine/rehab";
 import { demoProviders } from "@/lib/data";
 import { numbersOf } from "@/lib/numbers/store";
@@ -41,10 +43,13 @@ export default async function QuickNumbersPage() {
   let initial = null;
   if (subject) {
     const sales = await providers.sales.salesNear(subject, 2.5, 18, asOf);
-    const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
+    // The repair from the price list, as the route prices it ("Run" gives the same first numbers back).
+    const { config, stamp } = quickPricing(await prices.current(), subject);
+    const typical = rehabFromCondition(subject.condition, subject.sqft, config).likely;
     const crew = crewOf(person);
     const terms = dealTermsFor(person, { rehab: typical, sqft: subject.sqft, house: { places: [subject.submarket], asOf } });
-    initial = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice: DEMO_ASKING_PRICE, ...(crew !== 0 ? { crew } : {}) } });
+    initial = evaluate({ subject, sales, asOf, config, deal: { ...terms, askingPrice: DEMO_ASKING_PRICE, ...(crew !== 0 ? { crew } : {}) } });
+    initial.rehabPrices = stamp;
   }
 
   return (

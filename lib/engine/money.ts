@@ -86,7 +86,10 @@ export interface MoneyTerms {
   months: { cosmetic: number; ready: number; heavy: number; sell: number };
   /** The profit wanted: dollars, and/or a share of the resale; the deal must clear the greater. */
   target: { dollars: number; share: number };
-  /** The person's crew against typical contractor prices: 0.15 = 15% cheaper, -0.1 = 10% dearer. */
+  /**
+   * The person's crew against typical contractor prices: 0.15 = 15% cheaper, -0.1 = 10% dearer. On the LABOR share of
+   * each job (2026-11-30, the price list's shares), never the materials.
+   */
   crew: number;
   /** The reserve added to the renovation for what photos cannot show. */
   reserve: number;
@@ -601,7 +604,7 @@ export function moneySummary(m: MoneyTerms): string[] {
   }
   if (m.partnerShare > 0) out.push(`partner takes ${pct(m.partnerShare, 0)} of the profit`);
   out.push(`agent ${pct(m.sell.commission, 2)}`, m.sell.washington ? "excise by Washington's table" : `transfer tax ${pct(m.sell.transferTax, 2)}`);
-  if (m.crew !== 0) out.push(`my crew ${m.crew > 0 ? "−" : "+"}${pct(Math.abs(m.crew), 0)}`);
+  if (m.crew !== 0) out.push(`my crew's labor ${m.crew > 0 ? "−" : "+"}${pct(Math.abs(m.crew), 0)}`);
   return out;
 }
 
