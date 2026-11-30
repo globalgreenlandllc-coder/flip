@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import type { PhotoAssessment } from "@/lib/vision/schema";
-import { parseFetchedListing, parsePastedListing, type ListingInfo } from "@/lib/listing/fetch-listing";
+import { addressFromUrl, parseFetchedListing, parsePastedListing, type ListingInfo } from "@/lib/listing/fetch-listing";
 import { detectExtension, fetchViaExtension } from "@/lib/listing/extension";
 import Link from "next/link";
 import type { Prefill } from "@/lib/listing/prefill";
@@ -76,6 +76,9 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   const [status, setStatus] = useState<string | null>(null);
   // A pasted link's page is being read through the person's browser (free; see readThroughBrowser).
   const [reading, setReading] = useState(false);
+  // Which house the run going now is for, in words (its address where the form knows one): the form can move on to
+  // another link while it runs, and what the page says about the run must still name the one it is for.
+  const [runningFor, setRunningFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<ListingInfo | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
@@ -138,6 +141,9 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     setResult(null);
     let form = analysisStarted(settled);
     setHouse(form);
+    // The address the page read, or else the words of the address in the link, without commas: where a link's city
+    // ends cannot always be told from the link alone ("Fixture-Falls"), and a comma in the wrong place would be wrong.
+    setRunningFor(form.read?.address ?? (form.link ? (addressFromUrl(form.link)?.replace(/,/g, "") ?? null) : null));
     const listingUrl = form.link;
     try {
       const photos: Photo[] = form.photoLinks
@@ -212,6 +218,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setStatus(null);
+      setRunningFor(null);
     }
   }
 
@@ -269,7 +276,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
       e.preventDefault();
       const pasted = linkPasted(house, text.trim(), files.length);
       // While a run is going, the person is told what that run is for.
-      if (status) setHouse({ ...pasted, notice: "An analysis is still running, for the house that was in the form before. When its result is up, press Analyze for this link." });
+      if (status) setHouse({ ...pasted, notice: `An analysis is still running, for ${runningFor ?? "the house that was in the form before"}. When its result is up, press Analyze for this link.` });
       else {
         setHouse(pasted);
         void readThroughBrowser(pasted);
@@ -308,7 +315,11 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                 onChange={(e) => { const link = e.target.value; setHouse((now) => ({ ...now, link })); }}
               />
               <p className="mt-1.5 text-xs text-ink-500">
-                Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site, then press Analyze this house. Nothing runs until you press it.
+                {/* While a run is going (one Home's box or the deal finder handed over, or one just pressed), it says so, by the
+                    house it is for: another link may have been pasted into the field since. Otherwise how to start one. */}
+                {status
+                  ? `An analysis is running for ${runningFor ?? "the house you pressed Analyze for"}. Its result shows below when it is ready.`
+                  : "Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site, then press Analyze this house. Nothing runs until you press it."}
                 {extension ? " Chrome extension detected: the listing is read through your browser as soon as you paste its link." : ""}
                 {reading ? <span data-form-reading> Reading the listing through your browser…</span> : null}
               </p>

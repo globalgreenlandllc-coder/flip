@@ -12,7 +12,14 @@ test("ZIP codes typed on Home: commas, spaces, or run together as a number pad l
   assert.deepEqual(typedZips("98103, 98103"), { zips: ["98103"], bad: [], more: 0 });
   // What is not a ZIP code is said, not dropped silently, and nothing else gets into the link.
   assert.deepEqual(typedZips("9810, 98117"), { zips: ["98117"], bad: ["9810"], more: 0 });
-  assert.deepEqual(typedZips("Seattle"), { zips: [], bad: [], more: 0 });
+  // A word with no digits is not dropped silently either (the re-check of 2026-11-30: "98103 Seattle" searched 98103).
+  assert.deepEqual(typedZips("Seattle"), { zips: [], bad: ["Seattle"], more: 0 });
+  assert.deepEqual(typedZips("98103 Seattle"), { zips: ["98103"], bad: ["Seattle"], more: 0 });
+  assert.deepEqual(typedZips("98103, WA 98117"), { zips: ["98103", "98117"], bad: ["WA"], more: 0 });
+  // Slashes and semicolons separate codes; a full stop or brackets around one do not spoil it.
+  assert.deepEqual(typedZips("98103/98117; (98115)."), { zips: ["98103", "98117", "98115"], bad: [], more: 0 });
+  // Codes joined by a hyphen that is not a ZIP+4 are not a code.
+  assert.deepEqual(typedZips("98103-98117"), { zips: [], bad: ["98103-98117"], more: 0 });
   assert.deepEqual(typedZips(""), { zips: [], bad: [], more: 0 });
   // A ZIP+4 is its ZIP code.
   assert.deepEqual(typedZips("98103-1234, 98117"), { zips: ["98103", "98117"], bad: [], more: 0 });

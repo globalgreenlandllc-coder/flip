@@ -78,18 +78,25 @@ const FOCUS = { borderColor: C.ink, outline: RING, outlineOffset: "2px", boxShad
  * place while the form loads (components/app/auth-panel.tsx), so the heading does not change when the form arrives.
  */
 export const HEADING = { titleSize: "30px", subtitleSize: "15px" } as const;
-/** A full-width button with a border: Google, and "use another method". */
+/**
+ * A full-width button with a border: Google, and "use another method".
+ *
+ * The border is marked !important. On the live site (2026-11-30) Clerk's own style for this button won over a plain
+ * one: it came out with border-width 0, its edge drawn as a box-shadow at 7% black, which a person can hardly see.
+ * The edge is the site's control border (3:1 on white), solid and 1px, whatever Clerk sets underneath.
+ */
 const BLOCK_BUTTON = {
   minHeight: "46px",
-  border: `1px solid ${C.border}`,
+  border: `1px solid ${C.border} !important`,
   borderRadius: RADIUS,
   background: C.ground,
-  boxShadow: "none",
+  boxShadow: "none !important",
   color: C.ink,
   fontSize: "15px",
   fontWeight: 600,
-  "&:hover": { background: C.hover, borderColor: C.borderHover },
-  "&:focus-visible": { outline: RING, outlineOffset: "2px", boxShadow: "none" },
+  "&:hover": { background: C.hover, borderColor: `${C.borderHover} !important` },
+  // Clerk's own focus shadow is taken away above, so the ring must win too: keyboard focus always shows.
+  "&:focus-visible": { outline: `${RING} !important`, outlineOffset: "2px !important", boxShadow: "none !important" },
 } as const;
 
 type FormAppearance = NonNullable<ComponentProps<typeof SignIn>["appearance"]>;

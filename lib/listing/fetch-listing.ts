@@ -11,6 +11,7 @@ import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./ht
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
 import { houseEnd, isParagraph } from "./zone";
 import { THIN_GALLERY, pageGallery } from "./page-gallery";
+import { cutText } from "./cut";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
 /** How a listing reached the form. "finder": filled in from a deal finder link (/app?from=finder…), which says what flip's deal finder read; the browser's word for it, like "paste" and "button". */
@@ -326,8 +327,10 @@ function readHtml(url: string, raw: string): { info: ListingInfo; text: string }
   const host = new URL(url).hostname.replace(/^www\./, "");
   const metas = metaIndex(html);
   // A title is a line and a summary a paragraph; anything longer is cut before it is searched.
-  const title = (metas.get("og:title")?.[0] ?? titleOf(html))?.slice(0, 300);
-  const summary = (metas.get("og:description")?.[0] ?? metas.get("description")?.[0] ?? "").slice(0, 2_000);
+  // Cut on a character's edge (cut.ts): half an emoji would be kept with the deal, and its JSON cannot be read back.
+  const ogTitle = metas.get("og:title")?.[0] ?? titleOf(html);
+  const title = ogTitle === undefined ? undefined : cutText(ogTitle, 300);
+  const summary = cutText(metas.get("og:description")?.[0] ?? metas.get("description")?.[0] ?? "", 2_000);
   // The link preview is a sentence: its beds, baths and size are taken only when it says them side by side and says no other size.
   const own = parseListingText(`${title ?? ""} | ${summary}`, true);
   const ld = jsonLd(html);
