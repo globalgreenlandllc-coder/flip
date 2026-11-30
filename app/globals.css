@@ -161,6 +161,16 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
   to { opacity: 1; transform: none; }
 }
 .fade-up { animation: fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* The landing picture's spots (components/landing/hero-house.tsx): a ring that opens out twice on load, to invite a
+   press. It is still, and unseen, for a person who asked for less motion. */
+@keyframes rf-spot {
+  from { transform: scale(1); opacity: 0.75; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+.rf-spot { opacity: 0; animation: rf-spot 1.5s ease-out 2; }
+@media (prefers-reduced-motion: reduce) {
+  .rf-spot { animation: none; }
+}
 
 /* The Traffic map's halo around a visitor on the site now, and the live dot. */
 @keyframes rf-pulse {

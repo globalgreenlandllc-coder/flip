@@ -9,7 +9,8 @@ house in general: no result in RenoFlip is about this house.
 came with the owner's design of 2026-11-27 (its `transform-concept.png` and `kitchen-transformation.png`, generated for
 that design with an AI image generator, and re-saved here as smaller JPEGs). Each holds a made-up "before" on its left half and a made-up "after" on its right
 half. They are illustrations: not a real house, not a finished project, not evidence of any condition or value, and
-not made by RenoFlip. Every place that shows them says so.
+not made by RenoFlip. Every place that shows them says so: the exterior is the landing page's first picture (and the
+band over the form on a narrow screen), the kitchen stands on its "Check one house" card and in its before-and-after.
 
 **Mark.** `renoflip-mark.svg` is the design's own vector mark (an orange rounded square with an ink roof and F); the
 same drawing is `app/icon.svg` and the `Mark` in `components/ui/logo.tsx`.

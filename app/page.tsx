@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { limitsFromEnv } from "@/lib/usage/limits";
@@ -11,7 +12,11 @@ import { lookupWords } from "@/lib/data/lookup-words";
 import { Logo } from "@/components/ui/logo";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { VerdictBadge } from "@/components/ui/verdict";
+import kitchenConcept from "@/public/brand/concept-kitchen.jpg";
+import { StepArt, ZipMapArt } from "@/components/landing/art";
 import { BeforeAfter } from "@/components/landing/before-after";
+import { HeroBand } from "@/components/landing/hero-band";
+import { HeroHouse } from "@/components/landing/hero-house";
 import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
 
@@ -20,6 +25,10 @@ import { StartBox } from "@/components/landing/start-box";
  * screen what RenoFlip is: it finds houses for sale worth a look in the zip codes you give it, or checks one house you
  * bring, and tells you what to offer, what to renovate, what you put in and what you would make. Then: how it works,
  * the two ways in, a sample result to play with, the renovation pictured, which work pays, the pricing, the answers.
+ * Since 2026-11-30 the first screen has a picture: a made-up house with spots to open and a before-and-after to drag
+ * (components/landing/hero-house.tsx), beside the words from a laptop up; on a narrower screen a band of the same
+ * picture stands over the form (components/landing/hero-band.tsx) and the picture itself follows it. And
+ * the steps and the two ways in each have a drawing (components/landing/art.tsx).
  *
  * Every claim on it is true of what RenoFlip does today on this deployment, or is marked: the sample deal as SAMPLE
  * DATA (worked out by RenoFlip's own engine), the concept pictures as AI-made illustrations, the paid plans as coming
@@ -227,22 +236,23 @@ export default async function Landing() {
       <main>
         <SampleDealProvider>
           {/* Hero: what it is, for whom, and the two ways in */}
-          <section className="mx-auto max-w-[1280px] px-4 pt-10 sm:px-7 sm:pt-14">
-            <div className="mx-auto max-w-[900px] text-center">
-              <Eyebrow center>For house flippers, contractors and small investors</Eyebrow>
+          <section className="mx-auto grid max-w-[1280px] grid-cols-1 items-center gap-x-8 gap-y-10 px-4 pt-10 sm:px-7 sm:pt-14 lg:grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)] lg:pt-10 xl:gap-x-12 xl:pt-14" data-hero>
+            <div className="mx-auto w-full min-w-0 max-w-[900px] text-center lg:max-w-none lg:text-left">
+              <Eyebrow center tone="text-[#5d6574] lg:text-left">For house flippers, contractors and small investors</Eyebrow>
               {/* Two lines at every width: the size follows the screen on a phone, so the longer line never wraps. */}
-              <h1 className="fade-up mt-4 whitespace-nowrap text-[clamp(30px,9.4vw,44px)] font-bold leading-[1.04] tracking-[-0.065em] sm:text-[64px] lg:text-[clamp(64px,6.05vw,86px)]" data-hero-title>
+              <h1 className="fade-up mt-4 whitespace-nowrap text-[clamp(30px,9.4vw,44px)] font-bold leading-[1.04] tracking-[-0.065em] sm:text-[64px] lg:text-[clamp(44px,4.5vw,66px)]" data-hero-title>
                 <span className="block">{headline[0]}</span>
                 <span className="block text-[#7a818d]">{headline[1]}</span>
               </h1>
-              <p className="mx-auto mt-5 max-w-[700px] text-pretty text-[17px] leading-relaxed text-[#4d5562] sm:text-[18px]" data-hero-lede>
+              <p className="mx-auto mt-5 max-w-[700px] text-pretty text-[17px] leading-relaxed text-[#4d5562] sm:text-[18px] lg:text-[16px] xl:text-[18px]" data-hero-lede>
                 {realSales ? "RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring. " : "RenoFlip checks a house you bring. "}
                 {realSales ? "It reads the photos room by room, compares the house with homes sold nearby, and tells you " : "It reads the photos room by room, prices the work, and tells you "}
                 <strong className="font-semibold text-[#141820]">what to offer, what to renovate, how much you put in and what you would make</strong>
                 {pictures ? `. When you ask, it draws a room as it could look after the work (an AI concept, ${pictures.monthlyPictures} a month).` : "."}
               </p>
+              <HeroBand />
               <StartBox signedIn={signedIn} finder={realSales} />
-              <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b]" data-hero-facts>
+              <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b] lg:justify-start" data-hero-facts>
                 {[`Free plan: ${analyses}`, "No card", "About a minute per house"].map((t) => (
                   <li key={t} className="flex items-center gap-1.5">
                     <Icon name="check" className="h-4 w-4 text-good" strokeWidth={2.4} />
@@ -257,8 +267,11 @@ export default async function Landing() {
               </p>
             </div>
 
+            {/* The picture: a sample of what RenoFlip points out, on a made-up house */}
+            <HeroHouse />
+
             {/* What a result tells you: the sample, to play with */}
-            <div className="mt-14 sm:mt-16">
+            <div className="mt-4 min-w-0 sm:mt-6 lg:col-span-2">
               <div className="mx-auto mb-7 max-w-[760px] text-center">
                 <Eyebrow center>What you get back</Eyebrow>
                 <H2 className="mt-3">The deal in one line.</H2>
@@ -280,6 +293,7 @@ export default async function Landing() {
             <ol className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-how>
               {steps.map((s, i) => (
                 <li key={s.title} className="relative flex flex-col rounded-[16px] border border-[#dfe3e8] bg-white p-6">
+                  <StepArt step={i as 0 | 1 | 2 | 3} room={pictures !== null} className="mb-5 h-auto w-full" />
                   <div className="flex items-center justify-between">
                     <span className="flex h-11 w-11 items-center justify-center rounded-[11px] bg-[#141820] text-white">
                       <Icon name={s.icon} className="h-5 w-5" />
@@ -306,7 +320,8 @@ export default async function Landing() {
             </div>
             <div className={`mt-10 grid grid-cols-1 gap-5 ${realSales ? "lg:grid-cols-2" : "mx-auto max-w-2xl"}`} data-ways>
               {realSales && (
-                <article className="flex flex-col rounded-[18px] border border-[#dfe3e8] bg-white p-7 sm:p-8" data-way="area">
+                <article className="flex flex-col overflow-hidden rounded-[18px] border border-[#dfe3e8] bg-white p-7 sm:p-8" data-way="area">
+                  <ZipMapArt className="-mx-7 -mt-7 mb-6 block h-[150px] w-[calc(100%+3.5rem)] max-w-none sm:-mx-8 sm:-mt-8 sm:mb-7 sm:h-[170px] sm:w-[calc(100%+4rem)]" />
                   <div className="flex items-center gap-3">
                     <span className="flex h-11 w-11 items-center justify-center rounded-[11px] bg-[#fff1ea] text-[#b9411d]">
                       <Icon name="map" className="h-5 w-5" />
@@ -332,7 +347,14 @@ export default async function Landing() {
                   </div>
                 </article>
               )}
-              <article className="flex flex-col rounded-[18px] border border-[#dfe3e8] bg-white p-7 sm:p-8" data-way="house">
+              <article className="flex flex-col overflow-hidden rounded-[18px] border border-[#dfe3e8] bg-white p-7 sm:p-8" data-way="house">
+                {/* The kitchen concept's "before" half (the file holds before | after): an illustration of a listing photo. */}
+                <div className="relative -mx-7 -mt-7 mb-6 h-[150px] overflow-hidden bg-[#e9ecf0] sm:-mx-8 sm:-mt-8 sm:mb-7 sm:h-[170px]" data-way-picture>
+                  <div className="absolute inset-y-0 left-0 w-[200%]">
+                    <Image src={kitchenConcept} alt="Illustration of a dated kitchen, as a listing photo might show it" fill placeholder="blur" sizes="(min-width: 1280px) 1210px, (min-width: 1024px) calc(100vw - 76px), calc(200vw - 64px)" className="object-cover object-[0%_58%]" />
+                  </div>
+                  <span className="absolute left-3 top-3 rounded-[4px] bg-black/65 px-2 py-1 text-[11px] font-semibold leading-tight text-white">AI-generated illustration: not a real house</span>
+                </div>
                 <div className="flex items-center gap-3">
                   <span className="flex h-11 w-11 items-center justify-center rounded-[11px] bg-[#fff1ea] text-[#b9411d]">
                     <Icon name="home" className="h-5 w-5" />
@@ -369,8 +391,8 @@ export default async function Landing() {
               </div>
               <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">
                 {pictures
-                  ? `On a result you can ask RenoFlip to draw a room after the work in your plan, one room at a time, from the listing's own photo or yours: an AI concept, labelled as one, ${pictures.monthlyPictures} a month. Here are two illustrations of the idea, each tied to a sample budget.`
-                  : "Explore a kitchen and an exterior concept, each tied to a sample budget. The pictures are illustrations of the idea."}
+                  ? `On a result you can ask RenoFlip to draw a room after the work in your plan, one room at a time, from the listing's own photo or yours: an AI concept, labelled as one, ${pictures.monthlyPictures} a month. Here is an illustration of the idea in a kitchen, tied to a sample budget; the house at the top of the page is another.`
+                  : "Explore a kitchen concept, tied to a sample budget. Like the house at the top of the page, it is an illustration of the idea."}
               </p>
             </div>
             <BeforeAfter picturesOn={pictures !== null} />

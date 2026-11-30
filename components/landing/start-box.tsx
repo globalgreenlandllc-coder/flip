@@ -22,7 +22,7 @@ const ZIPS_PATTERN = "\\s*\\d{5}(?:[\\s,;]+\\d{5}){0,4}[\\s,;]*";
 export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: boolean }) {
   const [way, setWay] = useState<Way>("house");
   const id = useId();
-  /** `short`: the label on a narrow phone, where the two tabs share some 300 pixels. */
+  /** `short`: the label where the two tabs share little room: a narrow phone, and a small laptop (the box stands beside the picture there). */
   const tab = (w: Way, label: string, short: string, icon: "link" | "map") => (
     <button
       type="button"
@@ -44,12 +44,12 @@ export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: bool
       data-start-tab={w}
     >
       <Icon name={icon} className="h-4 w-4 shrink-0" />
-      <span className="hidden truncate min-[430px]:inline">{label}</span>
-      <span className="truncate min-[430px]:hidden">{short}</span>
+      <span className="hidden truncate min-[430px]:inline lg:hidden xl:inline">{label}</span>
+      <span className="truncate min-[430px]:hidden lg:inline xl:hidden">{short}</span>
     </button>
   );
   return (
-    <div className="mx-auto mt-9 max-w-[720px] rounded-[16px] border border-[#d5dae1] bg-white p-3 text-left shadow-[0_18px_50px_-28px_rgb(20_24_32_/_0.35)] sm:p-4" data-start-box>
+    <div className="relative z-[1] mx-auto mt-9 max-w-[720px] rounded-[16px] border border-[#d5dae1] bg-white p-3 text-left shadow-[0_18px_50px_-28px_rgb(20_24_32_/_0.35)] sm:p-4" data-start-box>
       {finder && (
         <div role="tablist" aria-label="Two ways to start" className="mb-3 flex gap-1.5 rounded-[11px] bg-[#f3f4f7] p-1">
           {tab("house", "Check one house", "One house", "link")}
