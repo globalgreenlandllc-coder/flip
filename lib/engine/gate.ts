@@ -156,11 +156,12 @@ export function regated(report: Report): Report {
   const held = report?.deal?.withheld;
   if (report?.deal?.verdict !== "CHECK FIRST" || !Array.isArray(held) || !held.some((r) => r?.code === "AREA_UNTESTED") || held.some((r) => r?.code === "RESALE_ABOVE_FULL")) return report;
   if (!report.deal.resaleBasis) {
-    const kept = [...held.filter((r) => r?.code !== "AREA_UNTESTED"), SAVED_BEFORE_REASON];
-    const Before = /: your price is \$/.test(report.deal.decidingFactor ?? "") ? "your price" : "asking";
-    const decidingFactor = `The numbers work at this price: ${Before} is $${fmt(wholeOffer(report.deal.maxAllowableOffer) - Math.round(report.deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%. ${SAVED_BEFORE_REASON.message}`;
-    const narrative = Array.isArray(report.narrative) ? [`VERDICT: CHECK FIRST. ${decidingFactor}`, ...(Array.isArray(report.narrative) ? report.narrative.slice(1) : [])] : report.narrative;
-    return { ...report, deal: { ...report.deal, decidingFactor, withheld: kept }, narrative };
+    // Kept as CHECK FIRST, through the one function every verdict that is not a GO is worded by (withReasons), so a live
+    // deal at its own inputs in Deal Studio says the same (lib/engine/studio.ts liveReport carries the reason on).
+    const Before = /: your price is \$/.test(report.deal.decidingFactor ?? "") ? "your price" : undefined;
+    const { withheld: _was, ...asGo } = report.deal;
+    void _was;
+    return withReasons({ ...report, deal: { ...asGo, verdict: "GO" } }, [...held.filter((r) => r?.code !== "AREA_UNTESTED"), SAVED_BEFORE_REASON], Before);
   }
   const { withheld: _held, ...deal } = report.deal;
   void _held;
@@ -199,13 +200,21 @@ export function resaleAboveFullReason(typed: number, full: number): GateReason {
 export function withReasons(report: Report, reasons: GateReason[], price?: string): Report {
   if (report.deal.verdict !== "GO" || reasons.length === 0) return report;
   const { deal } = report;
-  const verdict = reasons.some((r) => r.code === "RESALE_ABOVE_FULL" || r.code === "AREA_UNTESTED") ? "CHECK FIRST" : "CHECK THE COMPS";
+  const verdict = reasons.some((r) => r.code === "RESALE_ABOVE_FULL" || r.code === "AREA_UNTESTED" || r.code === "SAVED_BEFORE") ? "CHECK FIRST" : "CHECK THE COMPS";
+  // A deal saved before 28 November says that, and to analyse the house again; weak comps among its reasons, those too.
+  const saved = reasons.find((r) => r.code === "SAVED_BEFORE");
+  const rest = reasons.filter((r) => r.code !== "SAVED_BEFORE");
   // The reasons as one sentence: each without its full stop, the later ones without their capital.
-  const why = reasons.map((r, i) => (i === 0 ? r.message : r.message[0].toLowerCase() + r.message.slice(1)).replace(/\.$/, "")).join("; and ");
+  const why = rest.map((r, i) => (i === 0 ? r.message : r.message[0].toLowerCase() + r.message.slice(1)).replace(/\.$/, "")).join("; and ");
   const works = `The numbers work at this price${deal.careful ? ", worked from the low end of the resale range" : ""}: ${price ?? "asking"} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%.`;
   // Weak comparable sales alone: what makes them weak, said after one colon (not "…is low-confidence: …" inside another).
   const weak = why.replace(/^The resale value is low-confidence: /, "");
-  const decidingFactor = verdict === "CHECK THE COMPS" ? `${works} Check the comps before you offer: ${weak[0].toLowerCase()}${weak.slice(1)}.` : `${works} It is not a GO yet: ${why}.`;
+  const checkComps = weak ? ` Check the comps before you offer: ${weak[0].toLowerCase()}${weak.slice(1)}.` : "";
+  const decidingFactor = saved
+    ? `${works} ${saved.message}${rest.length && rest.every((r) => r.code === "LOW_CONFIDENCE") ? checkComps : rest.length ? ` It is not a GO yet: ${why}.` : ""}`
+    : verdict === "CHECK THE COMPS"
+      ? `${works}${checkComps}`
+      : `${works} It is not a GO yet: ${why}.`;
   return {
     ...report,
     deal: { ...deal, verdict, decidingFactor, withheld: reasons },

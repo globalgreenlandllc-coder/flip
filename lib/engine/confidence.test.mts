@@ -262,7 +262,14 @@ test("a deal saved before 28 November (on the fully renovated value) is not lift
     const read = regated(JSON.parse(JSON.stringify(stored)) as Report);
     assert.equal(read.deal.verdict, "CHECK FIRST", `${name}: kept as saved`);
     assert.deepEqual(read.deal.withheld?.map((r) => r.code), alsoLow ? ["LOW_CONFIDENCE", "SAVED_BEFORE"] : ["SAVED_BEFORE"], name);
-    assert.match(read.deal.decidingFactor, /^The numbers work at this price: asking is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. Worked out before 28 November, on the fully renovated value; analyse the house again for today's rule\.$/, name);
+    assert.match(read.deal.decidingFactor, alsoLow ? /^The numbers work at this price: asking is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. Worked out before 28 November, on the fully renovated value; analyse the house again for today's rule\. Check the comps before you offer: there are only 3 comparable sales\.$/ : /^The numbers work at this price: asking is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. Worked out before 28 November, on the fully renovated value; analyse the house again for today's rule\.$/, name);
+    // Deal Studio at its own inputs says the same, and stays CHECK FIRST whatever price is tried.
+    const s = studioBase(read);
+    if (s.editable) {
+      const live = liveReport(read, liveNumbers(s.rehab, s.resale, s.inputs).deal, { demo: false });
+      assert.deepEqual([live.deal.verdict, live.deal.decidingFactor], [read.deal.verdict, read.deal.decidingFactor], name);
+      assert.equal(liveReport(read, liveNumbers(s.rehab, s.resale, { ...s.inputs, purchase: 1_000 }).deal, { demo: false }).deal.verdict, "CHECK FIRST", name);
+    }
     assert.equal(read.narrative[0], `VERDICT: CHECK FIRST. ${read.deal.decidingFactor}`);
     assert.doesNotMatch(JSON.stringify([read.deal, read.narrative]), /accuracy|tested against|in this area yet/, name);
     assert.deepEqual([read.deal.arv, read.deal.profit, read.deal.maxAllowableOffer], [now.deal.arv, now.deal.profit, now.deal.maxAllowableOffer], name);

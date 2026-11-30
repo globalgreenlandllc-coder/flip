@@ -265,7 +265,9 @@ export function liveReport(report: Report, live: DealResult, opts: { demo: boole
   const price = isAskingPrice(live.purchasePrice, report.deal.purchasePrice) ? "asking" : "your price";
   if (deal.resaleBasis === "own") return worksByOwnResale(next, price);
   const typedAbove: GateReason[] = deal.resaleChoice === "mine" && typeof deal.fullyRenovated === "number" && deal.arv > deal.fullyRenovated + 0.5 ? [resaleAboveFullReason(deal.arv, deal.fullyRenovated)] : [];
-  return withReasons(next, opts.demo ? typedAbove : [...gateReasons(next), ...typedAbove], price);
+  // A deal saved before 28 November keeps saying so while it is worked on (lib/engine/gate.ts regated).
+  const savedBefore = (report.deal.withheld ?? []).filter((r) => r.code === "SAVED_BEFORE");
+  return withReasons(next, opts.demo ? typedAbove : [...gateReasons(next), ...typedAbove, ...savedBefore], price);
 }
 
 /** What a scope changed in the advisor says about the deal (lib/engine/advisor.ts scopeNotes). */
