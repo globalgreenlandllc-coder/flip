@@ -16,7 +16,7 @@ import { AdminSwitch } from "@/components/admin/admin-switch";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { shortDay } from "@/components/ui/format";
 
-export const metadata = { title: "Admin" };
+export const metadata = { title: "Admin · Statistics" };
 export const dynamic = "force-dynamic";
 
 const RANGES = [7, 30, 90] as const;
@@ -163,10 +163,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   return (
     <div className="flex flex-col gap-7" data-admin>
       {/* The design's workspace heading: the eyebrow with its orange line, a big two-tone headline. */}
-      <AdminSwitch on="overview" />
+      <AdminSwitch on="statistics" />
       <div className="flex flex-wrap items-end justify-between gap-6">
         <div className="min-w-0">
-          <p className="kicker text-ink-500">Owner · Admin</p>
+          <p className="kicker text-ink-500">Owner · Statistics</p>
           <h1 className="mt-5 text-[40px] font-bold leading-[1.02] tracking-[-0.055em] text-ink-950 sm:text-[52px] xl:text-[60px]">
             Who comes.
             <br />

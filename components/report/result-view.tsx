@@ -61,7 +61,7 @@ export interface ResultViewProps {
    */
   photoSources?: PhotoSource[];
   title: string;
-  /** "h1" where the title is the page's own heading (a saved deal); "h2" under a page that has its own (New analysis). */
+  /** "h1" where the title is the page's own heading (a saved deal); "h2" under a page that has its own (Check a house). */
   titleAs?: "h1" | "h2";
   /** The line under the title. Without one it is said from the house: its area, rooms and size — in a demo only what
    *  the listing (or the caller) gave, never the made-up record's. */
@@ -364,7 +364,7 @@ export function ResultView(p: ResultViewProps) {
   const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
   const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(p.pictures?.allowance ?? null);
   // Export (Deal Studio part 3): the numbers on the screen, with their marks; built only when the button is pressed.
-  // The deal's own name (its address, as My deals shows it), not the page heading ("This house" on New analysis).
+  // The deal's own name (its address, as My deals shows it), not the page heading ("This house" on Check a house).
   const exportTitle = p.save?.kind === "new" ? dealTitle(p.save.payload) : p.title;
   const buildExport = () =>
     buildDealExport({

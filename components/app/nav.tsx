@@ -14,16 +14,26 @@ interface Item {
   also?: string[];
 }
 
+/**
+ * The workspace's links, in the order the product is used (2026-11-30): home, the two ways to bring a house (find
+ * some for sale, or check one you found), then the deals you saved. The tools follow.
+ */
 export const WORKSPACE: Item[] = [
-  { href: "/app", label: "Overview", icon: "grid", exact: true },
-  { href: "/app/analyze", label: "New analysis", icon: "sparkle" },
-  { href: "/app/deals", label: "My deals", icon: "home" },
+  { href: "/app", label: "Home", icon: "grid", exact: true },
   { href: "/app/find", label: "Find deals", icon: "map" },
-  { href: "/app/quick", label: "Quick numbers", icon: "calculator" },
+  { href: "/app/analyze", label: "Check a house", icon: "sparkle" },
+  { href: "/app/deals", label: "My deals", icon: "home" },
 ];
-export const TOOLS: Item[] = [{ href: "/app/extension", label: "Browser button", icon: "puzzle" }];
-/** Shown only to an admin (lib/admin/access.ts). */
-export const ADMIN: Item[] = [{ href: "/app/admin", label: "Admin", icon: "chart" }];
+export const TOOLS: Item[] = [
+  { href: "/app/quick", label: "Quick numbers", icon: "calculator" },
+  { href: "/app/extension", label: "Browser button", icon: "puzzle" },
+];
+/**
+ * Shown only to an admin (lib/admin/access.ts). It opens the live Traffic view (who is on the site, on a map,
+ * refreshed every 15 seconds): the owner's ask of 2026-11-30, who had not found it behind the statistics. The
+ * statistics (/app/admin) are its second tab, and keep this item lit.
+ */
+export const ADMIN: Item[] = [{ href: "/app/admin/traffic", label: "Admin", icon: "chart", also: ["/app/admin"] }];
 
 const isActive = (item: Item, pathname: string) =>
   item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.also ?? []).some((a) => pathname.startsWith(a));
@@ -31,8 +41,9 @@ const isActive = (item: Item, pathname: string) =>
 /** What the top bar calls the page you are on. */
 export function pageName(pathname: string): string {
   if (/^\/app\/deals\/[^/]+$/.test(pathname)) return "Deal";
-  // The admin's second view keeps the rail's Admin item lit; the top bar says which view it is.
+  // Both of the admin's views keep the rail's Admin item lit; the top bar says which view it is.
   if (pathname === "/app/admin/traffic") return "Admin · Traffic";
+  if (pathname === "/app/admin") return "Admin · Statistics";
   const item = [...WORKSPACE, ...TOOLS, ...ADMIN].find((i) => isActive(i, pathname));
   return item?.label ?? "Workspace";
 }
@@ -83,7 +94,7 @@ function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: I
   );
 }
 
-/** The workspace's links: the workspace, then the tools, and for an admin the admin page. */
+/** The workspace's links: the workspace in the order it is used, then the tools, and for an admin the admin pages. */
 export function AppNav({ dealCount, admin = false, onNavigate, variant = "list" }: { dealCount?: number; admin?: boolean; onNavigate?: () => void; variant?: "rail" | "list" }) {
   const pathname = usePathname();
   const rail = variant === "rail";
@@ -105,7 +116,7 @@ export function AppNav({ dealCount, admin = false, onNavigate, variant = "list" 
   );
 }
 
-/** "Workspace / Overview": where you are, over every page. */
+/** "Workspace / Home": where you are, over every page. */
 export function Crumb() {
   const pathname = usePathname();
   const name = pageName(pathname);

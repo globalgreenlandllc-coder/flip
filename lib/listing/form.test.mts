@@ -190,24 +190,23 @@ test("moving to another house: the asking price goes with the first house, typed
   assert.deepEqual([other.price, other.filled.price, about(other)], ["310000", "310000", "HOUSE Y"]);
 });
 
-test("a pasted link starts by itself only when everything in the form is that link's", () => {
-  // Nothing in the form, or only what this link's own reading put there: it starts.
-  assert.equal(linkPasted(empty(), X.url).start, true);
+test("a pasted link fills the form and waits for the button; beside the person's own photos or price it says so", () => {
+  // Nothing in the form, or only what this link's own reading put there: the link is in, and nothing more is said.
+  assert.deepEqual([linkPasted(empty(), X.url).link, linkPasted(empty(), X.url).notice], [X.url, null]);
   const read = paste(linkGiven(empty(), X.url), X)!;
-  assert.deepEqual([linkPasted(read, X.url).start, linkPasted(read, X.url).form.notice], [true, null]);
-  // Gallery photos dragged in and a price typed, for whichever house: the form waits and says why.
+  assert.deepEqual([linkPasted(read, X.url).link, linkPasted(read, X.url).notice], [X.url, null]);
+  // Gallery photos dragged in and a price typed, for whichever house: the form keeps them and says they are there.
   const mine = { ...photoLinksAdded(empty(), X.photos.join("\n"))!, price: "549000" };
   const held = linkPasted(mine, Y.url);
-  assert.equal(held.start, false);
-  assert.match(held.form.notice ?? "", /did not start by itself/);
-  assert.deepEqual([held.form.link, links(held.form), held.form.price], [Y.url, X.photos, "549000"]);
+  assert.match(held.notice ?? "", /^The link is in\. The form also holds photos or a price you added yourself: press Analyze when they are this house's\.$/);
+  assert.deepEqual([held.link, links(held), held.price], [Y.url, X.photos, "549000"]);
   // The same for uploaded files, which the form cannot see into.
-  assert.equal(linkPasted(empty(), Y.url, 1).start, false);
-  // After an analysis of one link, another link: the price that was left is taken out, and then it can start.
+  assert.match(linkPasted(empty(), Y.url, 1).notice ?? "", /^The link is in\./);
+  // After an analysis of one link, another link: the price that was left is taken out, and the form says why.
   const ran = analysisStarted({ ...linkGiven(empty(), X.url), price: "549000" });
   const moved = linkPasted(ran, Y.url);
-  assert.deepEqual([moved.start, moved.form.price], [true, ""]);
-  assert.match(moved.form.notice ?? "", /different listing from the last one/);
+  assert.equal(moved.price, "");
+  assert.match(moved.notice ?? "", /different listing from the last one/);
   // The same link again keeps its price.
   assert.equal(linkGiven(ran, `${X.url}?utm_source=share`).price, "549000");
 });

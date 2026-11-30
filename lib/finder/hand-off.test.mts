@@ -124,3 +124,23 @@ test("Full analysis: tabs take notes one at a time where the browser can see to 
   const failing: NoteLocks = { request: (async () => { throw new Error("no locks here"); }) as NoteLocks["request"] };
   assert.equal(await takeFullAnalysisOnce(s, HOME, T + 1_000, failing), false);
 });
+
+test("two long links that share their first 160 characters are two notes; the same long link is one, taken once", () => {
+  const store = memory();
+  const base = `https://www.listing.invalid/homedetails/${"a-very-long-street-name-".repeat(8)}Seattle-WA-98103/`;
+  assert.ok(base.length > 160);
+  const one = `${base}11111_zpid/?utm_source=share`;
+  const other = `${base}22222_zpid/?utm_source=share`;
+  noteFullAnalysis(store, one, 1_000);
+  // The other link's page finds no note of its own: the first link's click is not its click.
+  assert.equal(takeFullAnalysis(store, other, 2_000), false);
+  assert.equal(takeFullAnalysis(store, one, 2_000), true);
+  assert.equal(takeFullAnalysis(store, one, 2_500), false);
+  // Spaces around it do not matter, as before.
+  noteFullAnalysis(store, `  ${one} `, 3_000);
+  assert.equal(takeFullAnalysis(store, one, 3_500), true);
+  // An address is still cut where the analysis page cuts it: the long form and its first 160 characters are one home.
+  const address = `${"1 Long Name Of A Street ".repeat(10)}, Seattle, WA 98103`;
+  noteFullAnalysis(store, address, 4_000);
+  assert.equal(takeFullAnalysis(store, address.slice(0, 160), 4_500), true);
+});

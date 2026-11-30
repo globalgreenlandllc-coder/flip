@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Who is on RenoFlip right now and what each visitor does (the owner's ask of 2026-11-27, after JobFlex's Traffic
- * page). Only for an admin, as the Overview: anyone else is told there is no such page.
+ * page). It is the admin's first view: the sidebar's Admin opens it (2026-11-30), and the statistics are the second
+ * tab. Only for an admin, as the statistics: anyone else is told there is no such page.
  */
 export default async function TrafficPage() {
   const user = await currentUser();
@@ -32,8 +33,8 @@ export default async function TrafficPage() {
           <br />
           <span className="text-[#7d878c]">What they do.</span>
         </h1>
-        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ink-500">
-          People signed in show with their name, with each page, its time, the city, the device, the browser or app, and the site or ad that sent them. Visitors who are not signed in show the same without a name, under a code that changes every day, and their pages are never put under anyone&apos;s name. Times are Pacific, and your own visits are left out of every number.
+        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ink-500" data-traffic-intro>
+          People signed in show by name; everyone else stays anonymous. Times are Pacific, and your own visits are left out.
         </p>
       </div>
       <TrafficLive initial={initial} tiles={mapTiles()} />

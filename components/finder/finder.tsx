@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { RepairLevel, ScreenResult } from "@/lib/engine/screen";
 import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeType } from "@/lib/data/deal-finder";
 import { parseMoney } from "@/lib/finder/money";
+import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { DealMap, type MapTiles } from "./deal-map";
 import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
@@ -56,10 +57,13 @@ export function Finder({ connected, tiles, startZips = "" }: { connected: boolea
 
   /** The form as a search, or a sentence saying what is wrong with it. */
   function searchFromForm(): Record<string, unknown> | string {
-    const list = zips.split(/[\s,;]+/).filter(Boolean);
-    if (list.length === 0) return "Type one or more zip codes, like 98103, 98117.";
-    if (list.some((z) => !/^\d{5}$/.test(z))) return "A zip code is five digits.";
-    if (list.length > 5) return "Search at most 5 zip codes at a time.";
+    // The ZIP codes are read as Home's box reads them (lib/finder/zips.ts): typed in a row as a phone's number pad
+    // leaves them ("9810398117"), or as ZIP+4, they are the codes they are.
+    const typed = typedZips(zips, 5);
+    const list = typed.zips;
+    if (list.length === 0 && typed.bad.length === 0) return "Type one or more zip codes, like 98103, 98117.";
+    if (typed.bad.length > 0) return "A zip code is five digits.";
+    if (typed.more > 0) return "Search at most 5 zip codes at a time.";
     const [low, high, wanted] = [parseMoney(min), parseMoney(max), parseMoney(target)];
     if (low === null || high === null) return "Type the prices as numbers, like 250000 or 250k.";
     if (low > high) return "The lowest price is above the highest.";
@@ -206,6 +210,30 @@ export function Finder({ connected, tiles, startZips = "" }: { connected: boolea
             <button type="button" className="btn-secondary" onClick={() => setPending(null)}>Cancel</button>
           </div>
         </div>
+      )}
+
+      {/* Before a first search: what the three presses are, where the homes will be listed. */}
+      {connected && !answer && !pending && !busy && (
+        <ol className="grid gap-3 rounded-[14px] border border-dashed border-ink-300 bg-white/60 p-5 text-sm sm:grid-cols-3" aria-label="How Find deals works" data-finder-first>
+          {[
+            { t: "Type your ZIP codes and your numbers", d: "The price range you buy in, the profit you want and how much repair you expect." },
+            { t: "Press Find deals", d: "RenoFlip first says what the search may use, then looks through the homes for sale there." },
+            { t: "Open the promising ones", d: "Hot homes come first, on a map and in a list. Full analysis on a home reads its photos and prices its work; it uses one of your month's analyses." },
+          ].map((s, i) => (
+            <li key={s.t} className="flex gap-3">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-950 text-xs font-bold text-white" aria-hidden>
+                {i + 1}
+              </span>
+              <span>
+                <span className="block font-bold text-ink-900">
+                  <span className="sr-only">Step {i + 1}: </span>
+                  {s.t}
+                </span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{s.d}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
       )}
 
       {busy && <p className="text-sm text-ink-700" data-finder-busy>{busy}</p>}

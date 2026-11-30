@@ -1,10 +1,10 @@
 /**
- * "Full analysis" in the deal finder, and "Analyze property" in the Overview's box, open the analysis and it starts
+ * "Full analysis" in the deal finder, and "Analyze this house" in Home's box, open the analysis and it starts
  * by itself.
  *
  * What says it should start is not in the link: a link can be reloaded, gone back to, opened twice or sent by
  * anyone, and a run costs one of the person's analyses. It is a note this browser keeps for two minutes, keyed by the
- * home's address (the finder) or the listing link (the Overview): written when the button is pressed, taken by the
+ * home's address (the finder) or the listing link (Home): written when the button is pressed, taken by the
  * analysis page, once (components/analyzer.tsx). A page that finds no note fills the form and waits for the button.
  *
  * Each home's note is a storage entry of its own, written and taken alone: tabs opened together never write back a
@@ -20,8 +20,29 @@ export const NOTE_PREFIX = "flip:full-analysis:";
 /** How long a click's note waits for its tab: time to open it, and to sign in again if asked to. */
 export const NOTE_MS = 2 * 60_000;
 
-/** One home, however its address is spaced or capitalised, cut where the analysis page cuts a handed-over address. */
-const noteKey = (address: string) => NOTE_PREFIX + address.replace(/\s+/g, " ").trim().slice(0, 160).toLowerCase();
+/** A short fingerprint of a whole string (FNV-1a, twice over): for telling two long links apart, not for secrecy. */
+function fingerprint(s: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x811c9dc5) + i;
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * One home, however its address is spaced or capitalised. An address is cut where the analysis page cuts a
+ * handed-over address (160 characters): both sides have it only that far. A listing link is cut by nobody, and two
+ * long links can share their first 160 characters (a site's long paths, a query that differs at the end): past that
+ * length the whole link is in the key, as its fingerprint, so one link's click never starts another link's analysis.
+ */
+const noteKey = (given: string) => {
+  const s = given.replace(/\s+/g, " ").trim();
+  if (s.length <= 160 || !/^https?:\/\//i.test(s)) return NOTE_PREFIX + s.slice(0, 160).toLowerCase();
+  return `${NOTE_PREFIX}${s.slice(0, 96).toLowerCase()}#${fingerprint(s)}`;
+};
 
 /** A note's time, if it is one from the last two minutes. */
 function fresh(kept: string | null, now: number): boolean {
