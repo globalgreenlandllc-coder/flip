@@ -16,7 +16,8 @@ import { z } from "zod";
 import type { CostBelowTypical, Report, Verdict } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { DEFAULT_RENOVATION_COSTS, type CategoryKey } from "@/lib/engine/renovation";
-import { STUDIO_BOUNDS, STUDIO_KEYS, clampInputs, liveNumbers, liveReport, sameInputs, studioBase, type StudioInputs } from "@/lib/engine/studio";
+import { STUDIO_BOUNDS, STUDIO_KEYS, clampInputs, houseOfReport, liveNumbers, liveReport, sameInputs, studioBase, type StudioBase, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
+import { moneySchema } from "@/lib/numbers/schema";
 import { ADVISOR_BOUNDS, advisorBase, advisorLive, cleanAdvisor, defaultAdvisor, estimateFor, sameAdvisor, scopeNotes, type AdvisorBase, type AdvisorState, type ResaleBasis } from "@/lib/engine/advisor";
 
 export interface ScenarioSnapshot {
@@ -54,10 +55,40 @@ export interface StoredScenario {
   savedAt: string;
 }
 
-const field = (k: keyof StudioInputs) =>
+const field = (k: StudioNumber) =>
   z.number({ error: `${k} must be a number.` }).finite({ error: `${k} must be a number.` }).min(STUDIO_BOUNDS[k].min, { error: `${k} is out of range.` }).max(STUDIO_BOUNDS[k].max, { error: `${k} is out of range.` });
 
-export const scenarioInputs = z.strictObject(Object.fromEntries(STUDIO_KEYS.map((k) => [k, field(k)])) as Record<keyof StudioInputs, z.ZodNumber>);
+/**
+ * The plain numbers, and with them the itemised money of a deal worked out that way (lib/engine/money.ts), held to
+ * the same bounds as My numbers, and whose numbers they are (a label). What is sent as `house` is dropped: the house's
+ * facts are the ones in the deal's own terms, or for a deal that kept none, what its report says (heldInputs). For a
+ * deal saved for the first time, that report came from the browser with the rest of the result (saveDeal), and is
+ * held to the shape of a report there; for a saved deal it is the one stored.
+ */
+export const scenarioInputs = z.strictObject({
+  ...(Object.fromEntries(STUDIO_KEYS.map((k) => [k, field(k)])) as Record<StudioNumber, z.ZodNumber>),
+  money: moneySchema.optional(),
+  house: z.unknown().optional(),
+  // The screen's rule for the months (they follow the scope): never used here, the months sent are taken as they are.
+  follow: z.unknown().optional(),
+  // Whose the itemised numbers are: a label of the person's own scenario on their own deal; it changes no number.
+  moneyFrom: z.enum(["mine", "typical"]).optional(),
+});
+
+/**
+ * The inputs as the server works them: in range, the house's facts the deal's own. A deal worked out with the six
+ * rough numbers may be taken over to itemised ones (the person's "Work it again with my current numbers"); its house
+ * then says what its report says (its state by its zip code, the day it was analysed).
+ */
+function heldInputs(report: Report, base: Extract<StudioBase, { editable: true }>, raw: StudioInputs): StudioInputs {
+  const { house: _sent, follow: _rule, ...rest } = raw;
+  void _sent;
+  void _rule;
+  // A deal worked out with itemised numbers is never worked again without them: where none are sent, its own stand.
+  const money = rest.money ?? base.inputs.money;
+  const house = base.inputs.house ?? (money ? houseOfReport(report) : undefined);
+  return clampInputs({ ...rest, ...(money ? { money } : {}), ...(money && house ? { house } : {}) });
+}
 
 const KEYS = Object.keys(DEFAULT_RENOVATION_COSTS) as [CategoryKey, ...CategoryKey[]];
 const bounded = (b: { min: number; max: number }) => z.number().finite().min(b.min).max(b.max);
@@ -101,11 +132,11 @@ export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean;
   const isV2 = !!raw && typeof raw === "object" && "inputs" in (raw as object);
   const parsed = isV2 ? scenarioV2.safeParse(raw) : scenarioInputs.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "Those numbers could not be read. Check the fields and try again." };
-  const rawInputs = (isV2 ? (parsed.data as z.infer<typeof scenarioV2>).inputs : parsed.data) as StudioInputs;
+  const rawInputs = (isV2 ? (parsed.data as z.infer<typeof scenarioV2>).inputs : parsed.data) as unknown as StudioInputs;
   const rawAdvisor = isV2 ? (parsed.data as z.infer<typeof scenarioV2>).advisor : undefined;
   const base = studioBase(report);
   if (!base.editable) return { ok: false, error: "This deal was saved before RenoFlip kept its assumptions, so it can only be shown as it was analyzed." };
-  const inputs = clampInputs(rawInputs);
+  const inputs = heldInputs(report, base, rawInputs);
 
   if (rawAdvisor) {
     const ab = advisorBase(report, opts.plan, base);
@@ -177,7 +208,10 @@ export function readScenario(value: unknown): OpenScenario | null {
   if (s.v !== 1 && s.v !== 2) return null;
   const parsed = scenarioInputs.safeParse(s.inputs);
   if (!parsed.success) return null;
-  const inputs = clampInputs(parsed.data as StudioInputs);
+  // Stored by the server (scenarioFor), so the house's facts in it are the deal's own; it keeps its months as saved.
+  const { follow: _rule, ...kept } = parsed.data as unknown as StudioInputs;
+  void _rule;
+  const inputs = clampInputs(kept);
   if (s.v === 1 || s.advisor === undefined) return { inputs, advisor: null };
   const adv = advisorInput.safeParse(s.advisor);
   return { inputs, advisor: adv.success ? advisorFromStored(adv.data) : null };

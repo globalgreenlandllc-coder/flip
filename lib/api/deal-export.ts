@@ -9,7 +9,8 @@
  * Pure: built in the browser from what the result already holds; nothing is sent anywhere.
  */
 import type { Report } from "@/lib/engine/types";
-import type { StudioInputs, LiveNumbers } from "@/lib/engine/studio";
+import { inTodaysWords } from "@/lib/engine/deal";
+import { moneyWhose, type StudioInputs, type LiveNumbers } from "@/lib/engine/studio";
 import type { ApproachId, CostEdit, CostLine, ResaleBasis, ScopeMap } from "@/lib/engine/advisor";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -76,6 +77,8 @@ function dealPart(deal: Report["deal"]) {
     buyingCosts: deal.closingBuy,
     sellingCosts: deal.closingSell,
     totalProjectCost: deal.totalCost,
+    // A partner's share of what the costs leave: not a cost, and resale - totalProjectCost - partnerCut = profit.
+    partnerCut: deal.partnerCut ?? 0,
     profit: deal.profit,
     marginPct: deal.arv > 0 ? pct(deal.profit / deal.arv) : null,
     maximumOffer: deal.maxAllowableOffer,
@@ -83,6 +86,10 @@ function dealPart(deal: Report["deal"]) {
     downsideProfit: deal.worstCaseProfit,
     decidingFactor: deal.decidingFactor,
     withheld: (deal.withheld ?? []).map((r) => r.message),
+    // A deal worked out from itemised numbers (My numbers, 2026-11-30): whose numbers they are ("mine", "typical" or
+    // "deal", changed for this deal) and every line, unrounded. Both null for a deal worked out with the six rough numbers.
+    numbers: moneyWhose(deal.terms),
+    lines: deal.lines ?? null,
   };
 }
 
@@ -95,13 +102,21 @@ function marks(x: ExportInput): string[] {
   if (estimate) out.push("ESTIMATE: what a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
   if (x.plan || x.scenario?.advisor) out.push("Costs are placeholder contractor rates for the Seattle area, not quotes for this house.");
   if (x.scenario?.advisor?.reviewOpen) out.push("Scope changed: review the resale. The renovation scope was changed and the resale the scenario is worked on has not been confirmed for it.");
+  // What the lender's terms and the buying, holding and selling costs are: the person's own, or typical starting points.
+  const shown = x.scenario?.shown ?? x.report.deal;
+  if (shown.lines) {
+    const who = moneyWhose(x.scenario ? x.scenario.inputs : x.report.deal.terms);
+    const whose = who === "deal" ? "as changed for this deal" : who === "mine" ? "the person's own (My numbers)" : "typical starting points, not quotes or a fee schedule";
+    out.push(`The lender's terms and the buying, holding and selling costs are ${whose}; each line is under "lines".${shown.lines.sell.excise.washington ? " Washington's state excise tax is worked out from the sale price by the Department of Revenue's graduated table." : ""}`);
+  }
   out.push("Every figure is before income tax. A GO is a modelled result on these inputs, not an appraisal, an inspection or a lender's approval.");
   return out;
 }
 
 /** The deal as a plain object, ready for JSON.stringify. */
 export function buildDealExport(x: ExportInput) {
-  const { report } = x;
+  // The words the screen shows: an old deal's no-price sentences as today's (the figures are the deal's own).
+  const report = inTodaysWords(x.report);
   const s = x.scenario;
   const below = s ? (s.shown.costsBelowTypical ?? []) : (report.deal.costsBelowTypical ?? []);
   return {

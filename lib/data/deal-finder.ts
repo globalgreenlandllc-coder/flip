@@ -1,4 +1,7 @@
 import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, REPAIR_CONDITION, byPromise, haversineMiles, screenListing } from "@/lib/engine";
+import type { DealInputs } from "@/lib/engine/types";
+import type { ScopeWeight } from "@/lib/engine/money";
+import { crewOf, dealTermsFor, type PersonNumbers } from "@/lib/numbers/terms";
 import type { PropertyFacts, RepairLevel, Sale, ScreenResult } from "@/lib/engine";
 import { addressKey } from "./address-match";
 import { NotAnswered, NotKept, PROVIDER, createAsker, kind, within, type RentcastSettings, type Run } from "./asker";
@@ -145,6 +148,26 @@ export interface DealFinderDeps {
   /** The most one house of a check may take. Default HOUSE_LIMIT_MS; a test sets it. */
   houseLimitMs?: number;
   bookkeepingMs?: number;
+  /**
+   * The person's own numbers ("My numbers", lib/numbers): each home is screened with them, so "hot" means hot for this
+   * person. Absent: the six rough numbers every screen had before.
+   */
+  numbers?: (userId: string) => Promise<PersonNumbers>;
+}
+
+/** How heavy the work of a repair level is, for the months a deal is held (My numbers). */
+const REPAIR_WEIGHT: Record<DealSearch["repair"], ScopeWeight> = { light: "cosmetic", medium: "ready", heavy: "heavy" };
+
+/**
+ * The terms one home is screened with: the person's own (the search's target standing over theirs, the months by the
+ * repair level, the house's state by its zip code, its tax from the record when a closer look read it), or the rough
+ * ones. `crew`: the person's crew against typical prices.
+ */
+function screenTerms(person: PersonNumbers | null, search: DealSearch, home: { address: string | null; zip: string | null; sqft: number | null; propertyTax?: { year: number; total: number } | null }, asOf: string): { terms: Omit<DealInputs, "askingPrice" | "rehab">; crew: number } {
+  if (!person) return { terms: { ...DEFAULT_DEAL_TERMS, targetProfit: search.targetProfit }, crew: 0 };
+  const tax = home.propertyTax;
+  const terms = dealTermsFor(person, { rehab: 0, sqft: home.sqft, weight: REPAIR_WEIGHT[search.repair], house: { places: [home.address, home.zip], asOf, ...(tax ? { taxAnnual: tax.total, taxYear: tax.year } : {}) }, overrides: { targetProfit: search.targetProfit } });
+  return { terms, crew: crewOf(person) };
 }
 
 export interface DealFinder {
@@ -301,7 +324,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     }
   }
 
-  function screenAll(search: DealSearch, listings: ListingRecord[], records: PropertyRecord[], asOf: string): { homes: FoundHome[]; inRange: number; outOfRange: number } {
+  function screenAll(search: DealSearch, listings: ListingRecord[], records: PropertyRecord[], asOf: string, person: PersonNumbers | null): { homes: FoundHome[]; inRange: number; outOfRange: number } {
     // One pool of sold homes for the whole search: a home near the edge of one zip code is valued against the next one's too, if that was searched.
     const byId = new Map<string, Sale>();
     for (const r of records) {
@@ -315,7 +338,6 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       if (k === undefined) keys.set(s, (k = addressKey(s.address ?? "")));
       return k;
     };
-    const terms = { ...DEFAULT_DEAL_TERMS, targetProfit: search.targetProfit };
     const condition = REPAIR_CONDITION[search.repair];
     const tiers = REAL_SALES_TIERS.slice(0, 3);
     const widest = tiers[tiers.length - 1];
@@ -337,7 +359,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const own = addressKey(listing.address);
       const comps = near(listing.lat, listing.lng).filter((s) => s.id !== listing.id && keyOf(s) !== own);
       const subject: PropertyFacts = { id: listing.id, lat: listing.lat, lng: listing.lng, submarket: listing.zip ?? "zip not on record", sqft: listing.sqft, lotSqft: listing.lotSqft, beds: listing.beds, baths: listing.baths, yearBuilt: listing.yearBuilt, garage: null, condition };
-      const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: REAL_SALES_CONFIG, tiers, terms });
+      const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: listing.sqft }, asOf);
+      const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: REAL_SALES_CONFIG, tiers, terms, crew });
       let why: string | undefined;
       if (screen.heat === "unknown") {
         // Said by what was there: no sale of its size near it, or sales left out for what differs from it.
@@ -378,6 +401,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       read.flatMap((r) => r.listings),
       read.flatMap((r) => r.sales),
       asOf,
+      deps.numbers ? await deps.numbers(userId) : null,
     );
     return { connected: true, areas: read.map((r) => r.area), homes, inRange, outOfRange, lookups: await lookups(settings, userId), asOf };
   }
@@ -416,7 +440,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     const found = await searchAreas(search, userId, true);
     if (!found.connected) return found;
     const asked = [...new Set(ids)].slice(0, MAX_CHECK);
-    const terms = { ...DEFAULT_DEAL_TERMS, targetProfit: search.targetProfit };
+    const person = deps.numbers ? await deps.numbers(userId) : null;
     const notFound: string[] = [];
     const deadline = deps.checkDeadlineMs ?? CHECK_DEADLINE_MS;
     const houseLimit = deps.houseLimitMs ?? HOUSE_LIMIT_MS;
@@ -441,7 +465,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
         home.checked = { status: "demo", message: data.fallback?.message ?? "Real sold prices could not be had for this home." };
         continue;
       }
-      const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: data.config, tiers: data.tiers, terms, withComps: true });
+      const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: data.facts.sqft, propertyTax: data.source.record.propertyTax }, found.asOf);
+      const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: data.config, tiers: data.tiers, terms, crew, withComps: true });
       home.checked = { status: "ok", screen, source: data.source };
     }
     const settings = await deps.rentcast(userId);

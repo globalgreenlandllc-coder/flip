@@ -1,4 +1,6 @@
 import type { GateReason, PropertyFacts, Report, RiskFlag } from "@/lib/engine/types";
+import { MoneyCostLines, MoneyPaidFor, PartnerLine } from "@/components/numbers/lines-table";
+import { shownDeal } from "@/lib/engine/shown";
 import { resaleWords } from "./resale";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectKey, SubjectSources } from "@/lib/listing/subject";
@@ -320,9 +322,13 @@ function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
   );
 }
 
-/** Every cost of the deal, then the resale value and what is left: "the full picture". */
+/**
+ * Every cost of the deal, then the resale value and what is left: "the full picture". In whole dollars that add up
+ * (lib/engine/shown.ts): the costs to the total project cost, and resale - total - a partner's share to the profit.
+ */
 export function DealTable({ report, demo = false }: { report: Report; demo?: boolean }) {
   const { deal } = report;
+  const shown = shownDeal(deal);
   const total = Math.max(1, deal.purchasePrice + deal.rehabWithReserve + deal.holdingCost + deal.financingCost + deal.closingBuy + deal.closingSell);
   const parts = [
     { label: "Purchase", value: deal.purchasePrice, colour: "bg-ink-950" },
@@ -332,14 +338,26 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
   return (
     <Block title="The full picture" demo={demo}>
       <div className="card p-5" data-deal-table>
-        <Row k="Purchase price" v={money(deal.purchasePrice)} />
-        <Row k="Renovation, with a reserve" v={money(deal.rehabWithReserve)} />
-        <Row k="Holding (taxes, insurance, utilities)" v={money(deal.holdingCost)} />
-        <Row k="Loan interest and points" v={money(deal.financingCost)} />
-        <Row k="Buying and selling costs" v={money(deal.closingBuy + deal.closingSell)} />
+        <Row k="Purchase price" v={money(shown.purchase)} />
+        <Row k="Renovation, with a reserve" v={money(shown.rehab)} />
+        {deal.lines && shown.money ? (
+          // Worked out line by line from the person's numbers (lib/engine/money.ts): every cost is shown, and the
+          // groups with the price and the renovation add up to the total project cost below.
+          <div className="my-2 rounded-[12px] border border-ink-200 px-4 py-1" data-deal-table-lines>
+            <MoneyCostLines lines={deal.lines} shown={shown.money} />
+          </div>
+        ) : (
+          <>
+            <Row k="Holding (taxes, insurance, utilities)" v={money(shown.rough?.holding ?? deal.holdingCost)} />
+            <Row k="Loan interest and points" v={money(shown.rough?.financing ?? deal.financingCost)} />
+            <Row k="Buying and selling costs" v={money(shown.rough?.closing ?? deal.closingBuy + deal.closingSell)} />
+          </>
+        )}
         <div className="my-2 border-t border-ink-200" />
-        <Row k="Total project cost" v={money(deal.totalCost)} bold />
-        <Row k={resaleWords(deal).label} v={money(deal.arv)} />
+        <Row k="Total project cost" v={money(shown.total)} bold />
+        <Row k={resaleWords(deal).label} v={money(shown.resale)} />
+        {/* A partner's share is not a cost: it comes off what the costs leave, on a line of its own. */}
+        {deal.lines && <PartnerLine lines={deal.lines} shown={shown} />}
         <div className={`mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 ${TONE[toneOf(dealStanding(deal))].soft}`} data-deal-table-profit data-tone={toneOf(dealStanding(deal))}>
           <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink-900">
             Profit at this price
@@ -361,6 +379,11 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
           ))}
         </div>
         <p className="mt-3 text-xs text-ink-500">Estimates before income tax. The reserve covers what photos cannot show.</p>
+        {deal.lines && (
+          <div className="mt-4 rounded-[12px] border border-ink-200 px-4 py-2" data-deal-table-paid>
+            <MoneyPaidFor lines={deal.lines} />
+          </div>
+        )}
       </div>
     </Block>
   );

@@ -74,6 +74,8 @@ export interface DataSource {
     soldOn: string | null;
     /** When the record was read from the provider (ISO). */
     readAt: string;
+    /** The newest year's property tax on the record, when it gives one (2026-11-30): a deal's holding cost uses a twelfth of it. */
+    propertyTax?: { year: number; total: number } | null;
   };
   search: {
     /** How far and how far back the search went in the end. */
@@ -408,7 +410,7 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
       tiers: REAL_SALES_TIERS.slice(0, went.tiers),
       source: {
         name: "RentCast",
-        record: { address: record.address, propertyType: record.propertyType, county: record.county, lastSale: record.lastSale, soldOn: record.lastSale ? null : (record.soldOn ?? null), readAt: looked.readAt.toISOString() },
+        record: { address: record.address, propertyType: record.propertyType, county: record.county, lastSale: record.lastSale, soldOn: record.lastSale ? null : (record.soldOn ?? null), readAt: looked.readAt.toISOString(), ...(record.propertyTax ? { propertyTax: record.propertyTax } : {}) },
         search: {
           radiusMiles: went.radiusMiles,
           months: went.months,

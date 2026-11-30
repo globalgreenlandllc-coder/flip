@@ -1,4 +1,6 @@
 import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, withGate } from "@/lib/engine";
+import { scopeCost } from "@/lib/engine/advisor";
+import { crewOf, dealTermsFor, type HouseFacts, type PersonNumbers } from "@/lib/numbers/terms";
 import type { PropertyFacts, RiskFlag } from "@/lib/engine";
 import { planRenovation } from "@/lib/engine/renovation";
 import { AREA_TIME_ZONE } from "@/lib/area";
@@ -54,6 +56,11 @@ export interface AnalyzeDeps {
   readPhotos: (photos: PhotoInput[], context: PhotoContext) => Promise<PhotoReading>;
   /** The key listing photos are signed with for the person (lib/pictures/listing-photo-store.ts). Absent: not signed. */
   photoKey?: () => Promise<string>;
+  /**
+   * The person's own numbers ("My numbers", lib/numbers): the deal is worked out from them, itemised. Absent: the six
+   * rough numbers every deal had before (DEFAULT_DEAL_TERMS), as a caller without them always got.
+   */
+  numbers?: (userId: string) => Promise<PersonNumbers>;
 }
 
 interface AnalyzeInput {
@@ -371,9 +378,30 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
 
     // The deal is worked out on what the PLANNED work reaches (renovation.ts afterPlanValue), not on the fully
     // renovated value: a plan that leaves a part below par does not sell for what a fully renovated house does.
+    // The deal's money: the person's own numbers when the route has them, with what this house says (its state by its
+    // zip code, its tax from the county record or else from the listing, the HOA dues the listing states). The
+    // renovation is the plan's at typical prices, or at the person's crew's.
+    const person = deps.numbers ? await deps.numbers(userId) : null;
+    const crew = person ? crewOf(person, input.deal) : 0;
+    const taxOnRecord = data.source?.record.propertyTax ?? null;
+    const taxListed = listing?.facts?.taxAnnual;
+    const hoaListed = listing?.facts?.hoaMonthly;
+    const house: HouseFacts = {
+      // Where it is, best first: the listing's address, the record's, the zip code (money.ts washingtonOf).
+      places: [address, data.source?.record.address, subject.submarket],
+      asOf,
+      ...(taxOnRecord
+        ? { taxAnnual: taxOnRecord.total, taxYear: taxOnRecord.year, taxSource: "record" as const }
+        : taxListed && !taxListed.loose && typeof taxListed.value === "number"
+          ? { taxAnnual: taxListed.value, taxSource: "listing" as const }
+          : {}),
+      ...(hoaListed && !hoaListed.loose && typeof hoaListed.value === "number" ? { hoaMonthly: hoaListed.value } : {}),
+    };
+    const terms = person ? dealTermsFor(person, { rehab: plan.rehab.likely, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
+    const rehabUsed = crew !== 0 ? scopeCost(plan, { costs: [], crewPct: crew }).rehab : plan.rehab.likely;
     const worked = evaluate({
       subject, sales: data.sales, asOf, config: data.config, tiers: data.tiers,
-      deal: { ...mergeDeal(DEFAULT_DEAL_TERMS, input.deal), askingPrice, rehab: plan.rehab.likely },
+      deal: { ...terms, askingPrice, rehab: rehabUsed, ...(crew !== 0 ? { crew } : {}) },
       resale: plan.afterPlanValue === undefined ? undefined : { afterPlan: plan.afterPlanValue, leftBelowPar: plan.leftBelowPar ?? [] },
     });
     // Real sold prices, and a method no area has been accuracy-tested with yet: the numbers may work, a GO may not be given.

@@ -6,7 +6,12 @@ import { SUBJECT_ADDRESS, fakeRentcast, record, soldHomes, subjectRecord } from 
 test("a record is reduced to what RenoFlip uses, and the owner is not among it", () => {
   const kept = recordFrom(subjectRecord({ garageSpaces: 2 }));
   assert.ok(kept);
-  assert.deepEqual(Object.keys(kept).sort(), ["address", "baths", "beds", "county", "garage", "id", "lastSale", "lat", "lng", "lotSqft", "propertyType", "soldOn", "sqft", "yearBuilt", "zip"]);
+  assert.deepEqual(Object.keys(kept).sort(), ["address", "baths", "beds", "county", "garage", "id", "lastSale", "lat", "lng", "lotSqft", "propertyTax", "propertyType", "soldOn", "sqft", "yearBuilt", "zip"]);
+  // The newest year's property tax is kept (2026-11-30: a deal's holding cost uses a twelfth of it); the assessed value is not.
+  assert.deepEqual(kept.propertyTax, { year: 2025, total: 5_200 });
+  assert.equal(recordFrom({ ...subjectRecord(), propertyTaxes: { "2023": { year: 2023, total: 4_000 }, "2024": { year: 2024, total: 4_400 }, x: { year: 2024, total: "9" }, y: { year: 1800, total: 5 } } })?.propertyTax?.total, 4_400);
+  assert.equal(recordFrom({ ...subjectRecord(), propertyTaxes: undefined })?.propertyTax, null);
+  assert.equal(recordFrom({ ...subjectRecord(), propertyTaxes: [1, 2] })?.propertyTax, null);
   // The day of the last sale stands by itself too: a record may give the day and not the price.
   assert.equal(kept.soldOn, kept.lastSale?.date);
   const unpriced = recordFrom(subjectRecord({ soldDaysAgo: 400, soldFor: 0 }));
@@ -16,7 +21,7 @@ test("a record is reduced to what RenoFlip uses, and the owner is not among it",
   assert.deepEqual([kept.sqft, kept.beds, kept.baths, kept.yearBuilt, kept.lotSqft, kept.garage, kept.zip, kept.propertyType], [1_800, 3, 2, 1984, 7_200, 2, "98000", "Single Family"]);
   assert.equal(kept.lastSale?.price, 365_000);
   assert.match(kept.lastSale!.date, /^\d{4}-\d{2}-\d{2}$/);
-  // Nothing of the owner, the legal description or the tax rolls survives the reader.
+  // Nothing of the owner, the legal description or the assessment survives the reader.
   assert.doesNotMatch(JSON.stringify(kept), /Madeup|PO Box|mailing|LOT 1 OF|assessor|480000/i);
 });
 

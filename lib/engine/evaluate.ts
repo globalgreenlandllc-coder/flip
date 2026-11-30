@@ -1,7 +1,8 @@
 import type { CompCriteria, DealInputs, MarketConfig, PropertyFacts, Report, RiskFlag, Sale } from "./types";
 import { estimateArv } from "./arv";
 import { RELAXATION_TIERS } from "./comps";
-import { evaluateDeal, fmt, wholeOffer } from "./deal";
+import { evaluateDeal, fmt, noPriceNarrative, wholeOffer } from "./deal";
+import { shownDeal } from "./shown";
 import { rehabFromCondition } from "./rehab";
 
 export interface EvaluateOptions {
@@ -31,7 +32,11 @@ export function evaluate(opts: EvaluateOptions): Report {
   const { subject, sales, asOf, config } = opts;
   const tiers = opts.tiers ?? RELAXATION_TIERS;
   const arv = estimateArv(subject, sales, asOf, config, { tiers });
-  const rehab = rehabFromCondition(subject.condition, subject.sqft, config);
+  // The renovation priced from the house's condition, at typical prices or at the person's crew's (DealInputs.crew).
+  // A renovation the caller gives is theirs as given: the crew is not taken off it again.
+  const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, config);
+  const crewOff = opts.deal.rehab === undefined && typeof opts.deal.crew === "number" && Number.isFinite(opts.deal.crew) ? 1 - opts.deal.crew : 1;
+  const rehab = crewOff === 1 ? typicalRehab : { low: typicalRehab.low * crewOff, likely: typicalRehab.likely * crewOff, high: typicalRehab.high * crewOff };
   const dealInputs: DealInputs = { ...opts.deal, rehab: opts.deal.rehab ?? rehab.likely };
   // The value the deal is worked out on: what the planned work reaches, or else the fully renovated value.
   const afterPlan = opts.resale && Number.isFinite(opts.resale.afterPlan) && Number.isFinite(arv.point) ? Math.min(opts.resale.afterPlan, arv.point) : null;
@@ -146,10 +151,26 @@ export function evaluate(opts: EvaluateOptions): Report {
     riskFlags.push({ code: "REHAB_FROM_CONDITION", message: `Rehab $${fmt(rehab.likely)} is a condition-tier estimate ($${fmt(rehab.low)} to $${fmt(rehab.high)}), not a photo-based scope. A ${Math.round(dealInputs.hiddenRiskReserve * 100)}% reserve was added on top.` });
   }
 
+  if (deal.lines) {
+    // Itemised: in whole dollars that add up, as the deal table shows them (lib/engine/shown.ts).
+    const shown = shownDeal(deal);
+    const m = shown.money!;
+    narrative.push(
+      `Deal: purchase $${fmt(shown.purchase)} + rehab $${fmt(shown.rehab)} + holding $${fmt(m.hold.total)} + financing $${fmt(m.lender.total)} + closing $${fmt(m.buy.total + m.sell.total)} = $${fmt(shown.total)} all-in against ${resaleName} $${fmt(shown.resale)}.` +
+        (deal.partnerCut ? ` The partner's ${Math.round((dealInputs.money?.partnerShare ?? 0) * 100)}% of what is left, $${fmt(shown.cut)}, comes off after the costs.` : ""),
+    );
+  } else {
+    // The six rough numbers: the sentence as it always was.
+    narrative.push(
+      `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against ${resaleName} $${fmt(deal.arv)}.`,
+    );
+  }
+  const target = deal.targetProfit ?? dealInputs.targetProfit;
   narrative.push(
-    `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against ${resaleName} $${fmt(deal.arv)}.`,
+    typeof deal.shortAtZero === "number"
+      ? noPriceNarrative(target, deal.shortAtZero)
+      : `Max allowable offer at $${fmt(target)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`,
   );
-  narrative.push(`Max allowable offer at $${fmt(dealInputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`);
 
   return { subject, asOf, arv, rehab, deal, riskFlags, narrative };
 }

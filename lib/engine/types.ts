@@ -1,3 +1,4 @@
+import type { HouseMoney, MoneyLines, MoneyTerms, MonthsRule } from "./money";
 /**
  * Core domain types for the flip evaluation engine.
  * The engine is pure: no I/O, no framework imports. Everything here is
@@ -188,6 +189,27 @@ export interface DealInputs {
   /** Sell-side closing incl. commissions as fraction of ARV. */
   closingSellPct: number;
   targetProfit: number;
+  /**
+   * The itemised money of the deal (2026-11-30, lib/engine/money.ts): how it is paid for, the lender's terms, and
+   * each buying, holding and selling cost as a line of its own. With it, the deal is worked out from these lines, and
+   * of the numbers above only the hold, the reserve and the target (its dollars) still count; the rest are kept as
+   * rough mirrors. Absent: a deal worked out with the six numbers above, as every deal was before.
+   */
+  money?: MoneyTerms;
+  /** What the house itself says about its costs (its state, its tax from the record, HOA dues, the closing day). */
+  house?: HouseMoney;
+  /**
+   * Whose numbers `money` are: the person's own saved ones, or the typical ones. Absent with `money`: changed for this
+   * one deal in Deal Studio, after it was worked out with one or the other.
+   */
+  moneyFrom?: "mine" | "typical";
+  /** Where `holdingMonths` came from, when it came from the rule (how heavy the work is) and not from the person. */
+  monthsRule?: MonthsRule;
+  /**
+   * The person's crew against typical prices that `rehab` already carries (0.15 = 15% cheaper). Kept so the
+   * renovation advisor opens on the same costs (lib/engine/advisor.ts). Absent or 0: typical prices.
+   */
+  crew?: number;
 }
 
 /**
@@ -243,11 +265,16 @@ export interface DealResult {
   financingCost: number;
   closingBuy: number;
   closingSell: number;
+  /** Every cost of the deal: what the resale must pay back. A partner's share is not among them (partnerCut). */
   totalCost: number;
+  /** A partner's share of the profit, taken after the costs: profit = resale - totalCost - partnerCut. Absent: none. */
+  partnerCut?: number;
   profit: number;
   /** Profit / cash-equivalent cost basis. */
   roi: number;
   maxAllowableOffer: number;
+  /** When no price makes the target (maxAllowableOffer below zero): how far a price of $0 misses it by. */
+  shortAtZero?: number;
   /** The profit the max offer was solved for. Absent on deals saved before 2026-11-28 (they did not keep it). */
   targetProfit?: number;
   askingVsMao: number;
@@ -283,6 +310,8 @@ export interface DealResult {
   costsBelowTypical?: CostBelowTypical[];
   /** The terms the deal was worked out with (2026-11-28, Deal Studio). Absent on deals saved before then. */
   terms?: DealTerms;
+  /** Every line of the deal's money, when it was worked out from itemised terms (DealInputs.money). */
+  lines?: MoneyLines;
 }
 
 export interface RehabRange {

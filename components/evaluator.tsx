@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useState } from "react";
 import type { Report } from "@/lib/engine/types";
 import { isDemoProvider } from "@/lib/data/demo";
@@ -20,13 +21,16 @@ function Field(props: { id: string; label: string; value: string | number; onCha
   );
 }
 
-/** Quick numbers: no photos, a renovation priced from the condition on record, assumptions to change. */
-export function Evaluator({ initial, initialProvider }: { initial: Report | null; initialProvider: string }) {
+/**
+ * Quick numbers: no photos, a renovation priced from the condition on record, assumptions to change. The lender's
+ * terms and the buying, holding and selling costs are the person's own (My numbers) or the typical ones; the target
+ * starts on theirs, and the project length follows the size of the renovation unless it is typed.
+ */
+export function Evaluator({ initial, initialProvider, target = 60000, mine = false }: { initial: Report | null; initialProvider: string; target?: number; mine?: boolean }) {
   const [askingPrice, setAskingPrice] = useState(749000);
   const [rehab, setRehab] = useState<string>("");
-  const [targetProfit, setTargetProfit] = useState(60000);
-  const [holdingMonths, setHoldingMonths] = useState(6);
-  const [rate, setRate] = useState(11);
+  const [targetProfit, setTargetProfit] = useState(target);
+  const [holdingMonths, setHoldingMonths] = useState<string>("");
   const [report, setReport] = useState<Report | null>(initial);
   // The renovation figure the shown result was run with (null: the condition's estimate), so its plan tab says so.
   const [ranRehab, setRanRehab] = useState<number | null>(null);
@@ -49,8 +53,8 @@ export function Evaluator({ initial, initialProvider }: { initial: Report | null
             askingPrice,
             rehab: rehab === "" ? undefined : Number(rehab),
             targetProfit,
-            holdingMonths,
-            financing: { rate: rate / 100, ltc: 0.85, points: 0.02 },
+            // Empty: the months My numbers gives the size of the renovation. A typed "six" is not a number, and the server says so.
+            holdingMonths: holdingMonths.trim() === "" ? undefined : Number(holdingMonths),
           },
         }),
       });
@@ -64,7 +68,7 @@ export function Evaluator({ initial, initialProvider }: { initial: Report | null
     } finally {
       setBusy(false);
     }
-  }, [askingPrice, rehab, targetProfit, holdingMonths, rate]);
+  }, [askingPrice, rehab, targetProfit, holdingMonths]);
 
   return (
     <div className="space-y-8">
@@ -79,8 +83,13 @@ export function Evaluator({ initial, initialProvider }: { initial: Report | null
         <Field id="asking" label="Purchase price" prefix="$" value={askingPrice} onChange={(v) => setAskingPrice(Number(v))} />
         <Field id="rehab" label="Renovation" prefix="$" value={rehab} onChange={setRehab} placeholder="auto" />
         <Field id="target" label="Target profit" prefix="$" value={targetProfit} onChange={(v) => setTargetProfit(Number(v))} />
-        <Field id="hold" label="Project length" suffix="mo" value={holdingMonths} onChange={(v) => setHoldingMonths(Number(v))} />
-        <Field id="rate" label="Loan interest" suffix="%" value={rate} onChange={(v) => setRate(Number(v))} />
+        <Field id="hold" label="Project length" suffix="mo" value={holdingMonths} onChange={setHoldingMonths} placeholder="auto" />
+        <p className="col-span-2 self-end text-xs leading-snug text-ink-500 md:col-span-1" data-quick-numbers>
+          {mine ? "Your lender and costs: " : "Typical lender and costs: "}
+          <Link href="/app/numbers" className="font-semibold text-ink-700 underline underline-offset-2">
+            My numbers
+          </Link>
+        </p>
         <div className="flex items-end">
           <button type="submit" disabled={busy} className="btn-accent w-full">
             {busy ? "Running…" : "Run the numbers"}

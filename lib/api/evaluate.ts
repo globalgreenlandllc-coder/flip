@@ -4,6 +4,8 @@ import { DEMO_WARNING, isDemoProvider, type Providers } from "@/lib/data";
 import { admit, type Admission, type UsageLimits, type UsageStore } from "@/lib/usage/limits";
 import { json } from "./analyze";
 import { InputError, mergeDeal, readAsOf, readDeal, readSales, readSubject, readText } from "./inputs";
+import { rehabFromCondition } from "@/lib/engine/rehab";
+import { crewOf, dealTermsFor, type PersonNumbers } from "@/lib/numbers/terms";
 
 /**
  * POST /api/v1/evaluate: the numbers without photos. Session, database and
@@ -26,6 +28,8 @@ export interface EvaluateDeps {
   limits: () => UsageLimits;
   now: () => Date;
   providers: () => Providers;
+  /** The person's own numbers ("My numbers"). Absent: the six rough numbers every deal had before. */
+  numbers?: (userId: string) => Promise<PersonNumbers>;
 }
 
 export function createEvaluateHandler(deps: EvaluateDeps) {
@@ -80,7 +84,15 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       if (!subject) return json({ error: "Provide `subject` facts or an `address` the parcel provider can resolve." }, 400);
 
       const sales = input.sales ?? (await providers.sales.salesNear(subject, 2.5, 18, asOf));
-      const report = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...mergeDeal(DEFAULT_DEAL_TERMS, input.deal), askingPrice } });
+      // The person's own numbers when the route has them. A renovation they typed is theirs as typed; one priced from
+      // the house's condition is at typical prices, or at their crew's.
+      const person = deps.numbers ? await deps.numbers(userId) : null;
+      const typed = input.deal.rehab;
+      const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
+      const crew = person && typed === undefined ? crewOf(person, input.deal) : 0;
+      const terms = person ? dealTermsFor(person, { rehab: typed ?? typical, rehabTyped: typed !== undefined, sqft: subject.sqft, house: { places: [input.address, subject.submarket], asOf }, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
+      // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
+      const report = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) } });
 
       // The caller's own facts and sales are theirs to vouch for; ours are a demo until a real provider is connected.
       const ours = !input.subject || !input.sales;

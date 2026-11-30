@@ -64,11 +64,13 @@ returns a JSON 401.
 | `/app/deals`, `/app/deals/[id]` | Saved deals per user: cards with search and verdict filters; one deal's result |
 | `/app/find` | Deal finder; `?zips=98103,98117` fills in the zip codes (the landing page's box) and searches nothing |
 | `/app/quick` | Deal math without photos |
+| `/app/numbers` | My numbers: how the person pays for a flip and what buying, holding and selling cost them (see "My numbers") |
 | `/app/extension` | The Chrome extension and the bookmark |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
 | `POST /api/v1/evaluate` | Facts + deal terms → report |
+| `GET`, `PUT`, `DELETE /api/v1/numbers` | The person's own numbers: read, save, back to typical |
 
 Links made before the analysis had its own address (the extension's button, the bookmark, the deal finder) carry
 their listing in the query string to `/app`; `/app` forwards any such link to `/app/analyze` with the same query.
@@ -108,7 +110,7 @@ scraped description) is passed over; it no longer takes every other deal's scena
 
 Opening Home runs nothing: no analysis, no lookup, no call to the app's API. What could not be read is said as
 that, never as a zero. The sidebar follows the same order (`components/app/nav.tsx`): Home, Find deals, Check a
-house, My deals, then Quick numbers and the Browser button, and Admin for an admin.
+house, My deals, then Quick numbers, My numbers and the Browser button, and Admin for an admin.
 
 ### The admin's maps
 
@@ -953,7 +955,7 @@ the resale the analysis found: an estimate is "by the estimate for this plan", a
 |---|---|---|
 | Purchase price (field, slider, "Use the most to offer") | profit, margin, returns, cash needed, verdict | the resale value, the most to offer |
 | Timeline (months) | holding and loan cost, profit, one more month | the resale value |
-| Target profit, rate, loan-to-cost, points, holding, buying and selling costs, reserve | the costs, the most to offer (it is solved for the target), profit | the resale value |
+| Target profit, the reserve, and each line of the deal's money (how it is paid for, the lender's terms, buying, selling and holding costs: see "My numbers"); on a deal worked out before 2026-11-30, the rate, loan-to-cost, points, holding, buying and selling percentages | the costs, the most to offer (it is solved for the target), profit | the resale value |
 | A line's cost, "my crew is cheaper by __%" (up to 50%) | the renovation, profit | the resale value |
 | A line's scope (Leave / Refresh / Replace), an approach card, "Find highest profit" | the renovation; the resale only as below | — |
 
@@ -1002,10 +1004,128 @@ marks (DEMO, UNTESTED, ESTIMATE, costs below the typical range). It never holds 
 the print styles in `app/globals.css`: every part of the analysis and every room, one after another, without the app's
 frame.
 
+## My numbers
+
+A flipper says once how they work, and every deal RenoFlip works out for them is worked out with it, line by line
+(2026-11-30). Before this a deal knew six rough numbers, the same for everybody: one loan-to-cost on price and work, a
+rate, points, a buying percentage, a selling percentage and a monthly holding cost. Those are still the engine's
+`DEFAULT_DEAL_TERMS`, and a deal worked out with them works out the same for ever; they are what a caller of the API
+gets when it sends any of them.
+
+**The page** (`/app/numbers`, "My numbers" in the sidebar). The first time it is a guided setup, one group of
+questions a step, the typical value filled in for each and one line saying what it is and who usually pays it: how you
+pay for a flip, the lender, when you buy, when you sell, while you hold, your crew and your target. Every step has
+"Use typical numbers for now"; "Skip for now" leaves with nothing saved. After the first save the same page is the
+editor, with a summary on top and "Reset to typical" on each group. Beside the fields an EXAMPLE (a made-up house, said
+to be) is worked out with the numbers on the screen by the same engine as a real deal, so each number shows what it
+does. A person who has saved nothing is offered the setup once, on Home and on the analysis page (whether they have
+is read on the server with the page); it never stands in the way.
+
+**What it holds** (`lib/engine/money.ts` `MoneyTerms`; every field, its bounds and its words in
+`lib/numbers/fields.ts`):
+
+| Group | Numbers |
+|---|---|
+| How I pay | a lender, a private lender (same terms), all cash, or a partner's cash; a partner's share of the profit |
+| My lender | rate, points, the share of the price and of the work it funds, its limit against the resale value, flat fees, the fee and number of draws, interest on the whole loan or only on money drawn |
+| When I buy | escrow / closing fee (your half), title and recording, inspection and other |
+| When I sell | agents' commission, the local excise rate (Washington) or a transfer tax (elsewhere), escrow / closing fee (your half), the owner's title policy and a discount on it, staging, credits to the buyer |
+| While I hold | property tax, insurance, utilities, HOA dues; the months by kind of work (cosmetic, market-ready, heavy) and the months of them on the market |
+| My crew and my target | the crew's prices against typical (±50%), the profit a deal must make (dollars, and/or a share of the resale: the greater), the reserve |
+
+**How a deal is worked out from them** (`moneyCosts`):
+
+- *The loan* is the LOWER of two limits: the shares of the price and of the work, and the cap against the resale
+  value. The lines say which one decided it, and the down payment that follows. The work's share is of the
+  renovation budget: the reserve for what photos cannot show is never lent, and is the flipper's own cash.
+- *Interest* on the whole loan from day one, or only on money drawn. For the second, the work's part of the loan is
+  taken as drawn evenly across the months of work (the hold less the months on the market), so half of it is out on
+  average while the work goes on and all of it while the house sells. That is an assumption, said on the screen; a
+  lender's own draw schedule differs.
+- *Washington's excise tax* is not a number anyone types. The state part is worked out from the sale price by the
+  Department of Revenue's graduated table, band by band (1.1% to $525,000, 1.28% to $1,525,000, 2.75% to $3,025,000,
+  3% above; the bands' tops move to $551,000 / $1,551,000 / $3,051,000 for a sale closing on or after 2027-01-01), and
+  the person's local rate is added. The sale is taken to close on the day of the analysis plus the months held, and
+  the line names the table and that month. A house outside Washington gets the person's own transfer tax rate (0 until
+  they set it, and the line says so): RenoFlip has no other state's table. Whether a house is in Washington is read
+  from the first place that says (the typed address, the record's address, the zip code searched): in each the state
+  first (a state name after a comma, or a two-letter code where a city part ends: after a comma or before a zip code,
+  never at the end of a street line, so "8512 20th Ave NE" is not Nebraska nor "123 Maple Ct" Connecticut), then a zip
+  code only where it ends the address (98001 to 99403), so a house number is never taken for a zip code
+  (`washingtonOf`). When none says, the person's own "where I flip".
+- *Property tax* a month is the person's own number when they give one; else a twelfth of the year's tax on the
+  county record, when the data provider gives it (RentCast's `propertyTaxes`: the newest year); else a twelfth of the
+  tax the listing states; else a typical share of the price. The line says which.
+- *The months* follow how heavy the work is: its typical cost a square foot (up to $30 cosmetic, up to $58
+  market-ready, above that heavy: `SCOPE_PER_SQFT`, drawn from the engine's own condition tiers) picks the person's
+  months for that kind of work. The 3 / 5 / 7 are RenoFlip's starting guess, not a measured figure, and the screens
+  say so: the result records the rule (`terms.monthsRule`, with `typed` when the renovation was the one typed) and
+  Deal Studio says it under the months (`studio.ts` `monthsRuleWords`): "your months" when the numbers are the
+  person's, even where they equal RenoFlip's, and "RenoFlip's starting guess" only with the typical numbers; the cost a
+  square foot "at typical prices" unless the renovation was typed. In Deal Studio, a scope other than the analysis'
+  takes its own kind's months on the approach cards, in "Find highest profit" and once it is in use alike (`advisor.ts` `scopeInputs`), until the person
+  moves the timeline themselves.
+- *A partner's share* is not a cost: it comes off what every cost leaves, as a line of its own after the total
+  project cost, so the groups add up to the total and resale less total less share is the profit. A loss is not
+  shared.
+- *The most to offer* has no formula any more (the loan's two limits and the tax table make the profit a broken line
+  in the price): it is found by halving, to well under a cent, on a profit that only falls as the price rises
+  (`solveOffer`). What is shown is still `wholeOffer`: whole dollars, rounded down.
+- *The downside* (resale 10% lower, the work 20% higher) keeps the loan as it was sized on the resale and the work
+  expected: a house that sells for less was still lent against the value expected, and work that runs over is not
+  lent more for.
+- *The crew.* The renovation plan keeps typical prices; the deal uses them at the crew's (`DealInputs.crew`), and
+  the advisor opens on the same costs. It applies to the whole price of a job, as Deal Studio's "my crew is cheaper
+  by" always has; splitting labor from materials waits for the price list.
+- *Not modelled:* a transfer tax paid when buying (some states and counties charge the buyer; the rate in My
+  numbers is applied to the sale only), a loan's extension fees past its term (the interest is counted for every
+  month held, no fee for going past the term), tax on the profit.
+
+**The typical numbers** (`TYPICAL_MONEY`) are what a person starts from: a lender at 10.5% and 2 points funding 90% of
+the price and 100% of the work up to 75% of the resale, $2,500 of flat fees, 4 draws at $200, interest on the whole
+loan; escrow about $1,200 a side up to $500,000 and a little more above, $600 of title and recording, $500 of
+inspection; agents at 5%, 0.5% local excise, the owner's policy at 0.4% of the sale; tax at 1% of the price a year
+where no record gives it, $150 of insurance and $250 of utilities a month; 3, 5 and 7 months by kind of work, 2 of
+them on the market; a $60,000 target and a 12% reserve. They were gathered from public pages on 2026-11-30; many are
+lender marketing or ballpark figures, and the escrow and title amounts could not be read off any filed rate sheet.
+None is a quote or a fee schedule, the screens call each one "typical" until the person sets their own, and a
+lender's term sheet always wins. `TYPICAL_FOR_EVERYONE` is the one switch that says whether a person who has saved
+nothing gets these (on) or the six rough numbers (off).
+
+**Where they are used.** The full analysis, Quick numbers and each home of Find deals (so "hot" means hot for this
+person, against their own target), through one function (`lib/numbers/terms.ts` `dealTermsFor`). The result records
+the terms it used (`DealResult.terms.money`, with what the house said: `terms.house`, and whose they were:
+`terms.moneyFrom`) and every line it came to (`DealResult.lines`),
+so the full deal math, the export and print show each line, and a saved deal never changes by itself. Deal Studio's
+"Target & assumptions" shows the same lines for the one deal, each marked "from My numbers" (or "typical") until it is
+changed there. When the person's saved numbers are no longer the ones a deal shows, it offers "Work it again with my
+current numbers": a change on the screen, saved only when the person saves the scenario. The page reads the person's
+numbers on the server (`MyNumbersProvider`), so the Studio asks nothing of the server for them. A deal worked out with the
+six rough numbers opens on them, with its old editor, and can be taken over the same way.
+
+**Shown in dollars that add up** (`lib/engine/shown.ts`). The deal table and its lines are rounded so that each list
+adds up to the total it shows (largest remainder): the lines of a group to the group, the price, the renovation and
+the groups to the total project cost, and resale less total less a partner's share to the profit. The price, the
+renovation, the resale and the profit are the dollars every other screen shows; the figures the table alone shows (the
+groups, their lines, the total, a partner's share) take up the rounding, within $2 of the exact one and nearly always
+within $1. The narrative's sum of an
+itemised deal is rounded the same way. Display only: the deal's figures, the export's and the stored ones, are exact.
+The export's flat fields carry the partner's share too (`partnerCut`).
+
+**Old deals in today's words** (`lib/engine/deal.ts` `inTodaysWords`). A deal saved before 2026-11-30 where no price
+makes the target said a negative offer ("Offer $-11,701 or walk."); today's results say how far even $0 misses it. The
+result screen and the export rebuild the old sentences from the deal's own stored figures, so one card never says
+both. The stored row is never rewritten, and no figure changes.
+
+**Whose they are.** One row a person (`PersonNumbers`: the document as JSON text, checked field by field on the way
+in by `lib/numbers/schema.ts`). `GET`, `PUT` and `DELETE /api/v1/numbers` read, save and reset the session's person's
+row; there is no id to send. The document carries its version (`v: 1`); one of another version, one that cannot be read, or a
+database out of reach gives the typical numbers for that request, never a failed page or analysis.
+
 ## Layout
 
 ```
-lib/engine/     pure TypeScript, no I/O: comps, ceiling, arv, deal, rehab, renovation, evaluate
+lib/engine/     pure TypeScript, no I/O: comps, ceiling, arv, deal, money (a deal's itemised costs), rehab, renovation, evaluate
 lib/vision/     Claude vision photo assessment (structured output) + photo fetcher
 lib/listing/    what a listing page says: html.ts scans it, listing-facts.ts reads facts and description,
                 fetch-listing.ts the headline and photos, read-listing.ts fetches, subject.ts picks what the
@@ -1015,10 +1135,12 @@ lib/data/       where the sold homes and property records come from: rentcast.ts
                 synthetic-provider.ts (the demo), demo.ts = "is this a demo, or real and untested?"
 lib/net/        safe-fetch.ts: the only way the server fetches an address a person supplied
 lib/usage/      per-person limits and the UsageRun log (limits.ts rules, prisma-store.ts storage)
+lib/numbers/    "My numbers": fields.ts (every number, its bounds and words), schema.ts (the server's check),
+                terms.ts (which terms a new deal gets), store.ts (one row a person)
 lib/api/        the two API routes without their plumbing (testable), and input checks
 app/            landing, auth pages, app shell (/app), API routes
 components/     report views, analyzer, evaluator, app shell pieces
-prisma/         Deal, UsageRun, DataRequest and DataCache models (Postgres)
+prisma/         Deal, UsageRun, DataRequest, DataCache, Visit and PersonNumbers models (Postgres)
 scripts/        demo.mts, backtest.mts, rentcast-check.mts
 docs/           DATA.md (sources, calibration), DEMO-PHOTOS.md
 ```

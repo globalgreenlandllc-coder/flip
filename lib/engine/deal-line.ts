@@ -77,9 +77,11 @@ export const dealTone = (d: ToneInput): DealTone => toneOf(dealStanding(d));
  * home is never green in Find deals and amber in its full analysis for the downside alone. Null: nothing to value it
  * against. (The first look guesses the repair; the full analysis prices it from the photos and may come out lower.)
  */
-export function screenStanding(screen: { profit: number | null; worstCaseProfit: number | null; maxOffer: number | null }, askingPrice: number, targetProfit: number): Standing | null {
+export function screenStanding(screen: { profit: number | null; worstCaseProfit: number | null; maxOffer: number | null; target?: number | null }, askingPrice: number, targetProfit: number): Standing | null {
   if (screen.profit === null || screen.maxOffer === null) return null;
-  return dealStanding({ profit: screen.profit, targetProfit, purchasePrice: askingPrice, maxAllowableOffer: screen.maxOffer, worstCaseProfit: screen.worstCaseProfit ?? undefined });
+  // The profit the screen itself was held to, when it says (a person's target may be a share of the resale: My numbers).
+  const target = typeof screen.target === "number" && Number.isFinite(screen.target) ? screen.target : targetProfit;
+  return dealStanding({ profit: screen.profit, targetProfit: target, purchasePrice: askingPrice, maxAllowableOffer: screen.maxOffer, worstCaseProfit: screen.worstCaseProfit ?? undefined });
 }
 
 /** The words that go with the colour, so the colour is never the only thing that says it. */
