@@ -152,6 +152,8 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 .btn-accent { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; border-radius: 6px; border: 1px solid var(--color-orange); background: var(--color-orange); color: #111416; font-size: 0.875rem; font-weight: 700; padding: 0.6875rem 1.1875rem; white-space: nowrap; transition: background 160ms ease, transform 160ms ease; }
 .btn-accent:hover:not(:disabled) { background: #ff805b; border-color: #ff805b; transform: translateY(-1px); }
 .btn-accent:disabled { opacity: 0.55; cursor: not-allowed; }
+/* A button at work (aria-busy) keeps its colour: it is busy, not unavailable. */
+.btn-accent[aria-busy="true"]:disabled { opacity: 1; cursor: progress; }
 
 .tabular { font-variant-numeric: tabular-nums; }
 

@@ -428,16 +428,23 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
               <label className="label" htmlFor="asking">Asking price</label>
               <input id="asking" className="input" placeholder="from listing if readable" inputMode="numeric" value={house.price} onChange={(e) => { const price = e.target.value; setHouse((now) => ({ ...now, price })); }} />
             </div>
-            <button type="submit" disabled={!!status} className="btn-accent mt-auto w-full">
+            {/* While a run is going the button keeps a short word, and the step it is on is said under it: a step's
+                sentence is longer than this column is wide, and the button's text does not wrap. */}
+            <button type="submit" disabled={!!status} aria-busy={status ? true : undefined} className="btn-accent mt-auto w-full">
               {status ? (
                 <>
-                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  {status}
+                  <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-ink-950/25 border-t-ink-950" aria-hidden />
+                  Analyzing…
                 </>
               ) : (
                 "Analyze this house"
               )}
             </button>
+            {status && (
+              <p className="-mt-2 text-center text-xs text-ink-700" role="status" aria-live="polite" data-form-status>
+                {status}
+              </p>
+            )}
             {usage && (
               <p data-usage className={`-mt-2 text-center text-xs ${usage.used >= usage.limit ? "font-medium text-pass" : "text-ink-500"}`}>
                 {usage.used} of {usage.limit} analyses used this month
