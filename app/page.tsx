@@ -37,7 +37,7 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
     q: "What counts as a full analysis?",
     a: `A run in which the photos were read. The free plan gives each person ${monthlyAnalyses} a month. A run that ends before the photos are read (no photos, no price, a listing site that would not give its page) does not count. Neither do Quick numbers${realSales ? ", Find deals searches" : ""} or anything you change in Deal Studio afterwards.`,
   },
-  { q: "What happens when I change the sample's price?", a: "The buying costs, the loan interest and the profit are worked out again together, by the same engine a result runs on, and the profit turns green, amber or red: it makes the target, it is under it, or it is a loss. The most you can offer stays where it is: it comes from the resale value, the work and the target, not from the price, and the line on the slider shows where your price sits against it. Choosing more or less renovation changes the sample's work, its resale value and its hold together." },
+  { q: "What happens when I change the sample's price?", a: "The buying costs, the loan interest and the profit are worked out again together, by the same engine a result runs on, and the profit turns green, amber or red by a result's own rule: green when it makes the target and still leaves a profit if the house sells for 10% less and the work costs 20% more, amber when it is a profit short of either, red when nothing is left. The most you can offer stays where it is: it comes from the resale value, the work and the target, not from the price, and the line on the slider shows where your price sits against it. Choosing more or less renovation changes the sample's work, its resale value and its hold together." },
   realSales
     ? { q: "Where do the comps come from?", a: "From county public records of sold homes, read through a data service. Each sale used is shown with its address, its date and its price, so you can check it. When a house cannot be looked up (no address, no record of it, or the month's lookups are used up), the result falls back to made-up demo data and is marked DEMO. The photo reading is always real." }
     : { q: "Where do the comps come from?", a: "Here they are demo data: the sales behind the resale numbers are made up, and every number built on them is marked DEMO. Real recorded-sale data is being connected next, one area at a time. The photo reading is real today." },
@@ -51,7 +51,7 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
     ? [
         {
           q: "How does Find deals decide a home is hot?",
-          a: "It compares each home for sale with homes of its kind sold within a mile in the last year, in the ZIP codes you search, takes off the repair you chose and every cost of the deal, and calls a home hot when at least the profit you asked for is left at the asking price. It is a first look, not a verdict: no photos are read, the repair is your guess, and public records run about three months behind. A hot home is a home to look at. Check it with a full analysis before you offer.",
+          a: "It compares each home for sale with homes of its kind sold within a mile in the last year, in the ZIP codes you search, takes off the repair you chose and every cost of the deal, and calls a home hot when at least the profit you asked for is left at the asking price. That profit is coloured by a result's own rule: green only if it would still be a profit with the value 10% lower and the repair 20% higher, amber if not. It is a first look, not a verdict: no photos are read, the repair is your guess, and public records run about three months behind. A hot home is a home to look at. Check it with a full analysis before you offer.",
         },
       ]
     : []),
@@ -171,7 +171,7 @@ function Ticks({ items }: { items: string[] }) {
     <ul className="space-y-2.5 text-[15px] leading-relaxed text-[#2a303b]">
       {items.map((i) => (
         <li key={i} className="flex gap-2.5">
-          <Icon name="check" className="mt-1 h-4 w-4 shrink-0 text-[var(--good)]" strokeWidth={2.4} />
+          <Icon name="check" className="mt-1 h-4 w-4 shrink-0 text-good" strokeWidth={2.4} />
           <span>{i}</span>
         </li>
       ))}
@@ -243,7 +243,7 @@ export default async function Landing() {
               <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b]" data-hero-facts>
                 {[`Free plan: ${analyses}`, "No card", "About a minute per house"].map((t) => (
                   <li key={t} className="flex items-center gap-1.5">
-                    <Icon name="check" className="h-4 w-4 text-[var(--good)]" strokeWidth={2.4} />
+                    <Icon name="check" className="h-4 w-4 text-good" strokeWidth={2.4} />
                     {t}
                   </li>
                 ))}
@@ -430,7 +430,7 @@ export default async function Landing() {
               <div>
                 <div className="flex flex-wrap items-baseline gap-3">
                   <h3 className="text-lg font-bold">Free plan</h3>
-                  <span className="rounded-full bg-[var(--good-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--good)]">The only plan today</span>
+                  <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-[11px] font-bold text-good">The only plan today</span>
                 </div>
                 <div className="mt-4 text-[44px] font-semibold leading-none tracking-[-0.05em]">
                   $0 <span className="text-sm font-normal tracking-normal text-[#596170]">a month</span>

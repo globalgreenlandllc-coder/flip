@@ -92,14 +92,15 @@ what to offer, what to renovate, how much you put in and what you would make. Th
 - **Two ways in** (`start-box.tsx`): a listing's link (`/app/analyze?link=`) or zip codes (`/app/find?zips=`,
   `lib/finder/start.ts`). Both only fill in a form; nothing is read or searched until the person presses the button
   there. A signed-out visitor signs in first and lands where they were going.
-- **A sample result** (`sample-deal.tsx`), marked SAMPLE DATA and worked out by the function a result's own screen
-  uses (`liveNumbers`), reading the way a result reads: For sale at → Offer up to → Put in → Sells for about → You make
-  about. The profit wears one of three colours with its words (`--good`, `--thin`, `--bad` in `app/globals.css`): green
-  when it makes the target, amber when it is under it, red when it is a loss, by the engine's own comparisons. The band
-  under it says the engine's own verdict in plain words, so a profit that makes the target and fails the downside test
-  is not shown as a plain yes; and the line beside it says what a real house's result says instead (UNTESTED and CHECK
-  FIRST on real sold prices, never "the numbers work"). A bar shows where the sale price goes; a slider moves the
-  price, three chips the renovation level.
+- **A sample result** (`sample-deal.tsx`), marked SAMPLE DATA, reading the way a result reads: For sale at → Offer
+  up to → Put in → Sells for about → You make about. Nothing in it is worked out or worded a second way: the figures
+  are the result screen's own (`liveNumbers`), the offer is `wholeOffer`, the gap to it `offerGap`, where the deal
+  stands with its colour and words `dealStanding` / `toneOf` / `toneWords` with the result's chips
+  (`components/ui/tone.tsx`: green only where the target is made and the downside holds, amber for a profit short of
+  either, red for none), and the sentence under the line is `dealSentences`, the one a result says (see "The deal in
+  one line"). Under it the panel says what a real house's result carries besides: UNTESTED and CHECK FIRST on real
+  sold prices, DEMO on demo sales. A bar shows where the sale price goes; a slider moves the price, three chips the
+  renovation level.
 - **How it works**, the two ways in again in full, a before-and-after of two AI-made concept pictures (labelled as
   illustrations; the line can be dragged on the picture), which level of work pays, what each verdict means.
 - **Pricing**: the Free plan first, with the number of full analyses the server enforces (`limitsFromEnv`), then the
