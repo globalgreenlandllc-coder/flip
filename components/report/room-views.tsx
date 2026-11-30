@@ -6,6 +6,8 @@ import type { CategoryKey, PlanItem, RenovationPlan, ScopeOption } from "@/lib/e
 import { choiceKeys } from "@/lib/engine/advisor";
 import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots, SHARED_LINE, type PhotoSlot, type RoomKind } from "@/lib/engine/rooms";
 import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
+import { lookInPlan, roomLooks, type LooksAdvisor, type RoomLook } from "@/lib/pictures/looks";
+import { createHouseRun, houseList, runSummary, type HouseList, type HouseRun, type HouseRunState, type JobResult, type SkipWhy } from "@/lib/pictures/house-run";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
@@ -15,8 +17,8 @@ import type { Studio } from "./studio";
 import { needsResale, onOwnResale } from "@/lib/engine/own-resale";
 import { resaleIsEstimate } from "./resale";
 import type { PhotosUsed } from "./result-view";
-import { RoomPicture, type PictureKit } from "./room-pictures";
-import type { PictureLine } from "@/lib/pictures/prompt";
+import { picturesLeft, roomPics, tilePicture, type RoomPics } from "@/lib/pictures/room-pics";
+import { RoomPicture, pictureFile, requestPicture, type LookTab, type PictureKit, type PictureNote } from "./room-pictures";
 
 type Room = PhotoAssessment["rooms"][number];
 
@@ -98,15 +100,16 @@ function RoomPhotos({ room, list, at, setAt, quiet, onBroken }: { room: Room; li
  * "Add your own photo of this room": a photo from this device, shown in the room and used for its pictures instead of
  * the one there (it stays in this browser until a picture is made from it, which keeps it with that picture).
  */
-function AddRoomPhoto({ label, onPick, onClear }: { label: string; onPick(file: File): void; onClear: (() => void) | null }) {
+function AddRoomPhoto({ label, onPick, onClear, disabled }: { label: string; onPick(file: File): void; onClear: (() => void) | null; disabled: boolean }) {
   return (
     <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs print:hidden">
-      <label className="cursor-pointer font-semibold text-ink-950 underline" data-room-add-photo>
+      <label className={`font-semibold text-ink-950 underline ${disabled ? "pointer-events-none opacity-50" : "cursor-pointer"}`} data-room-add-photo>
         {label}
         <input
           type="file"
           accept="image/*"
           className="sr-only"
+          disabled={disabled}
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f && f.type.startsWith("image/")) onPick(f);
@@ -116,7 +119,7 @@ function AddRoomPhoto({ label, onPick, onClear }: { label: string; onPick(file: 
         />
       </label>
       {onClear && (
-        <button type="button" onClick={onClear} className="font-semibold text-ink-950 underline" data-room-add-photo-clear>
+        <button type="button" onClick={onClear} disabled={disabled} className="font-semibold text-ink-950 underline disabled:opacity-50" data-room-add-photo-clear>
           Use the photo from the analysis again
         </button>
       )}
@@ -125,21 +128,14 @@ function AddRoomPhoto({ label, onPick, onClear }: { label: string; onPick(file: 
 }
 
 /**
- * A room's photo area: its photos as the analysis read them (lib/engine/rooms.ts roomSlots), a photo the person adds
- * here, and, where pictures are set up, the AI picture of the room made from the photo on show.
+ * The photos a room view can show, and what it says when it has none: the room's photos as the analysis read them
+ * (lib/engine/rooms.ts roomSlots), or a photo the person added here. The room's own photos first; a photo the reading
+ * also tied to other rooms is shown only when the room has none of its own, and then captioned with every room it was
+ * tied to — never as this room's photo.
  */
-function RoomPhotoArea({ room, others, slots, matched, sourced, savedDeal, pictures, lines }: { room: Room; others: Room[]; slots: PhotoSlot[]; matched: boolean; sourced: boolean; savedDeal: boolean; pictures?: PictureKit; lines: PictureLine[] }) {
-  const [at, setAt] = useState(0);
-  // A photo the person added in this room: this browser's link to it, and the name its pictures keep for it.
-  const [added, setAdded] = useState<{ url: string; key: string } | null>(null);
-  const [broken, setBroken] = useState<string[]>([]);
-  // The added photo's link is this browser's own, let go when it is replaced or the view goes.
-  useEffect(() => (added ? () => URL.revokeObjectURL(added.url) : undefined), [added]);
+function photosOf(room: Room, others: Room[], slots: PhotoSlot[], matched: boolean, sourced: boolean, savedDeal: boolean, added: { url: string; key: string } | null, broken: string[]): { list: RoomPhoto[]; quiet: string } {
   const match = roomSlots(room.photoIndexes, matched ? slots : [], others);
   const ok = (url: string) => !broken.includes(url);
-  const onBroken = useCallback((url: string) => setBroken((b) => (b.includes(url) ? b : [...b, url])), []);
-  // The room's own photos first; a photo the reading also tied to other rooms is shown only when the room has none of
-  // its own, and then captioned with every room it was tied to — never as this room's photo.
   const own = match.shown.filter((s) => ok(s.url)).map((s): RoomPhoto => ({ ...s, with: null }));
   const sharedOnes = match.shared.filter((s) => ok(s.slot.url)).map((s): RoomPhoto => ({ ...s.slot, with: s.with }));
   const list: RoomPhoto[] = added ? [{ url: added.url, from: "own", key: added.key, with: null, added: true }] : own.length > 0 ? own : sharedOnes;
@@ -158,27 +154,7 @@ function RoomPhotoArea({ room, others, slots, matched, sourced, savedDeal, pictu
             : match.hidden.own > 0
               ? "Your photo of this room is not on this screen."
               : "None of the photos read showed this room clearly.";
-  const current = list[Math.min(at, list.length - 1)] ?? null;
-  const photo = <RoomPhotos room={room} list={list} at={at} setAt={setAt} quiet={quiet} onBroken={onBroken} />;
-  if (!pictures) return photo;
-  const pick = (file: File) => {
-    setAdded({ url: URL.createObjectURL(file), key: `added:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}` });
-    setAt(0);
-  };
-  const addLabel = added ? "Use a different photo of mine" : list.some((p) => p.from !== "own") ? "Use my own photo instead" : list.length > 0 ? "Use another photo of mine" : "Add your own photo of this room";
-  return (
-    <RoomPicture
-      kit={pictures}
-      room={room.label}
-      kind={room.room}
-      lines={lines}
-      photoUrl={current?.url ?? null}
-      photoFrom={current ? current.from : null}
-      photoKey={current ? current.key : null}
-      photo={photo}
-      addPhoto={<AddRoomPhoto label={addLabel} onPick={pick} onClear={added ? () => { setAdded(null); setAt(0); } : null} />}
-    />
-  );
+  return { list, quiet };
 }
 
 /** A line of the plan as a room view shows it: the same line as under "Make the plan yours", changed in one place. */
@@ -228,55 +204,374 @@ function RoomLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
   );
 }
 
+/** One room as the views, the tiles and the whole-house run all see it. */
+interface RoomModel {
+  /** Names the room on this screen (two rooms may share a label). */
+  id: string;
+  room: Room;
+  items: PlanItem[];
+  looks: RoomLook[];
+  planLook: RoomLook | null;
+  photos: RoomPhoto[];
+  /** The photo on show. */
+  photo: RoomPhoto | null;
+  quiet: string;
+  pics: RoomPics;
+}
+
+const SKIP_WORDS: Record<SkipWhy, (names: string, left: number | null) => string> = {
+  month: (names, left) => `Left out, because your month has ${left === 1 ? "1 picture" : `${left ?? 0} pictures`} left: ${names}.`,
+  drawn: (names) => `Already drawn for this plan: ${names}.`,
+  "no-photo": (names) => `No photo here to draw from: ${names}.`,
+  "no-work": (names) => `No work in the plan that a photo would show: ${names}.`,
+};
+
+/** What a whole-house run would draw, shown before anything is spent; the person says yes once. */
+function HouseConfirm({ list, onGo, onClose }: { list: HouseList; onGo(): void; onClose(): void }) {
+  const head = useRef<HTMLParagraphElement>(null);
+  useEffect(() => head.current?.focus(), []);
+  const n = list.uses;
+  const why = (["month", "drawn", "no-photo", "no-work"] as SkipWhy[]).map((w) => ({ w, names: list.skip.filter((s) => s.why === w).map((s) => s.room.label) })).filter((g) => g.names.length > 0);
+  return (
+    <div className="rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4 text-sm print:hidden" role="group" aria-label="Picture the whole house" data-house-confirm>
+      <p ref={head} tabIndex={-1} className="font-bold text-ink-950 outline-none">
+        {n > 0 ? `Draw ${n} picture${n === 1 ? "" : "s"}?` : "Nothing to draw right now"}
+      </p>
+      {n > 0 && (
+        <>
+          <p className="mt-1 text-ink-700">One for each room that needs work, at the level your plan has it:</p>
+          <ul className="mt-2 flex flex-wrap gap-2" data-house-list>
+            {list.draw.map((r) => (
+              <li key={r.id} className="rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs" data-house-list-room={r.label}>
+                <span className="font-bold text-ink-950">{r.label}</span> <span className="text-ink-700">· {r.level}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-ink-900" data-house-uses>
+            {list.left === null ? `Uses ${n} of this month's renovation pictures.` : `Uses ${n} of your ${list.left} renovation picture${list.left === 1 ? "" : "s"} left this month.`}
+          </p>
+        </>
+      )}
+      {why.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-xs text-ink-700" data-house-skips>
+          {why.map((g) => (
+            <li key={g.w} data-house-skip={g.w}>
+              {SKIP_WORDS[g.w](g.names.join(", "), list.left)}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {n > 0 && (
+          <button type="button" onClick={onGo} className="btn-primary text-sm" data-house-go>
+            <Icon name="sparkle" className="h-4 w-4" />
+            Draw {n} picture{n === 1 ? "" : "s"}
+          </button>
+        )}
+        <button type="button" onClick={onClose} className="btn-secondary text-sm" data-house-cancel>
+          {n > 0 ? "Not now" : "Close"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The whole-house run as it goes, and what it came to: what was drawn, what was not and why. */
+function HouseProgress({ run, onStop, onRest, onClose }: { run: HouseRunState; onStop(): void; onRest(): void; onClose(): void }) {
+  const sum = runSummary(run);
+  const failed = run.jobs.filter((j) => j.state === "failed");
+  const notStarted = run.jobs.filter((j) => j.state === "not-started");
+  return (
+    <div className="rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4 text-sm print:hidden" role="status" aria-live="polite" data-house-progress data-house-running={run.running ? "" : undefined}>
+      {run.running ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="font-bold text-ink-950">
+            Drawing the house: {sum.drawn} of {sum.of} drawn
+          </p>
+          <button type="button" onClick={onStop} className="btn-secondary text-sm" data-house-stop>
+            Stop after these
+          </button>
+        </div>
+      ) : (
+        <div data-house-summary>
+          <p className="font-bold text-ink-950">{sum.drawn === sum.of ? `Drew ${sum.of === 1 ? "the picture" : `all ${sum.of} pictures`}.` : `Drew ${sum.drawn} of ${sum.of} pictures.`}</p>
+          {failed.map((j) => (
+            <p key={j.id} className="mt-1 text-ink-900" data-house-failed={j.label}>
+              <span className="font-semibold">{j.label}</span> was not drawn: {j.note}
+            </p>
+          ))}
+          {notStarted.length > 0 && (
+            <p className="mt-1 text-ink-700" data-house-not-started>
+              Not started: {notStarted.map((j) => j.label).join(", ")}.{run.stopped === "by-person" ? " You stopped the run." : ""}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {sum.notDrawn.length > 0 && (
+              <button type="button" onClick={onRest} className="btn-secondary text-sm" data-house-rest>
+                Draw the rest
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="btn-secondary text-sm" data-house-close>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A room that is not on show reveals nothing: its new picture sweeps when the room is opened. */
+const NONE_FRESH: string[] = [];
+
+const RUN_WORD = { waiting: "Waiting", drawing: "Drawing…", done: "Drawn", failed: "Not drawn", "not-started": "Not started" } as const;
+
 /**
- * "See the renovation", room by room (the owner's design: Front / sides / Backyard / Kitchen…): each room the photo
- * reading named, its condition, what needs work and what to keep, its photos (the person's own or the listing's), and the plan's lines
- * for it — the same lines as under "Make the plan yours" (one state: choosing here chooses there).
+ * "See the renovation", room by room (the owner's design: Front / sides / Backyard / Kitchen…). A strip of tiles, one
+ * per room the photo reading named (its before and after when a picture is drawn, its condition, the level the plan
+ * has it at); then the room on show: its picture viewer with the looks it could have (components/report/
+ * room-pictures.tsx), what needs work and what to keep, and the plan's lines for it — the same lines as under "Make
+ * the plan yours" (one state: choosing here chooses there). "Picture the whole house" draws every room that needs
+ * work at the plan's level, after saying what it will draw and use, and asking once.
  */
 export function RoomViews({ assessment, previews, photosUsed, photoSources, studio, plan, demo, untested, savedDeal, pictures }: { assessment: PhotoAssessment; previews: string[]; photosUsed?: PhotosUsed | null; photoSources?: PhotoSource[]; studio: Studio; plan?: RenovationPlan | null; demo: boolean; untested: boolean; savedDeal: boolean; pictures?: PictureKit }) {
   const rooms = orderRooms(assessment.rooms as Room[]);
   const [at, setAt] = useState(0);
+  // Each room's own screen state, by its place in the list: the photo on show, a photo the person added there (this
+  // browser's link to it, and the name its pictures keep for it), the look on show, what is being drawn, what went wrong.
+  const [photoAt, setPhotoAt] = useState<Record<string, number>>({});
+  const [added, setAdded] = useState<Record<string, { url: string; key: string } | undefined>>({});
+  const [broken, setBroken] = useState<string[]>([]);
+  const [tabs, setTabs] = useState<Record<string, LookTab>>({});
+  const [drawing, setDrawing] = useState<Record<string, LookTab | undefined>>({});
+  const [notes, setNotes] = useState<Record<string, PictureNote | undefined>>({});
+  // Pictures whose files are no longer kept (found when they fail to load), and the rooms that had one.
+  const [gone, setGone] = useState<string[]>([]);
+  const [lost, setLost] = useState<Record<string, boolean>>({});
+  // Pictures just drawn and not yet looked at (each is revealed with a sweep, once).
+  const [fresh, setFresh] = useState<string[]>([]);
+  // The whole-house run: its question, then its progress and what it came to.
+  const [house, setHouse] = useState<"closed" | "confirm" | "run">("closed");
+  const [run, setRun] = useState<HouseRunState>({ running: false, jobs: [], stopped: null });
+  const runner = useRef<HouseRun | null>(null);
+  const runRooms = useRef<Map<string, RoomModel>>(new Map());
+
+  // The kit as the latest render has it, for work that outlives a render (a run of several pictures): the deal a
+  // picture is added to may have changed since it began (the result was saved).
+  const kitNow = useRef<PictureKit | null>(pictures ?? null);
+  useEffect(() => {
+    kitNow.current = pictures ?? null;
+  });
+  // Added photos are this browser's own links, let go when the views go.
+  const links = useRef<string[]>([]);
+  useEffect(() => {
+    const list = links.current;
+    return () => {
+      for (const url of list) URL.revokeObjectURL(url);
+    };
+  }, []);
+  const onBroken = useCallback((url: string) => setBroken((b) => (b.includes(url) ? b : [...b, url])), []);
+
   const a = studio.advisor;
   const planNow = a ? a.now.plan : (plan ?? null);
   const choosable = a ? choiceKeys(a.base.basis) : [];
+  const looksAdvisor: LooksAdvisor | null = a && studio.inputs ? { base: a.base, state: a.state, inputs: studio.inputs, now: a.now, asking: studio.analysed?.purchase } : null;
   // Every photo the reading was sent, as this screen can show it: the person's own (this browser's copies) and the
   // listing's (through RenoFlip's own address, when the server signed them for this person).
   const { slots, matched } = photoSlots(photoSources, previews, photosUsed ? photosUsed.uploaded : null);
+  const kit = pictures ?? null;
+  const enabled = !!kit && kit.enabled;
+
+  const models: RoomModel[] = rooms.map((r, i) => {
+    const id = String(i);
+    const items = roomLines(r.room)
+      .map((k) => planNow?.items.find((it) => it.key === k))
+      .filter((it): it is PlanItem => !!it);
+    const looks = roomLooks(r.room, planNow, looksAdvisor);
+    const { list, quiet } = photosOf(r, rooms.filter((o) => o !== r), slots, matched, !!photoSources, savedDeal, added[id] ?? null, broken);
+    const photo = list[Math.min(photoAt[id] ?? 0, list.length - 1)] ?? null;
+    return { id, room: r, items, looks, planLook: lookInPlan(looks), photos: list, photo, quiet, pics: roomPics(kit?.list ?? [], r.label, r.room, looks, photo ? photo.key : null, gone) };
+  });
+
+  /** Ask for one picture of a room (a look, or staged), and bring the room's screen state up to date with what came of it. */
+  const draw = useCallback(async (m: RoomModel, tab: LookTab): Promise<JobResult> => {
+    const kitAt = kitNow.current;
+    const look = tab === "stage" ? null : (m.looks.find((l) => l.id === tab) ?? null);
+    if (!kitAt || (tab !== "stage" && !look)) return { ok: false, message: "Your plan does no work this room's photo would show." };
+    setDrawing((d) => ({ ...d, [m.id]: tab }));
+    setNotes((n) => ({ ...n, [m.id]: undefined }));
+    const out = await requestPicture(kitAt, { room: m.room.label, kind: m.room.room, mode: tab === "stage" ? "stage" : "renovate", lines: look ? look.lines : [], photo: m.photo, stored: m.pics.stored });
+    setDrawing((d) => ({ ...d, [m.id]: undefined }));
+    if (out.ok) {
+      setFresh((f) => [...f, out.picture.id]);
+      setLost((l) => ({ ...l, [m.id]: false }));
+      setTabs((t) => ({ ...t, [m.id]: tab }));
+      return { ok: true };
+    }
+    setNotes((n) => ({ ...n, [m.id]: { message: out.message, again: out.again ? tab : null } }));
+    return { ok: false, message: out.message };
+  }, []);
+
+  const missing = (m: RoomModel, pictureId: string) => {
+    setGone((g) => (g.includes(pictureId) ? g : [...g, pictureId]));
+    setLost((l) => ({ ...l, [m.id]: true }));
+  };
+  const pick = (m: RoomModel, file: File) => {
+    const url = URL.createObjectURL(file);
+    links.current.push(url);
+    setAdded((x) => ({ ...x, [m.id]: { url, key: `added:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}` } }));
+    setPhotoAt((x) => ({ ...x, [m.id]: 0 }));
+    setNotes((n) => ({ ...n, [m.id]: undefined }));
+  };
+
+  // The whole house: every room that needs work, at the plan's level.
+  const left = picturesLeft(kit?.allowance, "picture");
+  const list = houseList(
+    models.map((m) => ({ id: m.id, label: m.room.label, level: m.planLook ? (m.planLook.id === "plan" ? "as your plan has it" : m.planLook.label) : null, hasPhoto: !!m.photo || !!m.pics.stored, drawn: !!m.planLook && !!m.pics.byLook[m.planLook.id] })),
+    left,
+  );
+  const startRun = () => {
+    if (!runner.current) {
+      runner.current = createHouseRun({
+        draw: (r) => {
+          const m = runRooms.current.get(r.id);
+          return m && m.planLook ? draw(m, m.planLook.id) : Promise.resolve({ ok: false as const, message: "Your plan does no work this room's photo would show." });
+        },
+        onChange: setRun,
+      });
+    }
+    // The rooms as they stand at the question: what was listed is what is drawn, whatever changes on screen meanwhile.
+    runRooms.current = new Map(models.map((m) => [m.id, m]));
+    if (runner.current.start(list.draw.map((r) => ({ id: r.id, label: r.label })), left)) setHouse("run");
+  };
+  const anyDrawing = Object.values(drawing).some(Boolean);
+  const anyPhoto = models.some((m) => m.photo || m.pics.stored);
+
   return (
     <div className="mt-5 space-y-4" data-room-views>
-      <div role="group" aria-label="Rooms" className="flex gap-2 overflow-x-auto pb-1 print:hidden">
-        {rooms.map((r, i) => (
-          <button
-            key={`${r.label}-${i}`}
-            type="button"
-            aria-pressed={i === at}
-            aria-controls={`room-view-${i}`}
-            onClick={() => setAt(i)}
-            className={`flex min-w-[8.5rem] shrink-0 flex-col items-start rounded-[10px] border px-3.5 py-2.5 text-left ${i === at ? "border-ink-950 bg-ink-950 text-white" : "border-ink-200 bg-white text-ink-900 hover:border-ink-400"}`}
-            data-room-tab={r.label}
-          >
-            <span className="text-sm font-bold">{r.label}</span>
-            <span className={`text-[11px] ${i === at ? "text-[#c3ccd0]" : "text-ink-500"}`}>{conditionWords(r.condition)}</span>
+      {enabled && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 print:hidden" data-house-bar>
+          <button type="button" onClick={() => setHouse("confirm")} disabled={run.running || house === "confirm" || anyDrawing} className="btn-primary text-sm" data-house-draw>
+            <Icon name="sparkle" className="h-4 w-4" />
+            Picture the whole house
           </button>
-        ))}
+          {!anyPhoto && (
+            <span className="text-xs text-ink-700" data-house-no-photos>
+              No photo of this house is on this screen. Open a room and add your own photo of it to picture it.
+            </span>
+          )}
+        </div>
+      )}
+      {enabled && house === "confirm" && <HouseConfirm list={list} onGo={startRun} onClose={() => setHouse("closed")} />}
+      {enabled && house === "run" && <HouseProgress run={run} onStop={() => runner.current?.stop()} onRest={() => setHouse("confirm")} onClose={() => setHouse("closed")} />}
+
+      <div role="group" aria-label="Rooms" className="flex gap-2.5 overflow-x-auto pb-1 print:hidden" data-room-strip>
+        {models.map((m, i) => {
+          const r = m.room;
+          const on = i === at;
+          const shownPic = tilePicture(m.pics, m.looks);
+          const job = house === "run" ? run.jobs.find((j) => j.id === m.id) : undefined;
+          const busy = !!drawing[m.id];
+          const level = m.planLook ? (m.planLook.id === "plan" ? "Plan: your own mix" : `Plan: ${m.planLook.label}`) : m.looks.length > 0 ? "Plan: no work here" : "Nothing to renovate";
+          return (
+            <button
+              key={`${r.label}-${i}`}
+              type="button"
+              aria-pressed={on}
+              aria-controls={`room-view-${i}`}
+              onClick={() => setAt(i)}
+              className={`flex w-[10.5rem] shrink-0 flex-col overflow-hidden rounded-[12px] border text-left ${on ? "border-ink-950 ring-1 ring-ink-950" : "border-ink-200 hover:border-ink-400"} bg-white`}
+              data-room-tab={r.label}
+              data-room-tile-state={job ? job.state : busy ? "drawing" : shownPic ? "pictured" : m.photo ? "photo" : "none"}
+            >
+              <span className="relative block h-[4.75rem] w-full overflow-hidden bg-gradient-to-br from-[#f3f1ec] to-[#d7d3ca]">
+                {shownPic ? (
+                  <span className="flex h-full w-full" data-room-tile-pair>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={pictureFile(shownPic.id, "source")} alt="" loading="lazy" onError={() => missing(m, shownPic.id)} className="h-full w-1/2 object-cover" />
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={pictureFile(shownPic.id, "after")} alt="" loading="lazy" onError={() => missing(m, shownPic.id)} className="h-full w-1/2 border-l-2 border-white object-cover" />
+                    <span className="absolute left-1/2 top-1/2 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink-950 shadow">
+                      <Icon name="arrow" className="h-3 w-3" strokeWidth={2.4} />
+                    </span>
+                  </span>
+                ) : m.photo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={m.photo.url} alt="" onError={() => onBroken(m.photo!.url)} className="h-full w-full object-cover" data-room-tile-photo />
+                ) : (
+                  <Icon name="home" className="absolute left-1/2 top-1/2 h-9 w-9 -translate-x-1/2 -translate-y-1/2 text-white/80" strokeWidth={1.2} />
+                )}
+                {(job || busy) && (
+                  <span className={`absolute inset-x-1.5 bottom-1.5 rounded px-1.5 py-0.5 text-center text-[10px] font-bold ${job?.state === "failed" || job?.state === "not-started" ? "bg-white text-ink-950" : "bg-black/70 text-white"}`} data-room-tile-run>
+                    {job ? RUN_WORD[job.state] : "Drawing…"}
+                  </span>
+                )}
+                {!job && !busy && !shownPic && m.photo && enabled && m.planLook && <span className="absolute right-1.5 top-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-bold text-ink-950">Not drawn yet</span>}
+              </span>
+              <span className={`flex min-w-0 flex-1 flex-col px-3 py-2 ${on ? "bg-ink-950 text-white" : ""}`}>
+                <span className="truncate text-sm font-bold">{r.label}</span>
+                <span className={`text-[11px] ${on ? "text-[#c3ccd0]" : "text-ink-500"}`}>{conditionWords(r.condition)}</span>
+                <span className={`mt-0.5 text-[11px] font-semibold ${on ? "text-white" : "text-ink-700"}`} data-room-tile-level>
+                  {level}
+                </span>
+              </span>
+            </button>
+          );
+        })}
       </div>
-      {rooms.map((r, i) => {
-        const items = roomLines(r.room)
-          .map((k) => planNow?.items.find((it) => it.key === k))
-          .filter((it): it is PlanItem => !!it);
+
+      {models.map((m, i) => {
+        const r = m.room;
+        const items = m.items;
         const own = items.filter((it) => ownLines(r.room).includes(it.key));
         const ownShared = own.some((it) => SHARED_LINE[it.key]);
         const ownCost = own.reduce((s, it) => {
           const line = a?.now.cost.lines.find((l) => l.key === it.key);
           return s + (line ? line.used : it.action === "refresh" || it.action === "replace" || it.action === "required" ? it.costLikely : 0);
         }, 0);
-        // The work the plan does on this room's lines, as a picture of it draws it.
-        const lines: PictureLine[] = items
-          .filter((it) => it.action === "refresh" || it.action === "replace" || it.action === "required")
-          .map((it) => ({ key: it.key, work: it.action as PictureLine["work"] }));
+        const busy = drawing[m.id] ?? null;
+        const photoNode = <RoomPhotos room={r} list={m.photos} at={photoAt[m.id] ?? 0} setAt={(n) => setPhotoAt((x) => ({ ...x, [m.id]: n }))} quiet={m.quiet} onBroken={onBroken} />;
+        const mine = added[m.id];
+        const addLabel = mine ? "Use a different photo of mine" : m.photos.some((p) => p.from !== "own") ? "Use my own photo instead" : m.photos.length > 0 ? "Use another photo of mine" : "Add your own photo of this room";
         return (
           <section key={`${r.label}-${i}`} id={`room-view-${i}`} aria-label={r.label} hidden={i !== at} className="grid gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] print:break-inside-avoid" data-room-view={r.label} data-room-kind={r.room}>
-            <RoomPhotoArea room={r} others={rooms.filter((o) => o !== r)} slots={slots} matched={matched} sourced={!!photoSources} savedDeal={savedDeal} pictures={pictures} lines={lines} />
+            <RoomPicture
+              kit={kit}
+              room={r.label}
+              kind={r.room}
+              looks={m.looks}
+              pics={m.pics}
+              photo={m.photo}
+              photoNode={photoNode}
+              addPhoto={
+                <AddRoomPhoto
+                  label={addLabel}
+                  onPick={(file) => pick(m, file)}
+                  onClear={
+                    mine
+                      ? () => {
+                          setAdded((x) => ({ ...x, [m.id]: undefined }));
+                          setPhotoAt((x) => ({ ...x, [m.id]: 0 }));
+                        }
+                      : null
+                  }
+                  disabled={busy !== null || run.running}
+                />
+              }
+              tab={tabs[m.id] ?? "now"}
+              onTab={(tab) => setTabs((t) => ({ ...t, [m.id]: tab }))}
+              busy={busy}
+              held={run.running}
+              note={notes[m.id] ?? null}
+              lost={!!lost[m.id]}
+              fresh={i === at ? fresh : NONE_FRESH}
+              onRevealed={(pictureId) => setFresh((f) => (f.includes(pictureId) ? f.filter((x) => x !== pictureId) : f))}
+              onDraw={(tab) => void draw(m, tab)}
+              onUse={a ? (look) => look.choices && a.applyScope(look.choices) : null}
+              onMissing={(pictureId) => missing(m, pictureId)}
+              demo={demo}
+              untested={untested}
+            />
             <div className="min-w-0 space-y-4">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#b9411d]">{KIND_WORD[r.room]}</p>

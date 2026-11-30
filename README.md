@@ -1173,6 +1173,28 @@ signatures), and only those whose signature checks out for the person saving (an
 deal page signs them again for its owner; the person's uploads are not kept with a deal, except
 the photo a picture was made from, which is kept with that picture.
 
+**The looks of a room (2026-11-30).** A room's picture is a viewer with looks (`components/report/room-pictures.tsx`,
+`lib/pictures/looks.ts`): **Now** (its photo), **Cosmetic** (every line of the room the photos show needs work,
+refreshed), **Full remodel** (each of them brought all the way to par: replaced where it needs a full replace,
+refreshed where a refresh already does it; offered only where something needs replacing), **Your plan** when the plan's
+work in the room is neither, and **Staged**. A look shows, from the engine and never typed, what its lines cost (the
+advisor's costs: typed, or standard less the crew discount), what the plan's arithmetic says they add to the resale,
+and the profit with the look in the plan, worked exactly as "Use this look in my plan" then works it
+(`advisor.ts applyWholeScope`: the scope's estimated resale, with the review notice open). That button sets the plan's
+own lines, the same state as Leave / Refresh / Replace; whole-house lines (flooring, paint, the outside) say they are
+counted once. A look is drawn only when asked ("Draw this look", one renovation picture of the month); one already
+drawn is shown, not drawn again (`pictureSignature`), two drawn looks can be put side by side, and a picture drawn for
+an earlier choice of work says so. **"Picture the whole house"** (`lib/pictures/house-run.ts`) lists each room that
+needs work at the plan's level, says what it uses of the month and what it leaves out and why, and asks once; then it
+draws them one after another, two at a time at most, never more than the month had left, stopping at the first picture
+that is not drawn and saying what was and was not drawn. It never starts by itself, and a second click while it runs
+does nothing. The strip above the rooms shows each room's before and after once drawn, its condition and the level
+the plan has it at. Notices are in place, not in banners: the month's count is a small counter beside the buttons
+(amber at two left; when it is used up it says when it starts again), a picture that was not made says why in one
+line with "Try again" where trying again can help (the server says which, `again`), and everything else a person must
+be able to find (drawn by AI from the room's photo, a concept and not a promise, the listing's photo and the copy
+kept, who can see it, how long it is kept) is under one "About these pictures" button; the same facts are in the FAQ.
+
 **What is saved.** One scenario per deal, at `payload.scenario` (`lib/api/scenario.ts`): the inputs and the scope only;
 the server works the numbers out again from them and keeps those, never numbers sent by the browser. The Deal row's
 columns (verdict, resale, maximum offer, profit) always stay the analysis'. "Reset to the analysis" brings its own

@@ -263,3 +263,33 @@ test("when the month cannot be read, what a page may state is the limits in forc
   const set = unreadAllowance(pictureLimitsFromEnv({ FLIP_MONTHLY_PICTURES: "4", FLIP_MONTHLY_STAGING: "0" }), at);
   assert.deepEqual([set.picture.limit, set.stage.limit, set.unread], [4, 0, true]);
 });
+
+test("a picture not made says whether asking again can help: yes when the service was busy, slow or sent nothing; no when it refused, the month is used or the request is wrong", async () => {
+  const again = async (over: Partial<PictureDeps>, body: unknown = kitchen()) => {
+    const t = setup(over);
+    const res = await t.handler(post(body));
+    return { status: res.status, body: (await res.json()) as { error: string; again?: boolean } };
+  };
+  const busy = await again({ draw: async () => ({ ok: false, kind: "unavailable", detail: "HTTP 500", ms: 3 }) });
+  assert.equal(busy.status, 502);
+  assert.equal(busy.body.again, true);
+  assert.match(busy.body.error, /Nothing was counted/);
+  const slow = await again({ draw: async () => ({ ok: false, kind: "unknown", detail: "TimeoutError", ms: 40_000 }) });
+  assert.equal(slow.body.again, true);
+  assert.match(slow.body.error, /this try counts toward your month/);
+  const refused = await again({ draw: async () => ({ ok: false, kind: "refused", detail: "rejected", ms: 3 }) });
+  assert.equal(refused.status, 502);
+  assert.notEqual(refused.body.again, true, "the same photo would be refused again");
+  const billing = await again({ draw: async () => ({ ok: false, kind: "billing", detail: "quota", ms: 3 }) });
+  assert.equal(billing.status, 503);
+  assert.notEqual(billing.body.again, true);
+  const nothing = await again({}, kitchen({ lines: [] }));
+  assert.equal(nothing.status, 400);
+  assert.notEqual(nothing.body.again, true);
+  // The month used up: turned away before the service is asked, and asking again changes nothing.
+  const t = setup({ limits: () => ({ ...DEFAULT_PICTURE_LIMITS, monthlyPictures: 0 }) });
+  const over = await t.handler(post(kitchen()));
+  assert.equal(over.status, 429);
+  assert.notEqual(((await over.json()) as { again?: boolean }).again, true);
+  assert.equal(t.calls.length, 0);
+});

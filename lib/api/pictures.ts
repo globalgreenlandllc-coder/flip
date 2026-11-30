@@ -18,6 +18,11 @@
  * after a few in a day, the person's pictures pause until tomorrow. GET /api/v1/pictures/<id>/<after|source> reads one back, the person's own only
  * (an admin may name another's).
  *
+ * An answer that is not a picture says, with its words, whether the same request is worth sending again (`again`:
+ * the service was busy, slow or sent nothing usable): the screen offers "Try again" only then. A photo the service
+ * refuses, a month used up, pictures paused and a request that cannot be read are not: sending them again changes
+ * nothing.
+ *
  * Everything outside is passed in (deps), so tests run it with a list, a folder and a stand-in.
  */
 import { randomUUID } from "node:crypto";
@@ -175,7 +180,7 @@ export function createPictureHandler(deps: PictureDeps) {
         // It may have been drawn and charged for (a timeout, or an answer with no picture): it counts, and the person is told.
         await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, ms: drawn.ms }).catch(() => {});
         const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
-        return json({ error: "The picture service took too long or sent no picture back. It may still have charged for the drawing, so this try counts toward your month.", allowance }, 502);
+        return json({ error: "The picture service took too long or sent no picture back. It may still have charged for the drawing, so this try counts toward your month.", allowance, again: true }, 502);
       }
       if (drawn.kind === "refused") {
         await deps.usage.finish(gate.runId, { status: "refused", model: settings.model, ms: drawn.ms }).catch(() => {});
@@ -187,7 +192,7 @@ export function createPictureHandler(deps: PictureDeps) {
         console.error("[pictures] the picture service refused for billing; pictures paused", drawn.detail);
         return json({ error: "AI pictures are paused for a while: the picture service turned RenoFlip away. The numbers work as before; try pictures again later." }, 503);
       }
-      return json({ error: "The picture service is busy or down right now. Nothing was counted; try again in a few minutes." }, 502);
+      return json({ error: "The picture service is busy or down right now. Nothing was counted; try again in a few minutes.", again: true }, 502);
     }
 
     let finished: ReturnType<typeof finishPicture>;
@@ -197,7 +202,7 @@ export function createPictureHandler(deps: PictureDeps) {
       // Drawn and paid for, but not something RenoFlip can show: it counts, and the person is told.
       await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
       const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
-      return json({ error: "The picture came back in a form RenoFlip cannot show. The picture service charged for it, so this try counts toward your month.", allowance }, 502);
+      return json({ error: "The picture came back in a form RenoFlip cannot show. The picture service charged for it, so this try counts toward your month.", allowance, again: true }, 502);
     }
 
     const id = randomUUID();
@@ -210,7 +215,7 @@ export function createPictureHandler(deps: PictureDeps) {
       await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
       await storage.del(pictureKeys(userId, id)).catch(() => {});
       console.error("[pictures] could not keep the picture", err instanceof Error ? err.name : err);
-      return json({ error: "The picture was drawn but could not be kept. The picture service charged for it, so this try counts toward your month." }, 502);
+      return json({ error: "The picture was drawn but could not be kept. The picture service charged for it, so this try counts toward your month.", again: true }, 502);
     }
     await deps.usage.finish(gate.runId, { status: "ok", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
 

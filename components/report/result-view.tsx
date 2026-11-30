@@ -583,7 +583,7 @@ export function ResultView(p: ResultViewProps) {
         <h3 className="mt-3 text-[24px] font-bold tracking-[-0.04em] text-ink-950">The numbers. And the house.</h3>
         {p.assessment && p.assessment.rooms.length > 0 ? (
           <>
-            <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, what to keep, and the work the plan does there. Choosing the work here is the same as under Renovation budget.</p>
+            <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, the looks each room could have, and what each look does to the deal.</p>
             <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} photoSources={p.photoSources} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} pictures={pictureKit} />
           </>
         ) : (
