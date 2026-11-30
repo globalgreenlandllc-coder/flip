@@ -183,8 +183,8 @@ export function DealLine({
     <EstMark />
   ) : null;
   const offerMarks = demo ? marks : est ? <EstMark onDark /> : null;
-  // The renovation is priced from the house and placeholder contractor rates, not from sold prices: it is made up
-  // with a demo's made-up house, and never "est." (that mark is about the value drawn from sold prices).
+  // The renovation is priced from the house and the price list (lib/engine/prices.ts), not from sold prices: it is made
+  // up with a demo's made-up house, and never "est." (that mark is about the value drawn from sold prices).
   const workMarks = demo ? <DemoTag /> : null;
   // How solid the resale is, from its own comparable sales (real sold prices and the demo alike; none on the person's
   // own resale value). Said on the line while the resale is the analysis' own or a scope's estimate of it.

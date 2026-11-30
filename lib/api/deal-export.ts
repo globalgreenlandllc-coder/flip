@@ -12,13 +12,14 @@
 import type { Report } from "@/lib/engine/types";
 import { inTodaysWords } from "@/lib/engine/deal";
 import { moneyWhose, type StudioInputs, type LiveNumbers } from "@/lib/engine/studio";
-import type { ApproachId, CostEdit, CostLine, ResaleBasis, ScopeMap } from "@/lib/engine/advisor";
+import type { AddOnLine, ApproachId, CostEdit, CostLine, ResaleBasis, ScopeMap } from "@/lib/engine/advisor";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import { needsResale } from "@/lib/engine/own-resale";
 import { confidenceSaid } from "@/lib/engine/confidence";
 import { AREA_TIME_ZONE } from "@/lib/area";
+import { costsNote } from "@/lib/pricing/words";
 
 export const EXPORT_FORMAT = "renoflip-deal";
 export const EXPORT_VERSION = 1;
@@ -37,6 +38,8 @@ export interface ExportScenario {
     costs: CostEdit[];
     resale: { basis: ResaleBasis; value: number };
     lines: CostLine[];
+    /** The optional jobs the person added to the budget (2026-11-30). */
+    addons?: AddOnLine[];
     /** The resale the scenario is worked on rests on placeholder rates (an ESTIMATE). */
     estimate: boolean;
     /** "Scope changed: review the resale" is open on the screen. */
@@ -127,7 +130,8 @@ function marks(x: ExportInput): string[] {
   const estimate = x.analysisEstimate || !!x.scenario?.advisor?.estimate;
   if (estimate && !x.untested) out.push("ESTIMATE: what a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
   if (estimate && x.untested) out.push("What a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
-  if (x.plan || x.scenario?.advisor) out.push("Costs are placeholder contractor rates for the Seattle area, not quotes for this house.");
+  // Where the costs come from: the price list the plan was priced from, or (a deal saved before the list) the old placeholder rates.
+  if (x.plan || x.scenario?.advisor) out.push(costsNote(x.plan?.basis?.priceList));
   if (x.scenario?.advisor?.reviewOpen) out.push("Scope changed: review the resale. The renovation scope was changed and the resale the scenario is worked on has not been confirmed for it.");
   // What the lender's terms and the buying, holding and selling costs are: the person's own, or typical starting points.
   const shown = x.scenario?.shown ?? x.report.deal;
@@ -159,7 +163,7 @@ export function buildDealExport(x: ExportInput) {
       needsResaleValue: !!x.own && x.own.resale === null,
       analysisResaleIsEstimate: x.analysisEstimate,
       scenarioResaleIsEstimate: !!s?.advisor?.estimate,
-      costsBelowTypical: below.map((l) => ({ line: l.label, cost: l.cost, typicalLow: l.low, typicalHigh: l.high, typed: l.typed })),
+      costsBelowTypical: below.map((l) => ({ line: l.label, cost: l.cost, typicalLow: l.low, typicalHigh: l.high, typed: l.typed, ...(l.count ? { yourCount: l.count.qty, estimatedCount: l.count.estimate, countUnit: l.count.unit } : {}) })),
     },
     marks: marks(x),
     // How solid the resale value is for this house: the level, the reason, the range (lib/engine/confidence.ts). Null
@@ -187,15 +191,18 @@ export function buildDealExport(x: ExportInput) {
                 crewDiscountPct: pct(s.advisor.crewPct),
                 resale: s.advisor.resale,
                 reviewOpen: s.advisor.reviewOpen,
-                lines: s.advisor.lines.map((l) => ({ key: l.key, line: l.label, action: l.action, cost: l.used, typedByYou: l.edited !== null, typicalLow: l.costLow, typicalHigh: l.costHigh })),
+                lines: s.advisor.lines.map((l) => ({ key: l.key, line: l.label, action: l.action, cost: l.used, typedByYou: l.edited !== null, typicalLow: l.costLow, typicalHigh: l.costHigh, ...(l.how ? { listPrice: l.listed, pricedAs: l.how, laborSharePct: pct(l.labor ?? null) } : {}) })),
+                addedJobs: (s.advisor.addons ?? []).map((j) => ({ id: j.id, job: j.label, cost: j.used, listPrice: j.listed })),
                 choices: s.advisor.choices,
               }
             : null,
         }
       : null,
     plan: x.plan
-      ? x.plan.items.map((i) => ({ key: i.key, line: i.label, need: i.need, action: i.action, costLikely: i.costLikely, costLow: i.costLow, costHigh: i.costHigh, addsToResale: x.own ? null : i.valueAdded, reason: i.reason }))
+      ? x.plan.items.map((i) => ({ key: i.key, line: i.label, need: i.need, action: i.action, costLikely: i.costLikely, costLow: i.costLow, costHigh: i.costHigh, addsToResale: x.own ? null : i.valueAdded, reason: i.reason, ...(i.estimateNote && !x.own ? { roughEstimate: i.estimateNote } : {}), ...(i.how ? { pricedAs: i.how, priceIs: i.confidence } : {}) }))
       : null,
+    // Which price list the plan's costs are from; null for a plan priced before the list.
+    priceList: x.plan?.basis?.priceList ? { region: x.plan.basis.priceList.region, updated: x.plan.basis.priceList.updatedAt, version: x.plan.basis.priceList.version, houseInRegion: x.plan.basis.priceList.inRegion } : null,
     rooms: x.assessment ? x.assessment.rooms.map((r) => ({ room: r.label, kind: r.room, condition: r.condition, finish: r.finishLevel, needsWork: r.issues, keep: r.keep })) : null,
     soldHomes: report.arv.comps.map((c) => ({
       address: x.demo ? null : (c.sale.address ?? null),

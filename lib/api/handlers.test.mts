@@ -937,7 +937,7 @@ test("analyze: when real sold prices cannot be had for a house, nothing is made 
   assert.ok(base.terms.rehab > 0);
   assert.ok(unknown.body.plan.items.every((i) => i.valueAdded === 0), "no line is said to add anything to a resale nobody estimated");
   assert.equal(unknown.body.assessment.overallCondition, ASSESSMENT.overallCondition);
-  assert.match(base.narrative[1], /^Renovation: \$[\d,]+ likely \(\$[\d,]+ to \$[\d,]+\), priced from what the photos show each part needs at placeholder contractor rates\./);
+  assert.match(base.narrative[1], /^Renovation: \$[\d,]+ likely \(\$[\d,]+ to \$[\d,]+\), priced from what the photos show each part needs, at typical Seattle–Tacoma prices from RenoFlip's price list, not a quote for the house\./);
   // The photos were read, so the run counts (and the person is told).
   assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["ok"]);
   // The AI was told nothing the listing did not say: there is no made-up record to leak a year or a neighbourhood from.
@@ -1299,4 +1299,116 @@ test("analyze: a page found by a finder home's address is used only when it says
       assert.deepEqual([r.seen.photoFetches, res.body.listing.address, res.body.listing.price], [[["https://photos.example/p-1.jpg"]], "608 Sample St, Fixture Falls, WA 98000", 245_000], name);
     }
   }
+});
+
+// ---- The renovation price list (2026-11-30) ----
+
+test("analysis: the renovation is priced from the price list in force, and the plan keeps the prices it was priced with", async () => {
+  const { RESEARCHED_LIST, priceHouse, priceList } = await import("../engine/prices.ts");
+  type Item = { key: string; action: string; costLikely: number; how?: string };
+  type Plan = { items: Item[]; rehab: { likely: number }; basis: { sqft: number; baths: number | null; prices?: Record<string, unknown>; addons?: { id: string }[]; priceList?: { version: number; region: string; inRegion: boolean | null } } };
+  const t = rig();
+  const res = await t.analyze(HOUSE);
+  assert.equal(res.status, 200);
+  const plan = res.body.plan as unknown as Plan;
+  // No list is plugged into this rig: the researched values that ship in code.
+  assert.deepEqual([plan.basis.priceList?.version, plan.basis.priceList?.region], [0, "Seattle–Tacoma"]);
+  const house = priceHouse(RESEARCHED_LIST, { sqft: plan.basis.sqft, baths: plan.basis.baths });
+  const kitchen = plan.items.find((i) => i.key === "kitchen")!;
+  assert.deepEqual([kitchen.action, kitchen.costLikely, kitchen.how], ["replace", house.prices.kitchen.replace.likely, "Kitchen · full remodel, same layout: a flat typical price."]);
+  const paint = plan.items.find((i) => i.key === "paint")!;
+  assert.equal(paint.costLikely, plan.basis.sqft * 3);
+  assert.deepEqual(plan.basis.prices, JSON.parse(JSON.stringify(house.prices)));
+  assert.ok((plan.basis.addons ?? []).some((a) => a.id === "addon.sewer-scope"));
+  // The deal is worked on that renovation.
+  assert.equal(res.body.report.deal.terms!.rehab, plan.rehab.likely);
+
+  // The owner's own price: the next analysis uses it; the one above is as it was.
+  const owners = priceList([{ id: "kitchen.replace", price: 26_000, low: 20_000, high: 45_000, labor: 0.3 }], { version: 4, updatedAt: "2026-12-01T20:00:00.000Z" });
+  const withOwners = createAnalyzeHandler({ ...t.deps, limits: async () => DEFAULT_LIMITS, prices: async () => owners });
+  const again = (await (await withOwners(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(HOUSE) }))).json()) as { plan: Plan };
+  assert.deepEqual([again.plan.items.find((i) => i.key === "kitchen")!.costLikely, again.plan.basis.priceList?.version], [26_000, 4]);
+  assert.equal(plan.items.find((i) => i.key === "kitchen")!.costLikely, 40_000);
+});
+
+test("quick numbers: a renovation nobody typed is the price list's repair for a house in that condition; a typed one is the person's", async () => {
+  const { RESEARCHED_LIST, priceHouse, priceList, repairFor } = await import("../engine/prices.ts");
+  const { generateMarketData } = await import("../engine/synthetic.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: "2026-09-01" });
+  const t = rig();
+  const res = await t.evaluate({ subject, sales, asOf: "2026-09-01", deal: { askingPrice: 700_000 } });
+  assert.equal(res.status, 200);
+  const expected = repairFor(subject.condition, priceHouse(RESEARCHED_LIST, subject))[1];
+  assert.ok(Math.abs(res.body.report.deal.terms!.rehab - expected) < 0.01, `${res.body.report.deal.terms!.rehab} is ${expected}`);
+  assert.ok(res.body.report.riskFlags.some((f) => f.code === "REHAB_FROM_CONDITION"));
+  // The owner's list moves it.
+  const owners = priceList([{ id: "paint.refresh", price: 4, low: 1, high: 4, labor: 0.75 }], { version: 2 });
+  const handler = createEvaluateHandler({ ...t.deps, prices: async () => owners });
+  const moved = (await (await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subject, sales, asOf: "2026-09-01", deal: { askingPrice: 700_000 } }) }))).json()) as Reply;
+  assert.ok(moved.report.deal.terms!.rehab > expected);
+  // A typed renovation is used as typed.
+  const typed = await t.evaluate({ subject, sales, asOf: "2026-09-01", deal: { askingPrice: 700_000, rehab: 61_000 } });
+  assert.equal(typed.body.report.deal.terms!.rehab, 61_000);
+});
+
+test("analysis: a home the listing calls a condo leaves its outside out of the renovation (usually the association's), and says so", async () => {
+  const { SHARED_OUTSIDE } = await import("../engine/prices.ts");
+  const { SHARED_REASON } = await import("../engine/renovation.ts");
+  type Item = { key: string; action: string; costLikely: number; reason: string };
+  type Plan = { items: Item[]; basis: { shared?: string[]; prices?: Record<string, { refresh: { how: string; likely: number } }> } };
+  const condo = { ...READ_LISTING, facts: { ...READ_LISTING.facts, propertyType: { value: "Condo", source: "data" } } };
+  const r = rig();
+  const res = await r.analyze({ photos: HOUSE.photos, listing: condo });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  const plan = res.body.plan as unknown as Plan;
+  assert.deepEqual(plan.basis.shared, SHARED_OUTSIDE);
+  for (const k of SHARED_OUTSIDE) {
+    const item = plan.items.find((i) => i.key === k)!;
+    assert.deepEqual([item.action, item.costLikely, item.reason], ["skip", 0, SHARED_REASON], k);
+    // The line keeps its price (2026-11-30): the person can put it back.
+    assert.ok(plan.basis.prices![k].refresh.likely > 0, k);
+  }
+  // The same listing called a single-family house: nothing is left out.
+  const house = await rig().analyze({ photos: HOUSE.photos, listing: { ...condo, facts: { ...condo.facts, propertyType: { value: "Single Family", source: "data" } } } });
+  assert.equal((house.body.plan as unknown as Plan).basis.shared, undefined);
+  // A townhouse keeps up its own outside unless it pays an association (the re-check of 2026-11-30): with no fee given,
+  // or a fee of $0, nothing is left out; with a fee, the outside is.
+  // (The test listing gives "HOA dues: $35/mo": taken out for a townhouse that names no fee.)
+  const { hoaMonthly: _fee, ...noHoa } = condo.facts;
+  void _fee;
+  const town = { ...condo, facts: { ...noHoa, propertyType: { value: "Townhouse", source: "data" } } };
+  assert.equal(((await rig().analyze({ photos: HOUSE.photos, listing: town })).body.plan as unknown as Plan).basis.shared, undefined);
+  const noFee = { ...town, facts: { ...town.facts, hoaMonthly: { value: 0, source: "data" } } };
+  assert.equal(((await rig().analyze({ photos: HOUSE.photos, listing: noFee })).body.plan as unknown as Plan).basis.shared, undefined);
+  const withFee = { ...town, facts: { ...town.facts, hoaMonthly: { value: 285, source: "data" } } };
+  assert.deepEqual(((await rig().analyze({ photos: HOUSE.photos, listing: withFee })).body.plan as unknown as Plan).basis.shared, SHARED_OUTSIDE);
+});
+
+test("quick numbers: the renovation nobody typed keeps the price list it was priced from", async () => {
+  const { generateMarketData } = await import("../engine/synthetic.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: "2026-09-01" });
+  const res = await rig().evaluate({ subject, sales, asOf: "2026-09-01", deal: { askingPrice: 700_000 } });
+  assert.deepEqual(res.body.report.rehabPrices, { version: 0, updatedAt: "2026-11-30T20:00:00.000Z", region: "Seattle–Tacoma", factor: 1, inRegion: /^98[0-4]/.test(subject.submarket) ? true : /^\d{5}$/.test(subject.submarket) ? false : null });
+  const typed = await rig().evaluate({ subject, sales, asOf: "2026-09-01", deal: { askingPrice: 700_000, rehab: 61_000 } });
+  assert.equal(typed.body.report.rehabPrices, undefined, "a renovation the person typed is not the list's");
+});
+
+test("quick numbers: a condo's outside, and a townhouse's that pays an association, is left out as in the analysis", async () => {
+  const { generateMarketData } = await import("../engine/synthetic.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: "2026-09-01" });
+  const run = (extra: Record<string, unknown>) => rig().evaluate({ subject, sales, asOf: "2026-09-01", deal: { askingPrice: 700_000 }, ...extra });
+  const house = await run({});
+  const condo = await run({ propertyType: "Condo" });
+  assert.equal(condo.status, 200);
+  assert.equal(condo.body.report.rehabPrices?.shared, true);
+  assert.equal(house.body.report.rehabPrices?.shared, undefined);
+  assert.ok(house.body.report.rehabPrices, "priced from the list");
+  assert.ok(condo.body.report.rehab.likely < house.body.report.rehab.likely, "the outside's jobs are not in a condo's repair");
+  // A townhouse: its own outside, unless it pays an association.
+  assert.equal((await run({ propertyType: "Townhouse" })).body.report.rehabPrices?.shared, undefined);
+  assert.equal((await run({ propertyType: "Townhouse", hoaMonthly: 0 })).body.report.rehabPrices?.shared, undefined);
+  const fee = await run({ propertyType: "Townhouse", hoaMonthly: 310 });
+  assert.equal(fee.body.report.rehabPrices?.shared, true);
+  assert.equal(fee.body.report.rehab.likely, condo.body.report.rehab.likely);
+  for (const bad of [{ hoaMonthly: -1 }, { hoaMonthly: "310" }, { hoaMonthly: 1e9 }, { propertyType: 5 }]) assert.equal((await run(bad)).status, 400, JSON.stringify(bad));
 });

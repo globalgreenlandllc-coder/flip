@@ -18,7 +18,7 @@ import type { RenovationPlan } from "@/lib/engine/renovation";
 import { DEFAULT_RENOVATION_COSTS, type CategoryKey } from "@/lib/engine/renovation";
 import { STUDIO_BOUNDS, STUDIO_KEYS, clampInputs, houseOfReport, liveNumbers, liveReport, sameInputs, studioBase, type StudioBase, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
 import { moneySchema } from "@/lib/numbers/schema";
-import { ADVISOR_BOUNDS, advisorBase, advisorLive, cleanAdvisor, defaultAdvisor, estimateFor, sameAdvisor, scopeNotes, type AdvisorBase, type AdvisorState, type ResaleBasis } from "@/lib/engine/advisor";
+import { ADVISOR_BOUNDS, COUNT_BOUNDS, COUNT_UNITS, WHOLE_COUNT_UNITS, advisorBase, advisorLive, cleanAdvisor, defaultAdvisor, estimateFor, sameAdvisor, scopeNotes, withPutBack, type AdvisorBase, type AdvisorState, type LineCount, type ResaleBasis } from "@/lib/engine/advisor";
 
 export interface ScenarioSnapshot {
   verdict: Verdict;
@@ -40,6 +40,12 @@ export interface StoredAdvisor {
   choices: { key: CategoryKey; option: "skip" | "refresh" | "replace" }[];
   costs: { key: CategoryKey; action: "refresh" | "replace" | "required" | "inspect"; cost: number }[];
   crewPct: number;
+  /** The optional jobs added to the budget (2026-11-30). Absent on scenarios saved before, and when none is added. */
+  addons?: string[];
+  /** The person's own counts for lines priced by an estimated quantity (2026-11-30). Absent when none is given. */
+  counts?: LineCount[];
+  /** The outside lines left out as the association's that the person put back (2026-11-30). Absent when none is. */
+  putBack?: CategoryKey[];
   resale: { basis: ResaleBasis; value: number };
   reviewOpen: boolean;
 }
@@ -97,6 +103,15 @@ export const advisorInput = z.strictObject({
   choices: z.array(z.strictObject({ key: z.enum(KEYS), option: z.enum(["skip", "refresh", "replace"]) })).max(KEYS.length),
   costs: z.array(z.strictObject({ key: z.enum(KEYS), action: z.enum(["refresh", "replace", "required", "inspect"]), cost: bounded(ADVISOR_BOUNDS.cost) })).max(KEYS.length * 2),
   crewPct: bounded(ADVISOR_BOUNDS.crewPct),
+  addons: z.array(z.string().regex(/^addon\.[a-z0-9-]{1,40}$/)).max(40).optional(),
+  // Windows, bathrooms and roofing squares are counted in whole ones (2026-11-30).
+  counts: z
+    .array(
+      z.strictObject({ key: z.enum(KEYS), unit: z.enum(COUNT_UNITS as [LineCount["unit"], ...LineCount["unit"][]]), qty: bounded(COUNT_BOUNDS) }).refine((c) => !WHOLE_COUNT_UNITS.includes(c.unit) || Number.isInteger(c.qty), { error: "Count windows, bathrooms and roofing squares in whole ones." }),
+    )
+    .max(KEYS.length)
+    .optional(),
+  putBack: z.array(z.enum(KEYS)).max(KEYS.length).optional(),
   resale: z.strictObject({ basis: z.enum(["analysis", "estimate", "kept", "mine"]), value: bounded({ min: 0, max: ADVISOR_BOUNDS.resale.max }) }),
   reviewOpen: z.boolean(),
 });
@@ -108,15 +123,18 @@ export type ScenarioResult = { ok: true; scenario: StoredScenario | null } | { o
 
 /** The advisor state from what was stored or sent. */
 export function advisorFromStored(s: z.infer<typeof advisorInput>): AdvisorState {
-  return { choices: Object.fromEntries(s.choices.map((c) => [c.key, c.option])), costs: s.costs, crewPct: s.crewPct, resale: s.resale, reviewOpen: s.reviewOpen };
+  return { choices: Object.fromEntries(s.choices.map((c) => [c.key, c.option])), costs: s.costs, crewPct: s.crewPct, addons: s.addons ?? [], counts: s.counts ?? [], putBack: s.putBack ?? [], resale: s.resale, reviewOpen: s.reviewOpen };
 }
 
-/** The advisor state as stored (the estimate's value as worked out here). */
+/** The advisor state as stored (the estimate's value as worked out here; `base` with the state's lines put back). */
 function toStored(base: AdvisorBase, s: AdvisorState): StoredAdvisor {
   return {
     choices: Object.entries(s.choices).map(([key, option]) => ({ key: key as CategoryKey, option: option! })),
     costs: s.costs.map((c) => ({ key: c.key, action: c.action as StoredAdvisor["costs"][number]["action"], cost: c.cost })),
     crewPct: s.crewPct,
+    ...(s.addons.length ? { addons: [...s.addons] } : {}),
+    ...(s.counts.length ? { counts: s.counts.map((c) => ({ ...c })) } : {}),
+    ...(s.putBack.length ? { putBack: [...s.putBack] } : {}),
     resale: s.resale.basis === "estimate" ? { basis: "estimate", value: estimateFor(base, s.choices) } : s.resale,
     reviewOpen: s.reviewOpen,
   };
@@ -142,20 +160,22 @@ export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean;
     const ab = advisorBase(report, opts.plan, base);
     if (!ab.ok) return { ok: false, error: "This deal's renovation plan was saved before it could be changed, so only the price, the timeline and the assumptions can be kept." };
     const state = cleanAdvisor(ab.base, advisorFromStored(rawAdvisor));
+    // The outside lines the person put back are ordinary lines of the scope (as the browser works it out).
+    const eff = withPutBack(ab.base, state.putBack);
     // The estimate is worked out here, never taken from the browser.
-    const held: AdvisorState = state.resale.basis === "estimate" ? { ...state, resale: { basis: "estimate", value: estimateFor(ab.base, state.choices) } } : state;
+    const held: AdvisorState = state.resale.basis === "estimate" ? { ...state, resale: { basis: "estimate", value: estimateFor(eff, state.choices) } } : state;
     if (sameInputs(inputs, base.inputs) && sameAdvisor(ab.base, held, defaultAdvisor(ab.base))) return { ok: true, scenario: null };
-    const a = advisorLive(ab.base, inputs, held, report.deal.purchasePrice);
+    const a = advisorLive(eff, inputs, held, report.deal.purchasePrice);
     const sameScope = sameAdvisor(ab.base, held, defaultAdvisor(ab.base));
     // As the browser shows it (components/report/studio.tsx): the analysis' own notes while the scope is the analysis'.
-    const shown = liveReport(report, a.live.deal, { demo: opts.demo, ...(sameScope ? {} : { scope: scopeNotes(ab.base, held, a) }) }).deal;
+    const shown = liveReport(report, a.live.deal, { demo: opts.demo, ...(sameScope ? {} : { scope: scopeNotes(eff, held, a) }) }).deal;
     const below = sameScope ? [] : (shown.costsBelowTypical ?? []);
     return {
       ok: true,
       scenario: {
         v: 2,
         inputs,
-        ...(sameScope ? {} : { advisor: toStored(ab.base, held) }),
+        ...(sameScope ? {} : { advisor: toStored(eff, held) }),
         snapshot: {
           verdict: shown.verdict,
           profit: a.live.deal.profit,

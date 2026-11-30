@@ -1,5 +1,7 @@
 "use client";
 
+import { listDay, pricesWords } from "@/lib/pricing/words";
+import { REPAIR_RECIPES } from "@/lib/engine/prices";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Report } from "@/lib/engine/types";
@@ -474,6 +476,7 @@ export function ResultView(p: ResultViewProps) {
                     costs: studio.advisor.state.costs,
                     resale: studio.advisor.state.resale,
                     lines: studio.advisor.now.cost.lines,
+                    addons: studio.advisor.now.cost.addons,
                     estimate: scopeResaleIsEstimate(studio.advisor.base, studio.advisor.state),
                     reviewOpen: studio.advisor.state.reviewOpen,
                   }
@@ -660,6 +663,13 @@ export function ResultView(p: ResultViewProps) {
             ) : (
               <>
                 No photos were read for this one, so there is no room-by-room plan. The renovation is priced from the condition on record: {money(report.rehab.low)} to {money(report.rehab.high)}, likely {money(report.rehab.likely)}.
+                {report.rehabPrices && (
+                  <span className="mt-2 block" data-quick-prices>
+                    That is the price list&apos;s jobs for a house in this condition ({REPAIR_RECIPES[report.subject.condition].words}), at {pricesWords(report.rehabPrices)} from RenoFlip&apos;s price list (updated {listDay(report.rehabPrices.updatedAt)}), not a quote for this house.
+                    {report.rehabPrices.shared ? ` The outside (exterior, roof, windows, yard) is left out: usually the association's.` : ""}
+                    {report.rehabPrices.inRegion === false ? " This house is outside that area: adjust the renovation." : ""}
+                  </span>
+                )}
               </>
             )}
             {demo && <DemoTag className="ml-2" />}

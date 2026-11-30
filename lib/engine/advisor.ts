@@ -5,8 +5,9 @@
  * scope with the highest profit at the person's price.
  *
  * Two sides, kept apart on purpose:
- *  - COST: the lines' costs, the person's own costs and the crew discount. They change the renovation and the profit,
- *    never the resale value.
+ *  - COST: the lines' costs (from the price list as it stood when the house was analysed: RenovationBasis.prices), the
+ *    person's own costs, the crew discount (on the labor share of each job) and the optional jobs the person adds.
+ *    They change the renovation and the profit, never the resale value.
  *  - RESALE: what a scope reaches is estimated with the plan's own arithmetic (renovation.ts scopePlan: the share of the
  *    uplift each part earns, the block's ceiling), never above the fully renovated value. Those shares and the condition
  *    steps are placeholders, so on real sold prices every such figure is an ESTIMATE. Changing a line does not move the
@@ -16,7 +17,8 @@
  * Pure: no React, no network. Nothing here asks the server, the AI or a data provider.
  */
 import type { CompResult, CostBelowTypical, Report, SaleCondition } from "./types";
-import { DEFAULT_RENOVATION_COSTS, costOnly, isChoiceLine, scopePlan, type CategoryKey, type PlanAction, type RenovationBasis, type RenovationPlan, type ScopeOption } from "./renovation";
+import { DEFAULT_RENOVATION_COSTS, costOnly, isChoiceLine, scopePlan, type CategoryKey, type PlanAction, type PlanItem, type RenovationBasis, type RenovationPlan, type ScopeOption } from "./renovation";
+import { UNIT_WORDS, type HouseAddOn, type PriceConfidence, type PriceUnit } from "./prices";
 import { costsAt } from "./deal";
 import { dealInputs, liveNumbers, type LiveNumbers, type ScopeNotes, type StudioInputs } from "./studio";
 import { monthsFor, scopeWeight, type ScopeWeight } from "./money";
@@ -67,9 +69,13 @@ const reach = (base: Pick<AdvisorBase, "fullValue" | "cap" | "resale">, plan: Re
 
 export type AdvisorBaseResult = { ok: true; base: AdvisorBase } | { ok: false; why: "no-plan" | "saved-before" | "numbers-differ" };
 
-/** A line can be chosen when it is a part the photos show and not a system (renovation.ts isChoiceLine). */
+/**
+ * A line can be chosen when it is a part the photos show and not a system (renovation.ts isChoiceLine), and not a
+ * condo's or townhome's outside left out as the association's (RenovationBasis.shared); one the person put back
+ * (withPutBack) can be chosen again.
+ */
 export function choiceKeys(basis: RenovationBasis): CategoryKey[] {
-  return KEYS.filter((k) => isChoiceLine(k, basis.needs[k] ?? "unknown"));
+  return KEYS.filter((k) => isChoiceLine(k, basis.needs[k] ?? "unknown") && !basis.shared?.includes(k));
 }
 
 /** A plan's final option for each line that can be chosen: what the ceiling or a negative net skipped is "skip". */
@@ -126,8 +132,26 @@ export type ResaleBasis = "analysis" | "estimate" | "kept" | "mine";
 export interface AdvisorState {
   choices: ScopeMap;
   costs: CostEdit[];
-  /** "My crew is X% cheaper": a fraction (0.15 = 15%; below zero, dearer). It moves the costs not typed by hand; never the resale. */
+  /**
+   * "My crew is X% cheaper": a fraction (0.15 = 15%; below zero, dearer), from My numbers or typed here. On a plan
+   * priced from the price list it moves the LABOR share of each cost not typed by hand (2026-11-30, the owner's
+   * decision: labor only, everywhere); on a plan priced before the list (no labor shares), the whole cost, as it did
+   * when that deal was saved. Never the resale.
+   */
   crewPct: number;
+  /** The optional jobs the person added to the budget (RenovationBasis.addons ids). None is added by itself. */
+  addons: string[];
+  /**
+   * The person's own count for a line priced by an estimated quantity (the windows, the roof's squares, the siding's or a
+   * basement's area, the bathrooms): it prices the line at the list's price for one, wherever the line is priced by that
+   * unit. Absent: the estimate stands.
+   */
+  counts: LineCount[];
+  /**
+   * The outside lines left out as the association's (RenovationBasis.shared) that the person put back (2026-11-30): this
+   * home keeps up its own. Each is then an ordinary line of the plan, at the work the photos say it needs.
+   */
+  putBack: CategoryKey[];
   /**
    * The resale the deal is worked on. "analysis": the analysis' own. "estimate": the estimate for the chosen scope.
    * "kept": a value kept when the scope changed after it. "mine": typed by the person.
@@ -137,6 +161,20 @@ export interface AdvisorState {
   reviewOpen: boolean;
 }
 
+/** A person's own count for a line, in the unit the line is priced by at one of its levels. */
+export interface LineCount {
+  key: CategoryKey;
+  unit: CountUnit;
+  qty: number;
+}
+export type CountUnit = Exclude<PriceUnit, "flat" | "sqft">;
+export const COUNT_UNITS: CountUnit[] = ["bath", "window", "square", "siding", "basement"];
+export const COUNT_BOUNDS = { min: 0, max: 100_000 };
+/** Counted in whole ones (2026-11-30 re-check): windows, bathrooms, roofing squares. Areas (sq ft) may be any number. */
+export const WHOLE_COUNT_UNITS: CountUnit[] = ["bath", "window", "square"];
+/** A count under this share of the estimate is flagged like a cost below the typical range (1 roofing square for 23). */
+export const COUNT_FLAG_SHARE = 0.5;
+
 export const ADVISOR_BOUNDS = {
   /** "My crew is cheaper by" goes up to 50% (the screen says so), and down to 50% dearer (My numbers can say so). */
   crewPct: { min: -0.5, max: 0.5 },
@@ -145,18 +183,49 @@ export const ADVISOR_BOUNDS = {
 };
 
 export function defaultAdvisor(base: AdvisorBase): AdvisorState {
-  return { choices: { ...base.advised }, costs: [], crewPct: base.crew, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
+  return { choices: { ...base.advised }, costs: [], crewPct: base.crew, addons: [], counts: [], putBack: [], resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
 }
+
+/**
+ * The advisor's base with the outside lines the person put back (2026-11-30): they are no longer left out as the
+ * association's, so each is an ordinary line, advised at the work the photos say it needs (a system, the roof, is
+ * required as any house's). Putting a line back at that work leaves the resale where the analysis had it: the line is
+ * brought to par, as the comps' value assumes. The same base for the same list, so it can be worked out anywhere.
+ */
+export function withPutBack(base: AdvisorBase, putBack: CategoryKey[]): AdvisorBase {
+  const shared = base.basis.shared ?? [];
+  const back = shared.filter((k) => putBack.includes(k));
+  if (back.length === 0) return base;
+  const left = shared.filter((k) => !back.includes(k));
+  const basis: RenovationBasis = { ...base.basis, shared: left };
+  if (left.length === 0) delete basis.shared;
+  const advised: ScopeMap = { ...base.advised };
+  for (const k of back) {
+    const need = basis.needs[k] ?? "unknown";
+    if (isChoiceLine(k, need)) advised[k] = need === "refresh" || need === "replace" ? need : "skip";
+  }
+  // No sold prices: the plan says what each line costs and nothing of what it adds (renovation.ts costOnly), as scopeOf.
+  const plan = scopePlan(basis, advised, { mode: "chosen" });
+  return { ...base, basis, advised, analysisPlan: base.own ? costOnly(plan) : plan };
+}
+
+/** The outside lines a state puts back, held to the ones the analysis left out, in the list's order. */
+const putBackOf = (base: AdvisorBase, s: Pick<AdvisorState, "putBack">) => (base.basis.shared ?? []).filter((k) => Array.isArray(s.putBack) && s.putBack.includes(k));
 
 const clamp = (v: number, { min, max }: { min: number; max: number }) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
 
-/** The state held to what the base allows: options only on lines that can be chosen, numbers in range. */
+/**
+ * The state held to what the base allows: options only on lines that can be chosen (an outside line once it is put
+ * back), numbers in range. `base` is the analysis' own (advisorBase), never one withPutBack made.
+ */
 export function cleanAdvisor(base: AdvisorBase, s: AdvisorState): AdvisorState {
-  const keys = choiceKeys(base.basis);
+  const putBack = putBackOf(base, s);
+  const eff = withPutBack(base, putBack);
+  const keys = choiceKeys(eff.basis);
   const choices: ScopeMap = {};
   for (const k of keys) {
     const o = s.choices[k];
-    choices[k] = o === "skip" || o === "refresh" || o === "replace" ? o : (base.advised[k] ?? "skip");
+    choices[k] = o === "skip" || o === "refresh" || o === "replace" ? o : (eff.advised[k] ?? "skip");
   }
   const seen = new Set<string>();
   const costs = s.costs
@@ -165,19 +234,44 @@ export function cleanAdvisor(base: AdvisorBase, s: AdvisorState): AdvisorState {
     .filter((c) => (seen.has(`${c.key}:${c.action}`) ? false : (seen.add(`${c.key}:${c.action}`), true)));
   // On the person's own resale value there is one resale, theirs, and nothing to review.
   const resale = base.own || s.resale.basis === "analysis" ? { basis: "analysis" as const, value: base.resale } : { basis: s.resale.basis, value: clamp(s.resale.value, ADVISOR_BOUNDS.resale) };
+  // Only jobs this house was priced with can be added, each once, in the list's own order.
+  const wanted = new Set(Array.isArray(s.addons) ? s.addons : []);
+  const addons = (base.basis.addons ?? []).filter((a) => wanted.has(a.id)).map((a) => a.id);
+  // A count only for a line priced by that unit at one of its levels (a plan priced before the list has none), one per
+  // line; windows, bathrooms and roofing squares in whole ones; and none for the bathrooms where their number is known
+  // (the record's count prices them: there is no estimate to change).
+  const bathsKnown = typeof base.basis.baths === "number" && Number.isFinite(base.basis.baths) && base.basis.baths > 0;
+  const counts: LineCount[] = [];
+  for (const c of Array.isArray(s.counts) ? s.counts : []) {
+    const p = base.basis.prices?.[c.key];
+    if (!p || !COUNT_UNITS.includes(c.unit) || (p.refresh.unit !== c.unit && p.replace.unit !== c.unit) || !Number.isFinite(c.qty)) continue;
+    if ((WHOLE_COUNT_UNITS.includes(c.unit) && !Number.isInteger(c.qty)) || (c.unit === "bath" && bathsKnown)) continue;
+    const i = counts.findIndex((x) => x.key === c.key);
+    const kept = { key: c.key, unit: c.unit, qty: clamp(c.qty, COUNT_BOUNDS) };
+    if (i >= 0) counts[i] = kept;
+    else counts.push(kept);
+  }
   // A crew share that is not a number is typical prices (0), never the bottom of the range (50% dearer).
-  return { choices, costs, crewPct: Number.isFinite(s.crewPct) ? clamp(s.crewPct, ADVISOR_BOUNDS.crewPct) : 0, resale, reviewOpen: base.own ? false : !!s.reviewOpen };
+  return { choices, costs, crewPct: Number.isFinite(s.crewPct) ? clamp(s.crewPct, ADVISOR_BOUNDS.crewPct) : 0, addons, counts, putBack, resale, reviewOpen: base.own ? false : !!s.reviewOpen };
 }
 
-/** Two states that work out the same deal. */
+/** Two states that work out the same deal (`base`: the analysis' own, as for cleanAdvisor). */
 export function sameAdvisor(base: AdvisorBase, a: AdvisorState, b: AdvisorState): boolean {
-  const keys = choiceKeys(base.basis);
+  const backA = putBackOf(base, a).join("|");
+  if (backA !== putBackOf(base, b).join("|")) return false;
+  const keys = choiceKeys(withPutBack(base, putBackOf(base, a)).basis);
   const costKey = (s: AdvisorState) =>
     s.costs
       .map((c) => `${c.key}:${c.action}:${Math.round(c.cost * 100)}`)
       .sort()
       .join("|");
-  return scopeKey(a.choices, keys) === scopeKey(b.choices, keys) && costKey(a) === costKey(b) && Math.abs(a.crewPct - b.crewPct) < 0.000_05 && a.resale.basis === b.resale.basis && Math.abs(a.resale.value - b.resale.value) < 0.5;
+  const addKey = (s: AdvisorState) => [...(s.addons ?? [])].sort().join("|");
+  const countKey = (s: AdvisorState) =>
+    (s.counts ?? [])
+      .map((c) => `${c.key}:${c.unit}:${Math.round(c.qty * 100)}`)
+      .sort()
+      .join("|");
+  return scopeKey(a.choices, keys) === scopeKey(b.choices, keys) && costKey(a) === costKey(b) && addKey(a) === addKey(b) && countKey(a) === countKey(b) && Math.abs(a.crewPct - b.crewPct) < 0.000_05 && a.resale.basis === b.resale.basis && Math.abs(a.resale.value - b.resale.value) < 0.5;
 }
 
 /** The plan for a scope: the analysis' own (reasons and all) when it is the advised one, else the person's choices. */
@@ -207,28 +301,138 @@ export interface CostLine {
   edited: number | null;
   /** What the deal uses: the typed cost, else the standard. */
   used: number;
+  /** The plan's likely cost, before the crew discount: the price list's price for this house. */
+  listed: number;
+  /** From the price list: the share of the cost that is labor (what the crew discount applies to), how the line was
+   *  sized and priced, whether its quantity is an estimate, how sure the list is. Absent on a plan priced before it. */
+  labor?: number;
+  how?: string;
+  estimated?: boolean;
+  confidence?: PriceConfidence;
+  sized?: { unit: PriceUnit; qty: number; price: number; low: number; high: number };
+  /** The person's own count prices this line (its cost, range and "how" are for that count). */
+  count?: { qty: number; unit: CountUnit };
+  /** With a count: the estimate it replaced, and the typical range for the estimate. */
+  estimate?: { qty: number; low: number; high: number };
+  /** The person's count for this line is in another unit than its present level is priced by (a repair is a flat price). */
+  countUnused?: { qty: number; unit: CountUnit };
 }
+
+/** An optional job the person added to the budget. */
+export interface AddOnLine {
+  id: string;
+  label: string;
+  /** The list's price for this house, and what the deal uses (less the crew discount on its labor share). */
+  listed: number;
+  used: number;
+}
+
+/** An optional job the person ticked that is the same job as a plan line at "replace": not counted twice. */
+export interface CoveredAddOn {
+  id: string;
+  label: string;
+  /** The plan line it is already in, by its name ("Heating / cooling"). */
+  line: string;
+}
+
+/** The cost of a scope: what is shown, and what the deal is worked on. */
+export interface ScopeCostResult {
+  /** The renovation shown: the lines and the added jobs, before the reserve. */
+  rehab: number;
+  lines: CostLine[];
+  addons: AddOnLine[];
+  /** Ticked jobs not counted because the plan already does them (a new furnace while Heating is replaced). */
+  covered: CoveredAddOn[];
+  linesTotal: number;
+  addonsTotal: number;
+}
+
+/**
+ * The renovation the deal is worked on, as the engine takes it (before its reserve): the reserve is for what photos cannot
+ * show, so it is put on the plan's lines only, never on the jobs the person added (they are already the unseen work).
+ * The engine multiplies by (1 + reserve), so the added jobs go in divided by it and come out at their own cost.
+ */
+export const rehabForDeal = (c: Pick<ScopeCostResult, "linesTotal" | "addonsTotal">, reserve: number) => c.linesTotal + c.addonsTotal / (1 + reserve);
+/** The renovation with the reserve, as the deal has it: the lines with their reserve, and the added jobs at their cost. */
+export const rehabWithReserveOf = (c: Pick<ScopeCostResult, "linesTotal" | "addonsTotal">, reserve: number) => c.linesTotal * (1 + reserve) + c.addonsTotal;
 
 const doing = (a: PlanAction, likely: number) => a === "replace" || a === "refresh" || a === "required" || (a === "inspect" && likely > 0);
 
-/** The renovation of a scope: every line that costs money, the costs used, and their sum (before the reserve). */
-export function scopeCost(plan: RenovationPlan, state: Pick<AdvisorState, "costs" | "crewPct">): { rehab: number; lines: CostLine[] } {
+/** What the crew discount leaves of a cost: it comes off the labor share (the whole cost where no share is known). */
+export const afterCrew = (cost: number, crewPct: number, labor: number | undefined) => cost * (1 - crewPct * (labor ?? 1));
+
+/** The part of a state that prices a scope. */
+export type CostState = Pick<AdvisorState, "costs" | "crewPct"> & { addons?: string[]; counts?: LineCount[] };
+
+const usd = (n: number) => (n % 1 ? "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "$" + Math.round(n).toLocaleString("en-US"));
+/** "13 windows", "1,620 sq ft of siding", "1 bathroom". */
+export const countWords = (qty: number, unit: CountUnit) => `${qty.toLocaleString("en-US")} ${qty === 1 ? UNIT_WORDS[unit].one : UNIT_WORDS[unit].many}`;
+
+/** The plan line priced at its "replace" level: a replace, or a required system that needs replacing. */
+const atReplace = (i: PlanItem) => i.action === "replace" || (i.action === "required" && i.need === "replace");
+
+/**
+ * The renovation of a scope: every line that costs money (a person's own count pricing it where they gave one), the
+ * optional jobs the person added (`available`: the house's own, RenovationBasis.addons) unless the plan already does
+ * the same job, the costs used, and their sums (before the reserve).
+ */
+export function scopeCost(plan: RenovationPlan, state: CostState, available: HouseAddOn[] = []): ScopeCostResult {
   const lines: CostLine[] = [];
   for (const i of plan.items) {
     if (!doing(i.action, i.costLikely)) continue;
     const edit = state.costs.find((c) => c.key === i.key && c.action === i.action);
-    const standard = i.costLikely * (1 - state.crewPct);
-    lines.push({ key: i.key, label: i.label, action: i.action, costLow: i.costLow, costHigh: i.costHigh, standard, edited: edit ? edit.cost : null, used: edit ? edit.cost : standard });
+    const mine = (state.counts ?? []).find((c) => c.key === i.key);
+    const sized = i.sized;
+    const counted = mine && sized && mine.unit === sized.unit ? mine : null;
+    const listed = counted ? counted.qty * sized!.price : i.costLikely;
+    const costLow = counted ? counted.qty * sized!.low : i.costLow;
+    const costHigh = counted ? counted.qty * sized!.high : i.costHigh;
+    const how = counted ? `${countWords(counted.qty, counted.unit)} (your count) × ${usd(sized!.price)}.` : i.how;
+    // The crew discount comes off the labor share of the listed cost: a count prices the line, it does not replace the crew.
+    const standard = afterCrew(listed, state.crewPct, i.labor);
+    const from = i.how !== undefined ? { labor: i.labor, how, estimated: counted ? false : i.estimated, confidence: i.confidence, sized } : {};
+    lines.push({
+      key: i.key, label: i.label, action: i.action, costLow, costHigh, standard, edited: edit ? edit.cost : null, used: edit ? edit.cost : standard, listed, ...from,
+      ...(counted ? { count: { qty: counted.qty, unit: counted.unit }, estimate: { qty: sized!.qty, low: i.costLow, high: i.costHigh } } : mine ? { countUnused: { qty: mine.qty, unit: mine.unit } } : {}),
+    });
   }
-  return { rehab: lines.reduce((s, l) => s + l.used, 0), lines };
+  const wanted = new Set(state.addons ?? []);
+  const covered: CoveredAddOn[] = [];
+  const addons: AddOnLine[] = [];
+  for (const a of available) {
+    if (!wanted.has(a.id)) continue;
+    const line = a.sameAs ? plan.items.find((i) => i.key === a.sameAs && atReplace(i)) : undefined;
+    if (line) covered.push({ id: a.id, label: a.label, line: line.label });
+    else addons.push({ id: a.id, label: a.label, listed: a.cost, used: afterCrew(a.cost, state.crewPct, a.labor) });
+  }
+  const linesTotal = lines.reduce((s, l) => s + l.used, 0);
+  const addonsTotal = addons.reduce((s, a) => s + a.used, 0);
+  return { rehab: linesTotal + addonsTotal, lines, addons, covered, linesTotal, addonsTotal };
 }
 
+/** The ticked job a plan line already does, if any (for the box beside it: "already in the plan as the Heating / cooling line"). */
+export function coveredBy(plan: RenovationPlan, addon: Pick<HouseAddOn, "sameAs">): string | null {
+  if (!addon.sameAs) return null;
+  return plan.items.find((i) => i.key === addon.sameAs && atReplace(i))?.label ?? null;
+}
+
+/** A person's count under half the estimate it replaced (1 roofing square for 23): flagged like a cost below the typical range. */
+const countFarUnder = (l: CostLine) => !!(l.count && l.estimate && l.count.qty < l.estimate.qty * COUNT_FLAG_SHARE);
+
 /**
- * The lines whose cost used is below the typical range for the work: a cost typed by the person, or the crew discount.
- * Allowed (the owner's decision, 2026-11-28), but said plainly wherever the deal rests on it.
+ * The lines whose cost used is below the typical range for the work: a cost typed by the person, or the crew discount;
+ * and a line priced by the person's own count when the count is under half the estimate (the range of so few is below
+ * it with the cost, so the cost alone would not show it). Allowed (the owner's decision, 2026-11-28), but said plainly
+ * wherever the deal rests on it.
  */
 export function belowTypical(lines: CostLine[]): CostBelowTypical[] {
-  return lines.filter((l) => l.costLow > 0 && l.used < l.costLow - 0.5).map((l) => ({ key: l.key, label: l.label, cost: l.used, low: l.costLow, high: l.costHigh, typed: l.edited !== null }));
+  return lines
+    .filter((l) => (l.costLow > 0 && l.used < l.costLow - 0.5) || countFarUnder(l))
+    .map((l) =>
+      countFarUnder(l)
+        ? { key: l.key, label: l.label, cost: l.used, low: l.estimate!.low, high: l.estimate!.high, typed: l.edited !== null, count: { qty: l.count!.qty, estimate: l.estimate!.qty, unit: l.count!.unit } }
+        : { key: l.key, label: l.label, cost: l.used, low: l.costLow, high: l.costHigh, typed: l.edited !== null },
+    );
 }
 
 /**
@@ -260,7 +464,7 @@ export interface AdvisorLive {
   plan: RenovationPlan;
   /** The inputs the deal was worked out with (the months may follow the scope: scopeInputs). */
   inputs: StudioInputs;
-  cost: { rehab: number; lines: CostLine[] };
+  cost: ScopeCostResult;
   /** The resale the deal is worked on now (the state's). */
   resale: number;
   /** The estimate for the chosen scope (shown beside it when the scope changed). */
@@ -271,18 +475,18 @@ export interface AdvisorLive {
 /** The deal at the person's inputs and scope. */
 export function advisorLive(base: AdvisorBase, inputs: StudioInputs, state: AdvisorState, asking?: number): AdvisorLive {
   const plan = scopeOf(base, state.choices);
-  const cost = scopeCost(plan, state);
+  const cost = scopeCost(plan, state, base.basis.addons);
   const estimate = reach(base, plan);
   const resale = state.resale.basis === "analysis" ? base.resale : state.resale.value;
   const used = scopeInputs(base, inputs, state.choices);
-  return { plan, inputs: used, cost, resale, estimate, live: liveNumbers(cost.rehab, resale, used, asking) };
+  return { plan, inputs: used, cost, resale, estimate, live: liveNumbers(rehabForDeal(cost, used.reserve), resale, used, asking) };
 }
 
 export type ApproachId = "cosmetic" | "ready" | "premium";
 
 export const APPROACHES: { id: ApproachId; label: string; blurb: string }[] = [
   { id: "cosmetic", label: "Cosmetic", blurb: "Refresh every part that needs work. Lighter and cheaper." },
-  { id: "ready", label: "Market-ready", blurb: "The analysis' plan: what pays, part by part, under the block's ceiling." },
+  { id: "ready", label: "Market-ready", blurb: "The analysis' plan: the work the photos show each part needs, priced from the list." },
   { id: "premium", label: "Premium", blurb: "Replace every part that needs work. Go further, spend more." },
 ];
 
@@ -320,15 +524,19 @@ export interface ApproachNumbers {
   live: LiveNumbers;
 }
 
-/** Each approach at the person's price and assumptions, at standard costs with the crew discount (costs typed for lines are not carried over). */
-export function approaches(base: AdvisorBase, inputs: StudioInputs, crewPct: number, asking?: number): ApproachNumbers[] {
+/**
+ * Each approach at the person's price and assumptions, at standard costs with the crew discount (costs typed for lines
+ * are not carried over). The optional jobs the person added are in every approach: they are the house's, not a scope's.
+ */
+export function approaches(base: AdvisorBase, inputs: StudioInputs, crewPct: number, asking?: number, addons: string[] = [], counts: LineCount[] = []): ApproachNumbers[] {
   return APPROACHES.map((a) => {
     const choices = approachChoices(base, a.id);
     const plan = scopeOf(base, choices);
-    const cost = scopeCost(plan, { costs: [], crewPct });
+    const cost = scopeCost(plan, { costs: [], crewPct, addons, counts }, base.basis.addons);
     const ready = a.id === "ready";
     const resale = ready ? base.resale : reach(base, plan);
-    return { ...a, choices, rehab: cost.rehab, resale, estimated: base.own ? false : !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(cost.rehab, resale, scopeInputs(base, inputs, choices), asking) };
+    const used = scopeInputs(base, inputs, choices);
+    return { ...a, choices, rehab: cost.rehab, resale, estimated: base.own ? false : !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(rehabForDeal(cost, used.reserve), resale, used, asking) };
   });
 }
 
@@ -349,7 +557,7 @@ export interface BestScope {
  * value is left as it is), compared exactly. Ties go to the cheaper renovation. Costs typed for a line count where
  * the option is the one they were typed for; the crew discount applies to the rest.
  */
-export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pick<AdvisorState, "costs" | "crewPct">, asking?: number): BestScope {
+export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: CostState, asking?: number): BestScope {
   const keys = choiceKeys(base.basis);
   const free = keys.filter((k) => {
     const need = base.basis.needs[k];
@@ -358,7 +566,7 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
   const fixed: ScopeMap = {};
   for (const k of keys) if (!free.includes(k)) fixed[k] = "skip";
   const options: ScopeOption[] = ["skip", "refresh", "replace"];
-  let best: { choices: ScopeMap; rehab: number; resale: number; profit: number } | null = null;
+  let best: { choices: ScopeMap; rehab: number; dealRehab: number; resale: number; profit: number } | null = null;
   const total = 3 ** free.length;
   // Each scope with its own months, where the months follow the scope (scopeInputs): the engine's inputs are kept by
   // the months, of which there are three at most.
@@ -376,13 +584,15 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
       m = Math.floor(m / 3);
     }
     const plan = scopeOf(base, choices);
-    const rehab = scopeCost(plan, state).rehab;
+    const cost = scopeCost(plan, state, base.basis.addons);
+    const rehab = cost.rehab;
     const resale = reach(base, plan);
-    const profit = costsAt(inputs.purchase, resale, rehab * (1 + inputs.reserve), { ...termsFor(scopeInputs(base, inputs, choices)), rehab }).profit;
-    if (!best || profit > best.profit + 0.005 || (Math.abs(profit - best.profit) <= 0.005 && rehab < best.rehab)) best = { choices, rehab, resale, profit };
+    const terms = scopeInputs(base, inputs, choices);
+    const profit = costsAt(terms.purchase, resale, rehabWithReserveOf(cost, terms.reserve), { ...termsFor(terms), rehab }).profit;
+    if (!best || profit > best.profit + 0.005 || (Math.abs(profit - best.profit) <= 0.005 && rehab < best.rehab)) best = { choices, rehab, dealRehab: rehabForDeal(cost, terms.reserve), resale, profit };
   }
   const b = best!;
-  return { choices: b.choices, rehab: b.rehab, resale: b.resale, live: liveNumbers(b.rehab, b.resale, scopeInputs(base, inputs, b.choices), asking), compared: total, belowTypical: belowTypical(scopeCost(scopeOf(base, b.choices), state).lines) };
+  return { choices: b.choices, rehab: b.rehab, resale: b.resale, live: liveNumbers(b.dealRehab, b.resale, scopeInputs(base, inputs, b.choices), asking), compared: total, belowTypical: belowTypical(scopeCost(scopeOf(base, b.choices), state, base.basis.addons).lines) };
 }
 
 /**
@@ -392,7 +602,7 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
  */
 export function bestAgainstNow(base: AdvisorBase, inputs: StudioInputs, state: AdvisorState, best: BestScope, asking?: number): { profit: number; cash: number; nowOnEstimate: boolean } {
   const now = advisorLive(base, inputs, state, asking);
-  const atEstimate = liveNumbers(now.cost.rehab, now.estimate, now.inputs, asking);
+  const atEstimate = liveNumbers(rehabForDeal(now.cost, now.inputs.reserve), now.estimate, now.inputs, asking);
   return { profit: best.live.deal.profit - atEstimate.deal.profit, cash: best.live.cashNeeded - atEstimate.cashNeeded, nowOnEstimate: Math.abs(now.resale - now.estimate) < 1 };
 }
 

@@ -21,7 +21,7 @@ import type { CompCriteria, Condition, Confidence, DealInputs, LowReason, Market
 export type RepairLevel = "light" | "medium" | "heavy";
 export const REPAIR_LEVELS: RepairLevel[] = ["light", "medium", "heavy"];
 
-/** The repair a level stands for: the full analysis's own rates for a house in that condition (MarketConfig.rehabPerSqft). */
+/** The repair a level stands for: the price list's jobs for a house in that condition (prices.ts REPAIR_RECIPES, put into MarketConfig.rehabPerSqft per house by the finder). */
 export const REPAIR_CONDITION: Record<RepairLevel, Condition> = { light: "average", medium: "dated", heavy: "distressed" };
 
 /** hot: the target profit is reached at the asking price. warm: some profit, short of the target. cold: none. unknown: nothing to value it against. */

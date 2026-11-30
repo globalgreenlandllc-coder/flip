@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, evaluateDeal, estimateArv, rehabFromCondition } from "../engine/index.ts";
+import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, evaluateDeal, estimateArv } from "../engine/index.ts";
+import { RESEARCHED_LIST, priceHouse, priceList, repairFor } from "../engine/prices.ts";
 import { MemoryDataStore, type DataBudget } from "./budget.ts";
 import { MAX_CHECK, createDealFinder, type DealSearch } from "./deal-finder.ts";
 import { createHouseData } from "./house-data.ts";
@@ -93,13 +94,22 @@ test("each home is valued the way an analysis would, with the chosen repair in p
   const sales = soldHomes(40).flatMap((r) => saleFrom(recordFrom(r)!) ?? []);
   const subject = { id: hot.listing.id, lat: hot.listing.lat, lng: hot.listing.lng, submarket: "98000", sqft: 1_800, lotSqft: 7_200, beds: 3, baths: 2, yearBuilt: 1984, garage: null, condition: "dated" as const };
   const arv = estimateArv(subject, sales, answer.asOf, REAL_SALES_CONFIG, { tiers: REAL_SALES_TIERS.slice(0, 3) });
-  const rehab = rehabFromCondition("dated", 1_800, REAL_SALES_CONFIG);
-  const deal = evaluateDeal(arv.point, { ...DEFAULT_DEAL_TERMS, askingPrice: 250_000, rehab: rehab.likely });
-  assert.deepEqual([hot.screen.arv?.point, hot.screen.profit, hot.screen.maxOffer, hot.screen.rehab.likely], [arv.point, deal.profit, deal.maxAllowableOffer, 42 * 1_800]);
+  // A medium repair is the price list's own jobs for a dated house, priced for this one (1,800 sq ft, 2 bathrooms).
+  const house = priceHouse(RESEARCHED_LIST, subject);
+  const medium = repairFor("dated", house)[1];
+  const near = (a: number | null | undefined, b: number) => assert.ok(typeof a === "number" && Math.abs(a - b) < 0.01, `${a} is ${b}`);
+  const deal = evaluateDeal(arv.point, { ...DEFAULT_DEAL_TERMS, askingPrice: 250_000, rehab: medium });
+  assert.equal(hot.screen.arv?.point, arv.point);
+  near(hot.screen.profit, deal.profit);
+  near(hot.screen.maxOffer, deal.maxAllowableOffer);
+  near(hot.screen.rehab.likely, medium);
+  // The kitchen remodeled, two bathrooms refreshed, new floors, paint inside and out, a yard cleanup, windows repaired.
+  assert.equal(medium, 40_000 + 2 * 6_500 + 1_800 * 7 + 1_800 * 3 + 7_000 + 1_500 + 2_250);
   // The repair level is the person's: heavy costs more, and turns some homes from hot to warm.
   const heavy = await t.f.find({ ...SEARCH, repair: "heavy" }, "ann");
   const sameHome = heavy.homes.find((h) => h.listing.mlsNumber === "F100501")!;
-  assert.equal(sameHome.screen.rehab.likely, 75 * 1_800);
+  near(sameHome.screen.rehab.likely, repairFor("distressed", house)[1]);
+  assert.ok(sameHome.screen.rehab.likely > hot.screen.rehab.likely);
   assert.ok(sameHome.screen.profit! < hot.screen.profit!);
   // And nothing was asked again: the profit target, the repair and the price range are worked out from what was kept.
   await t.f.find({ ...SEARCH, price: [100_000, 1_000_000], targetProfit: 120_000 }, "ann");
@@ -367,8 +377,8 @@ test("a closer look lists the sales its value was drawn from, and uses the listi
   const checked = await t.f.check(heavy, [first.homes[0].listing.id], "ann");
   const c = checked.homes[0].checked!;
   assert.equal(c.status, "ok");
-  // The repair is priced on the listing's size at the heavy rate.
-  assert.equal(c.screen!.rehab.likely, 75 * 2_100);
+  // The repair is priced on the listing's size (2,100 sq ft), as a heavy repair of the price list.
+  assert.ok(Math.abs(c.screen!.rehab.likely - repairFor("distressed", priceHouse(RESEARCHED_LIST, { sqft: 2_100, baths: 2 }))[1]) < 0.01);
   // Every sale the value was drawn from, with its address, price, day and distance.
   assert.equal(c.screen!.comps!.length, c.screen!.arv!.comps);
   for (const comp of c.screen!.comps!) {
@@ -407,4 +417,20 @@ test("a home's own last sale is left out by its id too, where its record writes 
   const [a, b] = [withOwn, without].map((answer) => answer.homes.find((h) => h.listing.mlsNumber === "F100501")!);
   assert.equal(withOwn.areas[0].sales.found, 41);
   assert.deepEqual([a.screen.arv?.point, a.screen.arv?.comps], [b.screen.arv?.point, b.screen.arv?.comps]);
+});
+
+test("a repair level is priced from the price list in force: the owner's own price moves the next search, not a made-up rate", async () => {
+  const { records, forSale } = area();
+  const api = fakeRentcast(records, forSale);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: BUDGET });
+  const fetcher = (url: string, init: Parameters<typeof api.fetch>[1]) => api.fetch(url, init);
+  const houseData = createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher });
+  // The owner has set a full kitchen at $25,000 (the researched value is $40,000).
+  const owners = priceList([{ id: "kitchen.replace", price: 25_000, low: 15_000, high: 40_000, labor: 0.3 }], { version: 1 });
+  const f = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher, houseData, prices: async () => owners });
+  const found = await f.find(SEARCH, "ann");
+  const home = found.homes.find((h) => h.listing.mlsNumber === "F100501")!;
+  const researched = repairFor("dated", priceHouse(RESEARCHED_LIST, { sqft: 1_800, baths: 2 }))[1];
+  assert.ok(Math.abs(home.screen.rehab.likely - (researched - 15_000)) < 0.01);
 });

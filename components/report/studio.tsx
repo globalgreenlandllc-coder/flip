@@ -21,9 +21,11 @@ import {
   sameAdvisor,
   scopeCost,
   scopeNotes,
+  withPutBack,
   type AdvisorBase,
   type AdvisorLive,
   type AdvisorState,
+  type LineCount,
   type ApproachId,
   type ScopeMap,
 } from "@/lib/engine/advisor";
@@ -38,7 +40,10 @@ import { resaleWords } from "./resale";
 
 /** Deal Studio's renovation advisor for one result (null: Quick numbers, or a plan saved before the advisor). */
 export interface AdvisorUi {
+  /** The base the scope is worked on: the analysis', with the outside lines the person put back (withPutBack). */
   base: AdvisorBase;
+  /** The outside lines the analysis left out as the association's (a condo, a townhome that pays one): each can be put back. */
+  leftOut: CategoryKey[];
   state: AdvisorState;
   now: AdvisorLive;
   /** The approach the chosen scope is, if it is one. */
@@ -48,6 +53,12 @@ export interface AdvisorUi {
   setOption: (key: CategoryKey, option: ScopeOption) => void;
   setCost: (key: CategoryKey, action: PlanAction, cost: number | null) => void;
   setCrew: (pct: number) => void;
+  /** Add an optional job to the budget, or take it out again. */
+  toggleAddOn: (id: string) => void;
+  /** The person's own count for a line priced by an estimated quantity; null goes back to the estimate. */
+  setCount: (key: CategoryKey, unit: LineCount["unit"], qty: number | null) => void;
+  /** Put an outside line the analysis left out back in the plan (this home keeps up its own), or leave it out again. */
+  setPutBack: (key: CategoryKey, back: boolean) => void;
   /** Apply an approach or another whole scope: its estimated resale is applied, and the review notice opens. */
   applyScope: (choices: ScopeMap) => void;
   applyApproach: (id: ApproachId) => void;
@@ -101,6 +112,9 @@ function advisorToSend(s: AdvisorState): StoredAdvisor {
     choices: Object.entries(s.choices).map(([key, option]) => ({ key: key as CategoryKey, option: option! })),
     costs: s.costs.map((c) => ({ key: c.key, action: c.action as StoredAdvisor["costs"][number]["action"], cost: c.cost })),
     crewPct: s.crewPct,
+    ...(s.addons.length ? { addons: [...s.addons] } : {}),
+    ...(s.counts.length ? { counts: s.counts.map((c) => ({ ...c })) } : {}),
+    ...(s.putBack.length ? { putBack: [...s.putBack] } : {}),
     resale: s.resale,
     reviewOpen: s.reviewOpen,
   };
@@ -138,30 +152,36 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
   // work, on the screen, on the approach cards and in the search for the best scope alike.
   const scoped = useMemo<StudioInputs | null>(() => (raw && raw.money && adv && !monthsMine ? { ...raw, follow: { months: raw.months } } : raw), [raw, adv, monthsMine]);
   const asking = report.deal.purchasePrice;
+  // The scope is worked on the analysis' base with the outside lines the person put back (the same on the server).
+  const backKey = state ? state.putBack.join("|") : "";
+  const eff = useMemo(() => (adv ? withPutBack(adv, backKey ? (backKey.split("|") as CategoryKey[]) : []) : null), [adv, backKey]);
   // The analysed price is passed so a different price is called "your price", never the asking price.
-  const now = useMemo(() => (adv && state && scoped ? advisorLive(adv, scoped, state, asking) : null), [adv, state, scoped, asking]);
+  const now = useMemo(() => (eff && state && scoped ? advisorLive(eff, scoped, state, asking) : null), [eff, state, scoped, asking]);
   // The inputs the deal on screen is worked out with: the months as they follow the scope, where they do.
   const inputs = now ? now.inputs : scoped;
-  const monthsFollow: ScopeWeight | null = adv && state && scoped ? followedWeight(adv, scoped, state.choices) : null;
+  const monthsFollow: ScopeWeight | null = eff && state && scoped ? followedWeight(eff, scoped, state.choices) : null;
   const live = useMemo(() => (now ? now.live : base.editable && inputs ? liveNumbers(base.rehab, base.resale, inputs, asking) : null), [now, base, inputs, asking]);
   const advChanged = !!(adv && state && !sameAdvisor(adv, state, defaultAdvisor(adv)));
   const shown = useMemo(() => {
     if (!live) return report;
     if (!now || !advChanged || !state) return liveReport(report, live.deal, { demo });
-    return liveReport(report, live.deal, { demo, scope: scopeNotes(adv!, state, now) });
-  }, [report, live, now, advChanged, state, adv, demo]);
+    return liveReport(report, live.deal, { demo, scope: scopeNotes(eff!, state, now) });
+  }, [report, live, now, advChanged, state, eff, demo]);
   const inputsChanged = !!(analysed && inputs && !sameInputs(analysed, inputs));
   const changed = inputsChanged || advChanged;
 
+  // A state's own base, worked out from the state itself inside each update (never a stale one).
+  const effOf = (s: AdvisorState) => withPutBack(adv!, s.putBack);
   const advisor: AdvisorUi | null =
-    adv && state && now
+    adv && eff && state && now
       ? {
-          base: adv,
+          base: eff,
+          leftOut: adv.basis.shared ?? [],
           state,
           now,
-          approach: approachOf(adv, state.choices),
+          approach: approachOf(eff, state.choices),
           changed: advChanged,
-          setOption: (key, option) => setState((s) => (s ? changeScope(adv, s, { ...s.choices, [key]: option }) : s)),
+          setOption: (key, option) => setState((s) => (s ? changeScope(effOf(s), s, { ...s.choices, [key]: option }) : s)),
           setCost: (key, action, cost) =>
             setState((s) => {
               if (!s) return s;
@@ -169,9 +189,23 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
               return cleanAdvisor(adv, { ...s, costs: cost === null ? costs : [...costs, { key, action, cost }] });
             }),
           setCrew: (pct) => setState((s) => (s ? cleanAdvisor(adv, { ...s, crewPct: pct }) : s)),
-          applyScope: (choices) => setState((s) => (s ? applyWholeScope(adv, s, choices) : s)),
-          applyApproach: (id) => setState((s) => (s ? applyWholeScope(adv, s, approachChoices(adv, id)) : s)),
-          useEstimate: () => setState((s) => (s ? { ...s, resale: { basis: "estimate", value: estimateFor(adv, s.choices) }, reviewOpen: false } : s)),
+          toggleAddOn: (id) => setState((s) => (s ? cleanAdvisor(adv, { ...s, addons: s.addons.includes(id) ? s.addons.filter((a) => a !== id) : [...s.addons, id] }) : s)),
+          setCount: (key, unit, qty) => setState((s) => (s ? cleanAdvisor(adv, { ...s, counts: [...s.counts.filter((c) => c.key !== key), ...(qty === null ? [] : [{ key, unit, qty }])] }) : s)),
+          // Put back at the work the photos say it needs (the resale stays: the line is brought to par); left out again,
+          // its choice goes. Either is a change of scope, worked as any other.
+          setPutBack: (key, back) =>
+            setState((s) => {
+              if (!s) return s;
+              const putBack = back ? [...s.putBack.filter((k) => k !== key), key] : s.putBack.filter((k) => k !== key);
+              const next = withPutBack(adv, putBack);
+              const choices = { ...s.choices };
+              delete choices[key];
+              if (back && next.advised[key]) choices[key] = next.advised[key];
+              return cleanAdvisor(adv, changeScope(next, { ...s, putBack }, choices));
+            }),
+          applyScope: (choices) => setState((s) => (s ? applyWholeScope(effOf(s), s, choices) : s)),
+          applyApproach: (id) => setState((s) => (s ? applyWholeScope(effOf(s), s, approachChoices(effOf(s), id)) : s)),
+          useEstimate: () => setState((s) => (s ? { ...s, resale: { basis: "estimate", value: estimateFor(effOf(s), s.choices) }, reviewOpen: false } : s)),
           confirmResale: () => setState((s) => (s ? { ...s, reviewOpen: false } : s)),
           // The review stays open while the person types (the field is in it); "Use $X" there closes it.
           setMine: (value) => setState((s) => (s ? cleanAdvisor(adv, { ...s, resale: { basis: "mine", value } }) : s)),

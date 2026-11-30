@@ -1,5 +1,6 @@
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, ownNumbersBase, ownResaleReport, validOwnResale, withGate } from "@/lib/engine";
 import type { DealTerms, PropertyFacts } from "@/lib/engine";
+import { RESEARCHED_LIST, priceHouse, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
 import { DEMO_WARNING, NO_SALES_NOTE, isDemoProvider, type Providers } from "@/lib/data";
 import { admit, type Admission, type UsageLimits, type UsageStore } from "@/lib/usage/limits";
 import { json } from "./analyze";
@@ -24,6 +25,11 @@ import { crewOf, dealTermsFor, type PersonNumbers } from "@/lib/numbers/terms";
  * the deal math on their own numbers (lib/engine/own-resale.ts), marked as that: `provider` "none", never a bare GO (where the numbers work the verdict is WORKS). A
  * deployment with no data provider keeps running on the demo, marked DEMO.
  *
+ * The home's kind, for its renovation (2026-11-30):
+ *   propertyType?: string                      "Condo", "Townhouse", "Single Family"…: a condo's outside, and a
+ *   hoaMonthly?: number                        townhouse's that pays an association, is left out of the renovation
+ *                                              (prices.ts sharedOutside), as in the analysis and the deal finder
+ *
  * This is the same call a brokerage or lender would make from their side.
  * Per-organization API keys are added in phase 4. It costs nothing to run, so
  * it has a rate limit and no monthly allowance (lib/usage).
@@ -38,6 +44,15 @@ export interface EvaluateDeps {
   numbers?: (userId: string) => Promise<PersonNumbers>;
   /** Real sold prices are connected on this deployment (lib/data/house-data.ts rentcastFromEnv). Absent: they are not. */
   realData?: () => boolean;
+  /** The renovation price list in force (lib/pricing/store.ts). Absent: the researched values that ship in code. */
+  prices?: () => Promise<PriceList>;
+}
+
+/** A monthly association fee, from $0 to $100,000, or none. */
+function readFee(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100_000) throw new InputError("The association fee must be a monthly amount from $0 to $100,000.");
+  return value;
 }
 
 export function createEvaluateHandler(deps: EvaluateDeps) {
@@ -63,6 +78,8 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
         deal: readDeal(body.deal),
         asOf: readAsOf(body.asOf),
         resale: body.resale === undefined || body.resale === null ? null : body.resale,
+        propertyType: readText(body.propertyType, "The home type", 40),
+        hoaMonthly: readFee(body.hoaMonthly),
       };
     } catch (err) {
       if (err instanceof InputError) return json({ error: err.message }, 400);
@@ -109,11 +126,16 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       if (!subject) return json({ error: "Provide `subject` facts or an `address` the parcel provider can resolve." }, 400);
 
       const sales = input.sales ?? (await providers.sales.salesNear(subject, 2.5, 18, asOf));
+      // A renovation nobody typed is the price list's repair for a house in this condition (prices.ts REPAIR_RECIPES). A
+      // condo's outside, and a townhouse's that pays an association, is the association's: left out, as in the analysis.
+      const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
+      const shared = sharedOutside({ types: [input.propertyType], hoaMonthly: input.hoaMonthly, address: input.address });
+      const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }) };
       // The person's own numbers when the route has them. A renovation they typed is theirs as typed; one priced from
       // the house's condition is at typical prices, or at their crew's.
       const person = deps.numbers ? await deps.numbers(userId) : null;
       const typed = input.deal.rehab;
-      const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
+      const typical = rehabFromCondition(subject.condition, subject.sqft, config).likely;
       const crew = person && typed === undefined ? crewOf(person, input.deal) : 0;
       const terms = person ? dealTermsFor(person, { rehab: typed ?? typical, rehabTyped: typed !== undefined, sqft: subject.sqft, house: { places: [input.address, subject.submarket], asOf }, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
       // The caller's own facts and sales are theirs to vouch for; ours are a demo until a real provider is connected.
@@ -122,8 +144,10 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       // Anything but the demo is held to the rule a result on real sold prices is (lib/engine/gate.ts): weak comparable
       // sales are worked from the low end of the range, and where the numbers still say GO the verdict is CHECK THE COMPS.
       // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
-      const worked = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) }, careful: !demo });
+      const worked = evaluate({ subject, sales, asOf, config, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) }, careful: !demo });
       const report = demo ? worked : withGate(worked);
+      // Which list the renovation was priced from, kept with the result (a saved Quick deal says it too).
+      if (typed === undefined) report.rehabPrices = { ...priceHouse(list, subject, /^\d{5}$/.test(subject.submarket) ? subject.submarket : null).list, ...(shared ? { shared: true as const } : {}) };
       ok = true;
       return json({ provider: ours ? providers.name : "caller", demo, warning: demo ? DEMO_WARNING.quick : undefined, report });
     } catch (err) {

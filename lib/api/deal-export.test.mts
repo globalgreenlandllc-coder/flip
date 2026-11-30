@@ -146,3 +146,40 @@ test("export: liveNumbers at the analysis' inputs give back the analysis", () =>
   const b = base(r);
   assert.ok(Math.abs(liveNumbers(b.rehab, b.resale, b.inputs).deal.profit - r.deal.profit) < 1);
 });
+
+// ---- The renovation price list (2026-11-30) ----
+
+test("export: a plan priced from the price list says which list, how each line was priced, and the jobs the person added", async () => {
+  const { RESEARCHED_LIST, priceHouse } = await import("../engine/prices.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  const plan = planRenovation({
+    subject, currentCondition: subject.condition, arvPoint: first.arv.compBased, ceiling: first.arv.ceiling, config: DEFAULT_MARKET_CONFIG,
+    needs: { kitchen: "replace", baths: "refresh", flooring: "replace", paint: "refresh", exterior: "none", landscaping: "refresh", windows: "replace", roof: "none", electrical: "none", plumbing: "none", hvac: "none", basement: "none" },
+    priced: priceHouse(RESEARCHED_LIST, subject, "97201"),
+  });
+  const r = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab: plan.rehab.likely }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] } });
+  const b = base(r);
+  const ab = advisorBase(r, plan, b);
+  assert.ok(ab.ok);
+  if (!ab.ok) return;
+  const state = cleanAdvisor(ab.base, { ...defaultAdvisor(ab.base), crewPct: 0.2, addons: ["addon.sewer-scope"] });
+  const now = advisorLive(ab.base, b.inputs, state, b.inputs.purchase);
+  const out = buildDealExport(input({
+    report: r, plan,
+    scenario: { inputs: b.inputs, live: now.live, shown: liveReport(r, now.live.deal, { demo: true, scope: scopeNotes(ab.base, state, now) }).deal, advisor: { approach: approachOf(ab.base, state.choices), choices: state.choices, crewPct: state.crewPct, costs: state.costs, resale: state.resale, lines: now.cost.lines, addons: now.cost.addons, estimate: resaleIsEstimate(ab.base, state), reviewOpen: state.reviewOpen } },
+  }));
+  // The words the screen shows: typical prices from the list, with its day, for a house outside the list's area.
+  const note = out.marks.find((m) => m.startsWith("Costs are"))!;
+  assert.equal(note, "Costs are typical Seattle–Tacoma prices from RenoFlip's price list (updated November 30, 2026), not a quote for this house. Set your own in the plan. This house is outside that area: adjust the costs in the plan.");
+  assert.ok(!out.marks.some((m) => m.includes("placeholder contractor rates")));
+  assert.deepEqual(out.priceList, { region: "Seattle–Tacoma", updated: RESEARCHED_LIST.updatedAt, version: 0, houseInRegion: false });
+  assert.ok(out.plan!.filter((l) => l.costLikely > 0).every((l) => typeof (l as { pricedAs?: string }).pricedAs === "string"));
+  const ren = out.scenario!.renovation!;
+  assert.deepEqual(ren.addedJobs, [{ id: "addon.sewer-scope", job: "Sewer scope", cost: 400 * (1 - 0.2 * 0.9), listPrice: 400 }]);
+  const kitchen = ren.lines.find((l) => l.key === "kitchen") as { cost: number; listPrice?: number; laborSharePct?: number | null };
+  assert.ok(kitchen.listPrice !== undefined && Math.abs(kitchen.cost - kitchen.listPrice * (1 - 0.2 * (kitchen.laborSharePct! / 100))) < 0.01);
+  assert.ok(Math.abs(ren.lines.reduce((s, l) => s + l.cost, 0) + ren.addedJobs.reduce((s, j) => s + j.cost, 0) - now.cost.rehab) < 0.01, "the lines and the added jobs add up to the renovation");
+  // A plan priced before the list has no list to name.
+  assert.equal(buildDealExport(input({ report: analysed().r, plan: analysed().plan })).priceList, null);
+});

@@ -1,5 +1,6 @@
 import type { Report } from "@/lib/engine/types";
 import { money } from "@/components/ui/format";
+import { COUNT_UNITS, countWords, type CountUnit } from "@/lib/engine/advisor";
 
 /**
  * Which resale value the deal is worked out on, in the words every screen uses (2026-11-28): what the planned work
@@ -42,7 +43,17 @@ export function resaleIsEstimate(deal: Report["deal"]): boolean {
   return deal.resaleEstimated ?? (deal.resaleBasis === "after-plan" && deal.belowPar === "costs");
 }
 
-/** Lines priced below the typical range for the work, in words: "Roof $0, typical $12,000–$18,000". */
+/**
+ * Lines priced below the typical range for the work, in words: "Roof $0, typical $12,000–$18,000"; a line priced by a
+ * count under half the estimate says the count: "Roof $650 for your count of 1 roofing square, under half the estimate
+ * of 23 roofing squares (typical for the estimate $10,350–$34,500)".
+ */
 export function belowTypicalWords(lines: NonNullable<Report["deal"]["costsBelowTypical"]>): string {
-  return lines.map((l) => `${l.label} ${money(l.cost)}, typical ${money(l.low)}–${money(l.high)}`).join("; ");
+  return lines
+    .map((l) =>
+      l.count && COUNT_UNITS.includes(l.count.unit as CountUnit)
+        ? `${l.label} ${money(l.cost)} for your count of ${countWords(l.count.qty, l.count.unit as CountUnit)}, under half the estimate of ${countWords(l.count.estimate, l.count.unit as CountUnit)} (typical for the estimate ${money(l.low)}–${money(l.high)})`
+        : `${l.label} ${money(l.cost)}, typical ${money(l.low)}–${money(l.high)}`,
+    )
+    .join("; ");
 }

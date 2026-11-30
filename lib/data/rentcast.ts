@@ -49,6 +49,8 @@ export interface PropertyRecord {
    * absent on a record kept before this was read.
    */
   propertyTax?: { year: number; total: number } | null;
+  /** The monthly association fee the record gives (`hoa.fee`), 0 when it gives 0; null when it gives none; absent on a record kept before. */
+  hoaMonthly?: number | null;
 }
 
 const text = (v: unknown, max: number): string | null => {
@@ -64,6 +66,9 @@ const positive = (v: unknown, min: number, max: number): number | null => {
 };
 
 const THIS_YEAR = new Date().getUTCFullYear();
+
+/** The monthly association fee an answer gives (`hoa: { fee }`), or null. */
+const hoaFee = (v: unknown): number | null => (v && typeof v === "object" && !Array.isArray(v) ? within((v as Record<string, unknown>).fee, 0, 100_000) : null);
 
 /** One record of an answer, reduced to what flip uses. Null when it does not say where the property is. */
 export function recordFrom(raw: unknown): PropertyRecord | null {
@@ -111,6 +116,7 @@ export function recordFrom(raw: unknown): PropertyRecord | null {
     lastSale: soldOn && soldFor !== null ? { date: soldOn, price: soldFor } : null,
     soldOn,
     propertyTax,
+    hoaMonthly: hoaFee(r.hoa),
   };
 }
 
@@ -224,6 +230,8 @@ export interface ListingRecord {
   daysOnMarket: number | null;
   mlsName: string | null;
   mlsNumber: string | null;
+  /** The monthly association fee the listing gives (`hoa.fee`), 0 when it gives 0; null when it gives none; absent on a listing kept before. */
+  hoaMonthly?: number | null;
 }
 
 /** One sale listing of an answer, or null when it does not say where the home is or what is asked for it. */
@@ -260,6 +268,7 @@ export function listingFrom(raw: unknown): ListingRecord | null {
     daysOnMarket: days === null ? null : Math.round(days),
     mlsName: text(r.mlsName, 80),
     mlsNumber: text(r.mlsNumber, 40),
+    hoaMonthly: hoaFee(r.hoa),
   };
 }
 

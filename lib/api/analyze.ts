@@ -3,7 +3,9 @@ import { scopeCost } from "@/lib/engine/advisor";
 import { crewOf, dealTermsFor, type HouseFacts, type PersonNumbers } from "@/lib/numbers/terms";
 import type { NoSalesBase, PropertyFacts, RiskFlag } from "@/lib/engine";
 import { ageFlags } from "@/lib/engine/evaluate";
-import { costOnlyPlan, planRenovation } from "@/lib/engine/renovation";
+import { costOnlyPlan, dealCostsOf, planRenovation } from "@/lib/engine/renovation";
+import { RESEARCHED_LIST, feeOf, priceHouse, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
+import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
 import { AREA_TIME_ZONE } from "@/lib/area";
 import { NO_SALES_PROVIDER, type Fallback } from "@/lib/data/house-data";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
@@ -41,7 +43,7 @@ import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListi
  * (lib/usage) -> listing -> photos -> asking price -> the house's record and
  * the sold homes around it (lib/data/house-data.ts: real when a provider is
  * connected, the demo's when none is) -> are there comps at all -> Claude vision
- * -> ARV + ceiling -> renovation plan ranked by profit -> deal math with the
+ * -> ARV + ceiling -> renovation plan (the work the photos show, priced from the list) -> deal math with the
  * plan's cost (from the low end of the resale range where the comparable sales
  * are weak) -> what stands where the math says GO (lib/engine/gate.ts). Everything that can end
  * the run for free comes before the paid data, and that before the AI.
@@ -74,6 +76,8 @@ export interface AnalyzeDeps {
   numbers?: (userId: string) => Promise<PersonNumbers>;
   /** The key results on real sold prices are sealed with (lib/api/result-seal-store.ts). Absent: no seal is made. */
   sealKey?: () => Promise<string>;
+  /** The renovation price list in force (lib/pricing/store.ts). Absent: the researched values that ship in code. */
+  prices?: () => Promise<PriceList>;
 }
 
 interface AnalyzeInput {
@@ -447,9 +451,23 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
           : {}),
       ...(hoaListed && !hoaListed.loose && typeof hoaListed.value === "number" ? { hoaMonthly: hoaListed.value } : {}),
     };
-    // No sold prices for this house: what is real, and nothing in place of the rest (lib/engine/own-resale.ts).
+    // The renovation is priced from the price list as it stands now; the plan keeps those prices (plan.basis.prices),
+    // so the saved deal does not move when the list does. The ZIP code is the listing's own where it gives one: a
+    // demo's record is made up, its ZIP code too.
+    const zipOf = (a?: string | null) => a?.match(/\b(\d{5})(?:-\d{4})?\s*$/)?.[1] ?? null;
+    const zip = zipOf(listing?.address) ?? (!demo && /^\d{5}$/.test(facts.submarket) ? facts.submarket : null);
+    // A condo's outside, and a townhome's that pays an association, is usually the association's: its outside lines are
+    // left out, and say so (prices.ts sharedOutside). Said by the public record's type and the listing's own type line,
+    // and the association fee either gives; a demo's record is made up, so only the listing's count there.
+    const hoaFact = listing?.facts?.hoaMonthly;
+    const record = !demo ? data.source?.record : undefined;
+    const shared = sharedOutside({ types: [record?.propertyType, listingType], hoaMonthly: feeOf(hoaFact && !hoaFact.loose && typeof hoaFact.value === "number" ? hoaFact.value : null, record?.hoaMonthly), address: listing?.address });
+    const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
+    const priced = priceHouse(list, { sqft: subject.sqft, baths: subject.baths, yearBuilt: subject.yearBuilt }, zip, { shared });
+    // No sold prices for this house: what is real, and nothing in place of the rest (lib/engine/own-resale.ts). The
+    // work the photos show, priced from the list; nothing of what it adds.
     if (data.noSales) {
-      const plan = costOnlyPlan({ subject, needs: assessment.categoryNeeds });
+      const plan = costOnlyPlan({ subject, needs: assessment.categoryNeeds, priced });
       // The person's own numbers, as for any analysis: the money worked out from them, the renovation at their crew's.
       const ownTerms = person ? dealTermsFor(person, { rehab: plan.rehab.likely, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
       const ownRehab = crew !== 0 ? scopeCost(plan, { costs: [], crewPct: crew }).rehab : plan.rehab.likely;
@@ -457,13 +475,13 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       const base: NoSalesBase = {
         subject,
         asOf,
-        rehab: rehabFromCondition(subject.condition, subject.sqft, data.config),
+        rehab: rehabFromCondition(subject.condition, subject.sqft, { ...data.config, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }) }),
         askingPrice,
         terms: { ...ownTerms, rehab: ownRehab, ...(crew !== 0 ? { crew } : {}) },
         riskFlags: [...photoFlags, ...typeFlags(data.typeDiffers, taxSetAside), ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
         narrative: [
           `Photos: ${assessment.summary}`,
-          `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs at placeholder contractor rates. ${plan.finishAdvice}`,
+          `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs, at ${COSTS_IN_GENERAL}. ${plan.finishAdvice}`,
         ],
       };
       outcome.status = "ok";
@@ -475,7 +493,11 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
     if (Number.isNaN(arv.point)) return json({ error: "No usable comps for this property.", listing, assessment }, 422);
 
-    const plan = planRenovation({
+    // The plan follows the photos (the owner's decision, 2026-11-30): the work does not depend on the deal's costs, so the
+    // person's own terms are worked out from it first. Those costs on a line (the reserve and the loan's cost on its cost,
+    // the selling costs on what it adds; with itemised numbers, their rough mirrors) then say where the rough estimate has
+    // a line not paying for itself, as "Find highest profit" weighs it.
+    const planInput = {
       subject,
       currentCondition: assessment.overallCondition,
       needs: assessment.categoryNeeds,
@@ -487,11 +509,14 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       arvPoint: arv.compBased,
       ceiling: arv.ceiling,
       config: data.config,
-    });
+      priced,
+    };
+    const work = planRenovation(planInput).rehab.likely;
+    const terms = person ? dealTermsFor(person, { rehab: work, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
+    const plan = planRenovation({ ...planInput, dealCosts: dealCostsOf(terms) });
 
     // The deal is worked out on what the PLANNED work reaches (renovation.ts afterPlanValue), not on the fully
     // renovated value: a plan that leaves a part below par does not sell for what a fully renovated house does.
-    const terms = person ? dealTermsFor(person, { rehab: plan.rehab.likely, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
     const rehabUsed = crew !== 0 ? scopeCost(plan, { costs: [], crewPct: crew }).rehab : plan.rehab.likely;
     const worked = evaluate({
       subject, sales: data.sales, asOf, config: data.config, tiers: data.tiers,

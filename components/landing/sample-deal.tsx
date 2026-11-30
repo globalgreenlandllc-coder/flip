@@ -9,6 +9,7 @@ import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, termsFromMoney } from "@/lib/engin
 import { liveNumbers, type StudioInputs } from "@/lib/engine/studio";
 import type { DealResult } from "@/lib/engine/types";
 import { Icon } from "@/components/ui/icon";
+import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
 import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
 
 /*
@@ -456,7 +457,7 @@ export function StrategyChooser() {
             );
           })}
         </div>
-        <p className="mt-4 text-xs leading-relaxed text-[#626a77]">A sample: each strategy changes the sample&apos;s work, resale value and hold together, and the crew discount is illustrative. On a real result, Deal Studio compares approaches like these on your house, lets you change each line and type your own crew&apos;s discount. There the costs are placeholder contractor rates for the Seattle area, not quotes, and what a level of work adds to the sale comes from placeholder rates too: an estimate, marked ESTIMATE.</p>
+        <p className="mt-4 text-xs leading-relaxed text-[#626a77]">A sample: each strategy changes the sample&apos;s work, resale value and hold together, and the crew discount is illustrative. On a real result, Deal Studio compares approaches like these on your house, lets you change each line and type your own crew&apos;s discount. There the costs are {COSTS_IN_GENERAL}, and what a level of work adds to the sale comes from placeholder rates: an estimate, marked ESTIMATE.</p>
       </div>
     </div>
   );

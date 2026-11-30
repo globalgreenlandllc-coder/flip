@@ -128,7 +128,11 @@ test("analyze: a crew that works for less lowers the renovation, and the advisor
   const res = await rig({ numbers: mine((m) => (m.crew = 0.15)) }).analyze(HOUSE);
   const { deal } = res.body.report;
   assert.equal(deal.terms?.crew, 0.15);
-  near(deal.terms!.rehab, typical.body.report.deal.terms!.rehab * 0.85, 1);
+  // The crew comes off the labor share of each job (the price list's, kept with the plan), never the materials: the
+  // renovation falls by less than 15%.
+  const labor = res.body.plan.items.filter((i) => i.costLikely > 0 && i.action !== "skip").reduce((s, i) => s + i.costLikely * (1 - 0.15 * (i.labor ?? 1)), 0);
+  near(deal.terms!.rehab, labor, 0.01);
+  assert.ok(deal.terms!.rehab > typical.body.report.deal.terms!.rehab * 0.85 && deal.terms!.rehab < typical.body.report.deal.terms!.rehab);
   near(deal.terms!.rehab, scopeCost(res.body.plan, { costs: [], crewPct: 0.15 }).rehab, 0.01);
   assert.ok(deal.profit > typical.body.report.deal.profit);
   // The plan itself keeps typical prices; the advisor reads the crew from the deal and starts on it.
@@ -142,9 +146,10 @@ test("analyze: a crew that works for less lowers the renovation, and the advisor
     assert.equal(adv.base.crew, 0.15);
     assert.equal(defaultAdvisor(adv.base).crewPct, 0.15);
   }
-  // A crew that costs more raises it.
+  // A crew that costs more raises it, on the labor share too.
   const dearer = await rig({ numbers: mine((m) => (m.crew = -0.1)) }).analyze(HOUSE);
-  near(dearer.body.report.deal.terms!.rehab, typical.body.report.deal.terms!.rehab * 1.1, 1);
+  near(dearer.body.report.deal.terms!.rehab, scopeCost(dearer.body.plan, { costs: [], crewPct: -0.1 }).rehab, 0.01);
+  assert.ok(dearer.body.report.deal.terms!.rehab > typical.body.report.deal.terms!.rehab && dearer.body.report.deal.terms!.rehab < typical.body.report.deal.terms!.rehab * 1.1);
 });
 
 test("analyze: a caller who sends the old rough terms gets the old model, whatever the person saved", async () => {

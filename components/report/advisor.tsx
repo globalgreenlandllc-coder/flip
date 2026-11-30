@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from "react";
 import type { CompResult, Report } from "@/lib/engine/types";
-import type { CategoryKey, PlanItem, ScopeOption } from "@/lib/engine/renovation";
-import { ADVISOR_BOUNDS, APPROACHES, approaches, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
+import { paysNote, type CategoryKey, type PlanItem, type ScopeOption } from "@/lib/engine/renovation";
+import { ADVISOR_BOUNDS, APPROACHES, COUNT_UNITS, WHOLE_COUNT_UNITS, afterCrew, approaches, countWords, coveredBy, type CountUnit, type CostLine, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
+import { UNIT_WORDS, type HouseAddOn } from "@/lib/engine/prices";
+import { ADDONS_COMMON_NOTE, ADDONS_COMMON_TITLE, ADDONS_NOTE, ADDONS_OTHER_TITLE, ADDONS_TITLE, CREW_HINT, OUTSIDE_RESERVE, costsNote } from "@/lib/pricing/words";
 import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
@@ -55,13 +57,17 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
   const a = studio.advisor;
   const x = studio.inputs;
   const asking = report.deal.purchasePrice;
-  const cards = useMemo(() => (a && x ? approaches(a.base, x, a.state.crewPct, asking) : []), [a, x, asking]);
+  const cards = useMemo(() => (a && x ? approaches(a.base, x, a.state.crewPct, asking, a.state.addons, a.state.counts) : []), [a, x, asking]);
   const [best, setBest] = useState<{ key: string; best: BestScope } | null>(null);
   const [typing, setTyping] = useState(false);
   if (!a || !x || !studio.live) return null;
   const live = studio.live;
   const range = report.arv;
-  const bestKey = JSON.stringify([x, a.state.costs, a.state.crewPct]);
+  const bestKey = JSON.stringify([x, a.state.costs, a.state.crewPct, a.state.addons]);
+  // Priced from the price list (2026-11-30): the crew discount comes off the labor share, and each line says how it was sized.
+  const stamp = a.base.basis.priceList ?? null;
+  const listed = !!a.base.basis.prices;
+  const addons = a.base.basis.addons ?? [];
   const shownBest = best && best.key === bestKey ? best.best : null;
   // Like with like: the scope now on its own estimated resale, as the best scope is.
   const vs = shownBest ? bestAgainstNow(a.base, x, a.state, shownBest, asking) : null;
@@ -164,16 +170,16 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
         })}
       </div>
       <p className="-mt-2 text-xs text-ink-500" data-approaches-note>
-        The cards use the standard costs{a.state.crewPct > 0 ? `, less your crew's ${Math.round(a.state.crewPct * 1000) / 10}%` : a.state.crewPct < 0 ? `, plus ${Math.round(-a.state.crewPct * 1000) / 10}% for your crew` : ""}; a cost you type for a line counts in the plan below, not on the cards.
+        The cards use the standard costs{a.state.crewPct > 0 ? `, less your crew's ${Math.round(a.state.crewPct * 1000) / 10}%${listed ? " on labor" : ""}` : a.state.crewPct < 0 ? `, plus ${Math.round(-a.state.crewPct * 1000) / 10}% for your crew${listed ? " on labor" : ""}` : ""}{a.now.cost.addons.length > 0 ? `, with the ${a.now.cost.addons.length === 1 ? "job" : `${a.now.cost.addons.length} jobs`} you added` : ""}; a cost you type for a line counts in the plan below, not on the cards.
       </p>
 
       {/* With no sold prices every scope sells for the one number the person entered, so the scope with the highest
           profit would simply be the cheapest: it is not offered. */}
       {!own && <div className="flex flex-wrap items-start gap-4 rounded-[14px] border border-ink-200 bg-white p-5" data-best>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-ink-900">Find the highest profit</p>
-          <p className="mt-0.5 text-xs text-ink-500">
-            Tries every way to leave, refresh or replace the parts that need work and keeps the one with the most profit {atYourPrice}, on each scope&apos;s estimated resale. It does not look at cash or months: those are shown beside it.
+          <p className="text-sm font-bold text-ink-900">Find the highest profit, by the rough value estimate</p>
+          <p className="mt-0.5 text-xs text-ink-500" data-best-note>
+            Tries every way to leave, refresh or replace the parts that need work and keeps the one with the most profit {atYourPrice}, on each scope&apos;s estimated resale. It does not look at cash or months: those are shown beside it. The plan follows the photos; Find highest profit follows the numbers, which rest on RenoFlip&apos;s rough estimate of what each part adds, so the two can differ.
           </p>
           {shownBest && vs && (
             <div className="mt-3 space-y-1 text-sm text-ink-700" data-best-result>
@@ -302,9 +308,10 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
           <div>
             <p className="text-[20px] font-bold tracking-[-0.03em] text-ink-950">Make the plan yours.</p>
             <p className="mt-0.5 text-sm text-ink-500">{own ? "You know your crew. Leave, refresh or replace each part, and put your own numbers in. Neither a cost nor the scope moves your resale value: change it yourself if this scope would sell for another price." : "You know your crew. Leave, refresh or replace each part, and put your own numbers in. A cost never moves the resale; a change of scope asks you to review it."}</p>
+            {listed && <p className="mt-0.5 text-xs text-ink-500" data-plan-follows>The analysis&apos; plan follows the photos: each part gets the work they show it needs.</p>}
           </div>
           <div className="w-52">
-            <NumberField id="advisor-crew" label="My crew is cheaper by" unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); moves the costs you did not type. It starts from My numbers.`} />
+            <NumberField id="advisor-crew" label={listed ? "My crew's labor is cheaper by" : "My crew is cheaper by"} unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); ${(listed ? CREW_HINT.listed : CREW_HINT.before).toLowerCase()}. It starts from My numbers.`} />
           </div>
         </div>
 
@@ -314,14 +321,24 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
           ))}
         </ul>
 
+        {addons.length > 0 && <AddOns addons={addons} studio={studio} />}
+
         <div className="mt-4 space-y-1 border-t border-ink-200 pt-4 text-sm">
+          {a.now.cost.addons.length > 0 && (
+            <div className="flex justify-between gap-3 text-xs text-ink-500">
+              <span>Of which jobs you added: {a.now.cost.addons.map((l) => l.label).join(", ")}</span>
+              <span className="tabular" data-plan-addons-total>{money(a.now.cost.addons.reduce((s, l) => s + l.used, 0))}</span>
+            </div>
+          )}
           <div className="flex justify-between gap-3">
             <span className="text-ink-700">Renovation</span>
             <span className="tabular font-semibold text-ink-950" data-plan-subtotal>{money(a.now.cost.rehab)}</span>
           </div>
           <div className="flex justify-between gap-3">
-            <span className="text-ink-700">Reserve, {(x.reserve * 100).toFixed(x.reserve * 100 % 1 ? 1 : 0)}% for what photos cannot show</span>
-            <span className="tabular font-semibold text-ink-950">{money(a.now.cost.rehab * x.reserve)}</span>
+            <span className="text-ink-700">
+              Reserve, {(x.reserve * 100).toFixed(x.reserve * 100 % 1 ? 1 : 0)}% for what photos cannot show{a.now.cost.addons.length > 0 ? ` (${OUTSIDE_RESERVE})` : ""}
+            </span>
+            <span className="tabular font-semibold text-ink-950" data-plan-reserve>{money(a.now.cost.linesTotal * x.reserve)}</span>
           </div>
           <div className="flex justify-between gap-3 text-base">
             <span className="font-bold text-ink-950">Renovation + reserve</span>
@@ -330,8 +347,8 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
               {demo && <DemoTag className="ml-2" />}
             </span>
           </div>
-          <p className="pt-1 text-xs text-ink-500" data-plan-costs-note>
-            Costs are placeholder contractor rates for the Seattle area, not quotes for this house.{" "}
+          <p className="pt-1 text-xs text-ink-500" data-plan-costs-note data-costs-note>
+            {costsNote(stamp)}{" "}
             {own ? "With no sold prices for this house, nothing here says what a part adds to the resale." : `What a part adds to the resale is estimated with placeholder rates${demo ? " on demo sales" : ", not measured from these sales"}.`}
           </p>
         </div>
@@ -348,7 +365,13 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
   const on = option !== "skip";
   const cost = a.now.cost.lines.find((l) => l.key === item.key);
   const advised = a.base.advised[item.key as CategoryKey];
-  const kind = item.action === "required" ? "Required" : item.action === "inspect" ? (item.costLikely > 0 ? "Not in the photos · budgeted" : "Not in the photos · check on site") : null;
+  // A condo's or townhome's outside the analysis left out as the association's: it can be put back, and left out again.
+  const leftOut = a.leftOut.includes(item.key) && !a.state.putBack.includes(item.key);
+  const putBack = a.state.putBack.includes(item.key);
+  const kind = leftOut ? "Left out · usually the association's" : item.action === "required" ? "Required" : item.action === "inspect" ? (item.costLikely > 0 ? "Not in the photos · budgeted" : "Not in the photos · check on site") : null;
+  // Where RenoFlip's rough estimate says the work does not pay for itself at the cost used: said in one line, never "wrong".
+  // No sold prices (a.base.own): nothing is said of what a line adds, so nothing of whether it pays either (#25).
+  const note = cost && on && !a.base.own && (item.need === "refresh" || item.need === "replace") ? paysNote(a.base.basis, item.valueAdded, cost.used) : null;
   return (
     <li className="grid gap-3 py-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)] md:items-center" data-plan-line={item.key} data-line-option={chooseable ? option : item.action}>
       <div className="flex min-w-0 items-start gap-3">
@@ -370,8 +393,8 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
             <span className={`h-5 w-5 rounded-full bg-white transition-transform ${on ? "translate-x-5" : ""}`} />
           </button>
         ) : (
-          <span className="mt-0.5 flex h-6 w-11 shrink-0 items-center justify-center rounded-full bg-ink-100 text-[10px] font-bold uppercase text-ink-500" title={item.action === "required" ? "Systems are a condition of sale and stay in the plan" : "Not seen in the photos: budgeted until you see it"}>
-            {item.action === "required" ? "Req" : "?"}
+          <span className="mt-0.5 flex h-6 w-11 shrink-0 items-center justify-center rounded-full bg-ink-100 text-[10px] font-bold uppercase text-ink-500" title={leftOut ? "Left out: usually the association's" : item.action === "required" ? "Systems are a condition of sale and stay in the plan" : "Not seen in the photos: budgeted until you see it"}>
+            {leftOut ? "Out" : item.action === "required" ? "Req" : "?"}
           </span>
         )}
         <div className="min-w-0">
@@ -380,7 +403,26 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
             {kind ?? (item.need === "none" ? (a.base.own ? "Nothing to do in the photos" : "At par for the block") : item.need === "replace" ? "Needs a full replace" : "Needs a refresh")}
             {chooseable && advised && option !== advised ? ` · the analysis: ${OPTION_WORD[advised].toLowerCase()}` : ""}
           </p>
-          <p className="mt-1 text-xs leading-relaxed text-ink-700">{item.reason}</p>
+          <p className="mt-1 text-xs leading-relaxed text-ink-700" data-line-reason>
+            {item.reason}
+            {item.reasonEstimate && <Marks demo={demo} untested={untested} estimate={!demo} />}
+          </p>
+          {note && (
+            <p className="mt-1 text-xs leading-relaxed text-ink-700" data-line-pays>
+              {note}
+              <Marks demo={demo} untested={untested} estimate={!demo} />
+            </p>
+          )}
+          {leftOut && (
+            <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setPutBack(item.key, true)} data-line-put-back>
+              Put it back: this home keeps up its own
+            </button>
+          )}
+          {putBack && (
+            <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setPutBack(item.key, false)} data-line-leave-out>
+              Leave it out again: the association&apos;s
+            </button>
+          )}
         </div>
       </div>
       <div className="min-w-0">
@@ -403,13 +445,31 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
       <div className="min-w-0">
         {cost ? (
           <>
-            <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} hint={`Typical ${money(item.costLow)}–${money(item.costHigh)}`} />
-            {/* The owner's decision (2026-11-28): any line may be priced below the typical range, said plainly. */}
-            {belowTypical([cost]).length > 0 && (
-              <p className="mt-1 text-[11px] font-semibold text-thin" data-line-below-typical>
-                {cost.edited !== null ? "Your cost" : "With your crew's discount, the cost"} is below the typical range for this work ({money(cost.costLow)}–{money(cost.costHigh)}).
+            <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} hint={`Typical ${money(cost.costLow)}–${money(cost.costHigh)}${cost.confidence === "guess" ? " · a guess, check it" : cost.confidence === "rough" ? " · a rough price" : ""}`} />
+            {cost.how && (
+              <p className="mt-1 text-[11px] leading-snug text-ink-500" data-line-how>
+                {cost.how}
+                {cost.edited === null && a.state.crewPct > 0 && typeof cost.labor === "number" ? ` Your crew's ${Math.round(a.state.crewPct * 1000) / 10}% comes off its labor (${Math.round(cost.labor * 100)}% of it).` : ""}
               </p>
             )}
+            {cost.sized && COUNT_UNITS.includes(cost.sized.unit as CountUnit) && (cost.estimated || cost.count) && <CountField item={item} studio={studio} line={cost} />}
+            {cost.countUnused && (
+              <p className="mt-1 text-[11px] leading-snug text-ink-500" data-line-count-unused>
+                Your count ({countWords(cost.countUnused.qty, cost.countUnused.unit)}) prices this line only where it is priced by the {UNIT_WORDS[cost.countUnused.unit].one}; at this level it is a flat typical price.{" "}
+                <button type="button" className="font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setCount(item.key, cost.countUnused!.unit, null)} data-line-count-clear>
+                  Clear your count
+                </button>
+              </p>
+            )}
+            {/* The owner's decision (2026-11-28): any line may be priced below the typical range, said plainly. A count
+                under half the estimate is said the same way (2026-11-30): its own range would not show it. */}
+            {belowTypical([cost]).map((b) => (
+              <p key={b.key} className="mt-1 text-[11px] font-semibold text-thin" data-line-below-typical>
+                {b.count
+                  ? `Your count (${countWords(b.count.qty, b.count.unit as CountUnit)}) is under half the estimate (${countWords(b.count.estimate, b.count.unit as CountUnit)}): check it. Typical for the estimate ${money(b.low)}–${money(b.high)}.`
+                  : `${cost.edited !== null ? "Your cost" : "With your crew's discount, the cost"} is below the typical range for this work (${money(cost.costLow)}–${money(cost.costHigh)}).`}
+              </p>
+            ))}
             {cost.edited !== null && (
               <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setCost(item.key, item.action, null)} data-line-cost-reset>
                 Back to {money(cost.standard)}
@@ -424,6 +484,147 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
   );
 }
 
+/** Words for the thing a line is counted in: "windows", "roofing squares". */
+const countName = (unit: keyof typeof UNIT_WORDS) => UNIT_WORDS[unit].many;
+
+/**
+ * A line sized by an estimate (the number of windows, the roof's squares, the siding's or a basement's area, an assumed
+ * number of bathrooms): the person's own count, kept as a count (2026-11-30 review). It prices the line at the list's
+ * price for one wherever the line is priced by that unit, the crew discount still comes off its labor share, and the
+ * typical range is the one for that count. "Back to the estimate" clears it.
+ */
+function CountField({ item, studio, line }: { item: PlanItem; studio: Studio; line: CostLine }) {
+  const a = studio.advisor!;
+  const sized = line.sized!;
+  const unit = sized.unit as CountUnit;
+  const mine = line.count;
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  // "the number of windows", "the siding's area": what the person is changing.
+  const what = unit === "siding" ? "siding's area, in sq ft" : unit === "basement" ? "basement's size, in sq ft" : `number of ${countName(unit)}`;
+  const estimate = item.sized?.qty ?? sized.qty;
+  if (!mine && !open)
+    return (
+      <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => setOpen(true)} data-line-count-open>
+        Change the {what}
+      </button>
+    );
+  const shown = draft ?? String(mine ? mine.qty : estimate);
+  // Windows, bathrooms and roofing squares are counted in whole ones; an area may be any number.
+  const whole = WHOLE_COUNT_UNITS.includes(unit);
+  const readable = (t: string) => {
+    const v = Number(t.replace(/[,\s]/g, ""));
+    return t.trim() !== "" && Number.isFinite(v) && v >= 0 && v <= 100_000 && (!whole || Number.isInteger(v)) ? v : null;
+  };
+  const ok = readable(shown) !== null;
+  const id = `advisor-count-${item.key}`;
+  return (
+    <div className="mt-2" data-line-count>
+      <label className="mb-1 block text-[11px] font-semibold text-ink-700" htmlFor={id}>
+        {unit === "siding" || unit === "basement" ? `The ${what}` : `Your ${what}`}
+      </label>
+      <input
+        id={id}
+        inputMode={whole ? "numeric" : "decimal"}
+        className="w-28 rounded-[8px] border border-[#dde0dc] bg-white px-2.5 py-1.5 text-sm font-semibold text-ink-900 tabular"
+        value={shown}
+        onBlur={() => setDraft(null)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const typed = readable(e.target.value);
+          if (typed !== null) a.setCount(item.key, unit, typed);
+        }}
+      />
+      <p className="mt-1 text-[11px] text-ink-500" data-line-count-note>
+        {!ok
+          ? whole
+            ? "Type a whole number."
+            : "Type a number."
+          : mine
+            ? `${countWords(mine.qty, unit)} (your count) × ${money(sized.price)} = ${money(mine.qty * sized.price)}${line.edited !== null ? "; the cost you typed is used instead" : a.state.crewPct > 0 ? ", less your crew's discount on its labor" : ""}.`
+            : `The estimate: ${countWords(estimate, unit)}.`}
+      </p>
+      {mine && (
+        <button
+          type="button"
+          className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2"
+          onClick={() => {
+            setDraft(null);
+            setOpen(false);
+            a.setCount(item.key, unit, null);
+          }}
+          data-line-count-reset
+        >
+          Back to the estimate ({countWords(estimate, unit)})
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The jobs photos cannot show, priced for this house from the price list. None is in the budget unless the person adds
+ * it, and nothing here says the house needs one: an age only makes a job common.
+ */
+function AddOns({ addons, studio }: { addons: HouseAddOn[]; studio: Studio }) {
+  const a = studio.advisor!;
+  const on = new Set(a.state.addons);
+  const yearUnknown = addons.some((x) => x.common === null);
+  // The jobs the house's age makes common (RenoFlip's own rule of thumb), then the others; the list's order within each.
+  const common = addons.filter((x) => x.common === true);
+  const other = addons.filter((x) => x.common !== true);
+  const row = (x: HouseAddOn) => {
+    const covered = coveredBy(a.now.plan, x);
+    const checked = on.has(x.id) && !covered;
+    const used = afterCrew(x.cost, a.state.crewPct, x.labor);
+    return (
+      <li key={x.id} data-addon={x.id} data-addon-on={checked ? "true" : "false"} data-addon-covered={covered ? "true" : undefined}>
+        <label className={`flex items-start gap-2.5 text-sm ${covered ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}>
+          <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-[#141820]" checked={checked} disabled={!!covered} onChange={() => a.toggleAddOn(x.id)} />
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="font-semibold text-ink-950">{x.label}</span>
+              <span className="tabular font-semibold text-ink-950" data-addon-cost>{covered ? "In the plan" : money(used)}</span>
+            </span>
+            <span className="block text-xs text-ink-500">
+              {covered ? (
+                <span data-addon-covered-why>Already in the plan as the {covered} line, so it is not counted twice.</span>
+              ) : (
+                <>
+                  {x.what} Typical {money(x.low)}–{money(x.high)}
+                  {x.confidence === "guess" ? " · a guess, check it" : x.confidence === "rough" ? " · a rough price" : ""}.
+                </>
+              )}
+            </span>
+          </span>
+        </label>
+      </li>
+    );
+  };
+  return (
+    <div className="mt-5 rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4" data-addons>
+      <p className="text-sm font-bold text-ink-950">{ADDONS_TITLE}</p>
+      <p className="mt-0.5 text-xs text-ink-500">
+        {ADDONS_NOTE}
+        {yearUnknown ? " The year this house was built is not known, so none is marked as common for its age." : ""}
+      </p>
+      {common.length > 0 && (
+        <div className="mt-3" data-addons-common>
+          <p className="text-xs font-bold text-ink-900">{ADDONS_COMMON_TITLE}</p>
+          <p className="text-[11px] text-ink-500">{ADDONS_COMMON_NOTE}</p>
+          <ul className="mt-2 grid gap-x-6 gap-y-2 md:grid-cols-2">{common.map(row)}</ul>
+        </div>
+      )}
+      {other.length > 0 && (
+        <div className="mt-3" data-addons-other>
+          <p className="text-xs font-bold text-ink-900">{ADDONS_OTHER_TITLE}</p>
+          <ul className="mt-2 grid gap-x-6 gap-y-2 md:grid-cols-2">{other.map(row)}</ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * The resale of each approach against the comparable sales (the "Resale & comps" tab): how many of the sold homes, as
  * adjusted (adjustedWords), sold at or above it; on demo data, the sales by the condition they sold in.
@@ -432,7 +633,7 @@ export function CompsForPlan({ studio, report, demo, untested }: { studio: Studi
   const a = studio.advisor;
   const x = studio.inputs;
   const asking = report.deal.purchasePrice;
-  const cards = useMemo(() => (a && x ? approaches(a.base, x, a.state.crewPct, asking) : []), [a, x, asking]);
+  const cards = useMemo(() => (a && x ? approaches(a.base, x, a.state.crewPct, asking, a.state.addons, a.state.counts) : []), [a, x, asking]);
   // No sold prices: there is nothing to hold a resale against.
   if (!a || !x || a.base.own) return null;
   const comps = report.arv.comps;

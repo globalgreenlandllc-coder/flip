@@ -13,6 +13,7 @@ import { fetchPhotos } from "@/lib/vision/fetch-photo";
 import { resultSealKey } from "@/lib/api/result-seal-store";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 import { numbersOf } from "@/lib/numbers/store";
+import { prices } from "@/lib/pricing/prisma-price-db";
 
 export const maxDuration = 120;
 
@@ -35,4 +36,6 @@ export const POST = createAnalyzeHandler({
   // The person's own lender, closing and holding numbers ("My numbers"), or the typical ones.
   numbers: (userId) => numbersOf(userId),
   sealKey: () => resultSealKey(),
+  // The renovation is priced from the price list as the owner has it now (Admin → Renovation prices).
+  prices: () => prices.current(),
 });

@@ -154,3 +154,38 @@ model PersonNumbers {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+/// The owner's own price for one job of the renovation price list, on top of the researched value that ships in code
+/// (lib/engine/prices.ts RESEARCHED_PRICES). A job with no row here uses the researched value. `rowId` is the list's
+/// row ("kitchen.replace", "addon.sewer-scope"), or "setting.region-factor" for the factor every price is multiplied
+/// by (kept in `price`).
+model RenovationPrice {
+  rowId     String   @id
+  /// Per unit of the row (lib/engine/prices.ts PriceUnit).
+  price     Float
+  low       Float
+  high      Float
+  /// The share of the price that is labor, 0 to 1.
+  labor     Float
+  updatedAt DateTime @default(now())
+  /// The admin who set it (Clerk user id).
+  updatedBy String
+}
+
+/// Every change to the renovation price list: who, when, old → new. The newest id is the list's version, which a
+/// result keeps beside the prices it was worked out with.
+model RenovationPriceChange {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+  rowId     String
+  /// "edit" (the owner's own value set) or "reset" (back to the researched value)
+  kind      String
+  /// The admin's account (Clerk user id), and their name as it was then. Never an email address.
+  userId    String
+  userName  String?
+  /// JSON { price, low, high, labor }: the values in force before, and after.
+  before    String
+  after     String
+
+  @@index([rowId, createdAt])
+}

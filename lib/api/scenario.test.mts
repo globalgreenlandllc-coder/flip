@@ -225,3 +225,114 @@ test("scenario v2: a scope for a deal whose plan was saved before the advisor is
   assert.ok(v1.ok && v1.scenario && v1.scenario.v === 1);
   void defaultAdvisor;
 });
+
+// ---- The renovation price list (2026-11-30): optional jobs in a scenario ----
+
+test("scenario v2: optional jobs added to the budget are kept by their names, priced by the server from the deal's own prices", async () => {
+  const { RESEARCHED_LIST, priceHouse } = await import("../engine/prices.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  const plan = planRenovation({
+    subject, currentCondition: subject.condition, arvPoint: first.arv.compBased, ceiling: first.arv.ceiling, config: DEFAULT_MARKET_CONFIG,
+    needs: { kitchen: "replace", baths: "refresh", flooring: "replace", paint: "refresh", exterior: "none", landscaping: "refresh", windows: "replace", roof: "none", electrical: "none", plumbing: "none", hvac: "none", basement: "none" },
+    priced: priceHouse(RESEARCHED_LIST, subject, "98103"),
+  });
+  const r = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab: plan.rehab.likely }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] } });
+  const base = inputsOf(r);
+  const ab = advisorBase(r, plan, base);
+  assert.ok(ab.ok);
+  if (!ab.ok) return;
+  const advised = ab.base.advised as Record<string, string>;
+  // Nothing ticked: the analysis' own, nothing to keep.
+  assert.deepEqual(scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { addons: [] }) }, { demo: true, now: NOW, plan }), { ok: true, scenario: null });
+  // Two ticked (one twice, and one this house has no price for): kept once each, and the renovation is the server's sum.
+  const res = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { addons: ["addon.sewer-scope", "addon.panel", "addon.panel", "addon.nothing"] }) }, { demo: true, now: NOW, plan });
+  assert.ok(res.ok && res.scenario);
+  if (!res.ok || !res.scenario) return;
+  assert.deepEqual(res.scenario.advisor!.addons, ["addon.sewer-scope", "addon.panel"]);
+  assert.ok(Math.abs(res.scenario.snapshot.rehab! - (plan.rehab.likely + 400 + 3_500)) < 0.01);
+  const back = readScenario(JSON.parse(JSON.stringify(res.scenario)));
+  assert.deepEqual(back!.advisor!.addons, ["addon.sewer-scope", "addon.panel"]);
+  // A scenario saved before optional jobs existed opens with none.
+  const older = JSON.parse(JSON.stringify(res.scenario));
+  delete older.advisor.addons;
+  assert.deepEqual(readScenario(older)!.advisor!.addons, []);
+  // Anything that is not a job's name is refused, not stored.
+  for (const bad of [["../etc"], [42], ["addon.Panel"], "addon.panel"]) {
+    assert.equal(scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { addons: bad }) }, { demo: true, now: NOW, plan }).ok, false);
+  }
+});
+
+test("scenario v2: a person's own count is kept as a count, read back as one, and anything else is refused", async () => {
+  const { RESEARCHED_LIST, priceHouse } = await import("../engine/prices.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  const plan = planRenovation({
+    subject, currentCondition: subject.condition, arvPoint: first.arv.compBased, ceiling: first.arv.ceiling, config: DEFAULT_MARKET_CONFIG,
+    needs: { kitchen: "replace", baths: "refresh", flooring: "replace", paint: "refresh", exterior: "none", landscaping: "refresh", windows: "replace", roof: "none", electrical: "none", plumbing: "none", hvac: "none", basement: "none" },
+    priced: priceHouse(RESEARCHED_LIST, subject, "98103"),
+  });
+  const r = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab: plan.rehab.likely }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] } });
+  const base = inputsOf(r);
+  const ab = advisorBase(r, plan, base);
+  assert.ok(ab.ok);
+  if (!ab.ok) return;
+  const advised = { ...(ab.base.advised as Record<string, string>), windows: "replace" };
+  const res = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { counts: [{ key: "windows", unit: "window", qty: 10 }] }) }, { demo: true, now: NOW, plan });
+  assert.ok(res.ok && res.scenario);
+  if (!res.ok || !res.scenario) return;
+  assert.deepEqual(res.scenario.advisor!.counts, [{ key: "windows", unit: "window", qty: 10 }]);
+  const back = readScenario(JSON.parse(JSON.stringify(res.scenario)));
+  assert.deepEqual(back!.advisor!.counts, [{ key: "windows", unit: "window", qty: 10 }]);
+  // The windows line is priced from the count on the server: 10 × $750, where the estimate was 13. (The analysis' own plan
+  // replaces the windows, as the photos say: the same scope without the count keeps no scenario.)
+  assert.equal(ab.base.advised.windows, "replace");
+  const estimate = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised) }, { demo: true, now: NOW, plan });
+  assert.ok(estimate.ok && estimate.scenario === null);
+  assert.ok(Math.abs(plan.rehab.likely - res.scenario.snapshot.rehab! - (13 - 10) * 750) < 0.01);
+  // Windows, bathrooms and roofing squares are counted in whole ones: a part of one is refused.
+  assert.equal(scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { counts: [{ key: "windows", unit: "window", qty: 10.5 }] }) }, { demo: true, now: NOW, plan }).ok, false);
+  // The bathrooms' number is known on this record: a count for them is not taken (nothing is kept for it).
+  const baths = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { counts: [{ key: "baths", unit: "bath", qty: 1 }] }) }, { demo: true, now: NOW, plan });
+  assert.ok(baths.ok && baths.scenario === null, "a count for known bathrooms changes nothing");
+  for (const bad of [[{ key: "windows", unit: "flat", qty: 3 }], [{ key: "windows", unit: "window", qty: -1 }], [{ key: "sauna", unit: "window", qty: 3 }], [{ key: "windows", unit: "window", qty: 3, extra: 1 }]]) {
+    assert.equal(scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { counts: bad }) }, { demo: true, now: NOW, plan }).ok, false, JSON.stringify(bad));
+  }
+});
+
+test("scenario v2: an outside line put back (a townhome that keeps up its own) is kept, read back, and priced on the server as in the browser", async () => {
+  const { RESEARCHED_LIST, priceHouse } = await import("../engine/prices.ts");
+  const { advisorLive, cleanAdvisor, withPutBack } = await import("../engine/advisor.ts");
+  const { dealCostsOf } = await import("../engine/renovation.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  const plan = planRenovation({
+    subject, currentCondition: subject.condition, arvPoint: first.arv.compBased, ceiling: first.arv.ceiling, config: DEFAULT_MARKET_CONFIG,
+    needs: { kitchen: "replace", baths: "refresh", flooring: "replace", paint: "refresh", exterior: "refresh", landscaping: "refresh", windows: "replace", roof: "unknown", electrical: "none", plumbing: "none", hvac: "none", basement: "none" },
+    priced: priceHouse(RESEARCHED_LIST, subject, "98103", { shared: true }),
+    dealCosts: dealCostsOf(DEFAULT_DEAL_TERMS),
+  });
+  const r = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab: plan.rehab.likely }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] } });
+  const base = inputsOf(r);
+  const ab = advisorBase(r, plan, base);
+  assert.ok(ab.ok);
+  if (!ab.ok) return;
+  // The windows and the exterior put back, at the work the photos show (replace, refresh).
+  const sent = advisorSent({ ...(ab.base.advised as Record<string, string>), windows: "replace", exterior: "refresh" }, { putBack: ["windows", "exterior"] });
+  const res = scenarioFor(r, { inputs: base.inputs, advisor: sent }, { demo: true, now: NOW, plan });
+  assert.ok(res.ok && res.scenario);
+  if (!res.ok || !res.scenario) return;
+  assert.deepEqual(res.scenario.advisor!.putBack, ["exterior", "windows"]);
+  assert.deepEqual(readScenario(JSON.parse(JSON.stringify(res.scenario)))!.advisor!.putBack, ["exterior", "windows"]);
+  // The server's numbers are the browser's: the same state on the base with the lines put back.
+  const state = cleanAdvisor(ab.base, readScenario(JSON.parse(JSON.stringify(res.scenario)))!.advisor!);
+  const browser = advisorLive(withPutBack(ab.base, state.putBack), base.inputs, state, r.deal.purchasePrice);
+  assert.ok(Math.abs(res.scenario.snapshot.rehab! - browser.cost.rehab) < 0.01);
+  assert.ok(Math.abs(res.scenario.snapshot.profit - browser.live.deal.profit) < 0.01);
+  const prices = plan.basis!.prices!;
+  assert.ok(Math.abs(res.scenario.snapshot.rehab! - plan.rehab.likely - prices.windows.replace.likely - prices.exterior.refresh.likely) < 0.01);
+  // A line the analysis did not leave out, or not a line at all, cannot be put back: refused or dropped.
+  assert.equal(scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(ab.base.advised as Record<string, string>, { putBack: ["sauna"] }) }, { demo: true, now: NOW, plan }).ok, false);
+  const kitchen = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(ab.base.advised as Record<string, string>, { putBack: ["kitchen"] }) }, { demo: true, now: NOW, plan });
+  assert.ok(kitchen.ok && kitchen.scenario === null, "nothing to put back: the analysis' own scope");
+});

@@ -15,10 +15,12 @@ import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/
 type Answer = DealSearchAnswer & { untested: true; search: DealSearch };
 
 const MAX_CHECK = 5;
+// What each size of repair is taken to be: whole jobs of the renovation price list, priced for each home's own size
+// and bathrooms (lib/engine/prices.ts REPAIR_RECIPES). No dollars per sq ft here: the list sets them, and can change.
 const REPAIRS: { level: RepairLevel; label: string; hint: string }[] = [
-  { level: "light", label: "Light", hint: "$18–35 a sq ft: paint, floors, fixtures" },
-  { level: "medium", label: "Medium", hint: "$30–60 a sq ft: kitchen, baths, floors" },
-  { level: "heavy", label: "Heavy", hint: "$55–100 a sq ft: systems, roof, layout" },
+  { level: "light", label: "Light", hint: "Kitchen and baths refreshed, floors refinished, paint, yard" },
+  { level: "medium", label: "Medium", hint: "Kitchen remodeled, baths refreshed, new floors, paint" },
+  { level: "heavy", label: "Heavy", hint: "Everything replaced, with roof, panel, pipes and furnace" },
 ];
 const TYPES: HomeType[] = ["Single Family", "Townhouse", "Condo"];
 const HEAT_STYLE: Record<MapHome["heat"], string> = {
