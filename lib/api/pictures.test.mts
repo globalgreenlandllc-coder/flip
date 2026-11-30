@@ -7,7 +7,7 @@ import jpeg from "jpeg-js";
 import { cleanPictureRefs, createPictureFileHandler, createPictureHandler, type PictureDeps, type PictureRef } from "./pictures.ts";
 import { folderStorage, pictureKey } from "../pictures/storage.ts";
 import type { DrawResult } from "../pictures/openai.ts";
-import { DEFAULT_PICTURE_LIMITS, MemoryPictureStore, admitPicture } from "../usage/pictures.ts";
+import { DEFAULT_PICTURE_LIMITS, MemoryPictureStore, admitPicture, pictureLimitsFromEnv, unreadAllowance } from "../usage/pictures.ts";
 
 const photo = Buffer.from(jpeg.encode({ data: new Uint8Array(320 * 240 * 4).fill(110), width: 320, height: 240 }, 90).data);
 const drawnJpeg = new Uint8Array(jpeg.encode({ data: new Uint8Array(512 * 384 * 4).fill(160), width: 512, height: 384 }, 90).data);
@@ -254,4 +254,12 @@ test("the allowance: renovation and staging counted apart; a picture not drawn c
   const daily = await admitPicture(store, { ...DEFAULT_PICTURE_LIMITS, dailyAll: 1 }, { userId: "v", kind: "picture", at });
   assert.equal(daily.ok, false);
   if (!daily.ok) assert.equal(daily.reason, "daily");
+});
+
+test("when the month cannot be read, what a page may state is the limits in force, and nothing about what was used", () => {
+  const at = new Date("2026-11-29T10:00:00Z");
+  assert.deepEqual(unreadAllowance(DEFAULT_PICTURE_LIMITS, at), { picture: { used: 0, limit: 10 }, stage: { used: 0, limit: 5 }, resetsOn: "2026-12-01", unread: true });
+  // The limits a project set, not the code's defaults.
+  const set = unreadAllowance(pictureLimitsFromEnv({ FLIP_MONTHLY_PICTURES: "4", FLIP_MONTHLY_STAGING: "0" }), at);
+  assert.deepEqual([set.picture.limit, set.stage.limit, set.unread], [4, 0, true]);
 });

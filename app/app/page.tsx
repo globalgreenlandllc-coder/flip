@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
-import { limitsFromEnv, usageSummary, type UsageSummary } from "@/lib/usage/limits";
+import { limitsFor, limitsFromEnv, usageSummary, type UsageSummary } from "@/lib/usage/limits";
+import { isAdminId } from "@/lib/admin/who";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { DealCard, type DealSummary } from "@/components/app/deal-card";
 import { StartDeal } from "@/components/app/start-deal";
@@ -21,7 +22,7 @@ const ANALYSIS_PARAMS = ["listing", "photos", "text", "price", "from", "address"
 async function monthSoFar(userId: string | null): Promise<UsageSummary | null> {
   if (!userId) return null;
   try {
-    return await usageSummary(prismaUsageStore, limitsFromEnv(), userId, new Date());
+    return await usageSummary(prismaUsageStore, limitsFor(limitsFromEnv(), await isAdminId(userId)), userId, new Date());
   } catch (err) {
     console.error("[overview] could not read usage", err);
     return null;
@@ -119,7 +120,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           icon="sparkle"
           value={usage ? String(usage.used) : "—"}
           unit={usage ? `of ${usage.limit}` : undefined}
-          note="Free during beta. Quick numbers and searches do not count."
+          note="Full analyses on your plan. Quick numbers and searches do not count."
         />
         <Tile label="Check before you offer" icon="shield" value={unread ? "—" : String(checkFirst.length)} unit={unread ? undefined : checkFirst.length === 1 ? "deal" : "deals"} note="Saved deals with something to check before any offer." />
       </div>

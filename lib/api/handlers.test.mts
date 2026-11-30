@@ -14,7 +14,9 @@ import type { Fetcher } from "../data/rentcast.ts";
 import { SUBJECT_ADDRESS, fakeRentcast, soldHomes, subjectRecord } from "../data/rentcast-fixtures.mts";
 import { DEFAULT_DEAL_TERMS } from "../engine/index.ts";
 import { studioBase } from "../engine/studio.ts";
-import { DEFAULT_LIMITS, MemoryUsageStore, usageSummary, type UsageLimits, type UsageStore } from "../usage/limits.ts";
+import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, limitsFor, usageSummary, type UsageLimits, type UsageStore } from "../usage/limits.ts";
+import { isAdminId } from "../admin/who.ts";
+import { rememberedAdminIds } from "../admin/admin-ids.ts";
 import { PhotoReadError, tidyAssessment, type PhotoContext, type PhotoInput, type PhotoReading } from "../vision/analyze-photos.ts";
 import type { PhotoAssessment } from "../vision/schema.ts";
 import type { Report } from "../engine/types.ts";
@@ -57,6 +59,10 @@ const ASSESSMENT: PhotoAssessment = {
 function rig(
   over: {
     limits?: Partial<UsageLimits>;
+    /** The accounts that are admins': their month is their own (limitsFor). */
+    admins?: string[];
+    /** The asking of the sign-in service for the admins, in place of the list above (a test makes it hang). */
+    adminIds?: () => Promise<Set<string> | null>;
     userId?: string | null;
     usage?: UsageStore;
     readPhotos?: AnalyzeDeps["readPhotos"];
@@ -81,6 +87,7 @@ function rig(
   const deps: AnalyzeDeps & EvaluateDeps = {
     userId: async () => clock.user,
     usage: over.usage ?? store,
+    // Quick numbers' limits (no month, so nobody's is different).
     limits: () => ({ ...DEFAULT_LIMITS, ...over.limits }),
     now: () => clock.now,
     providers: demoProviders,
@@ -110,7 +117,9 @@ function rig(
     const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }));
     return { status: res.status, retryAfter: res.headers.get("retry-after"), body: (await res.json()) as Reply };
   };
-  return { store, data, seen, clock, deps, analyze: post(createAnalyzeHandler(deps)), evaluate: post(createEvaluateHandler(deps)) };
+  // As the app's route has it (app/api/v1/analyze/route.ts): who is an admin is asked, and the asking may take time.
+  const analyzeDeps: AnalyzeDeps = { ...deps, limits: async (userId) => limitsFor(deps.limits(), await isAdminId(userId, over.adminIds ?? (async () => new Set(over.admins ?? []))), {}) };
+  return { store, data, seen, clock, deps, analyze: post(createAnalyzeHandler(analyzeDeps)), evaluate: post(createEvaluateHandler(deps)) };
 }
 
 const HOUSE = { photos: [{ base64: JPEG, mediaType: "image/jpeg" }], deal: { askingPrice: 640_000 } };
@@ -254,6 +263,46 @@ test("analyze: the monthly allowance stops the AI from being asked again", async
   // A new month, a new allowance.
   r.clock.now = new Date("2026-12-01T00:00:05.000Z");
   assert.equal((await r.analyze(HOUSE)).status, 200);
+});
+
+test("analyze: the free plan's month is each person's; an admin's month is their own", async () => {
+  const r = rig({ limits: { monthlyAnalyses: 2, analysesPerWindow: 99 }, admins: ["boss"] });
+  // Ann, on the free plan: two, and the third is turned away.
+  assert.equal((await r.analyze(HOUSE)).status, 200);
+  assert.equal((await r.analyze(HOUSE)).status, 200);
+  assert.equal((await r.analyze(HOUSE)).status, 429);
+  // The admin's third goes through, and their usage is counted against their own month.
+  r.clock.user = "boss";
+  for (let i = 0; i < 2; i++) assert.equal((await r.analyze(HOUSE)).status, 200);
+  const third = await r.analyze(HOUSE);
+  assert.equal(third.status, 200);
+  assert.deepEqual(third.body.usage, { used: 3, limit: DEFAULT_ADMIN_MONTHLY_ANALYSES, resetsOn: "2026-12-01" });
+  // Ann is still at her limit: one person's month is not another's.
+  r.clock.user = "ann";
+  assert.equal((await r.analyze(HOUSE)).status, 429);
+  assert.equal(r.seen.ai.length, 5);
+});
+
+test("analyze: a sign-in service that never says who the admins are does not hold an analysis up, and nobody gets an admin's month", async () => {
+  let asked = 0;
+  const hung = rememberedAdminIds(() => new Promise<Set<string>>(() => void asked++), { timeoutMs: 40 });
+  const r = rig({ limits: { monthlyAnalyses: 1, analysesPerWindow: 99 }, adminIds: hung, userId: "boss" });
+  const error = console.error;
+  console.error = () => {};
+  try {
+    const began = performance.now();
+    const first = await r.analyze(HOUSE);
+    assert.equal(first.status, 200);
+    assert.ok(performance.now() - began < 2_000, "the analysis did not wait on the sign-in service");
+    assert.deepEqual(first.body.usage, { used: 1, limit: 1, resetsOn: "2026-12-01" });
+    // Treated as anyone else: the second of the month is turned away, at once (the service is not asked again).
+    const again = performance.now();
+    assert.equal((await r.analyze(HOUSE)).status, 429);
+    assert.ok(performance.now() - again < 30);
+    assert.equal(asked, 1);
+  } finally {
+    console.error = error;
+  }
 });
 
 test("analyze: one person cannot run analyses faster than the short window allows", async () => {

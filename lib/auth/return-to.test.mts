@@ -37,6 +37,17 @@ test("another site, or something that is not an address, is dropped", () => {
   assert.equal(returnTo("https://www.renoflip.app/app", null), null);
 });
 
+test("a path that resolves to two slashes is another site, and is dropped", () => {
+  // Each of these became "//evil.example" once the address was normalised (the review of 2026-11-29).
+  for (const bad of ["/.//evil.example", "/app/..//evil.example", "/app/..//evil.example/app?x=1", "/./\\evil.example", "https://www.renoflip.app//evil.example", "https://www.renoflip.app/app/..//evil.example"]) {
+    assert.equal(returnTo(bad, "www.renoflip.app"), null, bad);
+  }
+  // Dots that stay on this site are resolved and handed on; two slashes further down a path are only a path.
+  assert.equal(returnTo("/app/../app/deals", "www.renoflip.app"), "/app/deals");
+  assert.equal(returnTo("/app/analyze?link=https://x.example//y", "www.renoflip.app"), "/app/analyze?link=https://x.example//y");
+  assert.equal(returnTo("/app//deals", "www.renoflip.app"), "/app//deals");
+});
+
 test("the other sign page carries the place to return to", () => {
   assert.equal(withReturn("/sign-up", LINK), `/sign-up?redirect_url=${encodeURIComponent(LINK)}`);
   assert.equal(withReturn("/sign-in", null), "/sign-in");

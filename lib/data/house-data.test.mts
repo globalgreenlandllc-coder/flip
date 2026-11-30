@@ -127,6 +127,32 @@ test("two runs for one house at the same moment pay for its data once", async ()
   assert.equal(t.billed(), 2);
 });
 
+test("the settings are asked for the person asking: someone given no share of their own goes on where another is told their share is used", async () => {
+  const api = fakeRentcast([subjectRecord(), ...soldHomes(40), record(900, { address: "77 Other Way, Fixture Falls, WA 98000" })]);
+  const store = new MemoryDataStore();
+  const asked: (string | null)[] = [];
+  const budget = { ...BUDGET, perPerson: 2 };
+  const houseData = createHouseData({
+    // As the app does it (rentcast-for.ts): looked up for each run, and it may take a moment.
+    rentcast: async (userId) => {
+      asked.push(userId);
+      return { key: "test-key", baseUrl: "https://api.test/v1", budget: userId === "boss" ? { ...budget, perPerson: budget.requests } : budget };
+    },
+    store,
+    now: () => TODAY,
+    fetcher: (url, init) => api.fetch(url, init),
+  });
+  const ask = (userId: string, address: string) => houseData({ address, overrides: {}, userId, asOf: "2026-11-10" });
+  // Each uses two requests on the first house (its record, the sold homes around it).
+  assert.equal((await ask("ann", SUBJECT_ADDRESS)).demo, false);
+  const annNext = await ask("ann", "77 Other Way, Fixture Falls, WA 98000");
+  assert.deepEqual([annNext.demo, annNext.fallback?.code], [true, "your-share"]);
+  // The one with no share of their own: the same second house is real.
+  const bossNext = await ask("boss", "77 Other Way, Fixture Falls, WA 98000");
+  assert.deepEqual([bossNext.demo, bossNext.fallback], [false, undefined]);
+  assert.deepEqual(asked, ["ann", "ann", "boss"]);
+});
+
 test("only an answer is shared: someone waiting on a question that was refused for another's share asks for themselves", async () => {
   // Ann has used her share. Ann and Bob ask about the same new house at the same moment.
   const t = connected([subjectRecord(), ...soldHomes(40), record(900, { address: "77 Other Way, Fixture Falls, WA 98000" })], { budget: { perPerson: 2 } });

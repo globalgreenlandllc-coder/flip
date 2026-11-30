@@ -37,8 +37,20 @@ export interface DataBudget {
  * own for one run, and nothing of it reaches this one), or another copy of
  * the app run with the same key and another database. The plan's month is
  * one, whoever asks.
+ *
+ * These defaults are the safe ones, whatever plan the key is on: past the plan's number RentCast charges for every
+ * request, so a larger budget is a setting somebody makes on purpose, after the plan is upgraded
+ * (`FLIP_RENTCAST_REQUESTS`, `FLIP_RENTCAST_PER_PERSON`; for the 1,000-a-month plan, 900 and 50), never something a
+ * deployment gets by itself.
  */
 export const DEFAULT_DATA_BUDGET: DataBudget = { requests: 40, perPerson: 30, windowDays: 31 };
+
+/**
+ * The budget for someone with no share of their own: bounded by everyone's budget only. An admin's (rentcast-for.ts):
+ * the people who run the site test it, and a result of theirs must not fall back to made-up numbers because "their
+ * share" ran out.
+ */
+export const withoutPersonShare = (budget: DataBudget): DataBudget => ({ ...budget, perPerson: budget.requests });
 
 function whole(value: string | undefined, fallback: number): number {
   if (value === undefined || value.trim() === "") return fallback;

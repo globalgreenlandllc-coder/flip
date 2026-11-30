@@ -2,16 +2,34 @@
 
 import { createContext, useContext, useState } from "react";
 import Link from "next/link";
-import { costsAt, evaluateDeal } from "@/lib/engine/deal";
+import { wholeOffer } from "@/lib/engine/deal";
+import { dealSentences, dealStanding, meetsTarget, offerGap, toneOf, toneWords, type Standing, type ToneInput } from "@/lib/engine/deal-line";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
-import type { DealInputs, DealResult } from "@/lib/engine/types";
+import { liveNumbers, type StudioInputs } from "@/lib/engine/studio";
+import type { DealResult } from "@/lib/engine/types";
+import { Icon } from "@/components/ui/icon";
+import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
 
 /*
- * The landing page's sample deal (the light edition's "SAMPLE DATA · Illustrative scenario"): one made-up house, three
- * sample renovation strategies, a purchase-price slider and a crew-cost toggle. Only the inputs below are hand-picked;
- * every number shown is RenoFlip's own engine (lib/engine) with its default terms: the most to offer, the verdict,
- * the profit, the downside (resale −10%, renovation +20%) and what one more month of holding and loan costs does to it.
- * It is a sample: nothing here is a real house, and a real report today prices one plan from the listing's photos.
+ * The landing page's sample deal ("SAMPLE DATA · Illustrative scenario"): one made-up house, three sample renovation
+ * levels, a price slider and a crew-cost toggle. Only the inputs below are hand-picked. Everything shown is worked out
+ * and worded by what a result's own screen uses, so the sample cannot say a thing a result would not:
+ *
+ *   - the figures: lib/engine/studio.ts liveNumbers, on lib/engine/deal.ts, with the default terms;
+ *   - the offer: lib/engine/deal.ts wholeOffer (whole dollars, rounded down), and how the price stands against it:
+ *     lib/engine/deal-line.ts offerGap;
+ *   - where the deal stands, its colour and its words: lib/engine/deal-line.ts dealStanding, toneOf, toneWords, with
+ *     the result's own chips (components/ui/tone.tsx). Green only where the target is made and the downside still
+ *     leaves a profit; amber for a profit short of either; red for none;
+ *   - the sentence under the line: lib/engine/deal-line.ts dealSentences, the one a result says.
+ *
+ * It reads the way a result reads: For sale at → Offer up to → Put in → Sells for about → You make about. As there,
+ * the first step is "Your price" once the price has left the asking price, and a figure is signed and worded by the
+ * dollars it rounds to.
+ *
+ * It is a sample: nothing here is a real house. A result on a real house carries what the sample cannot: on real sold
+ * prices it is marked UNTESTED and its verdict says CHECK FIRST, never GO (lib/engine/gate.ts), and the panel says so
+ * under its sentence.
  */
 
 interface Strategy {
@@ -30,23 +48,39 @@ const STRATEGIES: Strategy[] = [
   { id: "ready", name: "Market-ready", rehab: 58_000, arv: 635_000, months: 5 },
   { id: "premium", name: "Premium", rehab: 97_000, arv: 655_000, months: 7 },
 ];
-/** Where the slider starts: with RenoFlip's default terms, the market-ready sample's downside is just positive here. */
-const START_PRICE = 410_000;
+/** The sample's asking price, and where the slider starts: with RenoFlip's default terms, the market-ready sample's downside is just positive here. */
+const ASKING = 410_000;
 const MIN = 350_000;
 const MAX = 500_000;
 const CREW = 0.85;
 
 const money = (n: number) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
-const signed = (n: number) => `${n < 0 ? "−" : ""}${money(n)}`;
-const short = (n: number) => `${n < 0 ? "−" : ""}$${(Math.abs(n) / 1000).toFixed(1)}k`;
+/**
+ * The dollars a figure rounds to. A figure is signed, and worded ("loses", "Short by"), by these, as the live line does
+ * (lib/engine/deal-line.ts usd): a loss of forty cents is "$0" and "nothing", never "−$0" or "loses $0".
+ */
+const dollars = (n: number) => Math.round(n);
+const signed = (n: number) => `${dollars(n) < 0 ? "−" : ""}${money(n)}`;
+/** In thousands, one decimal: signed only when what is shown is not zero. */
+const short = (n: number) => {
+  const k = (Math.abs(n) / 1000).toFixed(1);
+  return `${n < 0 && Number(k) !== 0 ? "−" : ""}$${k}k`;
+};
 
 interface Scenario {
   strategy: Strategy;
-  terms: DealInputs;
+  /** The profit the most-to-offer is solved for. */
+  target: number;
   deal: DealResult;
+  /** Where the deal stands, by the result's own rule (dealStanding). */
+  standing: Standing;
   /** The work as entered, and the reserve RenoFlip adds to it. */
   rehab: number;
   reserve: number;
+  /** The cash the project needs from the buyer: every cost paid before the sale, less what the lender funds. */
+  cash: number;
+  /** Buying, loan, holding and selling costs together. */
+  otherCosts: number;
   /** Profit with resale 10% lower and the work (with its reserve) 20% higher: the report's stress test. */
   downside: number;
   /** What one more month of holding and loan interest costs in that downside, and what is left after it. */
@@ -54,15 +88,33 @@ interface Scenario {
   downsideLater: number;
 }
 
+const T = DEFAULT_DEAL_TERMS;
+
+/** The deal's figures as the standing reads them (as components/report/deal-line.tsx hands them over). */
+const toneInput = (deal: DealResult): ToneInput => ({ profit: deal.profit, targetProfit: deal.targetProfit, purchasePrice: deal.purchasePrice, maxAllowableOffer: deal.maxAllowableOffer, worstCaseProfit: deal.worstCaseProfit });
+
+/** The sample at a price, a renovation level and a crew: every figure from the result screen's own function (liveNumbers). */
 function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const rehab = Math.round(strategy.rehab * (crew ? CREW : 1));
-  const terms: DealInputs = { ...DEFAULT_DEAL_TERMS, askingPrice: price, rehab, holdingMonths: strategy.months };
-  const deal = evaluateDeal(strategy.arv, terms);
-  const downArv = strategy.arv * 0.9;
-  const downRehab = deal.rehabWithReserve * 1.2;
-  const downside = costsAt(price, downArv, downRehab, terms).profit;
-  const downsideLater = costsAt(price, downArv, downRehab, { ...terms, holdingMonths: strategy.months + 1 }).profit;
-  return { strategy, terms, deal, rehab, reserve: deal.rehabWithReserve - rehab, downside, monthCost: downside - downsideLater, downsideLater };
+  const inputs: StudioInputs = {
+    purchase: price,
+    months: strategy.months,
+    targetProfit: T.targetProfit,
+    rate: T.financing.rate,
+    ltc: T.financing.ltc,
+    points: T.financing.points,
+    monthlyHolding: T.monthlyHolding,
+    closingBuyPct: T.closingBuyPct,
+    closingSellPct: T.closingSellPct,
+    reserve: T.hiddenRiskReserve,
+  };
+  const live = liveNumbers(rehab, strategy.arv, inputs, ASKING);
+  const { deal } = live;
+  // The engine's worst case is that corner of its stress test: resale −10%, the work +20%.
+  const downside = deal.worstCaseProfit;
+  const downsideLater = live.downsideWithMonth;
+  const otherCosts = deal.holdingCost + deal.financingCost + deal.closingBuy + deal.closingSell;
+  return { strategy, target: inputs.targetProfit, deal, standing: dealStanding(toneInput(deal)), rehab, reserve: deal.rehabWithReserve - rehab, cash: live.cashNeeded, otherCosts, downside, monthCost: downside - downsideLater, downsideLater };
 }
 
 interface Sample {
@@ -72,6 +124,8 @@ interface Sample {
   setPlan: (id: Strategy["id"]) => void;
   crew: boolean;
   setCrew: (on: boolean) => void;
+  /** Everything back to where the sample starts: the asking price, the market-ready level, no crew discount. */
+  reset: () => void;
 }
 
 const SampleContext = createContext<Sample | null>(null);
@@ -84,40 +138,64 @@ function useSample(): Sample {
 
 /** Holds the sample's choices, so the panel at the top and the strategies further down move together. */
 export function SampleDealProvider({ children }: { children: React.ReactNode }) {
-  const [price, setPrice] = useState(START_PRICE);
+  const [price, setPrice] = useState(ASKING);
   const [plan, setPlan] = useState<Strategy["id"]>("ready");
   const [crew, setCrew] = useState(false);
-  return <SampleContext.Provider value={{ price, setPrice, plan, setPlan, crew, setCrew }}>{children}</SampleContext.Provider>;
+  const reset = () => {
+    setPrice(ASKING);
+    setPlan("ready");
+    setCrew(false);
+  };
+  return <SampleContext.Provider value={{ price, setPrice, plan, setPlan, crew, setCrew, reset }}>{children}</SampleContext.Provider>;
 }
 
-const FIT: Record<string, { word: string; tone: string }> = {
-  GO: { word: "Meets the target", tone: "text-[#2f6b3a]" },
-  TIGHT: { word: "Thin: a test fails", tone: "text-[#9a5b12]" },
-  PASS: { word: "A loss at this price", tone: "text-[#b3332a]" },
-};
+/** One step of the line. On a phone the steps stack, label left and number right; from a laptop up they stand side by side. */
+function Step({ hook, label, note, last = false, children }: { hook: string; label: string; note: React.ReactNode; last?: boolean; children: React.ReactNode }) {
+  return (
+    <div className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-4 py-3.5 lg:block lg:py-0 lg:pr-5 ${last ? "" : "border-b border-[#edf0f4] lg:border-b-0"}`} data-sample-metric={hook}>
+      <span className="col-start-1 row-start-1 block text-[13px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">{label}</span>
+      <div className="col-start-2 row-span-2 row-start-1 self-center text-right lg:mt-2 lg:text-left">{children}</div>
+      <small className="col-start-1 row-start-2 mt-0.5 block text-xs leading-snug text-[#6a7280] lg:mt-1.5">{note}</small>
+      {!last && <Icon name="arrow" className="absolute -right-1 top-8 hidden h-4 w-4 text-[#a9b0bb] lg:block" />}
+    </div>
+  );
+}
 
-/** The light edition's sample panel: the four numbers, the assumptions, "What would you pay?", the extra month. */
-export function SampleDealPanel({ cta }: { cta: { href: string; label: string } }) {
-  const { price, setPrice, plan, crew } = useSample();
+const BIG = "tabular block text-[24px] font-semibold leading-tight tracking-[-0.045em] lg:text-[clamp(26px,2.5vw,36px)]";
+
+/**
+ * The sample panel: the five-step line, the sentence a result says under it, where the sale price goes, the price
+ * slider and the renovation level, the stress test. `realSales`: whether this deployment has real sold prices
+ * connected, for the line that says what a real house's result carries besides.
+ */
+export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label: string }; realSales: boolean }) {
+  const { price, setPrice, plan, setPlan, crew, reset } = useSample();
   const s = scenario(price, STRATEGIES.find((x) => x.id === plan) ?? STRATEGIES[1], crew);
-  const { deal } = s;
-  const fit = FIT[deal.verdict] ?? FIT.TIGHT;
-  const gap = deal.maxAllowableOffer - price;
-  const limitAt = Math.max(0, Math.min(100, ((deal.maxAllowableOffer - MIN) / (MAX - MIN)) * 100));
-  const metrics = [
-    { k: "Maximum buy price", v: deal.maxAllowableOffer < 0 ? "None" : money(deal.maxAllowableOffer), note: deal.maxAllowableOffer < 0 ? `No price works for a ${money(s.terms.targetProfit)} profit` : `For a ${money(s.terms.targetProfit)} profit`, hook: "max" },
-    { k: "Financial fit", v: fit.word, note: "Profit target + downside test", hook: "fit", tone: fit.tone, word: true },
-    { k: "Net profit margin", v: deal.arv > 0 ? `${((deal.profit / deal.arv) * 100).toFixed(1)}%` : "—", note: "Pre-tax profit ÷ resale value", hook: "margin" },
-    { k: "Potential net profit", v: signed(deal.profit), note: deal.profit > 0 ? "After every project cost · before tax" : "A loss, after every project cost", hook: "profit", tone: deal.profit > 0 ? "text-[#b9411d]" : "text-[#a3241b]" },
-  ];
+  const { deal, target, standing } = s;
+  const tone = toneOf(standing);
+  const t = TONE[tone];
+  // The offer as a result shows it (whole dollars, rounded down), and how the price stands against it.
+  const gap = offerGap(price, deal.maxAllowableOffer, meetsTarget(toneInput(deal)));
+  const offer = wholeOffer(deal.maxAllowableOffer);
+  const limitAt = Math.max(0, Math.min(100, ((offer - MIN) / (MAX - MIN)) * 100));
+  // The sentence a result says under its line, from the same function. The sample is neither a demo result nor one on
+  // real sold prices: what those add is said in the line under it.
+  const sentence = dealSentences({ price, analysedPrice: ASKING, priceKind: "asking", maxOffer: deal.maxAllowableOffer, target, targetIsYours: false, rehabWithReserve: deal.rehabWithReserve, resale: deal.arv, months: s.strategy.months, profit: deal.profit, downside: deal.worstCaseProfit, demo: false, untested: false }).join(" ");
+  // Where the sale price goes: the three costs and what is left, as shares of the sale price (of the costs, when they are more).
+  const whole = Math.max(deal.arv, deal.totalCost);
+  const share = (n: number) => `${Math.max(0, (n / whole) * 100)}%`;
+  // What is left, in the dollars the screen shows: "Left for you", "Nothing left" or "Short by".
+  const left = dollars(deal.profit);
   const insight =
-    s.downside <= 0
+    dollars(s.downside) < 0
       ? { title: "The downside loses money.", detail: `With resale 10% lower and the work 20% higher, the sample loses ${money(s.downside)}.` }
-      : s.downsideLater <= 0
+      : dollars(s.downside) === 0
+        ? { title: "The downside leaves nothing.", detail: "With resale 10% lower and the work 20% higher, the sample makes nothing." }
+        : dollars(s.downsideLater) <= 0
         ? { title: "One extra month could erase the downside cushion.", detail: `Resale −10% and renovation +20% leave ${money(s.downside)}. One more month adds ${money(s.monthCost)} in holding and loan costs, leaving ${signed(s.downsideLater)}.` }
         : { title: "The downside holds, even a month late.", detail: `Resale −10% and renovation +20% leave ${money(s.downside)}. One more month adds ${money(s.monthCost)} in holding and loan costs, leaving ${signed(s.downsideLater)}.` };
   return (
-    <section id="deal" className="scroll-mt-6 overflow-hidden rounded-[18px] border border-[#e0e4e9] bg-white shadow-[0_16px_45px_#25344b0a]" aria-label="A sample deal" data-sample-deal>
+    <section id="deal" className="scroll-mt-6 overflow-hidden rounded-[18px] border border-[#e0e4e9] bg-white text-left shadow-[0_16px_45px_#25344b0a]" aria-label="A sample deal" data-sample-deal>
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b border-[#edf0f4] px-5 py-4 text-sm sm:px-6">
         <div className="flex items-center gap-3">
           <span className="h-[7px] w-[7px] rounded-full bg-orange" aria-hidden />
@@ -128,78 +206,157 @@ export function SampleDealPanel({ cta }: { cta: { href: string; label: string } 
           <span className="rounded-[4px] border border-[#dfdce7] bg-[#f5f3f8] px-2 py-1 text-xs font-bold tracking-[0.05em] text-[#5f5871]" data-sample-tag>
             SAMPLE DATA
           </span>
-          <span className="hidden text-xs text-[#626a77] sm:inline">Financial fit, before you commit</span>
+          <span className="hidden text-xs text-[#626a77] sm:inline">What a result tells you, before you commit</span>
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-6 px-5 pb-6 pt-6 sm:px-6 lg:grid-cols-4">
-        {metrics.map((m, i) => (
-          <div key={m.k} className={`relative flex min-w-0 flex-col items-start gap-1.5 ${i % 2 === 1 ? "before:absolute before:-left-3 before:inset-y-1 before:w-px before:bg-[#e9edf1]" : ""} ${i === 2 ? "lg:before:absolute lg:before:-left-3 lg:before:inset-y-1 lg:before:w-px lg:before:bg-[#e9edf1]" : ""}`} data-sample-metric={m.hook}>
-            <span className="text-sm text-[#5d6574]">{m.k}</span>
-            <strong className={`tabular font-semibold leading-tight ${m.word ? "text-[22px] tracking-[-0.03em] sm:text-[26px]" : "text-[28px] tracking-[-0.05em] sm:text-[40px]"} ${m.tone ?? "text-[#141820]"}`}>{m.v}</strong>
-            <small className="text-xs text-[#6a7280]">{m.note}</small>
-          </div>
-        ))}
+
+      {/* The line a result reads by. */}
+      <div className="grid grid-cols-1 px-5 pt-2 sm:px-6 lg:grid-cols-5 lg:gap-x-5 lg:pb-1 lg:pt-6" data-sample-line>
+        {/* As the live line's first step (components/report/deal-line.tsx): the price the deal is worked at. Moved off
+            the asking price it is "Your price", and says under it what the listing asks. */}
+        <Step hook="asking" label={price === ASKING ? "For sale at" : "Your price"} note={price === ASKING ? "What the sample's listing asks" : `The sample's listing asks ${money(ASKING)}`}>
+          <strong className={`${BIG} text-[#141820]`} data-sample-price-shown>
+            {money(price)}
+          </strong>
+        </Step>
+        <Step hook="max" label="Offer up to" note={gap.kind === "none" ? `No price works for a ${money(target)} profit` : `For a ${money(target)} profit`}>
+          <strong className={`${BIG} text-[#141820]`}>{gap.kind === "none" ? "None" : money(offer)}</strong>
+        </Step>
+        <Step
+          hook="putin"
+          label="Put in"
+          note={
+            <>
+              Renovation <span data-sample-renovation>{money(s.rehab)}</span> + {money(s.reserve)} reserve for what photos cannot show
+            </>
+          }
+        >
+          <strong className={`${BIG} text-[#141820]`}>{money(deal.rehabWithReserve)}</strong>
+        </Step>
+        <Step hook="resale" label="Sells for about" note={`After the work · ${s.strategy.months}-month hold`}>
+          <strong className={`${BIG} text-[#141820]`} data-sample-arv>
+            {money(deal.arv)}
+          </strong>
+        </Step>
+        <Step hook="profit" label="You make about" note={`${price === ASKING ? "At the asking price" : `At your price of ${money(price)}`}, before tax`} last>
+          <strong className={`${BIG} motion-safe:transition-colors motion-safe:duration-200 ${t.text}`} data-tone={tone} data-standing={standing}>
+            {signed(deal.profit)}
+          </strong>
+          {/* The result's own chip and words: the colour is never the only thing that says it. */}
+          <span className="mt-1.5 block" data-sample-profit-word>
+            <ToneChip tone={tone} standing={standing} words={toneWords(standing, false)} />
+          </span>
+        </Step>
       </div>
-      <div className="mx-5 grid grid-cols-1 gap-4 border-t border-[#edf0f4] py-5 sm:mx-6 sm:grid-cols-[1fr_1fr_1.6fr] sm:items-center">
-        <div>
-          <span className="text-sm text-[#5d6574]">Renovation</span>
-          <strong className="tabular mt-0.5 block text-lg font-semibold" data-sample-renovation>{money(s.rehab)}</strong>
-          <small className="text-xs text-[#6a7280]">Plus {money(s.reserve)} reserve for what photos cannot show</small>
+
+      {/* The sentence a result says under its line (lib/engine/deal-line.ts dealSentences), in the deal's colour. */}
+      <p className={`mx-5 mt-4 rounded-r-[10px] border-l-4 px-4 py-3 text-[15px] leading-relaxed text-[#1f262e] motion-safe:transition-colors motion-safe:duration-200 sm:mx-6 lg:mt-6 ${t.edge} ${t.soft}`} role="status" data-sample-verdict={tone} data-sample-standing={standing}>
+        {sentence}
+      </p>
+      {/* Under the sample's sentence: what a real house's result carries besides. */}
+      <p className="mx-5 mt-2 px-1 text-xs leading-relaxed text-[#626a77] sm:mx-6" data-sample-real>
+        {realSales
+          ? "That is this sample's made-up arithmetic. A result on a real house reads the same way; built on real sold prices it is also marked UNTESTED, and where the numbers alone would say GO, it says CHECK FIRST: the estimate behind it has not been accuracy-tested yet."
+          : "That is this sample's made-up arithmetic. A result on a real house reads the same way; on this site its resale numbers rest on demo sales, and it is marked DEMO."}
+      </p>
+
+      {/* Where the sale price goes. */}
+      <div className="mx-5 mt-5 sm:mx-6" data-sample-bar>
+        <div className="flex items-baseline justify-between gap-3 text-xs text-[#5d6574]">
+          <span className="font-semibold uppercase tracking-[0.08em]">Where the sale price goes</span>
+          <span className="tabular">{money(deal.arv)} sale</span>
         </div>
-        <div>
-          <span className="text-sm text-[#5d6574]">Resale value</span>
-          <strong className="tabular mt-0.5 block text-lg font-semibold" data-sample-arv>{money(deal.arv)}</strong>
-          <small className="text-xs text-[#6a7280]">{s.strategy.months}-month hold</small>
+        <div className="mt-2 flex h-3 w-full overflow-hidden rounded-full bg-[#eceff3]" aria-hidden>
+          <span className="h-full bg-[#2a3441] motion-safe:transition-[width] motion-safe:duration-300" style={{ width: share(price) }} />
+          <span className="h-full bg-[#6b7686] motion-safe:transition-[width] motion-safe:duration-300" style={{ width: share(deal.rehabWithReserve) }} />
+          <span className="h-full bg-[#b3bac5] motion-safe:transition-[width] motion-safe:duration-300" style={{ width: share(s.otherCosts) }} />
+          {deal.profit > 0 && <span className={`h-full motion-safe:transition-[width] motion-safe:duration-300 ${t.bar}`} style={{ width: share(deal.profit) }} />}
         </div>
-        <p className="text-xs leading-relaxed text-[#626a77] sm:text-right">The financial fit describes these sample numbers only. It does not check a house.</p>
+        <ul className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-[#4d5868]">
+          {(
+            [
+              ["bg-[#2a3441]", "The house", money(price)],
+              ["bg-[#6b7686]", "The work", money(deal.rehabWithReserve)],
+              ["bg-[#b3bac5]", "Buying, loan, holding and selling costs", money(s.otherCosts)],
+            ] as const
+          ).map(([dot, name, value]) => (
+            <li key={name} className="flex items-center gap-1.5">
+              <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden />
+              {name} <span className="tabular font-semibold text-[#141820]">{value}</span>
+            </li>
+          ))}
+          <li className="flex items-center gap-1.5">
+            <span className={`h-2 w-2 rounded-full ${t.bar}`} aria-hidden />
+            {left > 0 ? "Left for you" : left === 0 ? "Nothing left" : "Short by"} <span className={`tabular font-semibold ${t.text}`}>{money(deal.profit)}</span>
+          </li>
+          <li className="flex items-center gap-1.5 text-[#626a77]">
+            Cash needed, with the sample&apos;s loan: <span className="tabular font-semibold text-[#141820]" data-sample-cash>{money(s.cash)}</span>
+          </li>
+        </ul>
       </div>
-      <div className="mx-5 grid grid-cols-1 gap-6 border-t border-[#edf0f4] py-5 sm:mx-6 lg:grid-cols-[1.15fr_1fr] lg:gap-10">
+
+      {/* Try it: the price, and how much renovation. */}
+      <div className="mx-5 mt-6 grid grid-cols-1 gap-7 border-t border-[#edf0f4] py-5 sm:mx-6 lg:grid-cols-[1.25fr_1fr] lg:gap-10">
         <div>
-          <div className="flex items-center justify-between gap-4 text-sm">
+          <div className="flex items-baseline justify-between gap-4 text-sm">
             <label htmlFor="sample-price" className="font-semibold">
-              What would you pay?
+              What would you pay? <span className="tabular ml-1 text-[#141820]" data-sample-your-price>{money(price)}</span>
             </label>
-            <button type="button" onClick={() => setPrice(START_PRICE)} className="text-xs text-[#5d6574] underline underline-offset-4">
+            {/* The whole sample: the price, the renovation level and the crew discount. */}
+            <button type="button" onClick={reset} className="text-xs text-[#5d6574] underline underline-offset-4">
               Reset sample
             </button>
           </div>
           <div className="relative mt-4 flex h-[22px] items-center">
+            {/* The slider says its price; where the deal stands is said once, by the sentence above (a live region). */}
             <input id="sample-price" type="range" min={MIN} max={MAX} step={1_000} value={price} onChange={(e) => setPrice(Number(e.target.value))} className="relative z-10 w-full cursor-ew-resize" aria-valuetext={money(price)} data-sample-price />
-            <span className="pointer-events-none absolute top-0.5 h-5 border-l border-dashed border-[#282e39]" style={{ left: `${limitAt}%` }} aria-hidden />
+            {gap.kind !== "none" && <span className="pointer-events-none absolute top-0.5 h-5 border-l border-dashed border-[#282e39]" style={{ left: `${limitAt}%` }} aria-hidden />}
           </div>
           <div className="mt-1.5 flex justify-between gap-2 text-xs text-[#6a7280]">
             <span>{money(MIN)}</span>
-            <span className="text-center font-medium text-[#4d5868]" data-sample-gap>
-              {gap >= 0 ? `${money(gap)} below the most you can offer` : `${money(gap)} above the most you can offer`}
+            <span className={`text-center font-semibold motion-safe:transition-colors motion-safe:duration-200 ${t.text}`} data-sample-gap>
+              {gap.kind === "none" ? `No price makes the ${money(target)} target` : gap.kind === "at" ? "This is the most you can offer" : `${money(gap.by)} ${gap.kind} the most you can offer`}
             </span>
             <span>{money(MAX)}</span>
           </div>
         </div>
-        <div className="grid grid-cols-2 items-center gap-6">
-          <div>
-            <span className="text-sm text-[#5d6574]">Sample purchase price</span>
-            <strong className="tabular mt-0.5 block text-[22px] font-semibold tracking-tight">{money(price)}</strong>
+        <div>
+          <p className="text-sm font-semibold">How much renovation?</p>
+          <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="The sample's renovation level">
+            {STRATEGIES.map((st) => {
+              const on = st.id === plan;
+              return (
+                <button key={st.id} type="button" aria-pressed={on} onClick={() => setPlan(st.id)} className={`min-w-0 rounded-[9px] border px-1 py-2 text-center motion-safe:transition-colors sm:px-2 ${on ? "border-[#141820] bg-[#141820] text-white" : "border-[#d5dae1] bg-white text-[#2a303b] hover:border-[#141820]"}`} data-sample-level={st.id}>
+                  <span className="block text-[12px] font-bold leading-tight sm:text-[13px]">{st.name}</span>
+                  <span className={`tabular block text-xs ${on ? "text-[#cfd5dd]" : "text-[#626a77]"}`}>{short(Math.round(st.rehab * (crew ? CREW : 1)))}</span>
+                </button>
+              );
+            })}
           </div>
-          <div>
-            <span className="text-sm text-[#5d6574]">Downside profit</span>
-            <strong className={`tabular mt-0.5 block text-[22px] font-semibold tracking-tight ${s.downside <= 0 ? "text-[#a3241b]" : ""}`} data-sample-downside>
-              {signed(s.downside)}
-            </strong>
-            {s.downside <= 0 && <small className="text-xs font-semibold text-[#a3241b]">A loss</small>}
-          </div>
+          <p className="mt-2 text-xs leading-relaxed text-[#626a77]">More work costs more, takes longer and sells for more. Whether it leaves more is the question.</p>
         </div>
       </div>
-      <div className="flex gap-3 border-t border-[#e8e3dc] bg-[#f6f4f0] px-5 py-4 text-sm sm:px-6" data-sample-month>
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#8b8f98] text-xs font-bold text-[#4d5360]" aria-hidden>
-          !
-        </span>
-        <div>
-          <strong className="font-semibold">{insight.title}</strong>
-          <p className="mt-0.5 text-[#565e6b]">{insight.detail}</p>
+
+      {/* The stress test: the bad case, and one more month on top of it. */}
+      <div className="grid grid-cols-1 gap-x-8 gap-y-3 border-t border-[#e8e3dc] bg-[#f6f4f0] px-5 py-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-6">
+        <div className="flex gap-3" data-sample-month>
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#8b8f98] text-xs font-bold text-[#4d5360]" aria-hidden>
+            !
+          </span>
+          <div className="min-w-0">
+            <strong className="font-semibold">{insight.title}</strong>
+            <p className="mt-0.5 text-[#565e6b]">{insight.detail}</p>
+          </div>
+        </div>
+        <div className="flex items-baseline gap-2.5 pl-8 sm:block sm:pl-0 sm:text-right">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">If things go wrong</span>
+          <strong className={`tabular block text-[22px] font-semibold leading-tight tracking-tight motion-safe:transition-colors ${dollars(s.downside) < 0 ? TONE.bad.text : "text-[#141820]"}`} data-sample-downside>
+            {signed(s.downside)}
+          </strong>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#edf0f4] px-5 py-3.5 text-xs text-[#626a77] sm:px-6">
-        <span>Resale −10% and renovation +20% in the downside. Sample inputs, worked out by RenoFlip&apos;s own engine: no real listing or market data.</span>
+        <span>Sample inputs, worked out by RenoFlip&apos;s own engine: no real listing or market data. What it says describes these sample numbers only; it does not check a house.</span>
         <Link href={cta.href} className="font-bold text-[#141820] underline-offset-4 hover:underline">
           {cta.label}
         </Link>
@@ -216,16 +373,16 @@ export function StrategyChooser() {
   return (
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16" data-strategies>
       <div>
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#b9411d]">The work that earns its place</p>
-        <h2 className="mt-4 text-[40px] font-semibold leading-[1.08] tracking-[-0.055em] text-[#141820] sm:text-[52px]">
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#b9411d]">Which work pays for itself</p>
+        <h2 className="mt-4 text-[36px] font-semibold leading-[1.08] tracking-[-0.055em] text-[#141820] sm:text-[52px]">
           More renovation.
           <br />
           <span className="text-[#7a818d]">Or more return?</span>
         </h2>
-        <p className="mt-5 max-w-md leading-relaxed text-[#596170]">The best-looking plan is not always the best-performing one. Compare the scope, the time and the money left at the end.</p>
+        <p className="mt-5 max-w-md leading-relaxed text-[#596170]">The best-looking plan is not always the one that leaves the most. RenoFlip prices each level of work, estimates what it adds to the sale, and shows which one that estimate says leaves you more.</p>
         <button type="button" aria-pressed={crew} onClick={() => setCrew(!crew)} className="mt-6 inline-flex items-center gap-3 text-sm font-semibold text-[#141820]" data-sample-crew>
-          <span className={`relative h-5 w-9 rounded-full transition-colors ${crew ? "bg-orange" : "bg-[#7f8794]"}`} aria-hidden>
-            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${crew ? "left-[18px]" : "left-0.5"}`} />
+          <span className={`relative h-5 w-9 rounded-full motion-safe:transition-colors ${crew ? "bg-orange" : "bg-[#7f8794]"}`} aria-hidden>
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow motion-safe:transition-all ${crew ? "left-[18px]" : "left-0.5"}`} />
           </span>
           Try sample crew costs −15%
         </button>
@@ -239,43 +396,45 @@ export function StrategyChooser() {
         <div className="divide-y divide-[#e6e9ee]">
           {all.map((x) => {
             const on = x.strategy.id === plan;
+            const t = TONE[toneOf(x.standing)];
             return (
               <button
                 key={x.strategy.id}
                 type="button"
                 aria-pressed={on}
                 onClick={() => setPlan(x.strategy.id)}
-                className={`relative grid w-full grid-cols-[1.4fr_1fr_1fr] items-center gap-3 px-1 py-5 text-left ${on ? "" : "hover:bg-white/60"}`}
+                className={`relative grid w-full grid-cols-[1.3fr_0.8fr_1.2fr] items-center gap-3 px-1 py-5 text-left ${on ? "" : "hover:bg-white/60"}`}
                 data-sample-plan={x.strategy.id}
               >
                 <span className="min-w-0">
-                  <strong className={`flex items-center gap-2 text-[17px] font-bold ${on ? "text-[#b9411d]" : "text-[#141820]"}`}>
+                  <strong className="flex items-center gap-2 text-[17px] font-bold text-[#141820]">
                     {on && <span className="h-1.5 w-1.5 rounded-full bg-orange" aria-hidden />}
                     {x.strategy.name}
                   </strong>
                   <small className="text-xs text-[#626a77]">
-                    {x.strategy.months} months · {x.strategy.id === best.strategy.id ? "Highest sample profit" : "Compare the trade-off"}
+                    {x.strategy.months} months · {x.strategy.id === best.strategy.id ? "Leaves the most in this sample" : "Compare the trade-off"}
                   </small>
                 </span>
                 <span>
-                  <small className="block text-xs text-[#626a77]">Renovation</small>
-                  <strong className="tabular text-lg font-semibold">{short(x.rehab)}</strong>
+                  <small className="block text-xs text-[#626a77]">Put in</small>
+                  <strong className="tabular text-lg font-semibold">{short(x.deal.rehabWithReserve)}</strong>
                 </span>
                 <span>
-                  <small className="block text-xs text-[#626a77]">Potential profit</small>
-                  <strong className={`tabular text-lg font-semibold ${x.deal.profit <= 0 ? "text-[#a3241b]" : ""}`}>
-                    {short(x.deal.profit)}
-                    {x.deal.profit <= 0 && <small className="ml-1 text-xs font-semibold">loss</small>}
-                  </strong>
+                  <small className="block text-xs text-[#626a77]">You make about</small>
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <strong className={`tabular text-lg font-semibold ${t.text}`}>{short(x.deal.profit)}</strong>
+                    {/* The same few words a deal's card carries: "On target", "Thin downside", "Under target", "No profit", "Loss". */}
+                    <StandingChip standing={x.standing} />
+                  </span>
                 </span>
                 <i className="absolute inset-x-1 bottom-0 h-[3px] overflow-hidden rounded-full bg-[#eceff3]" aria-hidden>
-                  <b className={`block h-full ${on ? "bg-orange" : "bg-[#a9b0bb]"}`} style={{ width: `${Math.max(2, Math.min(100, (x.deal.profit / Math.max(1, best.deal.profit)) * 100))}%` }} />
+                  <b className={`block h-full motion-safe:transition-[width] motion-safe:duration-300 ${on ? t.bar : "bg-[#a9b0bb]"}`} style={{ width: `${Math.max(2, Math.min(100, (x.deal.profit / Math.max(1, best.deal.profit)) * 100))}%` }} />
                 </i>
               </button>
             );
           })}
         </div>
-        <p className="mt-4 text-xs leading-relaxed text-[#626a77]">A sample: each strategy changes the sample&apos;s work, resale value and hold together, and the crew discount is illustrative. A report today prices one plan from the listing&apos;s photos.</p>
+        <p className="mt-4 text-xs leading-relaxed text-[#626a77]">A sample: each strategy changes the sample&apos;s work, resale value and hold together, and the crew discount is illustrative. On a real result, Deal Studio compares approaches like these on your house, lets you change each line and type your own crew&apos;s discount. There the costs are placeholder contractor rates for the Seattle area, not quotes, and what a level of work adds to the sale comes from placeholder rates too: an estimate, marked ESTIMATE.</p>
       </div>
     </div>
   );

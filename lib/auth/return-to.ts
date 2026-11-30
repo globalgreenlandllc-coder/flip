@@ -22,7 +22,12 @@ export function returnTo(raw: unknown, host: string | null): string | null {
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
     if (!host || url.host.toLowerCase() !== host.toLowerCase()) return null;
   }
-  return `${url.pathname}${url.search}${url.hash}`;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  // What is handed on is read again as an address, by the sign pages and by the browser. A path that begins with two
+  // slashes is another site to both ("//other.site/x"), however it came about: "/.//other.site" and
+  // "/app/..//other.site" are that once their dots are resolved, and so is "https://this.site//other.site".
+  if (path.startsWith("//") || path.startsWith("/\\")) return null;
+  return path;
 }
 
 /** The other sign page's address, carrying the place to return to when there is one. */

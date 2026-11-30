@@ -57,12 +57,12 @@ returns a JSON 401.
 
 | Route | What |
 |---|---|
-| `/` | Landing page |
+| `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the free plan (see "The landing page") |
 | `/sign-in`, `/sign-up` | Clerk, inside flip's own panel |
 | `/app` | Overview: a listing box ("Analyze property"), this month's numbers, the latest saved deals, what to check |
 | `/app/analyze` | New analysis: listing link + photos → verdict, remodel plan, report |
 | `/app/deals`, `/app/deals/[id]` | Saved deals per user: cards with search and verdict filters; one deal's result |
-| `/app/find` | Deal finder |
+| `/app/find` | Deal finder; `?zips=98103,98117` fills in the zip codes (the landing page's box) and searches nothing |
 | `/app/quick` | Deal math without photos |
 | `/app/extension` | The Chrome extension and the bookmark |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
@@ -82,6 +82,40 @@ result reads the same wherever it is shown (`components/report/result-view.tsx`)
 person's own uploads; the listing's are shown room by room, see "Room by room"), the decision card with the deal in one
 line (see "Deal Studio"), the price to work with, then Renovation budget, Resale & comps, Full deal math and Property checks. Every DEMO and UNTESTED mark,
 and every line saying where a fact came from, is where the report had it.
+
+### The landing page
+
+`app/page.tsx` with `components/landing/` (2026-11-29; live with sign-ups, no longer a beta). Its first screen says
+what RenoFlip is: it looks through the homes for sale in your zip codes or checks one house you bring, and tells you
+what to offer, what to renovate, how much you put in and what you would make. Then:
+
+- **Two ways in** (`start-box.tsx`): a listing's link (`/app/analyze?link=`) or zip codes (`/app/find?zips=`,
+  `lib/finder/start.ts`). Both only fill in a form; nothing is read or searched until the person presses the button
+  there. A signed-out visitor signs in first and lands where they were going.
+- **A sample result** (`sample-deal.tsx`), marked SAMPLE DATA, reading the way a result reads: For sale at → Offer
+  up to → Put in → Sells for about → You make about. Nothing in it is worked out or worded a second way: the figures
+  are the result screen's own (`liveNumbers`), the offer is `wholeOffer`, the gap to it `offerGap`, where the deal
+  stands with its colour and words `dealStanding` / `toneOf` / `toneWords` with the result's chips
+  (`components/ui/tone.tsx`: green only where the target is made and the downside holds, amber for a profit short of
+  either, red for none), and the sentence under the line is `dealSentences`, the one a result says (see "The deal in
+  one line"). As on a result, the first step is "Your price" once the price has left the asking price, and a figure
+  is signed and worded by the dollars it rounds to. Under it the panel says what a real house's result carries
+  besides: on real sold prices UNTESTED, and CHECK FIRST where the numbers alone would say GO; DEMO on demo sales. A
+  bar shows where the sale price goes; a slider moves the price, three chips the renovation level.
+- **How it works**, the two ways in again in full, a before-and-after of two AI-made concept pictures (labelled as
+  illustrations; the line can be dragged on the picture), which level of work pays, what each verdict means.
+- **Pricing**: the Free plan first, with the number of full analyses the server enforces (`limitsFromEnv`), then the
+  two paid plans, marked coming soon: nothing can be bought.
+
+The page says only what this deployment does: the deal finder and "real sold prices" only when RentCast is connected
+(without it the headline is "Check the flip", not "Find the flip": `lib/site.ts`, which the sign-in pages, the page
+title and the share card use too), AI pictures only when they are set up (`picturesSetUp`) and as what they are (on
+request, one room at a time, within the month's allowance), and what is not tested yet (a result on real sold prices is
+UNTESTED and never a GO). The free plan's card states the sold-price lookups from the budget the server enforces
+(`lib/data/lookup-words.ts`): what everyone shares, one person's share of it where that is smaller (never more for one
+person than for everyone), what an analysis, a search and a closer look use (from the code's own limits), and what
+happens when they run out (an analysis falls back to demo data and says so; a search leaves the zip code unsearched
+and says so: one sentence, `WHEN_LOOKUPS_RUN_OUT`, the one to change when the demo fallback is replaced).
 
 Try the API as a signed-in user (session token as a Bearer):
 
@@ -127,14 +161,29 @@ use up anyone's allowance.
 
 | Setting | Default | What it limits |
 |---|---|---|
-| `FLIP_MONTHLY_ANALYSES` | 40 | full analyses per person per calendar month (UTC) |
+| `FLIP_MONTHLY_ANALYSES` | 5 | full analyses per person per calendar month (UTC): the free plan (it was 40 while the site was a closed beta, until 2026-11-29) |
+| `FLIP_ADMIN_MONTHLY_ANALYSES` | 200 | the same for an admin (`FLIP_ADMIN_EMAILS`), who is not on the free plan |
 | `FLIP_ANALYSES_PER_10_MIN` | 6 | analyses that reach the AI, per person per 10 minutes |
 | `FLIP_ATTEMPTS_PER_10_MIN` | 30 | tries at an analysis of any kind, per person per 10 minutes |
 | `FLIP_QUICK_PER_10_MIN` | 60 | Quick Numbers runs per person per 10 minutes |
-| `FLIP_DAILY_ANALYSES_ALL` | 150 | full analyses per day (UTC), everyone together |
+| `FLIP_DAILY_ANALYSES_ALL` | 60 | full analyses per day (UTC), everyone together: with sign-ups open, this and the lookup budget are what bound a day's bill, however many accounts there are (150 until 2026-11-29) |
+
+The number the landing page, the sign-up page and the pricing state is this limit, read from the same place
+(`limitsFromEnv`). The people who run the site (`lib/admin/who.ts`: a verified address in `FLIP_ADMIN_EMAILS`) have a
+month of their own (`limitsFor`) and no share of their own in the sold-price lookups (`lib/data/rentcast-for.ts`); the
+short-window limits and the daily ceiling are the same for them. Who the admins are is asked of the sign-in service at
+most every ten minutes, one asking however many requests arrive at once, and for three seconds at most
+(`lib/admin/admin-ids.ts`): when it cannot say, or not in time, an admin is treated as anyone else for a minute, and
+no analysis waits longer than that. An answer that comes after the three seconds is still kept for whoever asks next
+(a late failure is not), so a sign-in service that is only slow does not leave the owner on the free plan. The
+workspace header's "Admin" comes from the same answer as the limits.
+
+"5 a month" is a number per account, and an account is easy to make: what bounds the bill is the daily ceiling
+(`FLIP_DAILY_ANALYSES_ALL`, and `FLIP_DAILY_PICTURES_ALL` for AI pictures, 200) and the lookup budget, which count
+everyone together.
 
 Setting `FLIP_MONTHLY_ANALYSES` or `FLIP_DAILY_ANALYSES_ALL` to `0` switches
-analyses off. Set a spend limit in the Anthropic console as well: these
+analyses off, for admins too. Set a spend limit in the Anthropic console as well: these
 limits bound the bill, that one stops it. If the count cannot be taken, a full
 analysis is refused (503) and Quick Numbers, which costs nothing, runs anyway.
 
@@ -279,11 +328,19 @@ another day cannot be read now.
 
 **What it costs, and the budget** (`budget.ts`). RentCast bills a request
 answered 200; it has no hard cap, and every request past the plan's monthly
-number is charged by itself (20 cents on the free plan); its month runs from
-the day the plan was opened. So flip keeps its own count in `DataRequest`:
-at most `FLIP_RENTCAST_REQUESTS` (default 40, for the free plan's 50) in any
-31 days in a row, and at most `FLIP_RENTCAST_PER_PERSON` (default 30) of
-those caused by one person. A request is written down before it is sent and
+number is charged by itself (20 cents on the free plan, 6 on the $74 one); its
+month runs from the day the plan was opened. So flip keeps its own count in
+`DataRequest`: at most `FLIP_RENTCAST_REQUESTS` (default 40, for the free
+plan's 50) in any 31 days in a row, and at most `FLIP_RENTCAST_PER_PERSON`
+(default 30) of those caused by one person. The defaults are the safe numbers
+on any plan: a larger budget is never something a deployment gets by itself.
+For RentCast's Foundation plan (1,000 requests a month, $74), which the owner
+chose for going live (2026-11-29), **set `FLIP_RENTCAST_REQUESTS=900` and
+`FLIP_RENTCAST_PER_PERSON=50` on the project after the plan is upgraded**,
+and redeploy. A person's 50 cover a month on RenoFlip's free plan: five
+analyses of at most five requests each, and a deal-finder session beside
+them. An admin has no share of their own, only the whole budget
+(`lib/data/rentcast-for.ts`). A request is written down before it is sent and
 counted after, so a burst can be refused too eagerly, never let past the
 budget; one that got no answer counts, because it may have been billed; one
 answered with another status (an address that is not on record) does not.
@@ -295,15 +352,16 @@ What that count does not see is everything asked with the same key from
 somewhere else: `npm run rentcast:check` (which keeps a count of its own for
 one run), a preview deployment with its own database, `npm run dev` with the
 key. The plan's month is one, whoever asks. So the default leaves ten of the
-fifty over, the key belongs on Production only, and checking twenty houses
-by hand (40 to 80 requests) needs the paid plan or the site's budget set to
-0 for that month.
+fifty over (and 900 leaves a hundred of the thousand), the key belongs on
+Production only, and checking twenty houses by hand (40 to 80 requests) needs
+the paid plan or the site's budget set to 0 for that month.
 
 A run that ends before the AI is asked does not count against a person's
 month of analyses, and may still have spent data requests (a house with a
 record and nothing to compare it with). What bounds that is the person's
 share. On the free plan two accounts can use up everybody's real data for a
-month; nobody can make it cost money.
+month; with 900 and 50 it takes eighteen that each use their whole share.
+Nobody can make it cost money.
 
 **When real data cannot be had** for a house (no address came with the
 listing, no such record, land or an apartment building, nobody gives its

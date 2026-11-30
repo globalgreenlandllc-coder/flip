@@ -1,11 +1,15 @@
 import { createDealFinder } from "@/lib/data/deal-finder";
-import { createHouseData, rentcastFromEnv } from "@/lib/data/house-data";
+import { createHouseData } from "@/lib/data/house-data";
+import { rentcastFor } from "@/lib/data/rentcast-for";
 import { prismaDataStore } from "@/lib/data/prisma-data-store";
 
-/** The deal finder as this deployment runs it: RentCast when RENTCAST_API_KEY is set, the database for its budget and kept answers. */
+/**
+ * The deal finder as this deployment runs it: RentCast when RENTCAST_API_KEY is set, the database for its budget and
+ * kept answers. Each person has a share of the lookups; an admin is bounded by the whole budget only (rentcast-for.ts).
+ */
 export const dealFinder = createDealFinder({
-  rentcast: () => rentcastFromEnv(),
+  rentcast: (userId) => rentcastFor(userId),
   store: prismaDataStore,
   now: () => new Date(),
-  houseData: createHouseData({ rentcast: () => rentcastFromEnv(), store: prismaDataStore, now: () => new Date() }),
+  houseData: createHouseData({ rentcast: (userId) => rentcastFor(userId), store: prismaDataStore, now: () => new Date() }),
 });

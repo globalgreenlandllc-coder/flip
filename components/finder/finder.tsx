@@ -31,8 +31,9 @@ const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : i
 /** The numbers a home is shown with: its closer look's when it has had one, its first look's otherwise. */
 const shownScreen = (h: FoundHome): ScreenResult => (h.checked?.status === "ok" && h.checked.screen ? h.checked.screen : h.screen);
 
-export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTiles | null }) {
-  const [zips, setZips] = useState("");
+/** `startZips`: zip codes handed over in the page's link (lib/finder/start.ts): they fill in the field, and nothing is searched until the person searches. */
+export function Finder({ connected, tiles, startZips = "" }: { connected: boolean; tiles: MapTiles | null; startZips?: string }) {
+  const [zips, setZips] = useState(startZips);
   const [min, setMin] = useState("150000");
   const [max, setMax] = useState("600000");
   const [target, setTarget] = useState("60000");

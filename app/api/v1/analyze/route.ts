@@ -1,10 +1,12 @@
 import { auth } from "@clerk/nextjs/server";
 import { createAnalyzeHandler } from "@/lib/api/analyze";
-import { createHouseData, rentcastFromEnv } from "@/lib/data/house-data";
+import { createHouseData } from "@/lib/data/house-data";
 import { prismaDataStore } from "@/lib/data/prisma-data-store";
 import { fetchListing } from "@/lib/listing/read-listing";
 import { resolveByAddress } from "@/lib/listing/resolve";
-import { limitsFromEnv } from "@/lib/usage/limits";
+import { limitsFor, limitsFromEnv } from "@/lib/usage/limits";
+import { isAdminId } from "@/lib/admin/who";
+import { rentcastFor } from "@/lib/data/rentcast-for";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { analyzePhotos } from "@/lib/vision/analyze-photos";
 import { fetchPhotos } from "@/lib/vision/fetch-photo";
@@ -16,10 +18,12 @@ export const maxDuration = 120;
 export const POST = createAnalyzeHandler({
   userId: async () => (await auth()).userId,
   usage: prismaUsageStore,
-  limits: () => limitsFromEnv(),
+  // The free plan's month for everyone, an admin's own for the people who run the site.
+  limits: async (userId) => limitsFor(limitsFromEnv(), await isAdminId(userId)),
   now: () => new Date(),
-  // Real sold prices when RENTCAST_API_KEY is set on the project, the demo's made-up ones when it is not.
-  houseData: createHouseData({ rentcast: () => rentcastFromEnv(), store: prismaDataStore, now: () => new Date() }),
+  // Real sold prices when RENTCAST_API_KEY is set on the project, the demo's made-up ones when it is not. Each person
+  // has a share of the lookups; an admin is bounded by the whole budget only.
+  houseData: createHouseData({ rentcast: (userId) => rentcastFor(userId), store: prismaDataStore, now: () => new Date() }),
   fetchListing: (url) => fetchListing(url),
   resolveByAddress,
   fetchPhotos,

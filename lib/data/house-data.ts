@@ -219,8 +219,11 @@ function overlay(recorded: RecordedFacts, overrides: FactOverrides): RecordedFac
 }
 
 export interface HouseDataDeps {
-  /** RentCast's settings, or null when it is not connected. Asked on every run. */
-  rentcast: () => RentcastSettings | null;
+  /**
+   * RentCast's settings, or null when it is not connected. Asked on every run, with who is asking: the settings carry
+   * the budget, and a person's share of it may depend on who they are (an admin has none of their own, rentcast-for.ts).
+   */
+  rentcast: (userId: string | null) => RentcastSettings | null | Promise<RentcastSettings | null>;
   store: DataStore;
   now: () => Date;
   fetcher?: Fetcher;
@@ -422,7 +425,7 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
   }
 
   return async function houseData(ask: HouseAsk): Promise<HouseData> {
-    const settings = deps.rentcast();
+    const settings = await deps.rentcast(ask.userId);
     if (!settings) return demoHouse(ask);
     const run: Run = { over: false };
     try {

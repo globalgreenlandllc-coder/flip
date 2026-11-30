@@ -131,7 +131,8 @@ export interface DealSearchEstimate {
 }
 
 export interface DealFinderDeps {
-  rentcast: () => RentcastSettings | null;
+  /** RentCast's settings for the person asking, or null when it is not connected (see HouseDataDeps.rentcast). */
+  rentcast: (userId: string | null) => RentcastSettings | null | Promise<RentcastSettings | null>;
   store: DataStore;
   now: () => Date;
   /** A house's own data, as an analysis gets it (house-data.ts): for `check`. */
@@ -355,7 +356,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
 
   async function searchAreas(search: DealSearch, userId: string, keptOnly: boolean): Promise<DealSearchAnswer> {
     const asOf = today();
-    const settings = deps.rentcast();
+    const settings = await deps.rentcast(userId);
     if (!settings) return { connected: false, areas: [], homes: [], inRange: 0, outOfRange: 0, lookups: null, asOf };
     const run: Run = { over: false };
     const began = performance.now();
@@ -394,7 +395,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
   }
 
   async function estimate(search: DealSearch, userId: string): Promise<DealSearchEstimate> {
-    const settings = deps.rentcast();
+    const settings = await deps.rentcast(userId);
     if (!settings) return { connected: false, zips: [], upTo: 0, lookups: null };
     const type = search.propertyType;
     const zips: DealSearchEstimate["zips"] = [];
@@ -443,7 +444,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: data.config, tiers: data.tiers, terms, withComps: true });
       home.checked = { status: "ok", screen, source: data.source };
     }
-    const settings = deps.rentcast();
+    const settings = await deps.rentcast(userId);
     return { ...found, ...(notFound.length ? { notFound } : {}), lookups: settings ? await lookups(settings, userId) : found.lookups };
   }
 

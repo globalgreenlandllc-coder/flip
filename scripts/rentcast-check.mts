@@ -12,11 +12,12 @@
  * most one run may send; past it the remaining houses are not asked about.
  *
  * THE LIVE SITE DOES NOT SEE THESE. The site keeps its own count of what it
- * asks (FLIP_RENTCAST_REQUESTS, 40 of the free plan's 50 by default); what
- * this script asks comes out of the same plan and is counted nowhere but in
- * RentCast's own dashboard. Twenty houses are 40 to 80 requests: more than
- * the free plan has, with or without the site. Past the plan's number every
- * request is charged.
+ * asks (FLIP_RENTCAST_REQUESTS: 40 of the free plan's 50 by default, 900 of
+ * the 1,000-a-month plan's where the project sets it); what this script asks
+ * comes out of the same plan and is counted nowhere but in RentCast's own
+ * dashboard. Twenty houses are 40 to 80 requests: more than the free plan
+ * has, with or without the site. Past the plan's number every request is
+ * charged.
  *
  * Nothing is kept between runs: each run asks again. --save <file> writes
  * what was read of each house (its facts and the sold homes, as flip keeps

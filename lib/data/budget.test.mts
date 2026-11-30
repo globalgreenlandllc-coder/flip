@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BudgetExhausted, DEFAULT_DATA_BUDGET, MemoryDataStore, budgetUsed, dataBudgetFromEnv, reserve, type DataBudget, type DataStore } from "./budget.ts";
+import { BudgetExhausted, DEFAULT_DATA_BUDGET, MemoryDataStore, budgetUsed, dataBudgetFromEnv, reserve, withoutPersonShare, type DataBudget, type DataStore } from "./budget.ts";
 
 const AT = new Date("2026-11-10T10:00:00.000Z");
 const days = (n: number) => new Date(AT.getTime() + n * 86_400_000);
@@ -103,7 +103,23 @@ test("the budget's settings: defaults, a number from the project, and 0 for off"
   // A setting that is not a whole number is not a budget: the default stands, which is the free plan's.
   assert.equal(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "lots" }).requests, DEFAULT_DATA_BUDGET.requests);
   assert.equal(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "-1" }).requests, DEFAULT_DATA_BUDGET.requests);
+  // The code's own budget never costs money on any plan: a larger one is set on the project, on purpose, after the plan is upgraded.
+  assert.deepEqual(DEFAULT_DATA_BUDGET, { requests: 40, perPerson: 30, windowDays: 31 });
   assert.ok(DEFAULT_DATA_BUDGET.requests < 50, "the default stays under the free plan's 50 a month");
+  // What the site is sized for once the plan is upgraded (the 1,000-a-month one): 900 for everyone, 50 a person.
+  assert.deepEqual(dataBudgetFromEnv({ FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" }), { requests: 900, perPerson: 50, windowDays: 31 });
+});
+
+test("someone with no share of their own is bounded by the whole budget only", async () => {
+  assert.deepEqual(withoutPersonShare(BUDGET), { requests: 3, perPerson: 3, windowDays: 31 });
+  const store = new MemoryDataStore();
+  const row = (userId: string, minute: number) => ({ provider: "rentcast", kind: "property", userId, at: new Date(Date.UTC(2026, 10, 10, 10, minute)) });
+  // Ann has a share of 2: her third request is refused as hers.
+  for (const minute of [0, 1]) await store.finish(await reserve(store, BUDGET, row("ann", minute)), { status: "billed" });
+  await assert.rejects(() => reserve(store, BUDGET, row("ann", 2)), (err: unknown) => err instanceof BudgetExhausted && err.scope === "person");
+  // The admin's third goes through (2 of Ann's + 1 = the whole budget of 3), and the next one is refused for everyone.
+  await store.finish(await reserve(store, withoutPersonShare(BUDGET), row("boss", 3)), { status: "billed" });
+  await assert.rejects(() => reserve(store, withoutPersonShare(BUDGET), row("boss", 4)), (err: unknown) => err instanceof BudgetExhausted && err.scope === "all");
 });
 
 test("a kept answer is given back until it expires, and not after", async () => {
