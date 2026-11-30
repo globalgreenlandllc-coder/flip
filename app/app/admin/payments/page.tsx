@@ -194,7 +194,8 @@ export default async function PaymentsAdminPage() {
               <li>Finish Stripe&apos;s own account set-up (business details, bank account) until Check connection says charges are enabled.</li>
               <li>Publish the Terms, Privacy and refund pages. Decide about sales tax (Stripe Tax is not switched on by RenoFlip).</li>
               <li>In Stripe, leave Test mode. Copy the live Secret key (sk_live_), add a webhook endpoint with the same URL and events in live mode, and copy its signing secret.</li>
-              <li>In Vercel, replace the values of <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> with the live ones, and Redeploy. Save the live Customer portal settings in Stripe once.</li>
+              <li>In Vercel, replace the values of <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> with the live ones, both together (a live key with a test secret, or the other way round, takes payments that are never recorded), and Redeploy. Press Send test event on the live endpoint: 200.</li>
+              <li>In Clerk, turn off self-service account deletion: deleting an account does not cancel its plan at Stripe.</li>
               <li>Buy one report yourself with a real card and refund it in Stripe: the credit should appear, then be taken back.</li>
               <li>Raise the daily limit for everyone together (Admin → Plans &amp; limits) to what paying customers will need: it stops paid analyses too.</li>
               <li>Switch Selling on, above. Test-mode purchases do not carry over to live mode.</li>
