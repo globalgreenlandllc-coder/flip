@@ -9,8 +9,13 @@ test("the action that saves a deal asks the rule what it may be saved as, and st
   const source = readFileSync(new URL("../../app/app/deals/actions.ts", import.meta.url), "utf8");
   // The result is worked out here: a report as sent, or (no sold prices) the one the engine works from the saved base
   // and the person's resale value, never a report a browser sent for it (lib/deals.ts dealReport).
-  assert.match(source, /const worked = dealReport\(payload\?\.noSales \? \{ \.\.\.payload, provider: "none" \} : payload\);/);
-  assert.match(source, /const provider = providerToSave\(worked\.own \? "none" : payload\.provider, deal\.verdict, rentcastFromEnv\(\) !== null\);\s+if \(provider === null \|\| \(worked\.own \? provider !== "none" : provider === "none"\)\) return \{ ok: false,/);
+  assert.match(source, /const sent = dealReport\(payload\?\.noSales \? \{ \.\.\.payload, provider: "none" \} : payload\);/);
+  // A result on real sold prices goes through the gate again before anything is read from it: the verdict stored is
+  // the gate's, on the report's own comparable sales, not the browser's (lib/engine/gate.ts gatedToStore).
+  assert.match(source, /const realDataOn = rentcastFromEnv\(\) !== null;\n\s+const gated = !sent\.own && realDataOn && payload\.provider === "rentcast" \? gatedToStore\(sent\.report\) : sent\.report;\n\s+const worked = \{ \.\.\.sent, report: gated \};\n\s+const \{ report \} = worked;\n\s+const deal = report\.deal;/);
+  assert.match(source, /const provider = providerToSave\(worked\.own \? "none" : payload\.provider, deal\.verdict, realDataOn\);\s+if \(provider === null \|\| \(worked\.own \? provider !== "none" : provider === "none"\)\) return \{ ok: false,/);
+  // Nothing after the gate reads the report as the browser sent it.
+  assert.doesNotMatch(source.slice(source.indexOf("const worked = { ...sent, report: gated };")), /sent\.report/);
   const create = source.slice(source.indexOf("db.deal.create("), source.indexOf("revalidatePath("));
   assert.match(create, /\n\s+provider,\n/);
   assert.doesNotMatch(create, /provider:/);
@@ -30,16 +35,22 @@ test("every result is told apart: made-up data is a demo, real sold prices an un
   assert.deepEqual([isNoSalesProvider("none"), isNoSalesProvider("rentcast"), isNoSalesProvider("synthetic"), isNoSalesProvider(null)], [true, false, false, false]);
 });
 
-test("a result with no sold prices behind it is saved as that only where real data is connected, and never as a GO", () => {
-  assert.deepEqual([providerToSave("none", "CHECK FIRST", true), providerToSave("none", "TIGHT", true), providerToSave("none", "NEEDS RESALE", true), providerToSave("none", "GO", true)], ["none", "none", "none", null]);
+test("a result with no sold prices behind it is saved as that only where real data is connected, and never as a bare GO", () => {
+  assert.deepEqual([providerToSave("none", "WORKS", true), providerToSave("none", "TIGHT", true), providerToSave("none", "NEEDS RESALE", true), providerToSave("none", "GO", true)], ["none", "none", "none", null]);
   // A deployment with no data provider has nothing but the demo: whatever a browser claims is a demo there.
   assert.equal(providerToSave("none", "CHECK FIRST", false), "synthetic");
 });
 
-test("what the notes say: the owner's line for real sold prices, and nothing called a demo where no sold prices were found", () => {
-  assert.equal(REAL_NOTE.analysis, "Estimate from real sold prices near this house. Check the comps before you offer.");
-  assert.match(UNTESTED_WARNING.analysis, /^Estimate from real sold prices near this house; check the comps before you offer\./);
-  assert.match(UNTESTED_WARNING.analysis, /no result is a GO until the area passes its accuracy test\.$/);
+test("what the notes say: nothing about an accuracy test or a GO withheld on a result, and nothing called a demo where no sold prices were found", () => {
+  // A result on real sold prices carries no note of its own (2026-11-30, "Confidence per house"): what is left is the
+  // line over a list and what "est." means.
+  assert.deepEqual(Object.keys(REAL_NOTE).sort(), ["list", "mark"]);
+  assert.equal(REAL_NOTE.list, "Deals marked est. are estimates from real sold prices. Each one says how solid its own comparable sales are.");
+  // What the API sends and an export says: an estimate, what it rests on, and what weak comparable sales change.
+  assert.match(UNTESTED_WARNING.analysis, /^An estimate from real sold prices near this house\. /);
+  assert.match(UNTESTED_WARNING.analysis, /has not been measured against completed flips yet/);
+  assert.match(UNTESTED_WARNING.analysis, /where they are weak, the offer and the profit are worked from no more than the low end of the resale range, and where the numbers still work the verdict says CHECK THE COMPS, not GO\.$/);
+  for (const text of [...Object.values(REAL_NOTE), ...Object.values(UNTESTED_WARNING)]) assert.doesNotMatch(text, /never a GO|no result is a GO|is not a GO|accuracy test|accuracy-tested|CHECK FIRST|in this area yet/i, text);
   for (const text of [...Object.values(REAL_NOTE), ...Object.values(NO_SALES_NOTE)]) assert.doesNotMatch(text, /demo|UNTESTED/i, text);
   assert.match(NO_SALES_NOTE.analysis, /nothing here is made up in their place/);
   assert.match(NO_SALES_NOTE.analysis, /This analysis counted toward your month: the photos were read\.$/);
@@ -47,28 +58,32 @@ test("what the notes say: the owner's line for real sold prices, and nothing cal
   assert.match(DEMO_WARNING.list, /^Demo numbers\. Deals marked DEMO were worked out from made-up sales.+Analyze the same house again to replace them/);
 });
 
-test("nothing can be saved that would be shown as a verdict with no mark on it, or as a GO on real sold prices", () => {
-  const claims = ["rentcast", "synthetic", "caller", "RentCast", "tested", "", null, undefined, 7, { name: "rentcast" }];
-  const verdicts = ["GO", "TIGHT", "PASS", "CHECK FIRST"];
+test("nothing can be saved that would be shown without saying what it rests on; a GO on real sold prices is the gate's to give, not this rule's", () => {
+  const claims = ["rentcast", "synthetic", "caller", "RentCast", "tested", "none", "", null, undefined, 7, { name: "rentcast" }];
+  const verdicts = ["GO", "TIGHT", "PASS", "CHECK THE COMPS", "WORKS", "CHECK FIRST"];
   for (const realDataOn of [true, false]) {
     for (const claimed of claims) {
       for (const verdict of verdicts) {
         const saved = providerToSave(claimed, verdict, realDataOn);
         const what = `${JSON.stringify(claimed)} / ${verdict} / real data ${realDataOn ? "on" : "off"}`;
         if (saved === null) {
-          // Refused: only a GO that says it was built on real sold prices.
-          assert.deepEqual([realDataOn, claimed, verdict], [true, "rentcast", "GO"], what);
+          // Refused: only a bare GO that says it has no sold prices behind it (the engine never words one so).
+          assert.deepEqual([realDataOn, claimed, verdict], [true, "none", "GO"], what);
           continue;
         }
-        // Whatever is saved is one of the two kinds every screen marks.
-        assert.ok(isDemoProvider(saved) !== isUntestedProvider(saved), what);
-        assert.ok(!(isUntestedProvider(saved) && verdict === "GO"), what);
+        // Whatever is saved is one of the three kinds every screen tells apart: a demo, real sold prices, none.
+        assert.equal([isDemoProvider(saved), isUntestedProvider(saved), isNoSalesProvider(saved)].filter(Boolean).length, 1, what);
         // Without real data connected, everything is a demo, whatever the browser says.
         if (!realDataOn) assert.equal(saved, "synthetic", what);
+        // With it, only the two real kinds are kept as claimed; anything else is a demo.
+        else assert.equal(saved, claimed === "rentcast" ? "rentcast" : claimed === "none" ? "none" : "synthetic", what);
       }
     }
   }
-  assert.equal(providerToSave("rentcast", "CHECK FIRST", true), "rentcast");
+  // A GO on real sold prices is kept as real sold prices: whether it may BE a GO was decided before this rule is
+  // asked, by the gate, on the report's own comparable sales (the action's test above; lib/engine/gate.ts gatedToStore).
+  assert.equal(providerToSave("rentcast", "GO", true), "rentcast");
+  assert.equal(providerToSave("rentcast", "CHECK THE COMPS", true), "rentcast");
   assert.equal(providerToSave("rentcast", "PASS", true), "rentcast");
   // A source no screen marks ("caller": the numbers-only route with a caller's own sales) is saved as a demo.
   assert.equal(providerToSave("caller", "GO", true), "synthetic");

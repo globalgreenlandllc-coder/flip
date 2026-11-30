@@ -9,12 +9,12 @@ import type { ListingInfo } from "@/lib/listing/fetch-listing";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectSources } from "@/lib/listing/subject";
 import { VerdictPill } from "@/components/ui/verdict";
-import { DemoBanner, DemoTag, EstMark, NoSalesNote, RealNote } from "@/components/ui/demo";
+import { DemoBanner, DemoTag, EstMark, NoSalesNote } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { StandingChip, TONE, lossText } from "@/components/ui/tone";
 import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
 import { inTodaysWords } from "@/lib/engine/deal";
-import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, SubjectLine, ValueStats, WithheldNote, money } from "./report-view";
+import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, SubjectLine, ValueStats, money } from "./report-view";
 import { PlanView } from "./plan-view";
 import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
 import { AssessmentView, ListingCard } from "./assessment-view";
@@ -192,6 +192,11 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
   const t = deal.targetProfit;
   let text: string;
   if (deal.verdict === "GO") text = `The deal meets ${the} and holds on the downside.`;
+  // The numbers work by the person's own resale value (no sold prices): said as theirs, never as a bare GO.
+  else if (deal.verdict === "WORKS") text = `By your resale value, the deal meets ${the} and holds on the downside.`;
+  // The numbers work, on weak comparable sales (at the low end of the range, where the deal is worked from it): the
+  // comps are what to check.
+  else if (deal.verdict === "CHECK THE COMPS") text = deal.careful ? `The deal meets ${the} at the low end of the resale range. Check the comps.` : `The deal meets ${the}, but the comparable sales are weak. Check the comps.`;
   else if (deal.verdict === "PASS") text = "Not at this price: it loses money.";
   else if (deal.verdict === "TIGHT") {
     const metTarget = typeof t === "number" ? deal.profit >= t : deal.worstCaseProfit > 0 ? false : null;
@@ -207,10 +212,10 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
  * held four tiles: the most to offer, the profit, the margin and the renovation. The line says all four, in order.)
  */
 function VerdictCard({ report, analysed, studio, onReset, demo, untested, targetSet, priceKind, go }: { report: Report; analysed: Report["deal"]; studio: Studio; onReset: () => void; demo: boolean; untested: boolean; targetSet: boolean; priceKind: "asking" | "entered"; go: (to: LineJump) => void }) {
-  const { deal } = report;
+  const { deal, arv } = report;
   const { changed, editable } = studio;
   const own = deal.resaleBasis === "own";
-  const label = demo ? "Demo numbers" : untested ? "An estimate from real sold prices, not yet accuracy-tested" : own ? "Worked on your resale value" : "Estimate";
+  const label = demo ? "Demo numbers" : untested ? "An estimate from real sold prices" : own ? "Worked on your resale value" : "Estimate";
   const resale = resaleWords(deal);
   // No sold prices, and no resale value entered yet: the price and the work, and no decision (there is none to make).
   if (needsResale(deal)) {
@@ -220,7 +225,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
         <p className="mt-2 text-[22px] font-bold leading-snug tracking-[-0.035em] text-ink-950 sm:text-[26px]" data-decision-heading>
           What to offer needs your resale value.
         </p>
-        <DealLine deal={deal} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
+        <DealLine deal={deal} arv={arv} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
       </div>
     );
   }
@@ -235,7 +240,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
         </div>
         <VerdictPill verdict={deal.verdict} demo={demo} untested={untested} />
       </div>
-      <DealLine deal={deal} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
+      <DealLine deal={deal} arv={arv} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
       {/* Under the line: the downside, the return on cash where there is no lab to show it, what the resale rests on,
           and what the profit is after. */}
       <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
@@ -244,7 +249,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
             <Icon name="info" className="h-4 w-4 text-ink-500" />
             Downside profit (resale 10% lower, the work 20% higher)
             {/* It rests on the same resale as the offer and the profit: it carries their marks. */}
-            {demo ? <DemoTag /> : untested ? <EstMark /> : null}
+            {demo ? <DemoTag /> : untested && deal.resaleChoice !== "mine" ? <EstMark /> : null}
           </dt>
           <dd className={`tabular font-bold ${lossText(deal.worstCaseProfit)}`}>{money(deal.worstCaseProfit)}</dd>
         </div>
@@ -330,7 +335,7 @@ function Tabs({ id, tabs, active, onChange }: { id: string; tabs: { key: TabKey;
 /**
  * One analysis, as the design lays it out: the house, its photos and the purchase decision, the asking price beside
  * the most to offer, then Overview, Renovation plan, Comparable sales and Risk check. Every honesty mark the report
- * carries (DEMO, UNTESTED, where each fact came from) is kept where it was.
+ * carries (DEMO, est., where each fact came from) is kept where it was.
  */
 export function ResultView(p: ResultViewProps) {
   const { demo, untested } = p;
@@ -544,14 +549,9 @@ export function ResultView(p: ResultViewProps) {
       <SectionBar current={section} onGo={goSection} />
 
       {/* What the numbers are, said once at the top. Made-up sales (a deployment with no data provider): DEMO. No sold
-          prices for this house: that, and why. Real sold prices: one line, with the comps a press away. */}
-      {demo ? (
-        <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} />
-      ) : own ? (
-        <NoSalesNote why={own.why} quick={own.quick} worked={!pending} />
-      ) : untested ? (
-        <RealNote onComps={() => go("comps")} plan={resaleIsEstimate(shown.deal)} />
-      ) : null}
+          prices for this house: that, and why. A result on real sold prices has no note here (2026-11-30): how solid
+          its comparable sales are is said on the resale itself, in the deal line and with the comps under it. */}
+      {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : own ? <NoSalesNote why={own.why} quick={own.quick} worked={!pending} /> : null}
       <OlderCopyNote listing={p.listing} priceUsed={report.deal.purchasePrice} canChangePrice={studio.editable} />
 
       <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={go} />
@@ -561,11 +561,13 @@ export function ResultView(p: ResultViewProps) {
       {own ? (
         <OwnResaleCard resale={own.resale} why={own.why} quick={own.quick} saving={own.saving} onSet={(value) => own.set(value, p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null))} />
       ) : (
-        <CompsSummary report={report} data={p.data} demo={demo} onSeeAll={() => go("comps")} />
+        <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => go("comps")} />
       )}
 
       {!pending && <OfferLab studio={studio} report={report} demo={demo} priceWhat={p.priceWhat ?? "What the listing asks"} />}
-      <WithheldNote reasons={shown.deal.withheld} />
+      {/* No box of reasons under the verdict (the owner, 2026-11-30: "don't show this banner and don't show anything like
+          that"). Why a verdict is not a GO is said where it belongs: weak comparable sales on the resale's confidence, a
+          resale typed above the fully renovated value in the card's resale note, the person's own number in its card. */}
       {differs.map((f, i) => (
         <div key={i} className="flex gap-3 rounded-[14px] border border-[#f0dcb4] bg-[#fff8ea] p-4 text-sm leading-relaxed text-ink-900" data-record-differs>
           <Icon name="alert" className="mt-0.5 h-5 w-5 shrink-0 text-tight" />

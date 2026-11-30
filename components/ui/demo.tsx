@@ -16,7 +16,7 @@ export function DemoTag({ className = "" }: { className?: string }) {
 
 /**
  * "This figure rests on rough rates" (Deal Studio's advisor, 2026-11-28): a resale estimated for a scope from the plan's
- * placeholder shares of the uplift, not measured from the sold homes. Beside DEMO or UNTESTED, never instead of them.
+ * placeholder shares of the uplift, not measured from the sold homes. Beside DEMO, never instead of it. (On real sold prices EstMark stands for it.)
  */
 export function EstimateTag({ className = "" }: { className?: string }) {
   return (
@@ -29,7 +29,8 @@ export function EstimateTag({ className = "" }: { className?: string }) {
 /**
  * "est." beside a figure that rests on RenoFlip's resale estimate from real sold prices (2026-11-30). One small mark in
  * place of the word UNTESTED on every number, which read as "not real" (the owner: "users will think its demo not real
- * just exsemple"): the sold prices are real, and what is not yet tested is the estimate built on them. It also stands
+ * just exsemple"): the sold prices are real, and the figure is an estimate built on them. How solid that estimate is
+ * for this house is said once, on the resale (components/report/confidence.tsx). It also stands
  * for what ESTIMATE said beside such a figure (a resale worked out with placeholder shares of what each part adds):
  * one mark, never two. What it means is its title, and is read out to a screen reader.
  */
@@ -37,7 +38,7 @@ export function EstMark({ className = "", onDark = false }: { className?: string
   return (
     <span title={REAL_NOTE.mark} className={`inline-block rounded px-1 py-0.5 align-middle text-[10px] font-semibold lowercase leading-none tracking-normal ${onDark ? "bg-white/15 text-white" : "bg-ink-100 text-ink-700"} ${className}`} data-est-mark>
       <span aria-hidden>est.</span>
-      <span className="sr-only">estimate from real sold prices, not yet accuracy-tested</span>
+      <span className="sr-only">estimate from real sold prices</span>
     </span>
   );
 }
@@ -63,37 +64,12 @@ export function DemoBanner({ kind = "analysis", why }: { kind?: "analysis" | "qu
 }
 
 /**
- * The one note at the top of a result built on real sold prices (the owner's decision, 2026-11-30): what it is, and to
- * check the comps, which `onComps` opens. `plan`: the resale is what the planned work reaches, an estimate of what the
- * work adds, said in one more sentence. Why it is not a GO is said under the verdict (WithheldNote), not here.
- */
-export function RealNote({ onComps, plan = false }: { onComps?: () => void; plan?: boolean }) {
-  const [before, after] = REAL_NOTE.analysis.split("the comps");
-  return (
-    <p role="note" data-real-note className="flex gap-2.5 rounded-xl border border-ink-200 bg-white px-4 py-3 text-sm leading-relaxed text-ink-900">
-      <span aria-hidden className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-[#2f6b4f]" />
-      <span>
-        {before}
-        {onComps ? (
-          <button type="button" onClick={onComps} className="font-semibold underline underline-offset-2 hover:text-ink-950" data-real-note-comps>
-            the comps
-          </button>
-        ) : (
-          "the comps"
-        )}
-        {after}
-        {plan && <span data-real-note-plan> {REAL_NOTE.plan}</span>}
-      </span>
-    </p>
-  );
-}
-
-/**
  * The note over a list of deals some of which are estimates from real sold prices. (Its name is from when each such
- * deal said UNTESTED; it is kept so the pages that show it need no change.)
+ * deal said UNTESTED; it is kept so the pages that show it need no change.) A single result carries no note of the
+ * kind since 2026-11-30: it says how solid its own comparable sales are, on the resale itself.
  */
 export function UntestedBanner({ kind = "analysis" }: { kind?: "analysis" | "list" }) {
-  if (kind === "analysis") return <RealNote />;
+  if (kind === "analysis") return null;
   return (
     <p role="note" data-real-list-note className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-sm leading-relaxed text-ink-700">
       {REAL_NOTE.list}

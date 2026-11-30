@@ -9,6 +9,8 @@ import {
   countedLotSqft,
   estimateArv,
   evaluate,
+  evaluateDeal,
+  fmt,
   gateReasons,
   neighborhoodCeiling,
   selectComps,
@@ -16,6 +18,7 @@ import {
 } from "./index.ts";
 import type { PropertyFacts, Sale } from "./index.ts";
 import { planRenovation } from "./renovation.ts";
+import { dealStanding } from "./deal-line.ts";
 
 /**
  * What the engine does with real sold records, which differ from the demo's
@@ -269,41 +272,101 @@ test("a newest sale months old is said out loud, and a house of unknown age gets
   assert.ok(freshCodes.includes("PRE_1978") && freshCodes.includes("OLD_SYSTEMS"));
 });
 
-test("a GO is withheld in an area that has not passed the accuracy test, and the numbers are left as they are", () => {
-  const run = (askingPrice: number, sales = town(12)) => evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice } });
-  const go = run(250_000);
-  assert.equal(go.deal.verdict, "GO");
+test("where the numbers say GO: solid comparable sales keep the GO, weak ones never do and are worked from the low end of the range", () => {
+  const run = (askingPrice: number, sales = town(12), careful = true) => evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice }, careful });
 
-  const gated = withGate(go, { areaTested: false });
-  assert.equal(gated.deal.verdict, "CHECK FIRST");
-  assert.deepEqual(gated.deal.withheld?.map((r) => r.code), ["AREA_UNTESTED"]);
-  assert.match(gated.deal.decidingFactor, /^The numbers work at this price: asking is \$[\d,]+ under the max offer.*It is not a GO yet: RenoFlip's resale estimate has not been tested against real completed flips in this area yet\.$/);
-  assert.match(gated.narrative[0], /^VERDICT: CHECK FIRST\. The numbers work/);
-  assert.deepEqual(gated.narrative.slice(1), go.narrative.slice(1));
-  // Nothing but the verdict and its sentence changed.
-  assert.deepEqual({ ...gated.deal, verdict: "", decidingFactor: "", withheld: undefined }, { ...go.deal, verdict: "", decidingFactor: "", withheld: undefined });
-  assert.equal(go.deal.verdict, "GO", "the report handed in is not changed");
+  // Solid comparable sales (Medium: public records never say a sold home's condition, so never High). The numbers'
+  // own GO stands, nothing is withheld, nothing is worked from another end, and the report is the one handed in.
+  const go = run(250_000);
+  assert.deepEqual([go.arv.confidence, go.deal.verdict, go.deal.careful, go.deal.arv], ["MEDIUM", "GO", undefined, go.arv.point]);
+  assert.deepEqual(gateReasons(go), []);
+  assert.equal(withGate(go), go);
+  assert.equal(go.deal.withheld, undefined);
+  // What an older caller said of an area's accuracy test decides nothing any more.
+  assert.equal(withGate(go, { areaTested: false }), go);
 
   // TIGHT and PASS already say not to offer at this price: they stand.
   const pass = run(900_000);
   assert.equal(pass.deal.verdict, "PASS");
-  assert.equal(withGate(pass, { areaTested: false }), pass);
+  assert.equal(withGate(pass), pass);
 
-  // A thin, far-apart comp set is a second reason; in a tested area it is the only one.
-  const thin = run(150_000, Array.from({ length: 5 }, (_, i) => sold(i, { miles: 3 + i * 0.3, daysAgo: 500 })));
-  assert.deepEqual([thin.arv.confidence, thin.deal.verdict], ["LOW", "GO"]);
-  assert.deepEqual(gateReasons(thin, { areaTested: false }).map((r) => r.code), ["AREA_UNTESTED", "LOW_CONFIDENCE"]);
-  assert.deepEqual(withGate(thin, { areaTested: true }).deal.withheld?.map((r) => r.code), ["LOW_CONFIDENCE"]);
-  assert.match(withGate(thin, { areaTested: false }).deal.decidingFactor, /in this area yet; and the resale value is low-confidence: comparable sales had to be looked for as far as 5 miles away and 24 months back\.$/);
+  // Weak comparable sales: five, miles away and long ago. Worked from the middle of the range the numbers say GO.
+  const far = Array.from({ length: 5 }, (_, i) => sold(i, { miles: 3 + i * 0.3, daysAgo: 500 }));
+  const middle = run(150_000, far, false);
+  assert.deepEqual([middle.arv.confidence, middle.arv.lowBecause, middle.deal.verdict, middle.deal.arv], ["LOW", ["wide"], "GO", middle.arv.point]);
+  // The analysis works them from the low end of the range instead: a lower resale, so a lower offer and a lower profit.
+  const thin = run(150_000, far);
+  assert.ok(thin.arv.low < thin.arv.point, "the range has a low end under its middle");
+  assert.equal(thin.deal.arv, thin.arv.low);
+  assert.notEqual(thin.deal.arv, thin.arv.point);
+  assert.deepEqual(thin.deal.careful, { low: thin.arv.low, middle: thin.arv.point, high: thin.arv.high });
+  assert.ok(thin.deal.maxAllowableOffer < middle.deal.maxAllowableOffer && thin.deal.profit < middle.deal.profit);
+  assert.equal(thin.deal.fullyRenovated, thin.arv.point, "the middle stays said");
+  assert.ok(thin.narrative.some((n) => n === `Low confidence (comparable sales looked for as far as 5 miles away and 24 months back): the deal is worked from the low end of the resale range, $${fmt(thin.arv.low)}, not from $${fmt(thin.arv.point)}. The range is $${fmt(thin.arv.low)} to $${fmt(thin.arv.high)}.`), thin.narrative.join(" | "));
+  assert.ok(!thin.narrative.some((n) => /The deal uses the fully renovated value/.test(n)));
+  assert.ok(thin.narrative.some((n) => n.includes(`all-in against the low end of the resale range $${fmt(thin.arv.low)}.`)));
 
-  // A tested area with a sound comp set: the GO is given.
-  assert.notEqual(go.arv.confidence, "LOW");
-  assert.equal(withGate(go, { areaTested: true }), go);
+  // And where its numbers still say GO, the verdict is CHECK THE COMPS, for the reason that holds.
+  assert.equal(thin.deal.verdict, "GO", "the deal math alone");
+  const gated = withGate(thin);
+  assert.equal(gated.deal.verdict, "CHECK THE COMPS");
+  assert.deepEqual(gated.deal.withheld?.map((r) => r.code), ["LOW_CONFIDENCE"]);
+  assert.match(gated.deal.decidingFactor, /^The numbers work at this price, worked from the low end of the resale range: asking is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. Check the comps before you offer: comparable sales had to be looked for as far as 5 miles away and 24 months back\.$/);
+  assert.equal(gated.narrative[0], `VERDICT: CHECK THE COMPS. ${gated.deal.decidingFactor}`);
+  assert.deepEqual(gated.narrative.slice(1), thin.narrative.slice(1));
+  // Nothing but the verdict and its sentence changed.
+  assert.deepEqual({ ...gated.deal, verdict: "", decidingFactor: "", withheld: undefined }, { ...thin.deal, verdict: "", decidingFactor: "", withheld: undefined });
+  assert.equal(thin.deal.verdict, "GO", "the report handed in is not changed");
+  // The same without the careful end (a caller that did not ask for it): still never a GO.
+  assert.equal(withGate(middle).deal.verdict, "CHECK THE COMPS");
+  assert.doesNotMatch(withGate(middle).deal.decidingFactor, /low end/);
+});
+
+test("a Low-confidence result is never a GO and never rests its offer on the middle of the range, whatever the price", () => {
+  // The three ways comparable sales are weak: few, far apart in price, found only far away or long ago.
+  const sets: Record<string, Sale[]> = {
+    few: town(3),
+    apart: Array.from({ length: 8 }, (_, i) => sold(i, { miles: 0.05 + i * 0.02, daysAgo: 20 + i * 5, price: i % 2 ? 620_000 : 430_000 })),
+    wide: Array.from({ length: 5 }, (_, i) => sold(i, { miles: 3 + i * 0.3, daysAgo: 500 })),
+    "few and wide": [sold(1, { miles: 4, daysAgo: 600 }), sold(2, { miles: 4.5, daysAgo: 650 })],
+  };
+  let gos = 0;
+  for (const [name, sales] of Object.entries(sets)) {
+    for (const askingPrice of [1, 50_000, 150_000, 250_000, 320_000, 400_000, 600_000]) {
+      // The analysis' own call: the careful end asked for, then the gate (lib/api/analyze.ts).
+      const worked = evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice }, careful: true });
+      const shown = withGate(worked);
+      const at = `${name} at $${askingPrice}`;
+      assert.equal(worked.arv.confidence, "LOW", at);
+      assert.notEqual(shown.deal.verdict, "GO", at);
+      assert.ok(["CHECK THE COMPS", "TIGHT", "PASS"].includes(shown.deal.verdict), at);
+      if (worked.deal.verdict === "GO") {
+        gos++;
+        assert.equal(shown.deal.verdict, "CHECK THE COMPS", at);
+        assert.deepEqual(shown.deal.withheld?.map((r) => r.code), ["LOW_CONFIDENCE"], at);
+      }
+      // The resale the offer and the profit are worked from is never above the low end of the range, which stays with
+      // the deal for whatever is worked from it later (Deal Studio's scopes).
+      assert.ok(shown.deal.arv <= worked.arv.low + 0.5, `${at}: resale ${shown.deal.arv}, low end ${worked.arv.low}`);
+      assert.equal(shown.deal.lowEnd, worked.arv.low, at);
+      const fromLow = evaluateDeal(worked.arv.low, { ...DEFAULT_DEAL_TERMS, askingPrice, rehab: worked.rehab.likely });
+      assert.deepEqual([shown.deal.maxAllowableOffer, shown.deal.profit], [fromLow.maxAllowableOffer, fromLow.profit], at);
+      // Where the range has a middle above its low end, that middle is named as what the deal was NOT worked from.
+      if (worked.arv.low < worked.arv.point - 0.5) {
+        assert.deepEqual(shown.deal.careful, { low: worked.arv.low, middle: worked.arv.point, high: worked.arv.high }, at);
+        const fromMiddle = evaluateDeal(worked.arv.point, { ...DEFAULT_DEAL_TERMS, askingPrice, rehab: worked.rehab.likely });
+        assert.ok(shown.deal.maxAllowableOffer < fromMiddle.maxAllowableOffer, at);
+      } else assert.equal(shown.deal.careful, undefined, at);
+      // Where it stands: amber or red, never green.
+      assert.notEqual(dealStanding({ ...shown.deal, targetProfit: DEFAULT_DEAL_TERMS.targetProfit }), "makes", at);
+    }
+  }
+  assert.ok(gos >= 8, `the cases include ones where the numbers alone say GO (${gos})`);
 });
 
 test("the reason given for low confidence is the one that holds", () => {
   const run = (sales: Sale[]) => evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 } });
-  const why = (sales: Sale[]) => gateReasons(run(sales), { areaTested: true }).map((r) => r.message);
+  const why = (sales: Sale[]) => gateReasons(run(sales)).map((r) => r.message);
 
   // Eight sales within a quarter of a mile, a month or two old, at prices far apart: not few, and not far.
   const apart = Array.from({ length: 8 }, (_, i) => sold(i, { miles: 0.05 + i * 0.02, daysAgo: 20 + i * 5, price: i % 2 ? 620_000 : 430_000 }));

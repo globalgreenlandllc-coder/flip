@@ -1,4 +1,4 @@
-import type { GateReason, PropertyFacts, Report, RiskFlag } from "@/lib/engine/types";
+import type { PropertyFacts, Report, RiskFlag } from "@/lib/engine/types";
 import { MoneyCostLines, MoneyPaidFor, PartnerLine } from "@/components/numbers/lines-table";
 import { shownDeal } from "@/lib/engine/shown";
 import { resaleWords } from "./resale";
@@ -73,29 +73,6 @@ export function Block({ title, children, aside, demo = false, lede }: { title: s
 
 const TH = "px-3 py-2.5 font-semibold";
 const THEAD = "bg-[#f7f7f3] text-left text-[11px] uppercase tracking-wide text-ink-500";
-
-/**
- * Why a GO was withheld and what would clear it (lib/engine/gate.ts). Shown
- * under a CHECK FIRST verdict wherever the verdict is shown.
- */
-export function WithheldNote({ reasons }: { reasons?: GateReason[] }) {
-  if (!reasons?.length) return null;
-  return (
-    <div className="rounded-[14px] border border-[#f0dcb8] bg-[#fffaf0] p-5 text-sm" data-withheld>
-      <p className="flex items-center gap-2 font-bold text-ink-900">
-        <Icon name="shield" className="h-[18px] w-[18px] text-tight" />
-        What would make this a GO
-      </p>
-      <ul className="mt-2 list-disc space-y-1.5 pl-5 leading-relaxed text-ink-700">
-        {reasons.map((r) => (
-          <li key={r.code}>
-            {r.message} <span className="font-medium text-ink-900">Clears with: {r.clears}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
 
 /** What a fact is called when it is missing. */
 const NAMES: Record<SubjectKey, string> = { sqft: "living area", beds: "bedrooms", baths: "bathrooms", yearBuilt: "year built", lotSqft: "lot size", garage: "garage spaces" };
@@ -217,7 +194,7 @@ export function SourceBlock({ data }: { data: DataSource }) {
  * (the person's price, target or assumptions): the offer and profit tiles are the live deal's and name the analysis'
  * figures beside them.
  */
-export function ValueStats({ report, demo = false, untested = false, analysed }: { report: Report; demo?: boolean; untested?: boolean; analysed?: Report["deal"] }) {
+export function ValueStats({ report, demo = false, analysed }: { report: Report; demo?: boolean; /** Kept for the callers: the tiles say nothing more on real sold prices (the confidence is in the first tile for every result). */ untested?: boolean; analysed?: Report["deal"] }) {
   const { arv, deal } = report;
   const atAsking = !analysed || Math.abs(deal.purchasePrice - analysed.purchasePrice) < 0.5;
   const price = atAsking ? "asking" : "your price";
@@ -238,7 +215,7 @@ export function ValueStats({ report, demo = false, untested = false, analysed }:
         demo={demo}
         label={deal.resaleBasis ? "Fully renovated value (ARV)" : "Resale value (ARV)"}
         value={money(arv.point)}
-        sub={`${money(arv.low)} – ${money(arv.high)} · ${arv.confidence} confidence${arv.cappedByCeiling ? " · capped" : ""}${untested ? " · an estimate, not yet accuracy-tested" : ""}${deal.resaleBasis === "after-plan" && deal.arv < arv.point - 0.5 ? ` · the deal uses ${money(deal.arv)}, the resale after this plan` : ""}`}
+        sub={`${money(arv.low)} – ${money(arv.high)} · ${arv.confidence} confidence${arv.cappedByCeiling ? " · capped" : ""}${deal.careful ? ` · the deal uses ${money(deal.arv)}, the low end of this range` : deal.resaleBasis === "after-plan" && deal.arv < arv.point - 0.5 ? ` · the deal uses ${money(deal.arv)}, the resale after this plan` : ""}`}
       />
       <Stat demo={demo} label="Offer up to" value={gap.kind === "none" ? "None" : money(wholeOffer(deal.maxAllowableOffer))} sub={offerSub} />
       <Stat demo={demo} label={atAsking ? "Profit at asking" : "Profit at your price"} value={money(deal.profit)} sub={`${Number.isNaN(deal.roi) ? "" : `${Math.round(deal.roi * 100)}% on cash`}${asAnalysed(deal.profit, analysed?.profit)}`.replace(/^ · /, "") || undefined} standing={standing} />
@@ -468,7 +445,7 @@ export function RiskFlags({ report, demo = false }: { report: Report; demo?: boo
 /**
  * The full report body, all in one column: what Quick numbers shows. The verdict row can be hidden when the
  * caller renders its own header. `demo` marks every number that comes from made-up sales; `untested` marks a
- * result built on real sold prices by a method not yet accuracy-tested. `sources` says where each fact about the
+ * result built on real sold prices (an estimate, marked "est."). `sources` says where each fact about the
  * house came from, when that was kept, and `data` where a real result's records came from.
  */
 export function ReportView({
@@ -497,7 +474,6 @@ export function ReportView({
             <VerdictBadge verdict={deal.verdict} size="lg" demo={demo} untested={untested} />
             <p className="max-w-2xl text-lg">{deal.decidingFactor}</p>
           </div>
-          <WithheldNote reasons={deal.withheld} />
         </>
       )}
 

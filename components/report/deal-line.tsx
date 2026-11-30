@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import type { Report } from "@/lib/engine/types";
 import { dealSentences, dealStanding, meetsTarget, offerGap, pendingSentences, priceWords, toneOf, toneWords, wholeOffer, type DealTone, type ResaleKind } from "@/lib/engine/deal-line";
 import { needsResale } from "@/lib/engine/own-resale";
+import { confidenceSaid } from "@/lib/engine/confidence";
+import { ConfidenceMark } from "./confidence";
 import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
@@ -120,6 +122,7 @@ const small = "block text-xs leading-snug";
  */
 export function DealLine({
   deal,
+  arv,
   analysed,
   studio,
   demo,
@@ -129,6 +132,8 @@ export function DealLine({
   go,
 }: {
   deal: Report["deal"];
+  /** The resale value the deal rests on, as the comparable sales give it: its confidence and its range are said on the line. */
+  arv?: Report["arv"];
   analysed: Report["deal"];
   studio: Studio;
   demo: boolean;
@@ -164,20 +169,26 @@ export function DealLine({
   const estimate = !demo && resaleIsEstimate(deal);
   const resaleKind: ResaleKind = own ? "own" : deal.resaleChoice === "mine" ? "mine" : deal.resaleChoice === "kept" ? "kept" : resaleIsEstimate(deal) ? "estimate" : "found";
   // The figures that rest on the resale (the offer is solved from it, the profit is what it leaves).
-  // On real sold prices one small "est." says both that the figure is an estimate and that the estimate is untested
-  // (components/ui/demo.tsx EstMark); a demo keeps ESTIMATE beside DEMO.
+  // On real sold prices one small "est." says the figure is an estimate built on them (components/ui/demo.tsx
+  // EstMark); how solid it is for this house is the confidence mark's to say. A resale the person typed in Deal Studio
+  // is theirs, not an estimate from sold prices: it and what is solved from it carry no "est." (the label says whose
+  // number it is), as on a result with no sold prices. A demo keeps ESTIMATE beside DEMO.
+  const est = untested && deal.resaleChoice !== "mine";
   const marks = demo ? (
     <>
       {estimate && <EstimateTag />}
       <DemoTag />
     </>
-  ) : untested ? (
+  ) : est ? (
     <EstMark />
   ) : null;
-  const offerMarks = demo ? marks : untested ? <EstMark onDark /> : null;
+  const offerMarks = demo ? marks : est ? <EstMark onDark /> : null;
   // The renovation is priced from the house and placeholder contractor rates, not from sold prices: it is made up
-  // with a demo's made-up house, and never "untested" (that word is about the method that values the house).
+  // with a demo's made-up house, and never "est." (that mark is about the value drawn from sold prices).
   const workMarks = demo ? <DemoTag /> : null;
+  // How solid the resale is, from its own comparable sales (real sold prices and the demo alike; none on the person's
+  // own resale value). Said on the line while the resale is the analysis' own or a scope's estimate of it.
+  const said = arv && !own && deal.resaleChoice !== "mine" && deal.resaleChoice !== "kept" ? confidenceSaid(arv) : null;
   const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}` : "For the profit target";
   const sentences = dealSentences({
     price: deal.purchasePrice,
@@ -194,6 +205,9 @@ export function DealLine({
     downside: deal.worstCaseProfit,
     demo,
     untested,
+    verdict: deal.verdict,
+    confidence: said ? { label: said.label, reason: said.reason } : null,
+    careful: deal.careful ? { middle: deal.careful.middle } : null,
   });
   // How far the profit is toward the target, for the bar under it (a picture of the words beside it, nothing more).
   const toward = typeof target === "number" && target > 0 ? Math.min(1, Math.max(0, deal.profit / target)) : meetsTarget(deal) ? 1 : 0;
@@ -264,7 +278,12 @@ export function DealLine({
           tags={marks}
           value={money(deal.arv)}
           row={{ "data-card-row": "Resale value", "data-resale-basis": deal.resaleBasis ?? "saved" }}
-          under={<span className={`${small} text-ink-500`}>{own ? "Your resale value: the one you entered" : resale.label}</span>}
+          under={
+            <>
+              <span className={`${small} text-ink-500`}>{own ? "Your resale value: the one you entered" : resale.label}</span>
+              {said && arv && <ConfidenceMark arv={arv} careful={deal.careful} resale={deal.arv} compact />}
+            </>
+          }
           hint={own ? "Change it" : "See what supports it"}
           onGo={() => go(own ? "resale" : "comps")}
         />

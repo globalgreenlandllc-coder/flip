@@ -6,7 +6,14 @@ const STYLE: Record<Verdict, string> = {
   PASS: "bg-pass text-white",
   // Not one of the three colours: it is none of the three yet.
   "CHECK FIRST": "bg-ink-700 text-white",
+  // The numbers work, on weak comparable sales: amber, like TIGHT (lib/engine/gate.ts).
+  "CHECK THE COMPS": "bg-tight text-white",
+  // The numbers work by the person's own resale value: green, and never the word GO.
+  WORKS: "bg-go text-white",
 };
+
+/** The verdict as it is worded on a badge: WORKS is always said with whose resale value it works by. */
+const WORD: Partial<Record<Verdict, string>> = { WORKS: "WORKS BY YOUR RESALE VALUE" };
 
 const SIZE = {
   lg: { verdict: "px-4 py-2 text-2xl", mark: "px-2.5 text-xs" },
@@ -18,22 +25,22 @@ const MARK = {
   demo: { word: "Demo", title: "Made-up sales data, not a real valuation", tone: "text-amber-300" },
 };
 /** What a verdict worked out from real sold prices says when pointed at (the word UNTESTED left the badge 2026-11-30). */
-const REAL_TITLE = "An estimate from real sold prices; not yet accuracy-tested for this area, so never a GO";
+const REAL_TITLE = "Worked from real sold prices near the house: an estimate. Its confidence says how solid the comparable sales are";
 
 /**
  * The verdict. With `demo`, that word is part of the badge itself: a verdict
  * worked out from made-up sales must never be readable as a real one, however
  * it is cropped, copied or screenshotted. A verdict from real sold prices
- * (`untested`) carries no word of its own since 2026-11-30: it can never be a
- * GO (lib/engine/gate.ts), so what it shows is CHECK FIRST, TIGHT or PASS,
- * none of which reads as a go-ahead; the figures beside it carry "est.".
+ * (`untested`) carries no word of its own since 2026-11-30: it is the numbers'
+ * own where the comparable sales are solid, CHECK THE COMPS where they are
+ * weak (lib/engine/gate.ts), and the figures beside it carry "est.".
  */
 export function VerdictBadge({ verdict, size = "md", demo = false, untested = false }: { verdict: Verdict; size?: "sm" | "md" | "lg"; demo?: boolean; untested?: boolean }) {
   const sz = SIZE[size];
   const mark = demo ? MARK.demo : null;
   // A saved deal's verdict is a string from the database: one this version does not know is shown in the neutral colour.
   const colour = STYLE[verdict] ?? STYLE["CHECK FIRST"];
-  if (!mark) return <span {...(untested ? { "data-real-verdict": "", title: REAL_TITLE } : {})} className={`inline-block whitespace-nowrap rounded-lg font-bold tracking-wide ${sz.verdict} ${colour}`}>{verdict}</span>;
+  if (!mark) return <span {...(untested ? { "data-real-verdict": "", title: REAL_TITLE } : {})} data-verdict-badge={verdict} className={`inline-block whitespace-nowrap rounded-lg font-bold tracking-wide ${sz.verdict} ${colour}`}>{WORD[verdict] ?? verdict}</span>;
   return (
     <span data-demo-verdict="" title={mark.title} className="inline-flex items-stretch overflow-hidden whitespace-nowrap rounded-lg font-bold tracking-wide">
       <span className={`flex items-center bg-[#0b1116] uppercase tracking-wider ${mark.tone} ${sz.mark}`}>{mark.word}</span>
@@ -48,6 +55,8 @@ export const VERDICT_MEANS: Record<Verdict, string> = {
   TIGHT: "A thin margin",
   PASS: "Not at this price",
   "CHECK FIRST": "Check before you offer",
+  "CHECK THE COMPS": "The comparable sales are weak",
+  WORKS: "No sold prices checked it",
 };
 
 /** The design's fit chips: soft green, amber and red, and a quiet blue-grey for CHECK FIRST (none of the three yet). */
@@ -56,6 +65,8 @@ const CHIP: Record<Verdict, string> = {
   TIGHT: "bg-[#f8ddb9] text-[#5c3c07]",
   PASS: "bg-[#f5cbc5] text-[#6b1d16]",
   "CHECK FIRST": "bg-[#e7ecef] text-[#26394a]",
+  "CHECK THE COMPS": "bg-[#f8ddb9] text-[#5c3c07]",
+  WORKS: "bg-[#d8e9c3] text-[#22361a]",
 };
 
 /**
@@ -76,7 +87,7 @@ export function VerdictPill({ verdict, demo = false, untested = false }: { verdi
       {mark && <span className={`flex items-center bg-[#0b1116] px-2 text-[10px] uppercase tracking-wider ${mark.tone}`}>{mark.word}</span>}
       <span className={`flex items-center gap-1.5 px-2.5 py-1.5 uppercase tracking-wide ${colour}`}>
         {verdict === "GO" ? "✓ " : ""}
-        {verdict}
+        {WORD[verdict] ?? verdict}
         {means && <span className="font-semibold normal-case tracking-normal opacity-80">· {means}</span>}
       </span>
     </span>

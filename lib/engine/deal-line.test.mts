@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, evaluateDeal, maxAllowableOffer } from "./index.ts";
-import { TONE_SHORT, dealSentence, dealSentences, dealStanding, dealTone, meetsTarget, offerGap, priceWords, targetPhrase, toneOf, toneWords, wholeOffer, type DealLineInput, type Standing } from "./deal-line.ts";
+import { TONE_SHORT, dealSentence, dealSentences, dealStanding, dealTone, meetsTarget, offerGap, priceWords, screenStanding, targetPhrase, toneOf, toneWords, wholeOffer, withWeakComps, type DealLineInput, type Standing } from "./deal-line.ts";
 
 /** A deal the engine works out, at a price, on a resale: the colour and the sentence are told from its own numbers. */
 function dealAt(price: number, resale = 700_000, rehab = 40_000, target = DEFAULT_DEAL_TERMS.targetProfit) {
@@ -269,16 +269,45 @@ test("a changed price is called the person's, with the listing's beside it; a ty
   assert.match(dealSentence(lineOf(high, { analysedPrice: 400_000 })), /under your price\./);
 });
 
-test("demo numbers are said first, real sold prices say the estimate is untested, and every sentence ends as an estimate, not advice", () => {
+test("demo numbers are said first, real sold prices say how solid the comparable sales are, and every sentence ends as an estimate, not advice", () => {
   const d = dealAt(400_000);
-  const demo = dealSentences(lineOf(d, { demo: true, untested: true }));
+  const medium = { label: "Medium confidence", reason: "8 sold homes within 0.5 miles in the last 6 months" };
+  const demo = dealSentences(lineOf(d, { demo: true, untested: true, confidence: medium }));
   assert.equal(demo[0], "These numbers rest on made-up demo sales, not this house's market.");
   assert.equal(demo.at(-1), "An estimate, not advice.");
-  assert.ok(!demo.some((s) => /accuracy-tested/.test(s)), "a demo is not called real sold prices");
-  const real = dealSentences(lineOf(d, { untested: true }));
-  assert.equal(real.at(-2), "This is an estimate from real sold prices near the house, not yet accuracy-tested: check the comps before you offer.");
+  assert.ok(!demo.some((s) => /confidence/.test(s)), "a demo is not given a real result's confidence sentence");
+  const real = dealSentences(lineOf(d, { untested: true, confidence: medium }));
+  assert.equal(real.at(-2), "Medium confidence in the resale value: 8 sold homes within 0.5 miles in the last 6 months.");
   assert.equal(real.at(-1), "An estimate, not advice.");
   assert.equal(dealSentences(lineOf(d)).at(-1), "An estimate, not advice.");
+  // Nothing on a result speaks of an accuracy test, or of a GO it may not be.
+  for (const s of real) assert.doesNotMatch(s, /accuracy|not a GO|untested|CHECK FIRST/i, s);
+});
+
+test("weak comparable sales: the sale is taken at the low end of the range and called that, the comps are to be checked, and the deal is never green", () => {
+  // Worked from the low end ($660,000) of a range whose middle is $700,000.
+  const d = dealAt(400_000, 660_000);
+  assert.equal(d.verdict, "GO", "the numbers alone work");
+  const low = { label: "Low confidence", reason: "only 3 comparable sales" };
+  const x = lineOf(d, { untested: true, verdict: "CHECK THE COMPS", confidence: low, careful: { middle: 700_000 } });
+  const s = dealSentences(x);
+  assert.ok(s.includes("Put about $44,800 into the work, reserve included; the sale is taken at $660,000 in about 6 months, the low end of the resale range, where it would otherwise be $700,000."), s.join(" | "));
+  assert.ok(!s.some((t) => /expect to sell near/.test(t)));
+  assert.equal(s.at(-2), "Low confidence in the resale value: only 3 comparable sales. Check the comps before you offer.");
+  // Where it stands: "comps", amber, and worded so; the same deal with solid comps is green.
+  const tone = { profit: d.profit, targetProfit: d.targetProfit, purchasePrice: d.purchasePrice, maxAllowableOffer: d.maxAllowableOffer, worstCaseProfit: d.worstCaseProfit };
+  assert.deepEqual([dealStanding({ ...tone, verdict: "CHECK THE COMPS" }), dealStanding({ ...tone, verdict: "GO" }), dealStanding(tone)], ["comps", "makes", "makes"]);
+  assert.deepEqual([toneOf("comps"), TONE_SHORT.comps], ["thin", "Check the comps"]);
+  assert.deepEqual([toneWords("comps", false), toneWords("comps", true)], ["Makes the target: check the comps", "Makes your target: check the comps"]);
+  // An approach's card, worked in the browser and not gated yet, is told the same way; a TIGHT or a PASS stays itself.
+  assert.equal(dealStanding(withWeakComps(tone, true)), "comps");
+  assert.equal(dealStanding(withWeakComps({ ...tone, verdict: "GO" }, true)), "comps");
+  assert.equal(dealStanding(withWeakComps(tone, false)), "makes");
+  const tight = { ...tone, worstCaseProfit: -1 };
+  assert.equal(dealStanding(withWeakComps(tight, true)), "downside");
+  // The finder's first look: weak comparable sales are never a green pin.
+  const look = { profit: d.profit, worstCaseProfit: d.worstCaseProfit, maxOffer: d.maxAllowableOffer };
+  assert.deepEqual([screenStanding({ ...look, arv: { confidence: "LOW" } }, d.purchasePrice, d.targetProfit!), screenStanding({ ...look, arv: { confidence: "MEDIUM" } }, d.purchasePrice, d.targetProfit!), screenStanding(look, d.purchasePrice, d.targetProfit!)], ["comps", "makes", "makes"]);
 });
 
 test("a deal that kept neither its target nor its months says neither", () => {

@@ -1,7 +1,8 @@
 /**
  * Deal Studio's export (2026-11-28): one deal as a JSON file the person downloads — the analysis' numbers, the
  * person's scenario and its numbers when they changed anything, the renovation plan line by line, the sold homes the
- * value rests on, and every honesty mark the screen shows (DEMO, UNTESTED, ESTIMATE, costs below the typical range).
+ * value rests on, and every honesty mark the screen shows (DEMO and ESTIMATE on a demo; what "est." means on real sold prices; that
+ * the resale is the person's own where no sold prices were found; costs below the typical range).
  *
  * What it never holds: photos (the person's own or the listing's), the account, or anything the screen does not
  * show. The numbers are the screen's own: the scenario's come from the same liveNumbers() the Studio draws with.
@@ -16,6 +17,7 @@ import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import { needsResale } from "@/lib/engine/own-resale";
+import { confidenceSaid } from "@/lib/engine/confidence";
 import { AREA_TIME_ZONE } from "@/lib/area";
 
 export const EXPORT_FORMAT = "renoflip-deal";
@@ -25,7 +27,7 @@ export const EXPORT_VERSION = 1;
 export interface ExportScenario {
   inputs: StudioInputs;
   live: LiveNumbers;
-  /** The scenario's deal as the screen shows it (studio.shown.deal): the live numbers with the gate applied (never GO
+  /** The scenario's deal as the screen shows it (studio.shown.deal): the live numbers with the gate applied (no GO
    *  on real sold prices) and the scope's notes (costs below the typical range). */
   shown: Report["deal"];
   advisor: null | {
@@ -79,6 +81,9 @@ function dealPart(deal: Report["deal"]) {
   const n = (v: number): number | null => (pending || !Number.isFinite(v) ? null : v);
   return {
     verdict: pending ? null : deal.verdict,
+    // Weak comparable sales: the resale is the low end of the range, and what it would otherwise have been worked
+    // from (the range's middle, or what the planned work reaches) is named beside it.
+    workedFromLowEndOfRange: deal.careful ? { low: deal.careful.low, insteadOf: deal.careful.middle, rangeHigh: deal.careful.high } : null,
     needsResaleValue: pending,
     price: deal.purchasePrice,
     resale: n(deal.arv),
@@ -111,7 +116,7 @@ function marks(x: ExportInput): string[] {
   const out: string[] = [];
   if (x.demo) out.push(`DEMO: ${DEMO_WARNING[x.demoKind]}`);
   // On screen each such figure carries a small "est."; the file says what that means once (flags.untested says it to a program).
-  if (x.untested) out.push(`EST. (real sold prices, not yet accuracy-tested): ${UNTESTED_WARNING.analysis}`);
+  if (x.untested) out.push(`EST. (real sold prices): ${UNTESTED_WARNING.analysis}`);
   if (x.own) {
     out.push(
       x.own.quick
@@ -157,6 +162,12 @@ export function buildDealExport(x: ExportInput) {
       costsBelowTypical: below.map((l) => ({ line: l.label, cost: l.cost, typicalLow: l.low, typicalHigh: l.high, typed: l.typed })),
     },
     marks: marks(x),
+    // How solid the resale value is for this house: the level, the reason, the range (lib/engine/confidence.ts). Null
+    // where there are no comparable sales (the person's own resale value).
+    resaleConfidence: (() => {
+      const said = confidenceSaid(report.arv);
+      return said ? { level: said.level, reason: said.reason, rangeLow: said.range?.low ?? null, rangeHigh: said.range?.high ?? null, middle: said.range?.middle ?? null } : null;
+    })(),
     analysis: dealPart(report.deal),
     scenario: s
       ? {

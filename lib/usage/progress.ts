@@ -198,7 +198,7 @@ export interface DealFigures {
  */
 export const savedStanding = (d: DealFigures): Standing => dealStanding({ profit: d.profit, purchasePrice: d.askingPrice, maxAllowableOffer: d.maxOffer, holdsOnDownside: d.verdict !== "TIGHT" });
 
-const RANK: Record<Standing, number> = { makes: 0, downside: 1, short: 2, none: 3, loss: 4 };
+const RANK: Record<Standing, number> = { makes: 0, comps: 1, downside: 2, short: 3, none: 4, loss: 5 };
 
 /**
  * The deals to show first: those on real sold prices before those on made-up demo sales (a demo's profit is not a

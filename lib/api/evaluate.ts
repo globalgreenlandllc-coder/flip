@@ -21,7 +21,7 @@ import { crewOf, dealTermsFor, type PersonNumbers } from "@/lib/numbers/terms";
  *
  * Where real sold prices are connected (2026-11-30), nothing is run on the demo's made-up house and sales any more: a
  * caller who does not bring both `subject` and `sales` sends the `resale` value they expect and `deal.rehab`, and gets
- * the deal math on their own numbers (lib/engine/own-resale.ts), marked as that: `provider` "none", never a GO. A
+ * the deal math on their own numbers (lib/engine/own-resale.ts), marked as that: `provider` "none", never a bare GO (where the numbers work the verdict is WORKS). A
  * deployment with no data provider keeps running on the demo, marked DEMO.
  *
  * This is the same call a brokerage or lender would make from their side.

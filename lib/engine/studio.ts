@@ -16,7 +16,7 @@
 import type { DealInputs, DealResult, GateReason, Report } from "./types";
 import { costsAt, evaluateDeal } from "./deal";
 import { SCOPE_WORDS, clampMoney, sameMoney, washingtonOf, type HouseMoney, type MoneyTerms, type MonthsRule } from "./money";
-import { gateReasons, resaleAboveFullReason, withReasons } from "./gate";
+import { gateReasons, resaleAboveFullReason, withReasons, worksByOwnResale } from "./gate";
 
 /** What the person can change in PR 1 of Deal Studio. Rates are fractions (0.11 = 11%). */
 export interface StudioInputs {
@@ -235,13 +235,17 @@ export function liveNumbers(rehab: number, resale: number, x: StudioInputs, aski
 
 /**
  * The result with the live deal in place of the analysed one. What the resale value is (after the plan or fully
- * renovated) is carried over. On real sold prices the same gate as the server's applies, so a live deal is never a GO
- * there either (lib/engine/gate.ts): CHECK FIRST with its reasons. A demo keeps its verdict and its DEMO mark, except
- * that no GO rests on a resale the person typed above the fully renovated value, on demo numbers either.
+ * renovated) is carried over, and so is whether it is the low end of the range (weak comparable sales). On real sold
+ * prices the same gate as the server's applies (lib/engine/gate.ts): where the comparable sales are weak a live deal
+ * whose numbers work says CHECK THE COMPS, never GO; on the person's own resale value it says WORKS. A demo keeps its
+ * verdict and its DEMO mark, except that no GO rests on a resale the person typed above the fully renovated value, on
+ * demo numbers either.
  */
 export function liveReport(report: Report, live: DealResult, opts: { demo: boolean; scope?: ScopeNotes }): Report {
   // A scope changed in the advisor says where its resale comes from and what it leaves below par; else the analysis'.
   const s = opts.scope;
+  const lowEnd = report.deal.lowEnd ?? report.deal.careful?.low;
+  const atLow = typeof lowEnd === "number" && Math.abs(live.arv - lowEnd) < 0.5;
   const deal: DealResult = {
     ...live,
     resaleBasis: report.deal.resaleBasis,
@@ -250,12 +254,18 @@ export function liveReport(report: Report, live: DealResult, opts: { demo: boole
     ...(s?.resaleChoice ? { resaleChoice: s.resaleChoice } : {}),
     ...(s && s.resaleEstimated !== undefined ? { resaleEstimated: s.resaleEstimated } : {}),
     ...(s?.costsBelowTypical?.length ? { costsBelowTypical: s.costsBelowTypical } : {}),
+    // Weak comparable sales: the low end of the range stays with the deal, and the deal says it is worked from it
+    // while its resale IS that low end: the analysis' own careful one, or a scope's estimate held there (a resale the
+    // person typed, or an estimate under the low end, is no longer "the low end").
+    ...(typeof lowEnd === "number" ? { lowEnd } : {}),
+    ...(atLow && s?.cappedFrom !== undefined ? { careful: { low: lowEnd!, middle: s.cappedFrom, high: report.arv.high } } : atLow && report.deal.careful && !s?.resaleChoice ? { careful: report.deal.careful } : {}),
   };
   const next: Report = { ...report, deal };
   if (deal.verdict !== "GO") return next;
   const price = isAskingPrice(live.purchasePrice, report.deal.purchasePrice) ? "asking" : "your price";
+  if (deal.resaleBasis === "own") return worksByOwnResale(next, price);
   const typedAbove: GateReason[] = deal.resaleChoice === "mine" && typeof deal.fullyRenovated === "number" && deal.arv > deal.fullyRenovated + 0.5 ? [resaleAboveFullReason(deal.arv, deal.fullyRenovated)] : [];
-  return withReasons(next, opts.demo ? typedAbove : [...gateReasons(next, { areaTested: false }), ...typedAbove], price);
+  return withReasons(next, opts.demo ? typedAbove : [...gateReasons(next), ...typedAbove], price);
 }
 
 /** What a scope changed in the advisor says about the deal (lib/engine/advisor.ts scopeNotes). */
@@ -264,4 +274,6 @@ export interface ScopeNotes {
   belowPar?: DealResult["belowPar"];
   resaleEstimated?: boolean;
   costsBelowTypical?: DealResult["costsBelowTypical"];
+  /** Weak comparable sales: the scope's estimate before it was held at the low end of the resale range. */
+  cappedFrom?: number;
 }

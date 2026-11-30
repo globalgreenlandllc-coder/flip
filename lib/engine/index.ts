@@ -8,7 +8,7 @@ export { neighborhoodCeiling } from "./ceiling";
 export { evaluateDeal, maxAllowableOffer, wholeOffer, costsAt, dealTarget, fmt } from "./deal";
 export { TYPICAL_MONEY, TYPICAL_FOR_EVERYONE, clampMoney, sameMoney, moneyCosts, solveOffer, termsFromMoney, monthsFor, scopeWeight, isWashingtonZip, washingtonExcise, typicalEscrowHalf, moneySummary, hasLoan, closingDay } from "./money";
 export type { MoneyTerms, MoneyLines, HouseMoney, LenderTerms, PayKind, ScopeWeight } from "./money";
-export { gateReasons, withGate } from "./gate";
+export { gateReasons, gatedToStore, regated, withGate } from "./gate";
 export type { GateContext } from "./gate";
 export { rehabFromCondition } from "./rehab";
 export { REPAIR_CONDITION, REPAIR_LEVELS, byPromise, heatOf, screenListing } from "./screen";

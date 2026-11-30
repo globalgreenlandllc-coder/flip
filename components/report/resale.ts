@@ -9,6 +9,10 @@ import { money } from "@/components/ui/format";
 export function resaleWords(deal: Report["deal"]): { label: string; note: string | null } {
   // No sold prices could be had for the house: the resale is the value the person entered (lib/engine/own-resale.ts).
   if (deal.resaleBasis === "own") return { label: "Your resale value", note: "The resale value you entered. RenoFlip found no sold prices for this house, so nothing here checks it" };
+  // Weak comparable sales (Low confidence, 2026-11-30): the deal is worked from the low end of the resale range, not
+  // from its middle (lib/engine/confidence.ts carefulResale). A resale the person typed or kept is theirs, below.
+  if (deal.careful && deal.resaleChoice !== "mine" && deal.resaleChoice !== "kept")
+    return { label: "The low end of the resale range", note: `The comparable sales are weak, so the deal is worked from the low end of the range, ${money(deal.careful.low)}, where it would otherwise use ${money(deal.careful.middle)}` };
   // Deal Studio's advisor: a changed scope says where its resale comes from (2026-11-28).
   if (deal.resaleChoice === "estimate") return { label: "Resale for this scope · estimate", note: "Estimated for the scope chosen with placeholder rates for what each part adds; not measured from these sales" };
   if (deal.resaleChoice === "kept") return { label: "Resale kept", note: "Kept as it was when the scope changed; review it under Renovation budget" };

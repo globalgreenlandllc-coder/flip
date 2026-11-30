@@ -72,7 +72,7 @@ export function PlanView({ plan, demo = false, untested = false, costOnly = fals
       <p className="mt-2 text-xs text-ink-500">
         Costs are placeholder contractor rates for the Seattle area, not quotes for this house.
         {demo ? " What each item adds comes from the demo sales, so it is not real either." : ""}
-        {untested ? " What each item adds follows the resale estimate above, which has not been accuracy-tested for this area." : ""}
+        {untested ? " What each item adds follows the resale estimate above and placeholder shares of it, not these sales." : ""}
         {costOnly ? " No sold prices were found for this house, so nothing here says what an item adds to the resale." : ""}
       </p>
     </Block>

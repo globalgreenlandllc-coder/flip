@@ -39,7 +39,8 @@ import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListi
  * the sold homes around it (lib/data/house-data.ts: real when a provider is
  * connected, the demo's when none is) -> are there comps at all -> Claude vision
  * -> ARV + ceiling -> renovation plan ranked by profit -> deal math with the
- * plan's cost -> may it be a GO (lib/engine/gate.ts). Everything that can end
+ * plan's cost (from the low end of the resale range where the comparable sales
+ * are weak) -> what stands where the math says GO (lib/engine/gate.ts). Everything that can end
  * the run for free comes before the paid data, and that before the AI.
  *
  * When a provider is connected and no sold prices can be had for the house
@@ -451,9 +452,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       subject, sales: data.sales, asOf, config: data.config, tiers: data.tiers,
       deal: { ...terms, askingPrice, rehab: rehabUsed, ...(crew !== 0 ? { crew } : {}) },
       resale: plan.afterPlanValue === undefined ? undefined : { afterPlan: plan.afterPlanValue, leftBelowPar: plan.leftBelowPar ?? [] },
+      // Real sold prices: weak comparable sales (Low confidence) are worked from the low end of the resale range.
+      careful: !demo,
     });
-    // Real sold prices, and a method no area has been accuracy-tested with yet: the numbers may work, a GO may not be given.
-    const report = demo ? worked : withGate(worked, { areaTested: false });
+    // Real sold prices: the verdict is the numbers' own where this house's comparable sales are solid, and CHECK THE
+    // COMPS where they are weak (lib/engine/gate.ts, 2026-11-30: "confidence per house"). A demo keeps its verdict.
+    const report = demo ? worked : withGate(worked);
 
     const differs = demo ? [] : recordDiffers(data.recorded, fromListing);
     report.riskFlags = [

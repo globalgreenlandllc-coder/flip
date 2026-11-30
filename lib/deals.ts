@@ -1,3 +1,4 @@
+import { regated } from "@/lib/engine/gate";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { isOwnNumbers, ownPlan, ownResaleReport, readNoSalesBase, validOwnResale, type NoSalesBase } from "@/lib/engine/own-resale";
@@ -62,7 +63,7 @@ export function dealColumns(report: Report | undefined | null): { askingPrice: n
   const deal = report?.deal;
   if (!deal) return null;
   const cols = { askingPrice: deal.purchasePrice, verdict: deal.verdict, arv: deal.arv, maxOffer: deal.maxAllowableOffer, profit: deal.profit };
-  if (!["GO", "TIGHT", "PASS", "CHECK FIRST"].includes(cols.verdict)) return null;
+  if (!["GO", "TIGHT", "PASS", "CHECK THE COMPS", "WORKS", "CHECK FIRST"].includes(cols.verdict)) return null;
   if (![cols.askingPrice, cols.arv, cols.maxOffer, cols.profit].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
   return cols;
 }
@@ -81,7 +82,24 @@ export function dealReport(payload: DealPayload | null | undefined): { report: R
     const why = typeof payload.noSales.why?.message === "string" ? payload.noSales.why.message.slice(0, 1_000) : undefined;
     return { report: ownResaleReport(base, resale), plan: payload.plan && resale !== null ? ownPlan(payload.plan, resale) : payload.plan, own: { base, resale, why, quick: isOwnNumbers(base) } };
   }
-  return payload.report ? { report: payload.report, plan: payload.plan, own: null } : null;
+  // A report saved before 2026-11-30 under the rule that no result on real sold prices was a GO reads by today's
+  // rule (lib/engine/gate.ts regated); any other is the report as saved.
+  return payload.report ? { report: regated(payload.report), plan: payload.plan, own: null } : null;
+}
+
+/**
+ * The verdict a saved deal shows today, from its stored payload text: the report's, read by today's rule. Null when
+ * the payload does not read. For the list of deals, whose `verdict` column was written when the deal was saved: a
+ * deal saved on real sold prices before 2026-11-30 holds CHECK FIRST there where today it is a GO or CHECK THE COMPS.
+ */
+export function verdictToday(payloadText: string): string | null {
+  try {
+    const payload = JSON.parse(payloadText) as DealPayload;
+    const verdict = payload?.report ? regated(payload.report).deal?.verdict : null;
+    return typeof verdict === "string" ? verdict : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The most deals one person can keep. A ceiling on the table, far above what a person saves by hand. */

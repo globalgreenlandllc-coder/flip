@@ -4,6 +4,7 @@ import { RELAXATION_TIERS } from "./comps";
 import { evaluateDeal, fmt, noPriceNarrative, wholeOffer } from "./deal";
 import { shownDeal } from "./shown";
 import { rehabFromCondition } from "./rehab";
+import { carefulResale, lowWords } from "./confidence";
 
 export interface EvaluateOptions {
   subject: PropertyFacts;
@@ -20,6 +21,12 @@ export interface EvaluateOptions {
    * taken as bringing the house up to the renovated homes it is compared with.
    */
   resale?: { afterPlan: number; leftBelowPar: { label: string; why: "skipped" | "refresh-only"; lost: number }[] };
+  /**
+   * Real sold prices (2026-11-30): where the comparable sales are weak (Low confidence), the deal is worked from the low
+   * end of the resale range, not its middle (lib/engine/confidence.ts carefulResale). Not set for a demo, whose
+   * numbers stay as they always were.
+   */
+  careful?: boolean;
 }
 
 const DEFAULT_MAX_RENOVATION_SPREAD = 0.15;
@@ -51,14 +58,19 @@ export function evaluate(opts: EvaluateOptions): Report {
   const dealInputs: DealInputs = { ...opts.deal, rehab: opts.deal.rehab ?? rehab.likely };
   // The value the deal is worked out on: what the planned work reaches, or else the fully renovated value.
   const afterPlan = opts.resale && Number.isFinite(opts.resale.afterPlan) && Number.isFinite(arv.point) ? Math.min(opts.resale.afterPlan, arv.point) : null;
-  const deal = evaluateDeal(afterPlan ?? arv.point, dealInputs);
+  const usual = afterPlan ?? arv.point;
+  const low = opts.careful ? carefulResale(arv, usual) : null;
+  const deal = evaluateDeal(low ?? usual, dealInputs);
+  if (low !== null) deal.careful = { low, middle: usual, high: arv.high };
+  // Kept whenever the comparable sales are weak, so that nothing worked from this result later goes above it.
+  if (opts.careful && arv.confidence === "LOW" && Number.isFinite(arv.low)) deal.lowEnd = arv.low;
   deal.resaleBasis = afterPlan !== null ? "after-plan" : "fully-renovated";
   deal.fullyRenovated = arv.point;
   if (afterPlan !== null) {
     const left = opts.resale!.leftBelowPar;
     deal.belowPar = left.length === 0 ? "none" : afterPlan >= arv.point ? "absorbed" : "costs";
   }
-  const resaleName = afterPlan !== null ? "resale after this plan" : "the fully renovated value";
+  const resaleName = low !== null ? "the low end of the resale range" : afterPlan !== null ? "resale after this plan" : "the fully renovated value";
 
   const riskFlags: RiskFlag[] = [];
   const narrative: string[] = [];
@@ -66,7 +78,11 @@ export function evaluate(opts: EvaluateOptions): Report {
   narrative.push(`VERDICT: ${deal.verdict}. ${deal.decidingFactor}`);
   if (!Number.isNaN(arv.point)) {
     if (afterPlan === null) {
-      narrative.push("The deal uses the fully renovated value: it takes the renovation (typed in, or priced from the condition) as bringing the house up to the renovated homes it is compared with.");
+      narrative.push(
+        low !== null
+          ? "The deal takes the renovation (typed in, or priced from the condition) as bringing the house up to the renovated homes it is compared with."
+          : "The deal uses the fully renovated value: it takes the renovation (typed in, or priced from the condition) as bringing the house up to the renovated homes it is compared with.",
+      );
     } else {
       const left = opts.resale!.leftBelowPar;
       const names = left.map((b) => `${b.label.toLowerCase()} (${b.why === "skipped" ? "left as it is" : "refreshed where a replace was needed"})`).join(", ");
@@ -75,7 +91,7 @@ export function evaluate(opts: EvaluateOptions): Report {
       } else if (deal.belowPar === "absorbed") {
         narrative.push(`Resale after this plan $${fmt(afterPlan)}: the plan leaves ${names} below par, but the block's ceiling stops the value at $${fmt(arv.point)} anyway, so that costs no resale here.`);
       } else {
-        narrative.push(`Resale after this plan $${fmt(afterPlan)}, not the fully renovated $${fmt(arv.point)}: the plan leaves ${names} below par, and a buyer pays less for that. The deal is worked out on $${fmt(afterPlan)}.`);
+        narrative.push(`Resale after this plan $${fmt(afterPlan)}, not the fully renovated $${fmt(arv.point)}: the plan leaves ${names} below par, and a buyer pays less for that.${low !== null ? "" : ` The deal is worked out on $${fmt(afterPlan)}.`}`);
       }
     }
   }
@@ -147,6 +163,9 @@ export function evaluate(opts: EvaluateOptions): Report {
 
   if (arv.confidence === "LOW") {
     riskFlags.push({ code: "LOW_CONFIDENCE", message: "Comp set is thin or scattered. Get a broker opinion before offering." });
+    if (low !== null) {
+      narrative.push(`Low confidence (${lowWords(arv).join(", ") || "a thin comp set"}): the deal is worked from the low end of the resale range, $${fmt(low)}, not from $${fmt(usual)}. The range is $${fmt(arv.low)} to $${fmt(arv.high)}.`);
+    }
   }
   riskFlags.push(...ageFlags(subject.yearBuilt));
   if (opts.deal.rehab === undefined) {

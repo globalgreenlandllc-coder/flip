@@ -134,7 +134,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
     () =>
       homes.map((h) => {
         const s = shownScreen(h);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat: s.heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, why: h.why };
+        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat: s.heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, why: h.why };
       }),
     [homes, searchTarget],
   );
@@ -335,6 +335,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                               <>
                                 {money(s.arv.point)}
                                 <div className="text-xs text-ink-500">{s.arv.confidence.toLowerCase()} confidence · {s.arv.comps} sale{s.arv.comps === 1 ? "" : "s"}</div>
+                                {s.careful && <div className="text-xs font-semibold text-thin" data-finder-careful>worked from the low end, {money(s.arv.low)}</div>}
                               </>
                             ) : (
                               "—"

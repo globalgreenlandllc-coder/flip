@@ -8,6 +8,7 @@ import { NEEDS_RESALE, isDemoProvider, isNoSalesProvider, providerToSave } from 
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { MAX_SAVED_DEALS, dealColumns, dealReport, dealTitle, type DealPayload } from "@/lib/deals";
 import { validOwnResale } from "@/lib/engine/own-resale";
+import { gatedToStore } from "@/lib/engine/gate";
 import { scenarioFor } from "@/lib/api/scenario";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
@@ -50,8 +51,15 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // The payload comes from the browser: hold it to the shape of a report before it is stored. A result with no sold
   // prices behind it sends no report at all: it is worked out here, from its base and the resale value the person
   // entered (lib/deals.ts dealReport), so its figures are the engine's whatever the browser showed.
-  const worked = dealReport(payload?.noSales ? { ...payload, provider: "none" } : payload);
-  if (!worked) return { ok: false, error: "That result could not be saved. Run the analysis again." };
+  const sent = dealReport(payload?.noSales ? { ...payload, provider: "none" } : payload);
+  if (!sent) return { ok: false, error: "That result could not be saved. Run the analysis again." };
+  // A result on real sold prices may be a GO, where its comparable sales are solid. Whether this one may is decided
+  // here again, by the gate, on the report's own comparable sales: weak ones, and ones that cannot be read, are never
+  // stored as a GO, whatever the browser's copy of the verdict said (lib/engine/gate.ts gatedToStore). A demo's
+  // verdict is its own, and marked DEMO.
+  const realDataOn = rentcastFromEnv() !== null;
+  const gated = !sent.own && realDataOn && payload.provider === "rentcast" ? gatedToStore(sent.report) : sent.report;
+  const worked = { ...sent, report: gated };
   const { report } = worked;
   const deal = report.deal;
   // No resale value yet: the deal is kept with its price and its renovation, and no offer, profit or verdict.
@@ -59,10 +67,10 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   const columns = waiting ? { askingPrice: deal.purchasePrice, verdict: NEEDS_RESALE, arv: 0, maxOffer: 0, profit: 0 } : dealColumns(report);
   if (!columns || !deal) return { ok: false, error: "That result could not be saved. Run the analysis again." };
   // What it is saved as is decided here, not by the browser (lib/data/demo.ts providerToSave): a demo, a result on
-  // real sold prices that is not a GO, or one with no sold prices behind it (never a GO either). Nothing else, so
-  // nothing saved is ever shown without its mark.
+  // real sold prices (through the gate, above), or one with no sold prices behind it (never a bare GO). Nothing else,
+  // so nothing saved is ever shown without saying what it rests on.
   // Before a deal can be shared with anyone else, the result itself must be re-derived on the server.
-  const provider = providerToSave(worked.own ? "none" : payload.provider, deal.verdict, rentcastFromEnv() !== null);
+  const provider = providerToSave(worked.own ? "none" : payload.provider, deal.verdict, realDataOn);
   if (provider === null || (worked.own ? provider !== "none" : provider === "none")) return { ok: false, error: "That result could not be saved. Run the analysis again." };
 
   // Whatever scenario the browser put inside the payload is not taken; only the one worked out here, as what the deal
@@ -157,7 +165,7 @@ export type SaveOwnResaleResult = { ok: true } | { ok: false; error: string };
 /**
  * Keep the resale value the person entered for one of their saved deals that has no sold prices behind it
  * (lib/engine/own-resale.ts). The deal is worked out again here from its saved base and that value: the columns (the
- * verdict, never a GO; the resale; the most to offer; the profit) become that deal's, and a scenario kept before is
+ * verdict, never a bare GO; the resale; the most to offer; the profit) become that deal's, and a scenario kept before is
  * worked out again on the new value from the person's own inputs (dropped if it no longer reads). Nothing here counts
  * against the month, asks a data provider or the AI.
  */

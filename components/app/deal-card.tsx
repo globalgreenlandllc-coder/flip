@@ -41,7 +41,7 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
   // Where the deal stands, as on the deal itself (lib/engine/deal-line.ts). A card keeps neither the target nor the
   // downside figure: the target is made where the asking price is at or under the most to offer, and the saved verdict
   // tells the downside (TIGHT with the target made is the engine's "not on the downside").
-  const standing = dealStanding({ profit: d.profit, purchasePrice: d.askingPrice, maxAllowableOffer: d.maxOffer, holdsOnDownside: d.verdict !== "TIGHT" });
+  const standing = dealStanding({ profit: d.profit, purchasePrice: d.askingPrice, maxAllowableOffer: d.maxOffer, holdsOnDownside: d.verdict !== "TIGHT", verdict: d.verdict });
   const tone = toneOf(standing);
   const where = d.source === null ? "No listing link" : (hostName(d.source) ?? (d.source ? "pasted page" : "a listing without a link"));
   return (

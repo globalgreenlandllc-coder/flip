@@ -2,40 +2,39 @@ import type { ArvEstimate, GateReason, Report } from "./types";
 import { fmt, wholeOffer } from "./deal";
 
 /**
- * When a GO may not be given.
+ * What stands where the deal math says GO (2026-11-30, the owner's decision "Confidence per house").
  *
- * The deal math answers one question: do the numbers work. A GO says more
- * than that: go and offer. So a GO is withheld, and CHECK FIRST shown in its
- * place with what would clear it, while
+ * The deal math answers one question: do the numbers work. Until 2026-11-30 no result on real sold prices was given a
+ * GO at all, because the method that turns sold prices into a resale value has not been measured against completed
+ * flips (a box, "What would make this a GO", listed that for every house alike). The owner had it removed: what a
+ * result says now is how solid ITS OWN comparable sales are (lib/engine/confidence.ts).
  *
- *   - the area has not passed flip's accuracy test. No area has yet: the
- *     method that turns real sales into a resale value has only ever been
- *     run against made-up data, and its rates are placeholders;
- *   - the resale value is low-confidence: few comparable sales, prices that
- *     lie far apart, or sales that had to be looked for far away. The reason
- *     given is the one that holds (ArvEstimate.lowBecause), not a list of
- *     what it might be.
+ *   - High or Medium confidence: the verdict is the numbers' own. GO is GO.
+ *   - Low confidence: the deal is worked from the low end of the resale range (evaluate.ts, carefulResale), and where
+ *     its numbers still say GO the verdict is CHECK THE COMPS, with the reason that holds (few comparable sales, prices
+ *     far apart, sales found only far away or long ago). Never a GO, and never the middle of the range.
+ *   - No sold prices, the person's own resale value: there are no comps, so no confidence. The verdict is the numbers'
+ *     own, said as theirs: where they say GO it is WORKS ("Works by your resale value"), never a bare GO.
+ *   - Deal Studio, a resale typed above the house's fully renovated value: CHECK FIRST, as before.
  *
- * TIGHT and PASS stand as they are: both already tell the reader not to
- * offer at this price. A third reason, an open critical risk, comes with the
- * risk step.
+ * TIGHT and PASS stand as they are: both already tell the reader not to offer at this price.
  *
- * Not applied to demo results. Those are made up from end to end and say so
- * in the verdict itself.
+ * Not applied to demo results (a deployment with no data provider). Those are made up from end to end and say so in
+ * the verdict itself.
  */
+export interface GateContext {
+  /** What the price is called in the sentence: "asking" (the default), or "your price" when the person changed it. */
+  price?: string;
+  /** Kept so callers written before 2026-11-30 still compile: an area's accuracy test no longer decides a verdict. */
+  areaTested?: boolean;
+}
+
 /** Why no figure worked on a resale value the person entered is a GO (own-resale.ts gives the same words). */
 export const OWN_RESALE_REASON: GateReason = {
   code: "OWN_RESALE",
   message: "The resale value is the one you entered: RenoFlip found no sold prices for this house to check it against.",
   clears: "Recent sales of renovated homes like this one nearby, or a broker's opinion of the resale value.",
 };
-
-export interface GateContext {
-  /** Has this house's area passed the accuracy test (plan section 25)? */
-  areaTested: boolean;
-  /** What the price is called in the sentence: "asking" (the default), or "your price" when the person changed it. */
-  price?: string;
-}
 
 /** Why a resale value is low-confidence, each reason that holds, in words (ArvEstimate.lowBecause). Empty when none is kept. */
 export function lowConfidenceWhy(arv: Pick<ArvEstimate, "comps" | "spreadPct" | "criteriaUsed" | "lowBecause">): string[] {
@@ -51,36 +50,76 @@ export function lowConfidenceWhy(arv: Pick<ArvEstimate, "comps" | "spreadPct" | 
   );
 }
 
-export function gateReasons(report: Report, ctx: GateContext): GateReason[] {
-  // No sold prices were found and the deal is worked on the person's own resale value (own-resale.ts): there is no
-  // estimate of RenoFlip's to be untested or low-confidence. The one reason is that nothing checked their number.
-  if (report.deal.resaleBasis === "own") return [OWN_RESALE_REASON];
-  const reasons: GateReason[] = [];
-  if (!ctx.areaTested) {
-    reasons.push({
-      code: "AREA_UNTESTED",
-      message: "RenoFlip's resale estimate has not been tested against real completed flips in this area yet.",
-      clears: "The area's accuracy test (not run yet). Until then, check the sold homes below yourself or with an agent.",
-    });
-  }
-  if (report.arv.confidence === "LOW") {
-    const why = lowConfidenceWhy(report.arv);
-    reasons.push({
+/** Why a GO is not given on this result's comparable sales: one reason at most, that they are weak, said as what makes them so. */
+export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[] {
+  void ctx;
+  // The person's own resale value (own-resale.ts): there are no comparable sales to be weak. Its GO is worded apart (withGate).
+  if (report.deal.resaleBasis === "own") return [];
+  if (report.arv.confidence !== "LOW") return [];
+  const why = lowConfidenceWhy(report.arv);
+  return [
+    {
       code: "LOW_CONFIDENCE",
       message: why.length ? `The resale value is low-confidence: ${why.join(", and ")}.` : "The resale value is low-confidence.",
       clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby.",
-    });
-  }
-  return reasons;
+    },
+  ];
 }
 
 /**
- * The report with its GO withheld where one may not be given. The deal's
- * numbers are untouched; only the verdict, the sentence beside it and the
- * first line of the narrative change, and `deal.withheld` says why.
+ * The report with what stands in for its GO, where something does (see the top of the file). The deal's numbers are
+ * untouched; only the verdict, the sentence beside it and the first line of the narrative change, and `deal.withheld`
+ * says why.
  */
-export function withGate(report: Report, ctx: GateContext): Report {
-  return withReasons(report, report.deal.verdict === "GO" ? gateReasons(report, ctx) : [], ctx.price);
+export function withGate(report: Report, ctx: GateContext = {}): Report {
+  if (report.deal.verdict !== "GO") return report;
+  if (report.deal.resaleBasis === "own") return worksByOwnResale(report, ctx.price);
+  return withReasons(report, gateReasons(report, ctx), ctx.price);
+}
+
+/**
+ * A result on real sold prices as it may be STORED (app/app/deals/actions.ts): through the gate again, on the copy the
+ * browser sent back. That copy is held to more than its word: a GO is kept only where the report shows comparable
+ * sales that meet the Medium rule by its own figures (five or more, their prices within 18%: lib/engine/arv.ts). A
+ * report that says it is solid without showing that, or one whose comparable sales cannot be read at all, is stored as
+ * CHECK THE COMPS, never as a GO.
+ */
+export function gatedToStore(report: Report, price?: string): Report {
+  if (report?.deal?.verdict !== "GO" || report.deal.resaleBasis === "own") return withGate(report, { price });
+  const arv = report.arv as Partial<ArvEstimate> | undefined;
+  const readable = !!arv && Array.isArray(arv.comps) && typeof arv.spreadPct === "number" && !!arv.criteriaUsed;
+  if (readable && arv.confidence === "LOW") return withGate(report, { price });
+  const solid = readable && (arv.confidence === "HIGH" || arv.confidence === "MEDIUM") && arv.comps!.length >= 5 && arv.spreadPct! < 0.18;
+  if (solid) return report;
+  return withReasons(report, [{ code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." }], price);
+}
+
+/**
+ * A report saved before 2026-11-30, read today. Until then no result on real sold prices was a GO: where the numbers
+ * said GO it was stored as CHECK FIRST, for the reason that no area had passed an accuracy test (AREA_UNTESTED), with
+ * a sentence saying so. That reason decides nothing any more and is said on no result, so such a report is put through
+ * today's gate when it is read: GO where its comparable sales are solid, CHECK THE COMPS where they are weak. Its
+ * numbers are the saved ones, untouched (a deal saved then was worked from the middle of the range, and nothing here
+ * claims otherwise). A resale typed above the fully renovated value keeps its CHECK FIRST.
+ */
+export function regated(report: Report): Report {
+  const held = report?.deal?.withheld;
+  if (report?.deal?.verdict !== "CHECK FIRST" || !Array.isArray(held) || !held.some((r) => r.code === "AREA_UNTESTED") || held.some((r) => r.code === "RESALE_ABOVE_FULL")) return report;
+  const { withheld: _held, ...deal } = report.deal;
+  void _held;
+  // The sentence the deal math gave before it was gated (lib/engine/deal.ts), with the price called what it was called.
+  const Price = /: your price is \$/.test(deal.decidingFactor) ? "Your price" : "Asking";
+  const decidingFactor = `${Price} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under your max offer and the deal survives resale -10% with rehab +20%.`;
+  const narrative = Array.isArray(report.narrative) ? [`VERDICT: GO. ${decidingFactor}`, ...report.narrative.slice(1)] : report.narrative;
+  return gatedToStore({ ...report, deal: { ...deal, verdict: "GO", decidingFactor }, narrative }, Price === "Asking" ? undefined : "your price");
+}
+
+/** A GO on the resale value the person entered: the numbers work by their number, and it is said as that. */
+export function worksByOwnResale(report: Report, price?: string): Report {
+  if (report.deal.verdict !== "GO") return report;
+  const { deal } = report;
+  const decidingFactor = `By your resale value the numbers work at this price: ${price ?? "asking"} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%. RenoFlip found no sold prices for this house to check that value against.`;
+  return { ...report, deal: { ...deal, verdict: "WORKS", decidingFactor, withheld: [OWN_RESALE_REASON] }, narrative: [`VERDICT: WORKS BY YOUR RESALE VALUE. ${decidingFactor}`, ...report.narrative.slice(1)] };
 }
 
 /**
@@ -95,17 +134,24 @@ export function resaleAboveFullReason(typed: number, full: number): GateReason {
   };
 }
 
-/** The report with its GO withheld for the given reasons (none: the report as it is). `price`: as GateContext.price. */
+/**
+ * The report with what stands in for its GO for the given reasons (none: the report as it is). `price`: as
+ * GateContext.price. A resale typed above the fully renovated value makes it CHECK FIRST; weak comparable sales alone,
+ * CHECK THE COMPS.
+ */
 export function withReasons(report: Report, reasons: GateReason[], price?: string): Report {
   if (report.deal.verdict !== "GO" || reasons.length === 0) return report;
-  const ctx = { price };
   const { deal } = report;
+  const verdict = reasons.some((r) => r.code === "RESALE_ABOVE_FULL" || r.code === "AREA_UNTESTED") ? "CHECK FIRST" : "CHECK THE COMPS";
   // The reasons as one sentence: each without its full stop, the later ones without their capital.
   const why = reasons.map((r, i) => (i === 0 ? r.message : r.message[0].toLowerCase() + r.message.slice(1)).replace(/\.$/, "")).join("; and ");
-  const decidingFactor = `The numbers work at this price: ${ctx.price ?? "asking"} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%. It is not a GO yet: ${why}.`;
+  const works = `The numbers work at this price${deal.careful ? ", worked from the low end of the resale range" : ""}: ${price ?? "asking"} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%.`;
+  // Weak comparable sales alone: what makes them weak, said after one colon (not "…is low-confidence: …" inside another).
+  const weak = why.replace(/^The resale value is low-confidence: /, "");
+  const decidingFactor = verdict === "CHECK THE COMPS" ? `${works} Check the comps before you offer: ${weak[0].toLowerCase()}${weak.slice(1)}.` : `${works} It is not a GO yet: ${why}.`;
   return {
     ...report,
-    deal: { ...deal, verdict: "CHECK FIRST", decidingFactor, withheld: reasons },
-    narrative: [`VERDICT: CHECK FIRST. ${decidingFactor}`, ...report.narrative.slice(1)],
+    deal: { ...deal, verdict, decidingFactor, withheld: reasons },
+    narrative: [`VERDICT: ${verdict}. ${decidingFactor}`, ...report.narrative.slice(1)],
   };
 }

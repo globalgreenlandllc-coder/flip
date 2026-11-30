@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, evaluateDeal, gateReasons, rehabFromCondition, withGate } from "./index.ts";
+import { confidenceSaid } from "./confidence.ts";
 import { generateMarketData } from "./synthetic.ts";
 import { costOnly, costOnlyPlan, planRenovation, scopePlan, type CategoryNeeds } from "./renovation.ts";
 import { liveReport, studioBase } from "./studio.ts";
@@ -51,7 +52,7 @@ test("no sold prices, no resale value yet: the price and the work are figures, a
   assert.equal(pendingSentences({ price: 525_000, priceKind: "asking", rehabWithReserve: r.deal.rehabWithReserve }).join(" "), `Asking is $525,000. Put about $${Math.round(r.deal.rehabWithReserve).toLocaleString("en-US")} into the work, reserve included. RenoFlip found no sold prices for this house, so what to offer and what you would make need the resale value you expect after the work: enter it to finish the math.`);
 });
 
-test("the person's own resale value finishes the math with the engine's arithmetic, is called theirs, and is never a GO", () => {
+test("the person's own resale value finishes the math with the engine's arithmetic, is called theirs, and is never a bare GO", () => {
   const { base: b } = base(300_000);
   for (const resale of [1, 250_000, 480_000, 700_000, 5_000_000]) {
     const r = ownResaleReport(b, resale);
@@ -59,12 +60,14 @@ test("the person's own resale value finishes the math with the engine's arithmet
     assert.deepEqual([r.deal.arv, r.deal.profit, r.deal.maxAllowableOffer, r.deal.worstCaseProfit, r.deal.resaleBasis], [resale, plain.profit, plain.maxAllowableOffer, plain.worstCaseProfit, "own"]);
     assert.equal(needsResale(r.deal), false);
     assert.equal(onOwnResale(r.deal), true);
-    // Where the arithmetic says GO, the verdict is CHECK FIRST, for the one reason that nothing checked the number.
+    // Where the arithmetic says GO, the verdict is the numbers' own, said as resting on the person's number: WORKS
+    // ("Works by your resale value"), never the bare word GO, and with the one reason that nothing checked the number.
     assert.notEqual(r.deal.verdict, "GO");
     if (plain.verdict === "GO") {
-      assert.deepEqual([r.deal.verdict, r.deal.withheld?.map((w) => w.code)], ["CHECK FIRST", ["OWN_RESALE"]]);
-      assert.match(r.deal.decidingFactor, /It is not a GO yet: The resale value is the one you entered: RenoFlip found no sold prices for this house to check it against\.$/);
-      assert.match(r.narrative[0], /^VERDICT: CHECK FIRST\./);
+      assert.deepEqual([r.deal.verdict, r.deal.withheld?.map((w) => w.code)], ["WORKS", ["OWN_RESALE"]]);
+      assert.match(r.deal.decidingFactor, /^By your resale value the numbers work at this price: asking is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. RenoFlip found no sold prices for this house to check that value against\.$/);
+      assert.equal(r.narrative[0], `VERDICT: WORKS BY YOUR RESALE VALUE. ${r.deal.decidingFactor}`);
+      assert.equal(r.deal.careful, undefined, "there is no range to take a low end of");
     } else {
       assert.deepEqual([r.deal.verdict, r.deal.withheld], [plain.verdict, undefined]);
     }
@@ -80,19 +83,24 @@ test("the person's own resale value finishes the math with the engine's arithmet
       if (live.deal.withheld) assert.deepEqual(live.deal.withheld.map((w) => w.code), ["OWN_RESALE"]);
     }
   }
-  assert.deepEqual(gateReasons(ownResaleReport(b, 700_000), { areaTested: true }), [ownResaleReason()], "an area's accuracy test says nothing of a number the person entered");
+  // There are no comparable sales, so none to be weak: the gate has no reason of its own, and no confidence is said.
+  assert.deepEqual(gateReasons(ownResaleReport(b, 700_000)), []);
+  assert.deepEqual(ownResaleReport(b, 700_000).deal.withheld, [ownResaleReason()]);
+  assert.equal(confidenceSaid(ownResaleReport(b, 700_000).arv), null);
   // A value out of range is no value.
   assert.deepEqual([validOwnResale(0), validOwnResale(-1), validOwnResale(Number.NaN), validOwnResale("500000"), validOwnResale(50_000_001), validOwnResale(480_000)], [false, false, false, false, false, true]);
   assert.equal(needsResale(ownResaleReport(b, 0).deal), true);
 });
 
-test("the gate on real sold prices is unchanged: untested area, low confidence, and a GO withheld for them", () => {
+test("a result drawn from sold prices is not touched by the own-resale rule: its GO stands where its comps are solid", () => {
   const { subject, sales } = generateMarketData({ seed: 11, asOf: "2026-09-01" });
   const r = evaluate({ subject, sales, asOf: "2026-09-01", config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 250_000, rehab: 40_000 } });
   assert.equal(r.deal.verdict, "GO");
-  const gated = withGate(r, { areaTested: false });
-  assert.deepEqual([gated.deal.verdict, gated.deal.withheld?.map((w) => w.code)], ["CHECK FIRST", ["AREA_UNTESTED"]]);
-  assert.equal(gated.deal.profit, r.deal.profit);
+  assert.notEqual(r.arv.confidence, "LOW");
+  const gated = withGate(r);
+  assert.equal(gated, r);
+  assert.deepEqual([gated.deal.verdict, gated.deal.withheld], ["GO", undefined]);
+  assert.notEqual(confidenceSaid(r.arv), null);
 });
 
 test("the plan with no sold prices says what each part needs and costs, and nothing of what it adds", () => {

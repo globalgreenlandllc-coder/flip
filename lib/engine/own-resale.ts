@@ -5,8 +5,9 @@
  * listing gives it, the photo reading, the renovation's cost) and no value at all, and the person finishes the math by
  * entering the resale value they expect after the work.
  *
- * That number is theirs. It is called "your resale value" wherever it is shown, no figure worked from it is ever a GO
- * (CHECK FIRST, with the reason below), and nothing says what a part of the work adds to it: a line's share of the
+ * That number is theirs. It is called "your resale value" wherever it is shown, no figure worked from it is ever a bare
+ * GO (where the numbers work the verdict is WORKS, "Works by your resale value"), and nothing says what a part of the
+ * work adds to it: a line's share of the
  * uplift is drawn between the house as it is and the sold homes it is compared with, and here there are none.
  *
  * Pure: no React, no network. The same function builds the report in the browser (as the person types) and on the
@@ -14,7 +15,7 @@
  */
 import type { ArvEstimate, DealResult, DealTerms, GateReason, PropertyFacts, RehabRange, Report, RiskFlag } from "./types";
 import { evaluateDeal, fmt, wholeOffer } from "./deal";
-import { OWN_RESALE_REASON, withReasons } from "./gate";
+import { OWN_RESALE_REASON, worksByOwnResale } from "./gate";
 import type { RenovationPlan } from "./renovation";
 
 /** What a no-sold-prices result is worked from: everything a report holds that needs no sale. */
@@ -107,7 +108,8 @@ export function ownResaleReport(base: NoSalesBase, resale: number | null): Repor
   if (resale === null || !validOwnResale(resale)) {
     const blank = evaluateDeal(Number.NaN, inputs);
     const decidingFactor = isOwnNumbers(base) ? "The offer and the profit need a resale value." : "The offer and the profit need a resale value: RenoFlip found no sold prices for this house.";
-    const deal: DealResult = { ...blank, verdict: "CHECK FIRST", decidingFactor, sensitivity: [], resaleBasis: "own" };
+    // (A verdict there is none of: the type needs a value, and no screen shows it while the resale is missing.)
+    const deal: DealResult = { ...blank, verdict: "PASS", decidingFactor, sensitivity: [], resaleBasis: "own" };
     return { subject: base.subject, asOf: base.asOf, arv: ownValue(Number.NaN), rehab: base.rehab, deal, riskFlags, narrative: [decidingFactor, ...base.narrative] };
   }
   const deal: DealResult = { ...evaluateDeal(resale, inputs), resaleBasis: "own" };
@@ -120,8 +122,8 @@ export function ownResaleReport(base: NoSalesBase, resale: number | null): Repor
     `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against your resale value $${fmt(deal.arv)}.`,
     `Max allowable offer at $${fmt(inputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`,
   ];
-  // The numbers may work; a GO may not be given on a number nothing was checked against.
-  return withReasons({ subject: base.subject, asOf: base.asOf, arv: ownValue(resale), rehab: base.rehab, deal, riskFlags, narrative }, [ownResaleReason()]);
+  // The numbers may work, by the person's number: said as that ("Works by your resale value"), never as a bare GO.
+  return worksByOwnResale({ subject: base.subject, asOf: base.asOf, arv: ownValue(resale), rehab: base.rehab, deal, riskFlags, narrative });
 }
 
 /**

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, costsAt, evaluate } from "./index.ts";
+import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, costsAt, evaluate, withGate } from "./index.ts";
 import { generateMarketData } from "./synthetic.ts";
 import { DEFAULT_RENOVATION_COSTS, planRenovation, scopePlan, type CategoryKey, type CategoryNeeds, type RenovationPlan, type ScopeOption } from "./renovation.ts";
 import { liveNumbers, liveReport, studioBase } from "./studio.ts";
@@ -231,22 +231,106 @@ test("advisor: a cost below the typical range is allowed on any line, a locked o
   assert.equal(cleanAdvisor(base, { ...defaultAdvisor(base), crewPct: 0.8 }).crewPct, 0.5);
 });
 
-test("advisor: a typed resale above the fully renovated value never makes a GO, on demo numbers either", () => {
+test("advisor: a typed resale above the fully renovated value never makes a GO, on demo numbers or real ones", () => {
   const a = analysis({ asking: 150_000 });
   const base = baseOf(a);
   const s = studioBase(a.report);
   if (!s.editable) return;
-  for (const [value, demo] of [[base.fullValue * 1.5, true], [base.fullValue * 1.5, false], [base.fullValue, true]] as const) {
+  assert.notEqual(a.report.arv.confidence, "LOW", "solid comparable sales: only the typed resale stands in the way of a GO");
+  for (const [value, demo] of [[base.fullValue * 1.5, true], [base.fullValue * 1.5, false], [base.fullValue, true], [base.fullValue, false]] as const) {
     const state = cleanAdvisor(base, { ...defaultAdvisor(base), resale: { basis: "mine", value }, reviewOpen: false });
     const now = advisorLive(base, s.inputs, state);
     assert.equal(now.live.deal.verdict, "GO", "the deal math says GO at this price");
     const shown = liveReport(a.report, now.live.deal, { demo, scope: scopeNotes(base, state, now) }).deal;
     const above = value > base.fullValue + 0.5;
-    if (above || !demo) assert.equal(shown.verdict, "CHECK FIRST");
-    else assert.equal(shown.verdict, "GO", "on demo numbers a resale at the fully renovated value stays a GO");
-    assert.equal(shown.withheld?.some((r) => r.code === "RESALE_ABOVE_FULL") ?? false, above);
-    if (!demo) assert.ok(shown.withheld?.some((r) => r.code === "AREA_UNTESTED"));
+    if (above) assert.deepEqual([shown.verdict, shown.withheld?.map((r) => r.code)], ["CHECK FIRST", ["RESALE_ABOVE_FULL"]]);
+    else assert.deepEqual([shown.verdict, shown.withheld], ["GO", undefined], "a resale at the fully renovated value stays a GO, on real sold prices too where the comps are solid");
   }
+});
+
+test("advisor: on weak comparable sales every approach is worked from the low end of the range at most, and none is a GO", () => {
+  const { subject, sales: all } = generateMarketData({ seed: 11, asOf: ASOF });
+  const full = evaluate({ subject, sales: all, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 } });
+  const kept = new Set(full.arv.comps.slice(0, 3).map((c) => c.sale.id));
+  const sales = all.filter((x) => kept.has(x.id));
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 } });
+  const plan = planRenovation({ subject, currentCondition: subject.condition, needs: NEEDS, arvPoint: first.arv.compBased, ceiling: first.arv.ceiling, config: DEFAULT_MARKET_CONFIG });
+  const worked = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000, rehab: plan.rehab.likely }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] }, careful: true });
+  const report = withGate(worked);
+  assert.deepEqual([report.arv.confidence, report.deal.verdict], ["LOW", "CHECK THE COMPS"]);
+  const low = report.arv.low;
+  assert.ok(report.deal.careful && near(report.deal.careful.low, low, 0.01) && low < report.arv.point);
+  // Deal Studio and the advisor open on it (the saved deal reproduces: same resale, same cost).
+  const base = baseOf({ report, plan });
+  const s = studioBase(report);
+  if (!s.editable) return;
+  assert.ok(near(base.resale, low, 1) && near(base.cap!, low, 0.01));
+  // Every approach, and the scope that makes the most: none sells for more than the low end of the range.
+  const d = defaultAdvisor(base);
+  const three = approaches(base, s.inputs, d.crewPct);
+  assert.deepEqual(three.map((ap) => ap.id), ["cosmetic", "ready", "premium"]);
+  for (const ap of three) assert.ok(ap.resale <= low + 1 && ap.live.deal.arv <= low + 1, `${ap.id}: ${ap.live.deal.arv} > ${low}`);
+  assert.ok(highestProfit(base, s.inputs, d).live.deal.arv <= low + 1);
+  for (const key of ["cosmetic", "ready", "premium"] as const) {
+    const state = cleanAdvisor(base, { ...d, choices: approachChoices(base, key) });
+    const now = advisorLive(base, s.inputs, state);
+    assert.ok(now.live.deal.arv <= low + 1, key);
+    const shown = liveReport(report, now.live.deal, { demo: false, scope: scopeNotes(base, state, now) }).deal;
+    assert.notEqual(shown.verdict, "GO", key);
+    if (now.live.deal.verdict === "GO") assert.equal(shown.verdict, "CHECK THE COMPS", key);
+  }
+});
+
+test("advisor: where the plan reaches less than the low end of a weak range, a scope that would reach more is held at the low end, and says so", () => {
+  // An analysis whose plan leaves part of the house below par: its resale is under the fully renovated value.
+  const a = analysis({ asking: 150_000 });
+  const plain = baseOf(a);
+  assert.ok(plain.resale < plain.fullValue - 1_000, "the plan reaches less than the fully renovated value");
+  // The same result as real sold prices give it when the comparable sales are weak and the low end of the range lies
+  // between what the plan reaches and the fully renovated value: worked from what the plan reaches (no low end to
+  // speak of for the analysis itself), with the low end kept for what is worked from it later.
+  const lowEnd = Math.round((plain.resale + plain.fullValue) / 2);
+  const report: Report = withGate({ ...a.report, arv: { ...a.report.arv, confidence: "LOW", low: lowEnd, lowBecause: ["few"] }, deal: { ...a.report.deal, lowEnd } });
+  assert.deepEqual([report.deal.verdict, report.deal.careful], ["CHECK THE COMPS", undefined]);
+  const s = studioBase(report);
+  if (!s.editable) return;
+  const got = advisorBase(report, a.plan, s);
+  assert.ok(got.ok);
+  if (!got.ok) return;
+  const base = got.base;
+  assert.deepEqual([base.cap, near(base.resale, plain.resale, 1)], [lowEnd, true]);
+  // Premium replaces every part: its work would reach the fully renovated value. It is held at the low end.
+  const d = defaultAdvisor(base);
+  const premium = approaches(base, s.inputs, d.crewPct).find((x) => x.id === "premium")!;
+  const uncapped = approaches(plain, s.inputs, d.crewPct).find((x) => x.id === "premium")!;
+  assert.ok(uncapped.resale > lowEnd + 1, "without the rule Premium would sell for more than the low end");
+  assert.equal(premium.resale, lowEnd);
+  assert.ok(premium.live.deal.profit < uncapped.live.deal.profit);
+  for (const x of approaches(base, s.inputs, d.crewPct)) assert.ok(x.resale <= lowEnd + 0.5, x.id);
+  assert.ok(highestProfit(base, s.inputs, d).live.deal.arv <= lowEnd + 0.5);
+  // Used as the scope with its estimate, the deal says it is worked from the low end, and what the scope would have reached.
+  const choices = approachChoices(base, "premium");
+  const state = cleanAdvisor(base, { ...d, choices, resale: { basis: "estimate", value: estimateFor(base, choices) }, reviewOpen: false });
+  const now = advisorLive(base, s.inputs, state);
+  assert.equal(now.live.deal.arv, lowEnd);
+  const notes = scopeNotes(base, state, now);
+  assert.ok(near(notes.cappedFrom!, uncapped.resale, 1));
+  const shown = liveReport(report, now.live.deal, { demo: false, scope: notes }).deal;
+  assert.deepEqual([shown.verdict, shown.lowEnd, shown.careful?.low, near(shown.careful!.middle, uncapped.resale, 1), shown.careful?.high], ["CHECK THE COMPS", lowEnd, lowEnd, true, report.arv.high]);
+  // Cosmetic reaches less than the low end: its estimate is its own, and nothing calls it the low end.
+  const light = approachChoices(base, "cosmetic");
+  const lightState = cleanAdvisor(base, { ...d, choices: light, resale: { basis: "estimate", value: estimateFor(base, light) }, reviewOpen: false });
+  const lightNow = advisorLive(base, s.inputs, lightState);
+  if (lightNow.live.deal.arv < lowEnd - 1) {
+    const lightShown = liveReport(report, lightNow.live.deal, { demo: false, scope: scopeNotes(base, lightState, lightNow) }).deal;
+    assert.deepEqual([scopeNotes(base, lightState, lightNow).cappedFrom, lightShown.careful, lightShown.lowEnd], [undefined, undefined, lowEnd]);
+    assert.notEqual(lightShown.verdict, "GO");
+  }
+  // A resale the person types is theirs: not held, not called the low end, and still never a GO on these comps.
+  const mine = cleanAdvisor(base, { ...d, resale: { basis: "mine", value: base.fullValue }, reviewOpen: false });
+  const mineNow = advisorLive(base, s.inputs, mine);
+  const mineShown = liveReport(report, mineNow.live.deal, { demo: false, scope: scopeNotes(base, mine, mineNow) }).deal;
+  assert.deepEqual([mineShown.arv, mineShown.careful, mineShown.verdict], [base.fullValue, undefined, "CHECK THE COMPS"]);
 });
 
 test("advisor: the best scope is compared with the scope now like with like (both on their estimated resale)", () => {

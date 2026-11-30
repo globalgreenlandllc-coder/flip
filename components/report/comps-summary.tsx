@@ -8,6 +8,7 @@ import { OWN_RESALE_BOUNDS } from "@/lib/engine/own-resale";
 import { NO_SALES_NOTE } from "@/lib/data/demo";
 import { AREA_TIME_ZONE } from "@/lib/area";
 import { DemoTag } from "@/components/ui/demo";
+import { ConfidenceMark } from "./confidence";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 
@@ -22,7 +23,7 @@ const signed = (n: number) => `${n >= 0 ? "+" : "−"}${money(Math.abs(n))}`;
  * ones the tab lists. Every honesty mark the tab has is here too: low confidence and why, a search that read only a
  * part of what matched or could not go wider, and when the sold homes were read; on made-up sales, DEMO.
  */
-export function CompsSummary({ report, data, demo, onSeeAll }: { report: Report; data?: DataSource; demo: boolean; onSeeAll: () => void }) {
+export function CompsSummary({ report, careful, resale, data, demo, onSeeAll }: { report: Report; /** The deal is worked from the low end of the range (weak comparable sales). */ careful?: Report["deal"]["careful"]; /** The resale the deal shown is worked on. */ resale?: number; data?: DataSource; demo: boolean; untested?: boolean; onSeeAll: () => void }) {
   const f = compsFacts(report.arv);
   if (!f) return null;
   const search = data?.search;
@@ -45,6 +46,8 @@ export function CompsSummary({ report, data, demo, onSeeAll }: { report: Report;
         {demo ? "On made-up demo sales: " : ""}
         {demo ? compsSentence(f).replace(/^The/, "the") : compsSentence(f)}
       </p>
+      {/* How solid that makes the resale value: the level, the one reason, the range (2026-11-30). */}
+      <ConfidenceMark arv={report.arv} careful={careful} resale={resale} className="mt-3" />
       <ul className="mt-4 grid gap-3 md:grid-cols-3" data-comps-closest>
         {f.closest.map((c) => (
           <li key={c.sale.id} className="min-w-0 rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4" data-comp-top={c.sale.id}>
@@ -69,9 +72,7 @@ export function CompsSummary({ report, data, demo, onSeeAll }: { report: Report;
       </ul>
       <div className="mt-3 space-y-1 text-xs leading-relaxed text-ink-500" data-comps-summary-marks>
         <p>
-          The three nearest of {f.count}. {f.confidence} confidence
-          {f.lowWhy.length ? `: ${f.lowWhy.join(", and ")}` : ""}.{" "}
-          {f.real ? "Public records do not say what condition a home sold in, so none is adjusted for it." : ""}
+          The three nearest of {f.count}. {f.real ? "Public records do not say what condition a home sold in, so none is adjusted for it (and the confidence is Medium at most)." : ""}
         </p>
         {search && (
           <p data-comps-summary-search>

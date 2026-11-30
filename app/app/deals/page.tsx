@@ -5,7 +5,7 @@ import { DemoBanner, UntestedBanner } from "@/components/ui/demo";
 import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
 import { DealsBrowser } from "@/components/app/deals-browser";
 import { Icon } from "@/components/ui/icon";
-import { dealsWithScenario } from "@/lib/deal-scenarios";
+import { dealsWithScenario, verdictsToday } from "@/lib/deal-scenarios";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 
 export const metadata = { title: "My deals" };
@@ -22,7 +22,9 @@ export default async function DealsPage() {
       })
     : [];
   const withScenario = userId ? await dealsWithScenario(userId, rows.map((d) => d.id)) : new Set<string>();
-  const deals = rows.map((d) => ({ ...d, scenario: withScenario.has(d.id) }));
+  // A deal saved on real sold prices before 2026-11-30 shows the verdict today's rule gives it (lib/deals.ts verdictToday).
+  const today = userId ? await verdictsToday(userId, rows) : new Map<string, string>();
+  const deals = rows.map((d) => ({ ...d, verdict: today.get(d.id) ?? d.verdict, scenario: withScenario.has(d.id) }));
   const anyDemo = deals.some((d) => isDemoProvider(d.provider));
   const anyUntested = deals.some((d) => isUntestedProvider(d.provider));
   // Find deals needs real sold prices: the empty page offers it only where it can search.

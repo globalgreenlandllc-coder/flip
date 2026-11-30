@@ -52,8 +52,8 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
     ? { q: "Where do the comps come from?", a: "From county public records of sold homes, read through a data service. Each sale used is shown with its address, its date and its price, so you can check it. When no sold prices can be found for a house (no address, no record of it, or the month's lookups are used up), nothing is made up in their place: the result says why, shows the photo reading and what the renovation costs, and asks you for the resale value you expect, to finish the math on your own number. The photo reading is always real." }
     : { q: "Where do the comps come from?", a: "Here they are demo data: the sales behind the resale numbers are made up, and every number built on them is marked DEMO. Real recorded-sale data is being connected next, one area at a time. The photo reading is real today." },
   realSales
-    ? { q: "How accurate is the resale value?", a: "Not measured yet. The sold prices are real, but the method that turns them into a resale value after the work (often called ARV, the after-repair value) has not been tested against completed flips in any area, and its adjustment rates are placeholders. So a result built on real sold prices says at its top that it is an estimate, marks every figure that rests on that estimate “est.”, and is never a GO: where the numbers alone would say GO, it says CHECK FIRST. Before that changes in an area, the model is tested against completed flips there: it sees only what was known on purchase day, and its resale value is compared with the actual resale. That measured accuracy will be shown beside every resale value." }
-    : { q: "How accurate is the resale value?", a: "Not measured yet, because this site runs on demo sales. Before real numbers are turned on in an area, the model is tested against completed flips there: it sees only what was known on purchase day, and its resale value after the work (often called ARV, the after-repair value) is compared with the actual resale. That measured accuracy will be shown beside every resale value." },
+    ? { q: "How accurate is the resale value?", a: "Not measured yet. The sold prices are real, but the method that turns them into a resale value after the work (often called ARV, the after-repair value) has not been measured against completed flips yet, and its adjustment rates are placeholders. So each result shows how solid its own comparable sales are: the resale value carries High, Medium or Low confidence, with the reason and a range, and every figure that rests on it is marked “est.”. Where the comparable sales are solid (High or Medium), the verdict is the numbers' own, and can be GO. Where they are weak (Low: fewer than 5 sold homes to compare, their prices 18% or more apart, or a search that had to go past a mile or a year to find them), the offer and the profit are worked from no more than the low end of the range, and where the numbers still work the verdict says CHECK THE COMPS, not GO. Public records do not say what condition a home sold in, so the confidence is Medium at most today. When the model has been tested against completed flips (it sees only what was known on purchase day, and its resale value is compared with the actual resale), that measured accuracy will be shown beside every resale value." }
+    : { q: "How accurate is the resale value?", a: "Not measured yet, because this site runs on demo sales. When the model has been tested against completed flips (it sees only what was known on purchase day, and its resale value after the work, often called ARV, the after-repair value, is compared with the actual resale), that measured accuracy will be shown beside every resale value." },
   realSales
     ? { q: "What is the block's ceiling?", a: "Public records do not say which homes were renovated. So we take the sold homes of similar size found around the house, in its zip code, over the last year and find the price per square foot the dearest tenth of them cleared. When the resale value lands close to that, the report tells you not to put a $60k kitchen in a house that will not pay for it. And when the homes sold right around the house went for more, it says the ceiling is not known instead of guessing. For a real house the ceiling is a guide: it sets the finish level the plan advises and takes no line out of it." }
     : { q: "What is the block's ceiling?", a: "We take every renovated sale in the neighborhood over the last year and find the price per square foot the top decile clears. If the comp math says $700k but the block has never cleared $640k, the report says $640k, and tells you not to put a $60k kitchen in a house that will not pay for it." },
@@ -262,7 +262,7 @@ export default async function Landing() {
               </ul>
               <p className="mx-auto mt-5 max-w-[700px] text-xs leading-relaxed text-[#626a77]" data-hero-honest>
                 {realSales
-                  ? "The photo reading and the sold prices are real. The resale estimate built on them has not been accuracy-tested yet, so a result says it is an estimate and is never a GO: where the numbers alone would say GO, it says CHECK FIRST. Where no sold prices can be found for a house, nothing is made up: you get the photo reading and the renovation's cost, and enter the resale value you expect."
+                  ? "The photo reading and the sold prices are real. The resale value built on them is an estimate, and each result says how solid its own comparable sales are: High, Medium or Low confidence, with a range. Where no sold prices can be found for a house, nothing is made up: you get the photo reading and the renovation's cost, and enter the resale value you expect."
                   : "The photo reading is real; the sales behind the resale numbers are demo data, and every number built on them is marked DEMO."}
               </p>
             </div>
@@ -417,21 +417,21 @@ export default async function Landing() {
                 <strong className="text-[#141820]">Every assumption is yours to change.</strong> The most you can offer comes from the same purchase, renovation, loan and selling-cost math as the profit. Change the target, the loan or the costs and both follow.
               </p>
               <p>
-                <strong className="text-[#141820]">The unknowns stay visible.</strong> A good financial result does not check the house. {realSales ? "Nothing is made up: where no sold prices are found for a house, the result says so and asks for the resale value you expect. And a favorable result on an estimate that has not been accuracy-tested says CHECK FIRST." : "Made-up numbers stay marked DEMO, and a favorable result on an untested estimate says CHECK FIRST."}
+                <strong className="text-[#141820]">The unknowns stay visible.</strong> A good financial result does not check the house. {realSales ? "Nothing is made up: where no sold prices are found for a house, the result says so and asks for the resale value you expect. And where a house's comparable sales are weak, the result is worked from no more than the low end of the resale range, and says CHECK THE COMPS where it would have said GO." : "Made-up numbers stay marked DEMO."}
               </p>
               <p>
                 <strong className="text-[#141820]">The bad case is always run.</strong> Every report tries a lower resale price with more renovation (resale −10%, work +20%), which can turn an attractive margin into a loss, and shows what one more month costs.
               </p>
             </div>
           </div>
-          {/* With real sold prices connected, CHECK FIRST stands where a GO would, until an area's accuracy test is passed. */}
+          {/* With real sold prices connected, CHECK THE COMPS stands where a GO would on weak comparable sales (lib/engine/gate.ts). */}
           <div className="mt-12 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 lg:grid-cols-4" data-verdict-key>
             {(
               [
                 ["GO", "the money works, even with the resale 10% lower and the work 20% higher"],
                 ["TIGHT", "short of the target, or fails that bad-case test"],
                 ["PASS", "you would lose money"],
-                ...(realSales ? ([["CHECK FIRST", "the numbers work; the estimate is not proven here yet"]] as const) : []),
+                ...(realSales ? ([["CHECK THE COMPS", "the numbers work, but the comparable sales are weak"]] as const) : []),
               ] as const
             ).map(([v, t]) => (
               <div key={v} className="flex items-center gap-2.5 rounded-[10px] border border-[#dfe3e8] bg-white px-3 py-2.5">
@@ -447,7 +447,7 @@ export default async function Landing() {
           <div className="mx-auto max-w-2xl text-center">
             <Eyebrow center>Pricing</Eyebrow>
             <H2 className="mt-4">Start free. No card.</H2>
-            <p className="mt-4 leading-relaxed text-[#596170]">{realSales ? `The free plan gives you ${analyses}. Paid plans come later, once the resale estimate has passed its accuracy test and payments are in place.` : `The free plan gives you ${analyses}. Paid plans come later, once real sales data and payments are in place.`}</p>
+            <p className="mt-4 leading-relaxed text-[#596170]">{realSales ? `The free plan gives you ${analyses}. Paid plans come later, once the resale estimate has been measured against completed flips and payments are in place.` : `The free plan gives you ${analyses}. Paid plans come later, once real sales data and payments are in place.`}</p>
           </div>
           <div className="mt-12 rounded-[18px] border-2 border-[#141820] bg-white p-7 sm:p-9" data-free-plan>
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_1.3fr] lg:items-center">

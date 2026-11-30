@@ -18,7 +18,8 @@ export interface MapHome {
   standing: Standing | null;
   maxOffer: number | null;
   /** What similar homes sold for around it, how sure, and from how many sales. */
-  value: { point: number; confidence: string; sales: number } | null;
+  /** `low`, `careful`: the low end of what similar homes sold for, and whether the first look is worked from it (weak comparable sales). */
+  value: { point: number; low?: number; careful?: boolean; confidence: string; sales: number } | null;
   why?: string;
 }
 

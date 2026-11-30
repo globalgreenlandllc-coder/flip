@@ -298,7 +298,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   }
 
   // A result that does not say it is real is treated as a demo. A real one is built on real sold
-  // prices by a method not yet accuracy-tested, and says so at its top. One with no sold prices behind it is neither.
+  // prices: an estimate, which says how solid its own comparable sales are. One with no sold prices behind it is neither.
   const demo = result ? result.demo !== false : false;
   const untested = result ? !demo && isUntestedProvider(result.provider) : false;
   // What the box beside the form says about the listing as this browser read it.

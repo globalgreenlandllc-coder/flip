@@ -16,13 +16,13 @@ export function isDemoProvider(name: string | null | undefined): boolean {
 }
 
 /**
- * Whether a result came from real sold prices that flip's method has not
- * been accuracy-tested on. That is every real result today: no area has
- * passed the test yet. Such a result says so once, at its top, carries a
- * small "est." on every figure that rests on the resale estimate
- * (components/ui/demo.tsx EstMark), and can never be a GO
- * (lib/engine/gate.ts). Until 2026-11-30 each such figure carried the word
- * UNTESTED, which read as "not real" (the owner).
+ * Whether a result came from real sold prices (the estimate built on them
+ * has not been measured against completed flips: the name is from when every
+ * such result said UNTESTED and none was a GO). Since 2026-11-30 such a
+ * result carries a small "est." on every figure that rests on the resale
+ * estimate (components/ui/demo.tsx EstMark) and says how solid its own
+ * comparable sales are; its verdict is the numbers' own where they are
+ * solid, and CHECK THE COMPS where they are weak (lib/engine/gate.ts).
  */
 export function isUntestedProvider(name: string | null | undefined): boolean {
   return name === "rentcast";
@@ -49,10 +49,12 @@ export const NEEDS_RESALE = "NEEDS RESALE";
  * While this server has only made-up market data, nothing it saves can be
  * anything but a demo, whatever the browser says. With real data connected,
  * the browser's word is all there is for a result it computed earlier. It
- * may say the result was built on real sold prices: then the result is
- * marked UNTESTED wherever it is shown, and can never be a GO (no area has
- * passed its accuracy test). Whatever else it says, the result is saved as a
- * demo and marked DEMO. So nothing can be saved that a screen would show as
+ * may say the result was built on real sold prices: then the result says it
+ * is an estimate wherever it is shown, and is put through the gate again
+ * before it is stored, so weak comparable sales are never kept as a GO. It may hold no sold prices at all: then it is
+ * worked out again from its base before it is stored, on the person's own
+ * resale value or none yet, and can never be a GO either. Whatever else it
+ * says, the result is saved as a demo and marked DEMO. So nothing can be saved that a screen would show as
  * a verdict with no mark on it.
  */
 export function providerToSave(claimed: unknown, verdict: unknown, realDataOn: boolean): "synthetic" | "rentcast" | "none" | null {
@@ -61,7 +63,10 @@ export function providerToSave(claimed: unknown, verdict: unknown, realDataOn: b
   // they are stored (app/app/deals/actions.ts), so a GO cannot be saved from it either.
   if (realDataOn && claimed === "none") return verdict === "GO" ? null : "none";
   if (!(realDataOn && claimed === "rentcast")) return "synthetic";
-  return verdict === "GO" ? null : "rentcast";
+  // A result on real sold prices may be a GO since 2026-11-30 (where its comparable sales are solid). Whether THIS one
+  // may is not the browser's to say: the action that saves it puts the report through the gate again first
+  // (lib/engine/gate.ts withGate, app/app/deals/actions.ts), so weak comparable sales are never stored as a GO.
+  return "rentcast";
 }
 
 export const DEMO_WARNING = {
@@ -70,14 +75,16 @@ export const DEMO_WARNING = {
   list: "Demo numbers. Deals marked DEMO were worked out from made-up sales and property records, so their resale value, max offer, profit and verdict are not real. Analyze the same house again to replace them: RenoFlip no longer fills in made-up sales.",
 };
 
-/** The one note at the top of a result built on real sold prices (the owner's wording, 2026-11-30). */
+/**
+ * What a result on real sold prices says of itself (2026-11-30, "Confidence per house"): nothing in a box and no line
+ * about an accuracy test. Each result shows how solid its own comparable sales are (lib/engine/confidence.ts), and its
+ * figures carry "est.". That the method has not been measured against completed flips is said in the FAQ and the
+ * README, where it belongs to every result alike.
+ */
 export const REAL_NOTE = {
-  analysis: "Estimate from real sold prices near this house. Check the comps before you offer.",
-  /** Added where the resale is what the planned work reaches, worked out with placeholder shares of what each part adds. */
-  plan: "The resale after this plan is an estimate of what the work adds, from placeholder rates.",
-  list: "Deals marked est. are estimates from real sold prices. The estimate has not been accuracy-tested yet, so none of them is a GO.",
+  list: "Deals marked est. are estimates from real sold prices. Each one says how solid its own comparable sales are.",
   /** What "est." means, for a title or a screen reader. */
-  mark: "An estimate from real sold prices; not yet accuracy-tested for this area",
+  mark: "An estimate, worked from real sold prices near the house",
 };
 
 /** What a result with no sold prices behind it says of itself. */
@@ -90,6 +97,6 @@ export const NO_SALES_NOTE = {
 /** The longer account of a result on real sold prices: what the API sends as its `warning`, and what an export says. */
 export const UNTESTED_WARNING = {
   analysis:
-    "Estimate from real sold prices near this house; check the comps before you offer. The property record and the sold homes behind this result are real public records. The method that turns them into a resale value has not been tested against real completed flips in this area yet, and its adjustment rates are placeholders, so no result is a GO until the area passes its accuracy test.",
+    "An estimate from real sold prices near this house. The property record and the sold homes behind this result are real public records; the method that turns them into a resale value has not been measured against completed flips yet, and its adjustment rates are placeholders. The result says how solid its own comparable sales are (its confidence): where they are weak, the offer and the profit are worked from no more than the low end of the resale range, and where the numbers still work the verdict says CHECK THE COMPS, not GO.",
   list: REAL_NOTE.list,
 };

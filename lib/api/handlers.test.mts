@@ -840,21 +840,22 @@ function withRentcast(records: Record<string, unknown>[], budget: Partial<DataBu
 /** A listing page a person pasted for the house the fixtures are about. */
 const PASTED = { url: "", fetched: true, address: SUBJECT_ADDRESS, price: 250_000, beds: 3, baths: 2, sqft: 1_800, photos: [] as string[] };
 
-test("analyze with real sold prices: the result says it is an untested estimate, names where its numbers came from, and is not a GO", async () => {
+test("analyze with real sold prices: the result says it is an estimate, names where its numbers came from, and is a GO where the numbers work and the comparable sales are solid", async () => {
   const r = withRentcast([subjectRecord(), ...soldHomes(40)]);
   const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });
   assert.equal(res.status, 200);
   assert.deepEqual([res.body.provider, res.body.demo, res.body.untested, res.body.fallback], ["rentcast", false, true, undefined]);
-  // The owner's one line first (2026-11-30), then what it rests on and that it is never a GO.
-  assert.match(res.body.warning, /^Estimate from real sold prices near this house; check the comps before you offer\. /);
-  assert.match(res.body.warning, /has not been tested against real completed flips in this area yet.+no result is a GO until the area passes its accuracy test\.$/);
+  // What it rests on, and what weak comparable sales would change; nothing of an accuracy test or a GO withheld.
+  assert.match(res.body.warning, /^An estimate from real sold prices near this house\. /);
+  assert.match(res.body.warning, /The result says how solid its own comparable sales are \(its confidence\)/);
+  assert.doesNotMatch(res.body.warning, /is a GO|accuracy test|in this area yet/);
 
-  // At $250,000 against half-million-dollar sales the deal math says GO. It may not be given yet.
+  // At $250,000 against half-million-dollar sales the deal math says GO, and the comparable sales are solid (Medium:
+  // public records never say what condition a home sold in, so never High). The GO is given (2026-11-30).
   const { deal, arv, subject } = res.body.report;
-  assert.equal(deal.verdict, "CHECK FIRST");
-  assert.deepEqual(deal.withheld?.map((w) => w.code), ["AREA_UNTESTED"]);
-  assert.ok(deal.profit > DEFAULT_TARGET && deal.worstCaseProfit > 0, "the numbers themselves are untouched");
-  assert.match(res.body.report.narrative[0], /^VERDICT: CHECK FIRST\./);
+  assert.deepEqual([arv.confidence, deal.verdict, deal.withheld, deal.careful], ["MEDIUM", "GO", undefined, undefined]);
+  assert.ok(deal.profit > DEFAULT_TARGET && deal.worstCaseProfit > 0);
+  assert.match(res.body.report.narrative[0], /^VERDICT: GO\./);
 
   // Built on the real record and real sales: addresses a reader can look up, no made-up condition, no made-up time drift.
   assert.equal(arv.conditionKnown, false);
@@ -953,13 +954,19 @@ test("a deployment with no data provider is a demo, as before: made-up sales, ma
 });
 
 test("analyze with real sold prices: a house nothing can be compared with ends before the AI, for free, and says so plainly", async () => {
-  // Two sold homes are a value of sorts: given, marked low-confidence, and for two reasons not a GO.
+  // Two sold homes are a value of sorts: given, marked low-confidence, worked from the low end of its range, and where
+  // the numbers still work the verdict is CHECK THE COMPS, never GO.
   const few = withRentcast([subjectRecord(), ...soldHomes(2)]);
   const thin = await few.analyze({ listing: PASTED, photos: HOUSE.photos });
   assert.equal(thin.status, 200);
-  assert.deepEqual([thin.body.report.arv.comps.length, thin.body.report.arv.confidence, thin.body.report.deal.verdict], [2, "LOW", "CHECK FIRST"]);
-  assert.deepEqual(thin.body.report.deal.withheld?.map((w) => w.code), ["AREA_UNTESTED", "LOW_CONFIDENCE"]);
-  assert.ok(thin.body.report.riskFlags.some((f) => f.code === "LOW_CONFIDENCE"));
+  const weak = thin.body.report;
+  assert.deepEqual([weak.arv.comps.length, weak.arv.confidence, weak.deal.verdict], [2, "LOW", "CHECK THE COMPS"]);
+  assert.deepEqual(weak.deal.withheld?.map((w) => w.code), ["LOW_CONFIDENCE"]);
+  assert.match(weak.deal.decidingFactor, /Check the comps before you offer: there are only 2 comparable sales\.$/);
+  assert.ok(weak.riskFlags.some((f) => f.code === "LOW_CONFIDENCE"));
+  // Never the middle of the range: the resale the offer rests on is the range's low end.
+  assert.ok(weak.deal.arv <= weak.arv.low + 0.5, `resale ${weak.deal.arv}, low end ${weak.arv.low}, middle ${weak.arv.point}`);
+  if (weak.arv.low < weak.arv.point - 0.5) assert.deepEqual(weak.deal.careful, { low: weak.arv.low, middle: weak.arv.point, high: weak.arv.high });
 
   // None at all is no value.
   const r = withRentcast([subjectRecord()]);
