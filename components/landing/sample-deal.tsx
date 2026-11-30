@@ -5,6 +5,7 @@ import Link from "next/link";
 import { wholeOffer } from "@/lib/engine/deal";
 import { dealSentences, dealStanding, meetsTarget, offerGap, toneOf, toneWords, type Standing, type ToneInput } from "@/lib/engine/deal-line";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
+import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, termsFromMoney } from "@/lib/engine/money";
 import { liveNumbers, type StudioInputs } from "@/lib/engine/studio";
 import type { DealResult } from "@/lib/engine/types";
 import { Icon } from "@/components/ui/icon";
@@ -15,7 +16,9 @@ import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
  * levels, a price slider and a crew-cost toggle. Only the inputs below are hand-picked. Everything shown is worked out
  * and worded by what a result's own screen uses, so the sample cannot say a thing a result would not:
  *
- *   - the figures: lib/engine/studio.ts liveNumbers, on lib/engine/deal.ts, with the default terms;
+ *   - the figures: lib/engine/studio.ts liveNumbers, on lib/engine/deal.ts, with the terms a person who has saved
+ *     no numbers of their own gets: the typical lender, closing and holding numbers, line by line
+ *     (lib/engine/money.ts TYPICAL_MONEY), for a house in Washington;
  *   - the offer: lib/engine/deal.ts wholeOffer (whole dollars, rounded down), and how the price stands against it:
  *     lib/engine/deal-line.ts offerGap;
  *   - where the deal stands, its colour and its words: lib/engine/deal-line.ts dealStanding, toneOf, toneWords, with
@@ -48,7 +51,7 @@ const STRATEGIES: Strategy[] = [
   { id: "ready", name: "Market-ready", rehab: 58_000, arv: 635_000, months: 5 },
   { id: "premium", name: "Premium", rehab: 97_000, arv: 655_000, months: 7 },
 ];
-/** The sample's asking price, and where the slider starts: with RenoFlip's default terms, the market-ready sample's downside is just positive here. */
+/** The sample's asking price, and where the slider starts: with the typical numbers, the market-ready sample's downside is just positive here. */
 const ASKING = 410_000;
 const MIN = 350_000;
 const MAX = 500_000;
@@ -96,17 +99,22 @@ const toneInput = (deal: DealResult): ToneInput => ({ profit: deal.profit, targe
 /** The sample at a price, a renovation level and a crew: every figure from the result screen's own function (liveNumbers). */
 function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const rehab = Math.round(strategy.rehab * (crew ? CREW : 1));
+  // What a person with no numbers of their own gets (lib/numbers/terms.ts): the typical ones, itemised, or the six
+  // rough numbers when that switch is off. The hold is the sample's own for its level of work.
+  const typical = TYPICAL_FOR_EVERYONE ? termsFromMoney(TYPICAL_MONEY, { months: strategy.months, house: { washington: true }, from: "typical" }) : null;
+  const terms = typical ?? T;
   const inputs: StudioInputs = {
     purchase: price,
     months: strategy.months,
-    targetProfit: T.targetProfit,
-    rate: T.financing.rate,
-    ltc: T.financing.ltc,
-    points: T.financing.points,
-    monthlyHolding: T.monthlyHolding,
-    closingBuyPct: T.closingBuyPct,
-    closingSellPct: T.closingSellPct,
-    reserve: T.hiddenRiskReserve,
+    targetProfit: terms.targetProfit,
+    rate: terms.financing.rate,
+    ltc: terms.financing.ltc,
+    points: terms.financing.points,
+    monthlyHolding: terms.monthlyHolding,
+    closingBuyPct: terms.closingBuyPct,
+    closingSellPct: terms.closingSellPct,
+    reserve: terms.hiddenRiskReserve,
+    ...(typical ? { money: typical.money, house: typical.house } : {}),
   };
   const live = liveNumbers(rehab, strategy.arv, inputs, ASKING);
   const { deal } = live;
@@ -114,7 +122,9 @@ function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const downside = deal.worstCaseProfit;
   const downsideLater = live.downsideWithMonth;
   const otherCosts = deal.holdingCost + deal.financingCost + deal.closingBuy + deal.closingSell;
-  return { strategy, target: inputs.targetProfit, deal, standing: dealStanding(toneInput(deal)), rehab, reserve: deal.rehabWithReserve - rehab, cash: live.cashNeeded, otherCosts, downside, monthCost: downside - downsideLater, downsideLater };
+  // The month's cost as the difference of the two figures shown, in whole dollars, so the sentence that names all
+  // three adds up as it is read.
+  return { strategy, target: inputs.targetProfit, deal, standing: dealStanding(toneInput(deal)), rehab, reserve: deal.rehabWithReserve - rehab, cash: live.cashNeeded, otherCosts, downside, monthCost: Math.round(downside) - Math.round(downsideLater), downsideLater };
 }
 
 interface Sample {

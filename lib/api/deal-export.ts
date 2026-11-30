@@ -83,6 +83,10 @@ function dealPart(deal: Report["deal"]) {
     downsideProfit: deal.worstCaseProfit,
     decidingFactor: deal.decidingFactor,
     withheld: (deal.withheld ?? []).map((r) => r.message),
+    // A deal worked out from itemised numbers (My numbers, 2026-11-30): every line, as the screen's full deal math
+    // shows it, and whose numbers they are. Null for a deal worked out with the six rough numbers.
+    numbers: deal.terms?.money ? (deal.terms.moneyFrom ?? "typical") : null,
+    lines: deal.lines ?? null,
   };
 }
 
@@ -95,6 +99,12 @@ function marks(x: ExportInput): string[] {
   if (estimate) out.push("ESTIMATE: what a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
   if (x.plan || x.scenario?.advisor) out.push("Costs are placeholder contractor rates for the Seattle area, not quotes for this house.");
   if (x.scenario?.advisor?.reviewOpen) out.push("Scope changed: review the resale. The renovation scope was changed and the resale the scenario is worked on has not been confirmed for it.");
+  // What the lender's terms and the buying, holding and selling costs are: the person's own, or typical starting points.
+  const shown = x.scenario?.shown ?? x.report.deal;
+  if (shown.lines) {
+    const whose = x.scenario?.inputs.money && x.report.deal.terms?.money && JSON.stringify(x.scenario.inputs.money) !== JSON.stringify(x.report.deal.terms.money) ? "as changed for this deal" : (shown.terms?.moneyFrom ?? x.report.deal.terms?.moneyFrom) === "mine" ? "the person's own (My numbers)" : "typical starting points, not quotes or a fee schedule";
+    out.push(`The lender's terms and the buying, holding and selling costs are ${whose}; each line is under "lines".${shown.lines.sell.excise.washington ? " Washington's state excise tax is worked out from the sale price by the Department of Revenue's graduated table." : ""}`);
+  }
   out.push("Every figure is before income tax. A GO is a modelled result on these inputs, not an appraisal, an inspection or a lender's approval.");
   return out;
 }

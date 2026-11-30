@@ -26,6 +26,8 @@ export const WORKSPACE: Item[] = [
 ];
 export const TOOLS: Item[] = [
   { href: "/app/quick", label: "Quick numbers", icon: "calculator" },
+  // How the person pays for a flip and what it costs them to buy, hold and sell (lib/numbers).
+  { href: "/app/numbers", label: "My numbers", icon: "sliders" },
   { href: "/app/extension", label: "Browser button", icon: "puzzle" },
 ];
 /**

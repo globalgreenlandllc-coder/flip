@@ -15,6 +15,7 @@
  */
 import type { DealInputs, DealResult, GateReason, Report } from "./types";
 import { costsAt, evaluateDeal } from "./deal";
+import { clampMoney, isWashingtonZip, sameMoney, type HouseMoney, type MoneyTerms } from "./money";
 import { gateReasons, resaleAboveFullReason, withReasons } from "./gate";
 
 /** What the person can change in PR 1 of Deal Studio. Rates are fractions (0.11 = 11%). */
@@ -39,10 +40,27 @@ export interface StudioInputs {
   closingSellPct: number;
   /** The reserve added to the renovation for what photos cannot show. */
   reserve: number;
+  /**
+   * The itemised money of the deal (2026-11-30, lib/engine/money.ts), for a deal worked out with it. With it, the
+   * rate, loan-to-cost, points, monthly holding and the two closing shares above are mirrors and count for nothing.
+   */
+  money?: MoneyTerms;
+  /** What the house says about its costs. Not the person's to change: the server takes it from the deal, never from the browser. */
+  house?: HouseMoney;
+  /**
+   * The months follow the renovation scope (lib/engine/advisor.ts scopeInputs): the analysis' own scope is held
+   * `months` here (the analysis' months), and any other scope takes the months the person's numbers give its kind of
+   * work, so interest and holding follow the plan. Set only by the Studio's screen while the person has not moved the
+   * timeline themselves; never stored, and the server ignores it (it is sent the months already worked out).
+   */
+  follow?: { months: number };
 }
 
+/** The inputs that are plain numbers (everything but the itemised money, the house's facts and the months' rule). */
+export type StudioNumber = Exclude<keyof StudioInputs, "money" | "house" | "follow">;
+
 /** The range each input may take: the sliders' and fields' bounds, and what the server accepts (lib/api/scenario.ts). */
-export const STUDIO_BOUNDS: Record<keyof StudioInputs, { min: number; max: number }> = {
+export const STUDIO_BOUNDS: Record<StudioNumber, { min: number; max: number }> = {
   purchase: { min: 0, max: 50_000_000 },
   months: { min: 1, max: 36 },
   targetProfit: { min: 0, max: 10_000_000 },
@@ -55,7 +73,7 @@ export const STUDIO_BOUNDS: Record<keyof StudioInputs, { min: number; max: numbe
   reserve: { min: 0, max: 1 },
 };
 
-export const STUDIO_KEYS = Object.keys(STUDIO_BOUNDS) as (keyof StudioInputs)[];
+export const STUDIO_KEYS = Object.keys(STUDIO_BOUNDS) as StudioNumber[];
 
 /** Each input held inside its bounds; months a whole number. */
 export function clampInputs(x: StudioInputs): StudioInputs {
@@ -66,12 +84,14 @@ export function clampInputs(x: StudioInputs): StudioInputs {
     out[k] = Math.min(max, Math.max(min, v));
   }
   out.months = Math.round(out.months);
+  if (out.money) out.money = clampMoney(out.money);
+  else delete out.money;
   return out;
 }
 
 /** Two sets of inputs that work out the same deal (to the cent, and to a ten-thousandth of a rate). */
 export function sameInputs(a: StudioInputs, b: StudioInputs): boolean {
-  return STUDIO_KEYS.every((k) => Math.abs(a[k] - b[k]) < (k === "purchase" || k === "targetProfit" || k === "monthlyHolding" ? 0.005 : 0.000_05));
+  return STUDIO_KEYS.every((k) => Math.abs(a[k] - b[k]) < (k === "purchase" || k === "targetProfit" || k === "monthlyHolding" ? 0.005 : 0.000_05)) && sameMoney(a.money, b.money);
 }
 
 /** A result's deal as Deal Studio can work it again, or why it cannot. */
@@ -99,6 +119,7 @@ export function studioBase(report: Report | null | undefined): StudioBase {
     closingBuyPct: t.closingBuyPct,
     closingSellPct: t.closingSellPct,
     reserve: t.hiddenRiskReserve,
+    ...(t.money ? { money: clampMoney(t.money), ...(t.house ? { house: t.house } : {}) } : {}),
   };
   if (!STUDIO_KEYS.every((k) => Number.isFinite(inputs[k])) || !Number.isFinite(t.rehab)) return { editable: false, why: "numbers-differ" };
   const again = evaluateDeal(deal.arv, dealInputs(t.rehab, inputs));
@@ -118,7 +139,23 @@ export function dealInputs(rehab: number, x: StudioInputs): DealInputs {
     closingBuyPct: x.closingBuyPct,
     closingSellPct: x.closingSellPct,
     targetProfit: x.targetProfit,
+    ...(x.money ? { money: x.money, ...(x.house ? { house: x.house } : {}) } : {}),
   };
+}
+
+/** What a report itself says about its house's costs, for a deal that kept none: its state (from its zip code) and the day it was analysed. */
+export function houseOfReport(report: Pick<Report, "subject" | "asOf">): HouseMoney {
+  const washington = isWashingtonZip(report.subject?.submarket);
+  return { ...(washington === undefined ? {} : { washington }), asOf: report.asOf };
+}
+
+/**
+ * A deal taken over to a person's current numbers ("Work it again with my current numbers"): the price and the
+ * timeline stay; the reserve and the target become the person's; the house's facts are the deal's own.
+ */
+export function withMoney(x: StudioInputs, money: MoneyTerms, house?: HouseMoney): StudioInputs {
+  const h = x.house ?? house;
+  return clampInputs({ ...x, reserve: money.reserve, targetProfit: money.target.dollars, money, ...(h ? { house: h } : {}) });
 }
 
 export interface LiveNumbers {
@@ -150,11 +187,11 @@ export const isAskingPrice = (price: number, asking: number | undefined) => aski
 export function liveNumbers(rehab: number, resale: number, x: StudioInputs, asking?: number): LiveNumbers {
   const d = dealInputs(rehab, x);
   const deal = evaluateDeal(resale, d, { price: isAskingPrice(x.purchase, asking) ? "Asking" : "Your price" });
-  const loan = x.ltc * (x.purchase + deal.rehabWithReserve);
-  const cashNeeded = deal.totalCost - deal.closingSell - loan;
+  const cashNeeded = deal.lines ? deal.lines.cashNeeded : deal.totalCost - deal.closingSell - x.ltc * (x.purchase + deal.rehabWithReserve);
   const longer = { ...d, holdingMonths: x.months + 1 };
   const month = costsAt(x.purchase, resale, deal.rehabWithReserve, longer).profit;
-  const downsideWithMonth = costsAt(x.purchase, resale * 0.9, deal.rehabWithReserve * 1.2, longer).profit;
+  // The downside: the loan was sized on the resale and the renovation expected (deal.ts).
+  const downsideWithMonth = costsAt(x.purchase, resale * 0.9, deal.rehabWithReserve * 1.2, longer, { resale, rehab: deal.rehabWithReserve }).profit;
   return {
     deal,
     margin: ratio(deal.profit, resale),

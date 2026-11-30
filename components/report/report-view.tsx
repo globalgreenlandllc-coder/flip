@@ -1,4 +1,5 @@
 import type { GateReason, PropertyFacts, Report, RiskFlag } from "@/lib/engine/types";
+import { MoneyLinesTable } from "@/components/numbers/lines-table";
 import { resaleWords } from "./resale";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectKey, SubjectSources } from "@/lib/listing/subject";
@@ -334,9 +335,18 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
       <div className="card p-5" data-deal-table>
         <Row k="Purchase price" v={money(deal.purchasePrice)} />
         <Row k="Renovation, with a reserve" v={money(deal.rehabWithReserve)} />
-        <Row k="Holding (taxes, insurance, utilities)" v={money(deal.holdingCost)} />
-        <Row k="Loan interest and points" v={money(deal.financingCost)} />
-        <Row k="Buying and selling costs" v={money(deal.closingBuy + deal.closingSell)} />
+        {deal.lines ? (
+          // Worked out line by line from the person's numbers (lib/engine/money.ts): every line is shown.
+          <div className="my-2 rounded-[12px] border border-ink-200 px-4 py-1" data-deal-table-lines>
+            <MoneyLinesTable lines={deal.lines} />
+          </div>
+        ) : (
+          <>
+            <Row k="Holding (taxes, insurance, utilities)" v={money(deal.holdingCost)} />
+            <Row k="Loan interest and points" v={money(deal.financingCost)} />
+            <Row k="Buying and selling costs" v={money(deal.closingBuy + deal.closingSell)} />
+          </>
+        )}
         <div className="my-2 border-t border-ink-200" />
         <Row k="Total project cost" v={money(deal.totalCost)} bold />
         <Row k={resaleWords(deal).label} v={money(deal.arv)} />

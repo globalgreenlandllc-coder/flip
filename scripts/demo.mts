@@ -1,19 +1,27 @@
 /**
- * End-to-end demo on synthetic data:  npm run demo [askingPrice]
+ * End-to-end demo on synthetic data:  npm run demo [askingPrice] [rough]
+ *
+ * The deal's money is what a person who has saved no numbers of their own gets in the app (lib/numbers/terms.ts): the
+ * typical lender, closing and holding numbers, line by line, or the six rough numbers when that switch is off.
+ * `rough` as the second argument works it out with the six rough numbers whatever the switch says.
  */
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, fmt, wholeOffer } from "../lib/engine/index.ts";
+import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, fmt, rehabFromCondition, wholeOffer } from "../lib/engine/index.ts";
 import { generateMarketData } from "../lib/engine/synthetic.ts";
+import { TYPICAL_NUMBERS, dealTermsFor } from "../lib/numbers/terms.ts";
 
 const askingPrice = Number(process.argv[2] ?? 749_000);
+const rough = process.argv[3] === "rough";
 const asOf = "2026-09-01";
 const { subject, sales } = generateMarketData({ seed: 42, count: 600, asOf });
+const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
+const terms = rough ? DEFAULT_DEAL_TERMS : dealTermsFor(TYPICAL_NUMBERS, { rehab: typicalRehab, sqft: subject.sqft, house: { zip: subject.submarket, asOf } });
 
 const report = evaluate({
   subject,
   sales,
   asOf,
   config: DEFAULT_MARKET_CONFIG,
-  deal: { ...DEFAULT_DEAL_TERMS, askingPrice },
+  deal: { ...terms, askingPrice },
 });
 
 const { arv, deal } = report;
@@ -50,7 +58,17 @@ line(`  Financing     $${fmt(deal.financingCost)}`);
 line(`  Closing       $${fmt(deal.closingBuy + deal.closingSell)}`);
 line(`  All-in        $${fmt(deal.totalCost)}`);
 line(`  Profit        $${fmt(deal.profit)}   ROI on cash ${Number.isNaN(deal.roi) ? "n/a" : (deal.roi * 100).toFixed(0) + "%"}`);
-line(`  Max offer     $${fmt(wholeOffer(deal.maxAllowableOffer))} at $${fmt(DEFAULT_DEAL_TERMS.targetProfit)} target`);
+line(`  Max offer     $${fmt(wholeOffer(deal.maxAllowableOffer))} at $${fmt(deal.targetProfit ?? terms.targetProfit)} target`);
+if (deal.lines) {
+  const L = deal.lines;
+  line(`  Line by line (typical numbers, ${L.hold.months} months):`);
+  line(`    Loan $${fmt(L.loan.amount)} (decided by ${L.loan.binding === "resale" ? "the limit against the resale" : "the shares of price and work"}), down payment $${fmt(L.loan.downPayment)}`);
+  line(`    Lender: interest $${fmt(L.lender.interest)}, points $${fmt(L.lender.points)}, fees $${fmt(L.lender.flatFees + L.lender.drawFees)}`);
+  line(`    Buying: escrow $${fmt(L.buy.escrow)}, title $${fmt(L.buy.title)}, other $${fmt(L.buy.other)}`);
+  line(`    Holding a month: tax $${fmt(L.hold.tax)} (${L.hold.taxFrom}), insurance $${fmt(L.hold.insurance)}, utilities $${fmt(L.hold.utilities)}`);
+  line(`    Selling: agents $${fmt(L.sell.commission)}, excise $${fmt(L.sell.excise.total)}${L.sell.excise.washington ? ` (Washington's table, closing ${L.sell.excise.closing})` : ""}, escrow $${fmt(L.sell.escrow)}, title $${fmt(L.sell.title)}`);
+  line(`    Cash needed $${fmt(L.cashNeeded)}`);
+}
 line();
 line(`SENSITIVITY (profit)`);
 line(`               rehab +0%     +10%      +20%`);

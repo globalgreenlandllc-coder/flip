@@ -31,7 +31,11 @@ export function evaluate(opts: EvaluateOptions): Report {
   const { subject, sales, asOf, config } = opts;
   const tiers = opts.tiers ?? RELAXATION_TIERS;
   const arv = estimateArv(subject, sales, asOf, config, { tiers });
-  const rehab = rehabFromCondition(subject.condition, subject.sqft, config);
+  // The renovation priced from the house's condition, at typical prices or at the person's crew's (DealInputs.crew).
+  // A renovation the caller gives is theirs as given: the crew is not taken off it again.
+  const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, config);
+  const crewOff = opts.deal.rehab === undefined && typeof opts.deal.crew === "number" && Number.isFinite(opts.deal.crew) ? 1 - opts.deal.crew : 1;
+  const rehab = crewOff === 1 ? typicalRehab : { low: typicalRehab.low * crewOff, likely: typicalRehab.likely * crewOff, high: typicalRehab.high * crewOff };
   const dealInputs: DealInputs = { ...opts.deal, rehab: opts.deal.rehab ?? rehab.likely };
   // The value the deal is worked out on: what the planned work reaches, or else the fully renovated value.
   const afterPlan = opts.resale && Number.isFinite(opts.resale.afterPlan) && Number.isFinite(arv.point) ? Math.min(opts.resale.afterPlan, arv.point) : null;
@@ -149,7 +153,7 @@ export function evaluate(opts: EvaluateOptions): Report {
   narrative.push(
     `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against ${resaleName} $${fmt(deal.arv)}.`,
   );
-  narrative.push(`Max allowable offer at $${fmt(dealInputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`);
+  narrative.push(`Max allowable offer at $${fmt(deal.targetProfit ?? dealInputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`);
 
   return { subject, asOf, arv, rehab, deal, riskFlags, narrative };
 }

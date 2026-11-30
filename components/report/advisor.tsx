@@ -139,7 +139,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
         })}
       </div>
       <p className="-mt-2 text-xs text-ink-500" data-approaches-note>
-        The cards use the standard costs{a.state.crewPct > 0 ? `, less your crew's ${Math.round(a.state.crewPct * 1000) / 10}%` : ""}; a cost you type for a line counts in the plan below, not on the cards.
+        The cards use the standard costs{a.state.crewPct > 0 ? `, less your crew's ${Math.round(a.state.crewPct * 1000) / 10}%` : a.state.crewPct < 0 ? `, plus ${Math.round(-a.state.crewPct * 1000) / 10}% for your crew` : ""}; a cost you type for a line counts in the plan below, not on the cards.
       </p>
 
       <div className="flex flex-wrap items-start gap-4 rounded-[14px] border border-ink-200 bg-white p-5" data-best>
@@ -277,7 +277,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
             <p className="mt-0.5 text-sm text-ink-500">You know your crew. Leave, refresh or replace each part, and put your own numbers in. A cost never moves the resale; a change of scope asks you to review it.</p>
           </div>
           <div className="w-52">
-            <NumberField id="advisor-crew" label="My crew is cheaper by" unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}%; lowers the costs you did not type`} />
+            <NumberField id="advisor-crew" label="My crew is cheaper by" unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); moves the costs you did not type. It starts from My numbers.`} />
           </div>
         </div>
 

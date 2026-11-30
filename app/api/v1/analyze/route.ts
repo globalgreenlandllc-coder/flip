@@ -11,6 +11,7 @@ import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { analyzePhotos } from "@/lib/vision/analyze-photos";
 import { fetchPhotos } from "@/lib/vision/fetch-photo";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
+import { numbersOf } from "@/lib/numbers/store";
 
 export const maxDuration = 120;
 
@@ -30,4 +31,6 @@ export const POST = createAnalyzeHandler({
   readPhotos: analyzePhotos,
   // Each listing photo read is signed for the person, so their room views can show it and have it pictured.
   photoKey: () => listingPhotoKey(),
+  // The person's own lender, closing and holding numbers ("My numbers"), or the typical ones.
+  numbers: (userId) => numbersOf(userId),
 });

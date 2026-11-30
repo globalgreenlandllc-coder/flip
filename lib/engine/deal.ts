@@ -1,4 +1,5 @@
 import type { DealInputs, DealResult, SensitivityCell, Verdict } from "./types";
+import { moneyCosts, solveOffer, targetFor, type MoneyLines } from "./money";
 
 const ARV_SHOCKS = [0, -0.05, -0.1];
 const REHAB_SHOCKS = [0, 0.1, 0.2];
@@ -11,6 +12,8 @@ interface Costs {
   closingSell: number;
   total: number;
   profit: number;
+  /** Every line, when the deal carries itemised terms (DealInputs.money). */
+  lines?: MoneyLines;
 }
 
 /** Financing cost as a fraction of the financed amount over the hold. */
@@ -18,7 +21,21 @@ function financingFactor(d: DealInputs): number {
   return (d.financing.rate * d.holdingMonths) / 12 + d.financing.points;
 }
 
-export function costsAt(purchase: number, arv: number, rehab: number, d: DealInputs): Costs {
+/**
+ * Every cost of the deal at a price, a resale and a renovation (the reserve already in it).
+ *
+ * Two ways of working it out, and a deal is always one or the other:
+ *  - with itemised terms (`d.money`, lib/engine/money.ts): each line from the person's own numbers. `sizedOn`, when
+ *    the sale or the work is being stressed, is the resale and renovation the loan was sized on;
+ *  - without them: the six rough numbers every deal had before 2026-11-30, exactly as they were, so a deal saved
+ *    with them works out the same for ever.
+ */
+export function costsAt(purchase: number, arv: number, rehab: number, d: DealInputs, sizedOn?: { resale: number; rehab: number }): Costs {
+  if (d.money) {
+    const lines = moneyCosts(purchase, arv, rehab, d.holdingMonths, d.money, d.house, sizedOn);
+    // The partner's share is counted with the costs, so profit is always the resale less the total.
+    return { rehab, holding: lines.hold.total, financing: lines.lender.total, closingBuy: lines.buy.total, closingSell: lines.sell.total, total: lines.costs + lines.partner.cut, profit: lines.profit, lines };
+  }
   const f = financingFactor(d);
   const holding = d.monthlyHolding * d.holdingMonths;
   const financing = f * d.financing.ltc * (purchase + rehab);
@@ -28,14 +45,21 @@ export function costsAt(purchase: number, arv: number, rehab: number, d: DealInp
   return { rehab, holding, financing, closingBuy, closingSell, total, profit: arv - total };
 }
 
+/** The profit the deal must clear: its dollars, or with itemised terms the greater of them and the share of the resale. */
+export function dealTarget(arv: number, d: DealInputs): number {
+  return d.money ? targetFor(d.targetProfit, d.money, arv) : d.targetProfit;
+}
+
 /**
- * Max allowable offer, solved in closed form. Financing and buy-side
- * closing both scale with purchase price, so the equation is circular;
- * rearranging profit = target for P gives:
+ * Max allowable offer. With the six rough numbers it is solved in closed form: financing and buy-side closing both
+ * scale with purchase price, so the equation is circular; rearranging profit = target for P gives:
  *
  *   P = [ARV(1 - cs) - rehab(1 + f*ltc) - holding - target] / (1 + cb + f*ltc)
+ *
+ * With itemised terms there is no such formula (money.ts solveOffer): it is found by halving.
  */
 export function maxAllowableOffer(arv: number, rehab: number, d: DealInputs): number {
+  if (d.money) return solveOffer(arv, rehab, d.holdingMonths, d.money, d.house ?? {}, dealTarget(arv, d));
   const f = financingFactor(d);
   const holding = d.monthlyHolding * d.holdingMonths;
   const numerator =
@@ -60,13 +84,16 @@ export const wholeOffer = (maxOffer: number): number => Math.floor(maxOffer);
 export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string } = {}): DealResult {
   const Price = opts.price ?? "Asking";
   const rehab = d.rehab * (1 + d.hiddenRiskReserve);
+  const target = dealTarget(arv, d);
   const base = costsAt(d.askingPrice, arv, rehab, d);
   const mao = maxAllowableOffer(arv, rehab, d);
 
   const sensitivity: SensitivityCell[] = [];
+  // A sale for less, or work that runs over: the loan was sized on the resale and the renovation expected.
+  const sizedOn = { resale: arv, rehab };
   for (const a of ARV_SHOCKS) {
     for (const r of REHAB_SHOCKS) {
-      const c = costsAt(d.askingPrice, arv * (1 + a), rehab * (1 + r), d);
+      const c = costsAt(d.askingPrice, arv * (1 + a), rehab * (1 + r), d, sizedOn);
       sensitivity.push({ arvDeltaPct: a, rehabDeltaPct: r, profit: c.profit });
     }
   }
@@ -74,8 +101,7 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
 
   // Cash the investor actually puts in: everything paid before the sale,
   // minus what the lender funds.
-  const loan = d.financing.ltc * (d.askingPrice + rehab);
-  const cashIn = base.total - base.closingSell - loan;
+  const cashIn = base.lines ? base.lines.cashNeeded : base.total - base.closingSell - d.financing.ltc * (d.askingPrice + rehab);
   const roi = cashIn > 0 ? base.profit / cashIn : NaN;
 
   let verdict: Verdict;
@@ -85,15 +111,15 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
   // prices shown. The verdict itself is decided on the exact figures, as before.
   const offer = wholeOffer(mao);
   const over = Math.round(d.askingPrice) - offer;
-  if (base.profit >= d.targetProfit && worstCaseProfit > 0) {
+  if (base.profit >= target && worstCaseProfit > 0) {
     verdict = "GO";
     decidingFactor = `${Price} is $${fmt(offer - Math.round(d.askingPrice))} under your max offer and the deal survives resale -10% with rehab +20%.`;
-  } else if (base.profit >= d.targetProfit) {
+  } else if (base.profit >= target) {
     verdict = "TIGHT";
     decidingFactor = `Hits target at base case but loses $${fmt(-worstCaseProfit)} if the resale drops 10% and rehab runs 20% over.`;
   } else if (base.profit > 0) {
     verdict = "TIGHT";
-    decidingFactor = `Profitable but $${fmt(d.targetProfit - base.profit)} short of the $${fmt(d.targetProfit)} target. Offer $${fmt(offer)} or walk.`;
+    decidingFactor = `Profitable but $${fmt(target - base.profit)} short of the $${fmt(target)} target. Offer $${fmt(offer)} or walk.`;
   } else {
     verdict = "PASS";
     // No profit means the price is above the offer: by a dollar at least, as the dollars are shown.
@@ -114,7 +140,8 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
     profit: base.profit,
     roi,
     maxAllowableOffer: mao,
-    targetProfit: d.targetProfit,
+    // The profit the deal must clear (with itemised terms, the greater of the dollars and the share of the resale).
+    targetProfit: target,
     askingVsMao: gap,
     sensitivity,
     worstCaseProfit,
@@ -126,8 +153,12 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
       financing: { rate: d.financing.rate, ltc: d.financing.ltc, points: d.financing.points },
       closingBuyPct: d.closingBuyPct,
       closingSellPct: d.closingSellPct,
+      // The dollars asked for; `targetProfit` above is what they come to with the share of the resale.
       targetProfit: d.targetProfit,
+      ...(d.money ? { money: d.money, ...(d.house ? { house: d.house } : {}), ...(d.moneyFrom ? { moneyFrom: d.moneyFrom } : {}) } : {}),
+      ...(d.crew ? { crew: d.crew } : {}),
     },
+    ...(base.lines ? { lines: base.lines } : {}),
   };
 }
 

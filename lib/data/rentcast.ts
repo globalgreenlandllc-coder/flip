@@ -44,6 +44,11 @@ export interface PropertyRecord {
   lastSale: { date: string; price: number } | null;
   /** The day of the last recorded sale, with or without a price: some records give the day a house sold and not what for. */
   soldOn: string | null;
+  /**
+   * The newest year's property tax the record gives (2026-11-30, for a deal's holding cost). Null when it gives none;
+   * absent on a record kept before this was read.
+   */
+  propertyTax?: { year: number; total: number } | null;
 }
 
 const text = (v: unknown, max: number): string | null => {
@@ -78,6 +83,17 @@ export function recordFrom(raw: unknown): PropertyRecord | null {
   const soldFor = positive(r.lastSalePrice, 1, 1_000_000_000);
   const zip = text(r.zipCode, 10);
 
+  // The year's tax: the newest year with a sane total among the record's own ("2025": { year, total }).
+  let propertyTax: { year: number; total: number } | null = null;
+  if (r.propertyTaxes && typeof r.propertyTaxes === "object" && !Array.isArray(r.propertyTaxes)) {
+    for (const entry of Object.values(r.propertyTaxes as Record<string, unknown>).slice(0, 60)) {
+      const e = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+      const year = within(e.year, 1990, THIS_YEAR + 1);
+      const total = positive(e.total, 1, 5_000_000);
+      if (year !== null && total !== null && (!propertyTax || year > propertyTax.year)) propertyTax = { year, total };
+    }
+  }
+
   return {
     id,
     address,
@@ -94,6 +110,7 @@ export function recordFrom(raw: unknown): PropertyRecord | null {
     garage,
     lastSale: soldOn && soldFor !== null ? { date: soldOn, price: soldFor } : null,
     soldOn,
+    propertyTax,
   };
 }
 

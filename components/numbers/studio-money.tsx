@@ -1,0 +1,130 @@
+"use client";
+
+import Link from "next/link";
+import { hasLoan, moneySummary, sameMoney, type HouseMoney, type MoneyTerms } from "@/lib/engine/money";
+import { MONEY_GROUPS, fieldOf } from "@/lib/numbers/fields";
+import { InterestChoice, MoneyGroupFields, MoneyInput, PayChoice } from "./money-fields";
+import { useMyNumbers } from "./use-my-numbers";
+
+const group = (id: string) => MONEY_GROUPS.find((g) => g.id === id)!;
+/** The person's own settings that are not one deal's to change here: the months by kind of work, the crew (it is in the renovation budget), and the two the editor shows on top. */
+const NOT_HERE = ["months.cosmetic", "months.ready", "months.heavy", "months.sell", "crew", "target.dollars", "reserve"];
+
+/** In one line, whose numbers a deal was worked out with, and where to change them for good. */
+export function NumbersLine({ money, from, changed }: { money: MoneyTerms; from: "mine" | "typical" | null; changed: boolean }) {
+  return (
+    <p className="text-xs leading-relaxed text-ink-500" data-lab-numbers data-numbers-from={changed ? "deal" : (from ?? "typical")}>
+      <span className="font-semibold text-ink-700">{changed ? "Changed for this deal" : from === "mine" ? "Worked out with your numbers" : "Worked out with typical numbers"}:</span> {moneySummary(money).join(" · ")}.{" "}
+      <Link href="/app/numbers" className="font-semibold text-ink-700 underline underline-offset-2">
+        {from === "mine" ? "My numbers" : "Set your own in My numbers"}
+      </Link>
+    </p>
+  );
+}
+
+/**
+ * "Work it again with my current numbers": shown when the person's saved numbers are not the ones this deal was
+ * worked out with (a deal analysed before they changed them, or with the six rough numbers every deal had before),
+ * and are not on the screen already. A number the person changed here, for this one deal, does not bring it up. It
+ * changes the screen only; the deal is saved again when the person saves it.
+ * `showing`: the numbers on the screen. `dealt`: the numbers the deal itself was worked out with.
+ */
+export function TakeMine({ showing, dealt, onTake, rough }: { showing: MoneyTerms | undefined; dealt: MoneyTerms | undefined; onTake: (mine: MoneyTerms) => void; rough: boolean }) {
+  const mine = useMyNumbers();
+  if (!mine) return null;
+  if (showing && sameMoney(showing, mine.money)) return null;
+  if (dealt && sameMoney(dealt, mine.money)) return null;
+  // A deal worked out with typical numbers, by a person who has saved none: there is nothing of theirs to take.
+  if (showing && !mine.saved) return null;
+  return (
+    <div className="rounded-[12px] border border-ink-200 bg-[#f4f7f3] px-4 py-3" data-take-mine>
+      <p className="text-sm text-ink-700">
+        {rough
+          ? "This deal was worked out with RenoFlip's earlier rough numbers: one loan share, one buying percentage, one selling percentage."
+          : "Your numbers in My numbers are not the ones this deal is showing."}{" "}
+        Working it again changes this screen only; a saved deal changes when you save it.
+      </p>
+      <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => onTake(mine.money)} data-take-mine-button>
+        Work it again with {mine.saved ? "my current numbers" : "the typical numbers, line by line"}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The money of one deal, to change for this deal alone: the target and the reserve on top, then how it is paid for,
+ * the lender, buying, selling and holding. Each field says whether it is as the deal was worked out ("from My
+ * numbers" or "typical") or changed here. The person's standing numbers are changed in My numbers, not here.
+ */
+export function StudioMoney({
+  money,
+  analysed,
+  from,
+  house,
+  target,
+  reserve,
+  onMoney,
+  onTarget,
+  onReserve,
+}: {
+  money: MoneyTerms;
+  analysed: MoneyTerms | undefined;
+  from: "mine" | "typical" | null;
+  house: HouseMoney | undefined;
+  target: number;
+  reserve: number;
+  onMoney: (next: MoneyTerms) => void;
+  onTarget: (n: number) => void;
+  onReserve: (n: number) => void;
+}) {
+  const same = from === "mine" ? "from My numbers" : "typical";
+  const marks = { base: analysed, same, changed: "changed here" };
+  const washington = house?.washington ?? money.sell.washington;
+  return (
+    <div className="space-y-6" data-studio-money>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <MoneyInput id="studio-target" field={{ ...fieldOf("target.dollars"), label: "Target profit" }} value={target} onChange={(n) => n !== null && onTarget(n)} idPrefix="studio" compact />
+        <MoneyInput field={fieldOf("target.share")} value={money.target.share} onChange={(n) => n !== null && onMoney({ ...money, target: { ...money.target, share: n } })} idPrefix="studio" compact mark={analysed ? (Math.abs(analysed.target.share - money.target.share) < 1e-9 ? same : "changed here") : undefined} />
+        <MoneyInput id="studio-reserve" field={{ ...fieldOf("reserve"), label: "Reserve on the renovation" }} value={reserve} onChange={(n) => n !== null && onReserve(n)} idPrefix="studio" compact />
+      </div>
+
+      <div data-studio-money-part="pay">
+        <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">How this deal is paid for</p>
+        <PayChoice name="studio-pay" value={money.pay} onChange={(pay) => onMoney({ ...money, pay })} />
+        <div className="mt-4">
+          <MoneyGroupFields group={group("pay")} value={money} onChange={onMoney} idPrefix="studio" compact {...marks} />
+        </div>
+      </div>
+
+      {hasLoan(money) && (
+        <div data-studio-money-part="lender">
+          <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">The lender</p>
+          <MoneyGroupFields group={group("lender")} value={money} onChange={onMoney} idPrefix="studio" compact ids={{ "lender.rate": "studio-rate", "lender.points": "studio-points" }} {...marks} />
+          <div className="mt-4">
+            <InterestChoice name="studio-interest" value={money.lender.interestOn} onChange={(interestOn) => onMoney({ ...money, lender: { ...money.lender, interestOn } })} />
+          </div>
+        </div>
+      )}
+
+      <div data-studio-money-part="buy">
+        <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">When you buy</p>
+        <MoneyGroupFields group={group("buy")} value={money} onChange={onMoney} idPrefix="studio" compact {...marks} />
+      </div>
+
+      <div data-studio-money-part="sell">
+        <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">When you sell</p>
+        <p className="mb-3 text-[11px] leading-snug text-ink-500" data-studio-state>
+          {washington
+            ? `${house?.washington ? "This house is in Washington" : "You flip in Washington (My numbers)"}: the state excise tax is worked out from the sale price by the Department of Revenue's graduated table. Only the local rate is yours to set.`
+            : `${house?.washington === false ? "This house is outside Washington" : "You flip outside Washington (My numbers)"}: RenoFlip has no table for its state, so your own transfer tax rate is used.`}
+        </p>
+        <MoneyGroupFields group={group("sell")} value={money} onChange={onMoney} idPrefix="studio" compact washington={washington} {...marks} />
+      </div>
+
+      <div data-studio-money-part="hold">
+        <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">While you hold</p>
+        <MoneyGroupFields group={group("hold")} value={money} onChange={onMoney} idPrefix="studio" compact skip={NOT_HERE} {...marks} />
+      </div>
+    </div>
+  );
+}

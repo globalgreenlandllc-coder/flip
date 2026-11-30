@@ -143,3 +143,14 @@ model DataCache {
 
   @@index([expiresAt])
 }
+
+/// A person's own numbers ("My numbers", lib/numbers): how they pay for a
+/// flip, their lender's terms, and what buying, holding and selling cost
+/// them. One row a person, read and written only by that person's id.
+model PersonNumbers {
+  userId    String   @id
+  /// JSON: MoneyTerms (lib/engine/money.ts); its version is the document's `v`.
+  data      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

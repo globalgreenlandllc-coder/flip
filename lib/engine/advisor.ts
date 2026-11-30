@@ -19,6 +19,7 @@ import type { CompResult, CostBelowTypical, Report, SaleCondition } from "./type
 import { DEFAULT_RENOVATION_COSTS, isChoiceLine, scopePlan, type CategoryKey, type PlanAction, type RenovationBasis, type RenovationPlan, type ScopeOption } from "./renovation";
 import { costsAt } from "./deal";
 import { dealInputs, liveNumbers, type LiveNumbers, type ScopeNotes, type StudioInputs } from "./studio";
+import { monthsFor, scopeWeight, type ScopeWeight } from "./money";
 
 const KEYS = Object.keys(DEFAULT_RENOVATION_COSTS) as CategoryKey[];
 
@@ -36,6 +37,13 @@ export interface AdvisorBase {
   /** The analysis' resale and base renovation (what the Studio opens on). */
   resale: number;
   rehab: number;
+  /**
+   * The person's crew against typical prices that the analysis' renovation already carries (DealInputs.crew, from My
+   * numbers): the advisor opens on it, so its costs are the analysis' own. 0: typical prices.
+   */
+  crew: number;
+  /** The house's living area, for how heavy a scope's work is (the months it takes). */
+  sqft: number | null;
   /**
    * The analysis' own resale rests on the plan's placeholder shares too: its plan leaves part of the house below par
    * and the resale is under the fully renovated value. Then Market-ready's resale is an ESTIMATE like the others'.
@@ -76,8 +84,13 @@ export function advisorBase(report: Report, plan: RenovationPlan | null | undefi
   const fullValue = typeof report.deal.fullyRenovated === "number" ? report.deal.fullyRenovated : report.arv.point;
   const again = scopePlan(basis, advised, { mode: "chosen" });
   const resale = Math.min(again.afterPlanValue ?? NaN, fullValue);
-  if (!(Math.abs(again.rehab.likely - studio.rehab) <= 1) || !(Math.abs(resale - studio.resale) <= 1)) return { ok: false, why: "numbers-differ" };
-  return { ok: true, base: { basis, advised, analysisPlan: plan, fullValue, resale: studio.resale, rehab: studio.rehab, analysisEstimated: studio.resale < fullValue - 0.5 } };
+  // The renovation the analysis used is the plan's at the person's crew prices (0 for nearly every deal: typical).
+  const crewRaw = report.deal.terms?.crew;
+  const crew = typeof crewRaw === "number" && Number.isFinite(crewRaw) ? Math.min(ADVISOR_BOUNDS.crewPct.max, Math.max(ADVISOR_BOUNDS.crewPct.min, crewRaw)) : 0;
+  const rehabAgain = crew === 0 ? again.rehab.likely : scopeCost(again, { costs: [], crewPct: crew }).rehab;
+  if (!(Math.abs(rehabAgain - studio.rehab) <= 1) || !(Math.abs(resale - studio.resale) <= 1)) return { ok: false, why: "numbers-differ" };
+  const sqft = typeof report.subject?.sqft === "number" && report.subject.sqft > 0 ? report.subject.sqft : null;
+  return { ok: true, base: { basis, advised, analysisPlan: plan, fullValue, resale: studio.resale, rehab: studio.rehab, crew, sqft, analysisEstimated: studio.resale < fullValue - 0.5 } };
 }
 
 /** A cost the person typed for one line, for the option it was typed for. */
@@ -94,7 +107,7 @@ export type ResaleBasis = "analysis" | "estimate" | "kept" | "mine";
 export interface AdvisorState {
   choices: ScopeMap;
   costs: CostEdit[];
-  /** "My crew is X% cheaper": a fraction (0.15 = 15%). It lowers the costs not typed by hand; never the resale. */
+  /** "My crew is X% cheaper": a fraction (0.15 = 15%; below zero, dearer). It moves the costs not typed by hand; never the resale. */
   crewPct: number;
   /**
    * The resale the deal is worked on. "analysis": the analysis' own. "estimate": the estimate for the chosen scope.
@@ -106,14 +119,14 @@ export interface AdvisorState {
 }
 
 export const ADVISOR_BOUNDS = {
-  /** "My crew is cheaper by" goes up to 50% (the screen says so). */
-  crewPct: { min: 0, max: 0.5 },
+  /** "My crew is cheaper by" goes up to 50% (the screen says so), and down to 50% dearer (My numbers can say so). */
+  crewPct: { min: -0.5, max: 0.5 },
   cost: { min: 0, max: 10_000_000 },
   resale: { min: 1, max: 50_000_000 },
 };
 
 export function defaultAdvisor(base: AdvisorBase): AdvisorState {
-  return { choices: { ...base.advised }, costs: [], crewPct: 0, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
+  return { choices: { ...base.advised }, costs: [], crewPct: base.crew, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
 }
 
 const clamp = (v: number, { min, max }: { min: number; max: number }) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
@@ -195,8 +208,35 @@ export function belowTypical(lines: CostLine[]): CostBelowTypical[] {
   return lines.filter((l) => l.costLow > 0 && l.used < l.costLow - 0.5).map((l) => ({ key: l.key, label: l.label, cost: l.used, low: l.costLow, high: l.costHigh, typed: l.edited !== null }));
 }
 
+/**
+ * How heavy a scope's work is (at typical prices, whatever the person's crew or own costs), when the months are to
+ * follow it: a deal with itemised numbers whose inputs say so (StudioInputs.follow), and a scope that is not the
+ * analysis' own. Null otherwise: the months are the inputs' own.
+ */
+export function followedWeight(base: AdvisorBase, inputs: StudioInputs, choices: ScopeMap): ScopeWeight | null {
+  if (!inputs.follow || !inputs.money) return null;
+  const keys = choiceKeys(base.basis);
+  if (scopeKey(choices, keys) === scopeKey(base.advised, keys)) return null;
+  return scopeWeight(scopeCost(scopeOf(base, choices), { costs: [], crewPct: 0 }).rehab, base.sqft);
+}
+
+/**
+ * The inputs a scope is worked out with. Where the months follow the scope, the analysis' own scope takes the
+ * analysis' months and any other the months the person's numbers give its kind of work; otherwise the inputs as they
+ * are. One rule for the deal on screen, the approach cards and the search for the best scope, so a card never
+ * promises a number its scope does not give once it is in use.
+ */
+export function scopeInputs(base: AdvisorBase, inputs: StudioInputs, choices: ScopeMap): StudioInputs {
+  if (!inputs.follow || !inputs.money) return inputs;
+  const weight = followedWeight(base, inputs, choices);
+  const months = weight ? monthsFor(inputs.money, weight) : inputs.follow.months;
+  return months === inputs.months ? inputs : { ...inputs, months };
+}
+
 export interface AdvisorLive {
   plan: RenovationPlan;
+  /** The inputs the deal was worked out with (the months may follow the scope: scopeInputs). */
+  inputs: StudioInputs;
   cost: { rehab: number; lines: CostLine[] };
   /** The resale the deal is worked on now (the state's). */
   resale: number;
@@ -211,7 +251,8 @@ export function advisorLive(base: AdvisorBase, inputs: StudioInputs, state: Advi
   const cost = scopeCost(plan, state);
   const estimate = Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
   const resale = state.resale.basis === "analysis" ? base.resale : state.resale.value;
-  return { plan, cost, resale, estimate, live: liveNumbers(cost.rehab, resale, inputs, asking) };
+  const used = scopeInputs(base, inputs, state.choices);
+  return { plan, inputs: used, cost, resale, estimate, live: liveNumbers(cost.rehab, resale, used, asking) };
 }
 
 export type ApproachId = "cosmetic" | "ready" | "premium";
@@ -264,7 +305,7 @@ export function approaches(base: AdvisorBase, inputs: StudioInputs, crewPct: num
     const cost = scopeCost(plan, { costs: [], crewPct });
     const ready = a.id === "ready";
     const resale = ready ? base.resale : Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
-    return { ...a, choices, rehab: cost.rehab, resale, estimated: !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(cost.rehab, resale, inputs, asking) };
+    return { ...a, choices, rehab: cost.rehab, resale, estimated: !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(cost.rehab, resale, scopeInputs(base, inputs, choices), asking) };
   });
 }
 
@@ -296,7 +337,14 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
   const options: ScopeOption[] = ["skip", "refresh", "replace"];
   let best: { choices: ScopeMap; rehab: number; resale: number; profit: number } | null = null;
   const total = 3 ** free.length;
-  const d = dealInputs(0, inputs);
+  // Each scope with its own months, where the months follow the scope (scopeInputs): the engine's inputs are kept by
+  // the months, of which there are three at most.
+  const byMonths = new Map<number, ReturnType<typeof dealInputs>>();
+  const termsFor = (x: StudioInputs) => {
+    let d = byMonths.get(x.months);
+    if (!d) byMonths.set(x.months, (d = dealInputs(0, x)));
+    return d;
+  };
   for (let n = 0; n < total; n++) {
     const choices: ScopeMap = { ...fixed };
     let m = n;
@@ -307,11 +355,11 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
     const plan = scopeOf(base, choices);
     const rehab = scopeCost(plan, state).rehab;
     const resale = Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
-    const profit = costsAt(inputs.purchase, resale, rehab * (1 + inputs.reserve), { ...d, rehab }).profit;
+    const profit = costsAt(inputs.purchase, resale, rehab * (1 + inputs.reserve), { ...termsFor(scopeInputs(base, inputs, choices)), rehab }).profit;
     if (!best || profit > best.profit + 0.005 || (Math.abs(profit - best.profit) <= 0.005 && rehab < best.rehab)) best = { choices, rehab, resale, profit };
   }
   const b = best!;
-  return { choices: b.choices, rehab: b.rehab, resale: b.resale, live: liveNumbers(b.rehab, b.resale, inputs, asking), compared: total, belowTypical: belowTypical(scopeCost(scopeOf(base, b.choices), state).lines) };
+  return { choices: b.choices, rehab: b.rehab, resale: b.resale, live: liveNumbers(b.rehab, b.resale, scopeInputs(base, inputs, b.choices), asking), compared: total, belowTypical: belowTypical(scopeCost(scopeOf(base, b.choices), state).lines) };
 }
 
 /**
@@ -321,7 +369,7 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
  */
 export function bestAgainstNow(base: AdvisorBase, inputs: StudioInputs, state: AdvisorState, best: BestScope, asking?: number): { profit: number; cash: number; nowOnEstimate: boolean } {
   const now = advisorLive(base, inputs, state, asking);
-  const atEstimate = liveNumbers(now.cost.rehab, now.estimate, inputs, asking);
+  const atEstimate = liveNumbers(now.cost.rehab, now.estimate, now.inputs, asking);
   return { profit: best.live.deal.profit - atEstimate.deal.profit, cash: best.live.cashNeeded - atEstimate.cashNeeded, nowOnEstimate: Math.abs(now.resale - now.estimate) < 1 };
 }
 

@@ -1,6 +1,10 @@
+import { auth } from "@clerk/nextjs/server";
 import { Evaluator } from "@/components/evaluator";
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate } from "@/lib/engine";
+import { DEFAULT_MARKET_CONFIG, evaluate } from "@/lib/engine";
+import { rehabFromCondition } from "@/lib/engine/rehab";
 import { demoProviders } from "@/lib/data";
+import { numbersOf } from "@/lib/numbers/store";
+import { crewOf, dealTermsFor } from "@/lib/numbers/terms";
 
 export const metadata = { title: "Quick numbers" };
 export const dynamic = "force-dynamic";
@@ -13,10 +17,16 @@ export default async function QuickNumbersPage() {
   const providers = demoProviders();
   const asOf = new Date().toISOString().slice(0, 10);
   const subject = await providers.parcels.lookup("demo");
+  // The person's own lender, closing and holding numbers (My numbers), or the typical ones: the same the route uses.
+  const { userId } = await auth();
+  const person = await numbersOf(userId);
   let initial = null;
   if (subject) {
     const sales = await providers.sales.salesNear(subject, 2.5, 18, asOf);
-    initial = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: DEMO_ASKING_PRICE } });
+    const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
+    const crew = crewOf(person);
+    const terms = dealTermsFor(person, { rehab: typical, sqft: subject.sqft, house: { zip: subject.submarket, asOf } });
+    initial = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice: DEMO_ASKING_PRICE, ...(crew !== 0 ? { crew } : {}) } });
   }
 
   return (
@@ -26,7 +36,7 @@ export default async function QuickNumbersPage() {
         <h1 className="page-title">Run the numbers.</h1>
         <p className="page-lede max-w-2xl">No photos, no address: the deal math on the demo house, with the renovation priced from its condition. Change a number and run it again to see what moves the profit.</p>
       </div>
-      <Evaluator initial={initial} initialProvider={providers.name} />
+      <Evaluator initial={initial} initialProvider={providers.name} target={person.money.target.dollars} mine={person.saved} />
     </div>
   );
 }

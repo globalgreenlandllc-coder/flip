@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import type { Report } from "@/lib/engine/types";
 import type { CategoryKey, PlanAction, RenovationPlan, ScopeOption } from "@/lib/engine/renovation";
-import { STUDIO_BOUNDS, clampInputs, liveNumbers, liveReport, sameInputs, studioBase, type LiveNumbers, type StudioInputs } from "@/lib/engine/studio";
+import { STUDIO_BOUNDS, clampInputs, houseOfReport, liveNumbers, liveReport, sameInputs, studioBase, withMoney, type LiveNumbers, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
+import { SCOPE_WORDS, monthsFor, scopeWeight, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
+import { NumbersLine, StudioMoney, TakeMine } from "@/components/numbers/studio-money";
 import {
   advisorBase,
   advisorLive,
@@ -15,7 +17,9 @@ import {
   cleanAdvisor,
   defaultAdvisor,
   estimateFor,
+  followedWeight,
   sameAdvisor,
+  scopeCost,
   scopeNotes,
   type AdvisorBase,
   type AdvisorLive,
@@ -61,8 +65,17 @@ export interface Studio {
   /** The analysis' own inputs (when editable). */
   analysed: StudioInputs | null;
   inputs: StudioInputs | null;
-  set: (key: keyof StudioInputs, value: number) => void;
+  set: (key: StudioNumber, value: number) => void;
   setAll: (next: StudioInputs) => void;
+  /** The itemised money of this one deal (a deal worked out with it). */
+  setMoney: (next: MoneyTerms) => void;
+  /** "Work it again with my current numbers": the person's saved numbers in place of the deal's, on the screen only. */
+  takeMine: (mine: MoneyTerms) => void;
+  /**
+   * The months follow the scope chosen in the advisor (My numbers' months for that kind of work), because the person
+   * has not set the timeline by hand: the kind of work they follow. Null: they are the analysis' or the person's own.
+   */
+  monthsFollow: ScopeWeight | null;
   reset: () => void;
   /** The inputs differ from the analysis'. */
   changed: boolean;
@@ -101,11 +114,21 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
   const analysed = base.editable ? base.inputs : null;
   const ab = useMemo(() => (base.editable ? advisorBase(report, plan, base) : null), [base, report, plan]);
   const adv = ab && ab.ok ? ab.base : null;
-  const [inputs, setInputs] = useState<StudioInputs | null>(() => (base.editable ? clampInputs(stored?.inputs ?? base.inputs) : null));
+  const [raw, setInputs] = useState<StudioInputs | null>(() => (base.editable ? clampInputs(stored?.inputs ?? base.inputs) : null));
   const [state, setState] = useState<AdvisorState | null>(() => (adv ? cleanAdvisor(adv, stored?.advisor ?? defaultAdvisor(adv)) : null));
+  // The timeline is the person's own once they move it, or when a saved scenario is opened (it kept its months).
+  const [monthsMine, setMonthsMine] = useState<boolean>(() => !!stored);
+  const sqft = report.subject?.sqft;
+  // While the person has not moved the timeline, the months follow the renovation scope (advisor.ts scopeInputs): the
+  // analysis' own scope keeps the analysis' months, and another scope takes the months My numbers gives its kind of
+  // work, on the screen, on the approach cards and in the search for the best scope alike.
+  const scoped = useMemo<StudioInputs | null>(() => (raw && raw.money && adv && !monthsMine ? { ...raw, follow: { months: raw.months } } : raw), [raw, adv, monthsMine]);
   const asking = report.deal.purchasePrice;
   // The analysed price is passed so a different price is called "your price", never the asking price.
-  const now = useMemo(() => (adv && state && inputs ? advisorLive(adv, inputs, state, asking) : null), [adv, state, inputs, asking]);
+  const now = useMemo(() => (adv && state && scoped ? advisorLive(adv, scoped, state, asking) : null), [adv, state, scoped, asking]);
+  // The inputs the deal on screen is worked out with: the months as they follow the scope, where they do.
+  const inputs = now ? now.inputs : scoped;
+  const monthsFollow: ScopeWeight | null = adv && state && scoped ? followedWeight(adv, scoped, state.choices) : null;
   const live = useMemo(() => (now ? now.live : base.editable && inputs ? liveNumbers(base.rehab, base.resale, inputs, asking) : null), [now, base, inputs, asking]);
   const advChanged = !!(adv && state && !sameAdvisor(adv, state, defaultAdvisor(adv)));
   const shown = useMemo(() => {
@@ -146,10 +169,28 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
     why: base.editable ? null : base.why,
     analysed,
     inputs,
-    set: (key, value) => setInputs((was) => (was ? clampInputs({ ...was, [key]: value }) : was)),
+    set: (key, value) => {
+      if (key === "months") setMonthsMine(true);
+      setInputs((was) => (was ? clampInputs({ ...was, [key]: value }) : was));
+    },
     setAll: (next) => setInputs(clampInputs(next)),
+    setMoney: (next) => setInputs((was) => (was ? clampInputs({ ...was, money: next }) : was)),
+    takeMine: (mine) => {
+      // The months become the person's for the analysis' kind of work, unless they set the timeline by hand (another
+      // scope then follows from there, as above).
+      const kind = scopeWeight(adv ? scopeCost(adv.analysisPlan, { costs: [], crewPct: 0 }).rehab : base.editable ? base.rehab : 0, sqft);
+      setInputs((was) => {
+        if (!was) return was;
+        const taken = withMoney(was, mine, houseOfReport(report));
+        return monthsMine ? taken : clampInputs({ ...taken, months: monthsFor(mine, kind) });
+      });
+      // Their crew's prices too, where the result has a renovation to price.
+      if (adv) setState((s) => (s ? cleanAdvisor(adv, { ...s, crewPct: mine.crew }) : s));
+    },
+    monthsFollow,
     reset: () => {
       setInputs(analysed);
+      setMonthsMine(false);
       if (adv) setState(defaultAdvisor(adv));
     },
     changed,
@@ -158,7 +199,13 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
     rehab: now ? now.cost.rehab : base.editable ? base.rehab : 0,
     resale: now ? now.resale : base.editable ? base.resale : report.deal.arv,
     advisor,
-    toSave: () => (adv && state && inputs ? { inputs, advisor: advisorToSend(state) } : inputs),
+    // What is sent is the months as worked out, without the rule they followed (the server takes them as they are).
+    toSave: () => {
+      if (!inputs) return inputs;
+      const { follow: _rule, ...sent } = inputs;
+      void _rule;
+      return adv && state ? { inputs: sent, advisor: advisorToSend(state) } : sent;
+    },
     holds: (held) => {
       if (!analysed || !inputs) return true;
       const heldInputs = held?.inputs ?? analysed;
@@ -354,7 +401,9 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
               <label htmlFor="studio-months" className="text-sm font-bold text-ink-900">
                 Timeline: <span className="tabular" data-lab-months>{x.months}</span> month{x.months === 1 ? "" : "s"} to resale
               </label>
-              <span className="text-xs text-ink-500">Holding costs and loan interest follow the months</span>
+              <span className="text-xs text-ink-500" data-lab-months-note>
+                {studio.monthsFollow ? `Follows the plan: your months for ${SCOPE_WORDS[studio.monthsFollow]}. Move it to set your own.` : "Holding costs and loan interest follow the months"}
+              </span>
             </div>
             <input
               type="range"
@@ -380,9 +429,25 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
         </div>
       </div>
 
+      {x.money && (
+        <div className="mt-5">
+          <NumbersLine money={x.money} from={report.deal.terms?.moneyFrom ?? null} changed={!!studio.analysed?.money && !sameInputs({ ...x, purchase: 0, months: 1 }, { ...studio.analysed, purchase: 0, months: 1 })} />
+        </div>
+      )}
+
       <div id="studio-assumptions" hidden={!open} className="mt-6 border-t border-ink-200 pt-5" data-studio-assumptions>
         <p className="text-sm font-bold text-ink-900">Target & assumptions</p>
         <p className="mt-0.5 text-xs text-ink-500">Changing them moves the costs, the profit and the most to offer. None of them changes the resale value.</p>
+        <div className="mt-4">
+          <TakeMine showing={x.money} dealt={studio.analysed?.money} onTake={studio.takeMine} rough={!x.money} />
+        </div>
+        {x.money ? (
+          <div className="mt-4">
+            <StudioMoney money={x.money} analysed={studio.analysed?.money} from={report.deal.terms?.moneyFrom ?? null} house={x.house} target={x.targetProfit} reserve={x.reserve} onMoney={studio.setMoney} onTarget={(n) => studio.set("targetProfit", n)} onReserve={(n) => studio.set("reserve", n)} />
+            <p className="mt-4 text-[11px] text-ink-500">Typical values are starting points, not quotes; a lender&apos;s term sheet and an escrow company&apos;s fee sheet always win. An estimate, not advice.</p>
+          </div>
+        ) : (
+          <>
         <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
           <NumberField id="studio-target" label="Target profit" unit="$" value={x.targetProfit} onChange={(n) => studio.set("targetProfit", n)} hint="The most to offer is solved for this" />
           <NumberField id="studio-rate" label="Loan interest" unit="%" scale={100} value={x.rate} onChange={(n) => studio.set("rate", n)} hint="A year" />
@@ -396,6 +461,8 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
         <p className="mt-3 text-[11px] text-ink-500">
           Allowed: interest up to {STUDIO_BOUNDS.rate.max * 100}%, points up to {STUDIO_BOUNDS.points.max * 100}%, selling costs up to {STUDIO_BOUNDS.closingSellPct.max * 100}%; the timeline slider goes from {STUDIO_BOUNDS.months.min} to {STUDIO_BOUNDS.months.max} months.
         </p>
+          </>
+        )}
       </div>
     </section>
   );

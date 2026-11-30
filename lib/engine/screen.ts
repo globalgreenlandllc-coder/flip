@@ -38,6 +38,8 @@ export interface ScreenInput {
   terms: Omit<DealInputs, "askingPrice" | "rehab">;
   /** Give the sales the value was drawn from (a closer look lists them; a first look of a whole area does not). */
   withComps?: boolean;
+  /** The person's crew against typical prices (My numbers): 0.15 = the repair costs them 15% less. */
+  crew?: number;
 }
 
 /** A sale a value was drawn from, as it is listed. */
@@ -62,6 +64,8 @@ export interface ScreenResult {
   worstCaseProfit: number | null;
   /** The most that can be paid and still make the target profit. */
   maxOffer: number | null;
+  /** The profit the home was held to: the search's target, or the greater share of the resale a person's numbers ask for. Absent on a screen kept before 2026-11-30. */
+  target?: number;
   /** The sales the value was drawn from, when asked for (withComps). */
   comps?: ScreenComp[];
 }
@@ -73,12 +77,15 @@ export function heatOf(profit: number, target: number): Exclude<Heat, "unknown">
 
 export function screenListing(input: ScreenInput): ScreenResult {
   const { subject, askingPrice, sales, asOf, config, tiers, terms } = input;
-  const rehab = rehabFromCondition(subject.condition, subject.sqft, config);
+  const typical = rehabFromCondition(subject.condition, subject.sqft, config);
+  const crew = typeof input.crew === "number" && Number.isFinite(input.crew) ? 1 - input.crew : 1;
+  const rehab = crew === 1 ? typical : { low: typical.low * crew, likely: typical.likely * crew, high: typical.high * crew };
   const arv = estimateArv(subject, sales, asOf, config, { tiers });
   if (!Number.isFinite(arv.point)) return { heat: "unknown", arv: null, rehab, profit: null, worstCaseProfit: null, maxOffer: null };
 
   const deal = evaluateDeal(arv.point, { ...terms, askingPrice, rehab: rehab.likely });
-  const heat: Heat = heatOf(deal.profit, terms.targetProfit);
+  // The target the deal itself was held to (with a person's numbers it may be a share of the resale).
+  const heat: Heat = heatOf(deal.profit, deal.targetProfit ?? terms.targetProfit);
   return {
     heat,
     arv: {
@@ -95,6 +102,7 @@ export function screenListing(input: ScreenInput): ScreenResult {
     profit: deal.profit,
     worstCaseProfit: deal.worstCaseProfit,
     maxOffer: deal.maxAllowableOffer,
+    target: deal.targetProfit ?? terms.targetProfit,
     ...(input.withComps
       ? { comps: arv.comps.map((c) => ({ address: c.sale.address ?? null, price: c.sale.price, saleDate: c.sale.saleDate, distanceMiles: Math.round(c.distanceMiles * 100) / 100, adjustedPrice: Math.round(c.adjustedPrice) })) }
       : {}),
