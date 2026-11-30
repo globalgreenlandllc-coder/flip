@@ -155,7 +155,7 @@ test("words: costs are called typical prices from the list, with its day; a plan
   const stamp = { version: 2, updatedAt: "2026-12-03T02:00:00.000Z", region: "Seattle–Tacoma", factor: 1, inRegion: true as boolean | null };
   // The day is the area's own (6 PM on December 2 in Seattle), not UTC's.
   assert.equal(listDay(stamp.updatedAt), "December 2, 2026");
-  assert.equal(costsNote(stamp), "Costs are typical Seattle–Tacoma prices from RenoFlip's price list (updated December 2, 2026), not a quote for this house. Set your own in the plan.");
+  assert.equal(costsNote(stamp), "Costs are typical Seattle–Tacoma prices from RenoFlip's price list (updated December 2, 2026), not a quote for this house. Set your own in the plan or in My numbers.");
   assert.equal(costsNote({ ...stamp, inRegion: null }), costsNote(stamp), "a ZIP code that is not known claims nothing");
   assert.match(costsNote({ ...stamp, inRegion: false }), /This house is outside that area: adjust the costs in the plan\.$/);
   // The researched list, as it ships, reads as the day of the research on the area's clock.
@@ -223,6 +223,6 @@ test("store: a price more than 5× or under a fifth of the researched value is s
 
 test("words: a region factor is said wherever the costs are", () => {
   const stamp = { version: 3, updatedAt: "2026-12-03T02:00:00.000Z", region: "Seattle–Tacoma", factor: 1.15, inRegion: true as boolean | null };
-  assert.equal(costsNote(stamp), "Costs are typical Seattle–Tacoma prices × 1.15 from RenoFlip's price list (updated December 2, 2026), not a quote for this house. Set your own in the plan.");
+  assert.equal(costsNote(stamp), "Costs are typical Seattle–Tacoma prices × 1.15 from RenoFlip's price list (updated December 2, 2026), not a quote for this house. Set your own in the plan or in My numbers.");
   assert.equal(pricesWords({ region: "Seattle–Tacoma", factor: 1 }), "typical Seattle–Tacoma prices");
 });

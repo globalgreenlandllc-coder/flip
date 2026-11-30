@@ -84,7 +84,8 @@ export function heatOf(profit: number, target: number): Exclude<Heat, "unknown">
 export function screenListing(input: ScreenInput): ScreenResult {
   const { subject, askingPrice, sales, asOf, config, tiers, terms } = input;
   const typical = rehabFromCondition(subject.condition, subject.sqft, config);
-  const crew = typeof input.crew === "number" && Number.isFinite(input.crew) ? 1 - input.crew : 1;
+  // The crew moves the labor share of the repair (config.rehabLabor, from the price list), the whole of it where none is known.
+  const crew = typeof input.crew === "number" && Number.isFinite(input.crew) ? 1 - input.crew * (config.rehabLabor?.[subject.condition] ?? 1) : 1;
   const rehab = crew === 1 ? typical : { low: typical.low * crew, likely: typical.likely * crew, high: typical.high * crew };
   const arv = estimateArv(subject, sales, asOf, config, { tiers });
   if (!Number.isFinite(arv.point)) return { heat: "unknown", arv: null, rehab, profit: null, worstCaseProfit: null, maxOffer: null };

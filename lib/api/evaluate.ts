@@ -1,6 +1,6 @@
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, ownNumbersBase, ownResaleReport, validOwnResale, withGate } from "@/lib/engine";
 import type { DealTerms, PropertyFacts } from "@/lib/engine";
-import { RESEARCHED_LIST, priceHouse, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
+import { RESEARCHED_LIST, priceHouse, rehabLaborFor, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
 import { DEMO_WARNING, NO_SALES_NOTE, isDemoProvider, type Providers } from "@/lib/data";
 import { admit, type Admission, type UsageLimits, type UsageStore } from "@/lib/usage/limits";
 import { json } from "./analyze";
@@ -130,9 +130,9 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       // condo's outside, and a townhouse's that pays an association, is the association's: left out, as in the analysis.
       const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
       const shared = sharedOutside({ types: [input.propertyType], hoaMonthly: input.hoaMonthly, address: input.address });
-      const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }) };
+      const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }), rehabLabor: rehabLaborFor(list, subject, { shared }) };
       // The person's own numbers when the route has them. A renovation they typed is theirs as typed; one priced from
-      // the house's condition is at typical prices, or at their crew's.
+      // the house's condition is at typical prices, or at their crew's (on the labor share of the list's jobs).
       const person = deps.numbers ? await deps.numbers(userId) : null;
       const typed = input.deal.rehab;
       const typical = rehabFromCondition(subject.condition, subject.sqft, config).likely;

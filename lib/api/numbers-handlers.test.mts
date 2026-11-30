@@ -211,9 +211,13 @@ test("evaluate (Quick numbers): the person's numbers, a typed renovation as type
   assert.equal(a.terms?.crew, 0.2);
   near(a.terms!.rehab, auto.body.report.rehab.likely, 0.01);
   assert.ok(auto.body.report.riskFlags.some((f) => f.code === "REHAB_FROM_CONDITION"), "it still says the renovation was priced from the condition");
-  // Against the same house at typical prices: a fifth less.
+  // Against the same house at typical prices: a fifth less on the labor share of the list's repair for its condition,
+  // never on the materials (2026-11-30).
   const plain = await rig({ numbers: mine() }).evaluate({ address: "demo", deal: { askingPrice: 610_000 } });
-  near(a.terms!.rehab, plain.body.report.deal.terms!.rehab * 0.8, 0.01);
+  const { RESEARCHED_LIST, rehabLaborFor } = await import("../engine/prices.ts");
+  const subject = auto.body.report.subject;
+  near(a.terms!.rehab, plain.body.report.deal.terms!.rehab * (1 - 0.2 * rehabLaborFor(RESEARCHED_LIST, subject)[subject.condition]), 0.01);
+  assert.ok(a.terms!.rehab > plain.body.report.deal.terms!.rehab * 0.8);
 
   const typed = await r.evaluate({ address: "demo", deal: { askingPrice: 610_000, rehab: 120_000, targetProfit: 80_000, holdingMonths: 9 } });
   const t = typed.body.report.deal;
@@ -432,4 +436,72 @@ test("the months a result says came from the rule, and a partner's share after t
     assert.equal(parts.reduce((a, b) => a + b, 0), total, `the parts add up to the total, to the dollar: ${sum}`);
     assert.match(sum, /The partner's 50% of what is left, \$[\d,]+, comes off after the costs\./);
   }
+});
+
+test("the price list and the save (#25): a result priced from the list with My numbers' crew holds together, its seal covers the terms, and a scope with a person's count is worked again on the server", async () => {
+  const { dealHoldsTogether, reportToStore } = await import("../deals.ts");
+  const { resultDigest, resultSealed, sealResult } = await import("./result-seal.ts");
+  const { cleanAdvisor } = await import("../engine/advisor.ts");
+  const res = await rig({ numbers: mine((m) => (m.crew = 0.15)) }).analyze(HOUSE);
+  const report = res.body.report as Report;
+  const plan = res.body.plan as RenovationPlan;
+  assert.ok(plan.basis?.prices, "the plan is priced from the list");
+  assert.equal(report.deal.terms?.crew, 0.15);
+  // The deal is the engine's own for its resale, price and terms: it holds together, and is stored as it is.
+  assert.ok(dealHoldsTogether(report.deal));
+  assert.ok(reportToStore(report, { real: true, sealed: true }).ok);
+  // The seal covers the terms: the renovation (priced from the list, the crew on its labor) and the crew it carries.
+  const key = "k".repeat(43);
+  const seal = sealResult(key, "user_1", report)!;
+  assert.ok(resultSealed([key], "user_1", report, seal));
+  const withTerms = (t: Partial<NonNullable<Report["deal"]["terms"]>>): Report => ({ ...report, deal: { ...report.deal, terms: { ...report.deal.terms!, ...t } } });
+  assert.notEqual(resultDigest(withTerms({ rehab: report.deal.terms!.rehab + 1 })), resultDigest(report));
+  assert.equal(resultSealed([key], "user_1", withTerms({ rehab: report.deal.terms!.rehab + 1 }), seal), false);
+  assert.equal(resultSealed([key], "user_1", withTerms({ crew: 0 }), seal), false);
+  // A scope with the person's own count (eight new windows), saved: worked out again on the server from the deal's own
+  // kept prices, to the cent of what the browser shows.
+  const base = studioBase(report);
+  assert.ok(base.editable);
+  if (!base.editable) return;
+  const ab = advisorBase(report, plan, base);
+  assert.ok(ab.ok, ab.ok ? "" : ab.why);
+  if (!ab.ok) return;
+  const choices = { ...ab.base.advised, windows: "replace" as const };
+  const counts = [{ key: "windows" as const, unit: "window" as const, qty: 8 }];
+  const sent = { choices: Object.entries(choices).map(([k, option]) => ({ key: k, option })), costs: [], crewPct: 0.15, counts, resale: { basis: "analysis", value: 0 }, reviewOpen: false };
+  const kept = scenarioFor(report, { inputs: base.inputs, advisor: sent }, { demo: false, now: new Date(), plan });
+  assert.ok(kept.ok && kept.scenario, kept.ok ? "" : kept.error);
+  if (!kept.ok || !kept.scenario) return;
+  assert.deepEqual(kept.scenario.advisor?.counts, counts);
+  const state = cleanAdvisor(ab.base, { ...defaultAdvisor(ab.base), choices, counts, crewPct: 0.15 });
+  const browser = advisorLive(ab.base, base.inputs, state, report.deal.purchasePrice);
+  near(kept.scenario.snapshot.rehab!, browser.cost.rehab);
+  near(kept.scenario.snapshot.profit, browser.live.deal.profit);
+  const windows = browser.cost.lines.find((l) => l.key === "windows")!;
+  near(windows.listed, 8 * plan.basis!.prices!.windows.replace.price);
+  // The crew on the count's labor share only.
+  near(windows.standard, windows.listed * (1 - 0.15 * plan.basis!.prices!.windows.replace.labor));
+});
+
+test("Quick numbers and the finder: My numbers' crew moves the labor share of the list's repair, never the whole of it", async () => {
+  const { RESEARCHED_LIST, rehabLaborFor, rehabPerSqftFor, repairLabor, priceHouse } = await import("../engine/prices.ts");
+  const { evaluate, DEFAULT_MARKET_CONFIG } = await import("../engine/index.ts");
+  const { screenListing } = await import("../engine/screen.ts");
+  const { RELAXATION_TIERS } = await import("../engine/comps.ts");
+  const { generateMarketData } = await import("../engine/synthetic.ts");
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: "2026-09-01" });
+  const labor = rehabLaborFor(RESEARCHED_LIST, subject);
+  assert.ok(labor.dated > 0.3 && labor.dated < 0.8, `a medium repair's labor share: ${labor.dated}`);
+  near(labor.dated, repairLabor("dated", priceHouse(RESEARCHED_LIST, subject)), 1e-9);
+  const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(RESEARCHED_LIST, subject), rehabLabor: labor };
+  const at = (crew: number) => evaluate({ subject, sales, asOf: "2026-09-01", config, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 400_000, crew } }).deal.terms!.rehab;
+  near(at(0.2), at(0) * (1 - 0.2 * labor[subject.condition]), 0.01);
+  near(at(-0.1), at(0) * (1 + 0.1 * labor[subject.condition]), 0.01);
+  // Without the list's shares (a repair not priced from the list) the crew moves the whole repair, as before.
+  const before = evaluate({ subject, sales, asOf: "2026-09-01", config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 400_000, crew: 0.2 } }).deal.terms!.rehab;
+  const typical = evaluate({ subject, sales, asOf: "2026-09-01", config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 400_000 } }).deal.terms!.rehab;
+  near(before, typical * 0.8, 0.01);
+  // The finder's first look: the same rule.
+  const screen = (crew: number) => screenListing({ subject, askingPrice: 400_000, sales, asOf: "2026-09-01", config, tiers: RELAXATION_TIERS, terms: DEFAULT_DEAL_TERMS, crew }).rehab.likely;
+  near(screen(0.2), screen(0) * (1 - 0.2 * labor[subject.condition]), 0.01);
 });

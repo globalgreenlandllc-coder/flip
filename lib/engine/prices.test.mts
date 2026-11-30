@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, rehabFromCondition } from "./index.ts";
 import { generateMarketData } from "./synthetic.ts";
-import { DEFAULT_RENOVATION_COSTS, SHARED_REASON, advisedChoices, dealCostsOf, paysNote, planRenovation, scopePlan, type CategoryKey, type CategoryNeeds, type Need, type RenovationPlan } from "./renovation.ts";
+import { DEFAULT_RENOVATION_COSTS, SHARED_REASON, advisedChoices, costOnlyPlan, dealCostsOf, paysNote, planRenovation, scopePlan, type CategoryKey, type CategoryNeeds, type Need, type RenovationPlan } from "./renovation.ts";
 import { studioBase } from "./studio.ts";
 import { advisorBase, advisorLive, afterCrew, approaches, belowTypical, choiceKeys, cleanAdvisor, coveredBy, defaultAdvisor, highestProfit, sameAdvisor, scopeCost, withPutBack, type AdvisorBase } from "./advisor.ts";
 import {
@@ -560,4 +560,41 @@ test("review: 0 bathrooms on the record is a number nobody knows: priced as two,
   const plan = planRenovation({ subject: { ...subject, baths: 0 }, currentCondition: subject.condition, needs: NEEDS, arvPoint: 700_000, ceiling: null, config: DEFAULT_MARKET_CONFIG, priced: h });
   const baths = plan.items.find((i) => i.key === "baths")!;
   assert.match(baths.reason, /The number of bathrooms is not known: priced as 2\./);
+});
+
+test("rebase onto My numbers: a deal saved before the list keeps its crew on the whole cost and opens on its own numbers; one priced from the list moves the labor share only", () => {
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  for (const priced of [undefined, priceHouse(RESEARCHED_LIST, subject, "98103")]) {
+    const plan = planRenovation({ subject, currentCondition: subject.condition, needs: NEEDS, arvPoint: first.arv.compBased, ceiling: null, config: DEFAULT_MARKET_CONFIG, ...(priced ? { priced } : {}) });
+    // As the analysis works it with My numbers' crew of 15% (lib/api/analyze.ts): the plan's renovation at the crew's.
+    const rehab = scopeCost(plan, { costs: [], crewPct: 0.15 }).rehab;
+    const whole = plan.rehab.likely * 0.85;
+    if (priced) assert.ok(rehab > whole + 1, "priced from the list: the crew moves the labor share, so less comes off");
+    else assert.ok(near(rehab, whole), "priced before the list: the whole cost, as when it was saved");
+    const report = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab, crew: 0.15 }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] } });
+    const saved = JSON.parse(JSON.stringify({ report, plan })) as { report: Report; plan: RenovationPlan };
+    const base = baseOf(saved);
+    assert.equal(base.crew, 0.15);
+    const inputs = (studioBase(saved.report) as { inputs: Parameters<typeof advisorLive>[1] }).inputs;
+    const now = advisorLive(base, inputs, defaultAdvisor(base));
+    assert.ok(near(now.cost.rehab, rehab), `${priced ? "list" : "old ranges"}: the advisor opens on the saved renovation`);
+    assert.ok(near(now.live.deal.profit, saved.report.deal.profit, 1));
+  }
+});
+
+test("no sold prices (#25): the cost-only plan is priced from the list, says nothing of what a line adds or whether it pays, and a condo's outside stays left out", () => {
+  const subject = { sqft: 1_800, baths: 2 };
+  const priced = priceHouse(RESEARCHED_LIST, { ...subject, yearBuilt: 1975 }, "98103", { shared: true });
+  const plan = costOnlyPlan({ subject, needs: NEEDS, priced });
+  assert.deepEqual(plan.basis!.prices, priced.prices);
+  assert.equal(plan.basis!.advice, "photos");
+  for (const i of plan.items) {
+    assert.equal(i.valueAdded, 0, i.key);
+    assert.equal(i.estimateNote, undefined, `${i.key}: no "does not pay" line without a resale estimate`);
+    if (SHARED_OUTSIDE.includes(i.key)) assert.deepEqual([i.action, i.reason], ["skip", SHARED_REASON], i.key);
+  }
+  // The work the photos show, at the list's prices: the kitchen replaced at $40,000, the bathrooms refreshed.
+  assert.deepEqual([plan.items.find((i) => i.key === "kitchen")!.costLikely, plan.items.find((i) => i.key === "baths")!.costLikely], [40_000, 13_000]);
+  assert.deepEqual(plan.leftBelowPar, []);
 });

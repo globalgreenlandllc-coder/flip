@@ -171,7 +171,7 @@ test("export: a plan priced from the price list says which list, how each line w
   }));
   // The words the screen shows: typical prices from the list, with its day, for a house outside the list's area.
   const note = out.marks.find((m) => m.startsWith("Costs are"))!;
-  assert.equal(note, "Costs are typical Seattle–Tacoma prices from RenoFlip's price list (updated November 30, 2026), not a quote for this house. Set your own in the plan. This house is outside that area: adjust the costs in the plan.");
+  assert.equal(note, "Costs are typical Seattle–Tacoma prices from RenoFlip's price list (updated November 30, 2026), not a quote for this house. Set your own in the plan or in My numbers. This house is outside that area: adjust the costs in the plan.");
   assert.ok(!out.marks.some((m) => m.includes("placeholder contractor rates")));
   assert.deepEqual(out.priceList, { region: "Seattle–Tacoma", updated: RESEARCHED_LIST.updatedAt, version: 0, houseInRegion: false });
   assert.ok(out.plan!.filter((l) => l.costLikely > 0).every((l) => typeof (l as { pricedAs?: string }).pricedAs === "string"));

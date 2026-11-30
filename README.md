@@ -1260,8 +1260,10 @@ is read on the server with the page); it never stands in the way.
   expected: a house that sells for less was still lent against the value expected, and work that runs over is not
   lent more for.
 - *The crew.* The renovation plan keeps typical prices; the deal uses them at the crew's (`DealInputs.crew`), and
-  the advisor opens on the same costs. It applies to the whole price of a job, as Deal Studio's "my crew is cheaper
-  by" always has; splitting labor from materials waits for the price list.
+  the advisor opens on the same costs. Since the price list (2026-11-30, the owner's decision) it moves the LABOR share
+  of each job, never the materials, everywhere: each plan line by its own share, and a repair priced from a house's
+  condition (Quick numbers, the deal finder) by its jobs' shares (`MarketConfig.rehabLabor`). A deal saved before the
+  list carries no labor shares, so its crew still moves the whole price of each job, as when it was saved.
 - *Not modelled:* a transfer tax paid when buying (some states and counties charge the buyer; the rate in My
   numbers is applied to the sale only), a loan's extension fees past its term (the interest is counted for every
   month held, no fee for going past the term), tax on the profit.
@@ -1370,9 +1372,10 @@ put one back ("this home keeps up its own"), and it is then an ordinary line at 
 scenario (`putBack`); "Leave it out again" takes it back out. The deal finder and Quick numbers use the same rule (Quick
 numbers takes the home's `propertyType` and `hoaMonthly` from its request).
 
-**My crew.** "My crew's labor is cheaper by __%" comes off the labor share of each cost the person did not type, and
-off the optional jobs they added; never off materials, never off the resale. On a deal saved before the list (no
-labor shares) it comes off the whole cost, as it did when the deal was saved, and the field says so.
+**My crew.** "My crew's labor is cheaper by __%" (from My numbers, or typed in Deal Studio; a minus means dearer) moves
+the labor share of each cost the person did not type, and of the optional jobs they added; never materials, never the
+resale. The analysis, Quick numbers and the deal finder apply the same rule to My numbers' crew. On a deal saved
+before the list (no labor shares) it moves the whole cost, as it did when the deal was saved, and the field says so.
 
 **A person's own count.** Where a line is priced by an estimated quantity (the windows, the roof's squares, the
 siding's or a basement's area, an assumed number of bathrooms), the person can give their own count. It is kept as a

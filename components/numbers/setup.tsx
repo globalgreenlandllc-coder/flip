@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { TYPICAL_MONEY, hasLoan, moneySummary, monthsFor, sameMoney, scopeWeight, termsFromMoney, withPay, type MoneyTerms } from "@/lib/engine/money";
 import { evaluateDeal, wholeOffer } from "@/lib/engine/deal";
+import { RESEARCHED_LIST, rehabLaborFor } from "@/lib/engine/prices";
 import { MONEY_GROUPS, moneyAt, withMoneyAt, type MoneyGroup, type MoneyGroupId } from "@/lib/numbers/fields";
 import { Icon } from "@/components/ui/icon";
 import { InterestChoice, MoneyGroupFields, PayChoice, StateChoice } from "./money-fields";
@@ -13,11 +14,13 @@ const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLoca
 
 /** The example house every step is shown on. Made up, and said to be: it is there to show what each number does. */
 const EXAMPLE = { price: 450_000, rehab: 62_000, resale: 690_000, sqft: 1_800 };
+/** The share of the example's work that is labor: a medium repair of its size, from the researched price list. The crew moves that part only. */
+const EXAMPLE_LABOR = rehabLaborFor(RESEARCHED_LIST, { sqft: EXAMPLE.sqft, baths: 2 }).dated;
 
 /** The example worked out with the numbers on the screen, by the same engine as a real deal. */
 function useExample(money: MoneyTerms) {
   return useMemo(() => {
-    const rehab = EXAMPLE.rehab * (1 - money.crew);
+    const rehab = EXAMPLE.rehab * (1 - money.crew * EXAMPLE_LABOR);
     const months = monthsFor(money, scopeWeight(EXAMPLE.rehab, EXAMPLE.sqft));
     // Today's date, so the excise table is the one a sale closing in so many months would meet.
     return evaluateDeal(EXAMPLE.resale, { askingPrice: EXAMPLE.price, rehab, ...termsFromMoney(money, { months, house: { washington: money.sell.washington, asOf: new Date().toISOString().slice(0, 10) }, from: "mine" }) });

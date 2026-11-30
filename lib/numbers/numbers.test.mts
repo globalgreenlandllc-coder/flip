@@ -75,7 +75,7 @@ test("a number out of range is answered in words that name the field, never move
     [(m) => (m.sell.commission = 0.5), /^Agents' commission cannot be above 10%\.$/],
     [(m) => (m.buy.title = 99_999_999), /^Title and recording cannot be above \$50,000\.$/],
     [(m) => (m.lender.draws = 2.5), /^Number of draws must be a whole number\.$/],
-    [(m) => (m.crew = 0.8), /^My crew's prices against typical cannot be above 50%\.$/],
+    [(m) => (m.crew = 0.8), /^My crew's labor against typical cannot be above 50%\.$/],
     [(m) => ((m as unknown as { pay: string }).pay = "barter"), /^Choose how you pay for a flip\.$/],
     [(m) => ((m.lender as unknown as { rate: string }).rate = "10"), /^Interest rate, a year must be a number\.$/],
     [(m) => (m.months.sell = 3), /^The months on the market must be fewer than the months of each kind of work\.$/],

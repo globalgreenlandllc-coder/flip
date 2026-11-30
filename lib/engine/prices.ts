@@ -449,6 +449,30 @@ export function repairFor(condition: Condition, house: PricedHouse): [number, nu
 }
 
 /**
+ * The share of a condition's repair for this house that is labor: each job's labor share, weighted by its price. What a
+ * crew's prices move (2026-11-30, the owner's decision: a crew moves the labor share of each job, everywhere).
+ */
+export function repairLabor(condition: Condition, house: PricedHouse): number {
+  let cost = 0;
+  let labor = 0;
+  for (const [key, level] of REPAIR_RECIPES[condition].jobs) {
+    if (house.shared.includes(key)) continue;
+    const p = house.prices[key][level];
+    cost += p.likely;
+    labor += p.likely * p.labor;
+  }
+  return cost > 0 ? labor / cost : 1;
+}
+
+/** repairLabor for every condition, in the shape the engine reads (MarketConfig.rehabLabor). */
+export function rehabLaborFor(list: PriceList, facts: SizingFacts, opts: { shared?: boolean } = {}): Record<Condition, number> {
+  const house = priceHouse(list, facts, null, opts);
+  const out = {} as Record<Condition, number>;
+  for (const c of Object.keys(REPAIR_RECIPES) as Condition[]) out[c] = repairLabor(c, house);
+  return out;
+}
+
+/**
  * The same as dollars per sq ft of this house, in the shape the engine's condition-tier estimate reads
  * (MarketConfig.rehabPerSqft): the engine multiplies by the living area and gets the recipe's total back.
  */

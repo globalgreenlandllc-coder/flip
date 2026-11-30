@@ -91,6 +91,12 @@ export interface MarketConfig {
   maxComps: number;
   /** Rehab $/sqft by starting condition: [low, likely, high]. */
   rehabPerSqft: Record<Condition, [number, number, number]>;
+  /**
+   * The share of each condition's repair that is labor (2026-11-30: the price list's jobs, each job's labor share weighted
+   * by its price; prices.ts rehabLaborFor): what a crew's prices move (DealInputs.crew), on the labor only, as on every
+   * plan line. Absent (a repair not priced from the list): the crew moves the whole repair, as it did before the list.
+   */
+  rehabLabor?: Partial<Record<Condition, number>>;
 }
 
 export interface CompCriteria {
