@@ -31,8 +31,8 @@ import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
  * dollars it rounds to.
  *
  * It is a sample: nothing here is a real house. A result on a real house carries what the sample cannot: on real sold
- * prices it is marked UNTESTED and its verdict says CHECK FIRST, never GO (lib/engine/gate.ts), and the panel says so
- * under its sentence.
+ * prices it says it is an estimate and how solid its own comparable sales are, and where they are weak its verdict says
+ * CHECK THE COMPS in place of a GO (lib/engine/gate.ts). The panel says so under its sentence.
  */
 
 interface Strategy {
@@ -278,7 +278,7 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
       {/* Under the sample's sentence: what a real house's result carries besides. */}
       <p className="mx-5 mt-2 px-1 text-xs leading-relaxed text-[#626a77] sm:mx-6" data-sample-real>
         {realSales
-          ? "That is this sample's made-up arithmetic. A result on a real house reads the same way; built on real sold prices it is also marked UNTESTED, and where the numbers alone would say GO, it says CHECK FIRST: the estimate behind it has not been accuracy-tested yet."
+          ? "That is this sample's made-up arithmetic. A result on a real house reads the same way; built on real sold prices it also says it is an estimate and how solid its own comparable sales are, and where they are weak it is worked from no more than the low end of the resale range, and says CHECK THE COMPS where it would have said GO."
           : "That is this sample's made-up arithmetic. A result on a real house reads the same way; on this site its resale numbers rest on demo sales, and it is marked DEMO."}
       </p>
 

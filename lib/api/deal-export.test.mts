@@ -84,16 +84,38 @@ test("export: the scenario's numbers equal liveNumbers' at the same inputs, scop
   assert.equal(belowTypical(now.cost.lines).length >= 0, true);
 });
 
-test("export: on real sold prices the marks say UNTESTED, sold homes keep their address, and no GO is exported", () => {
+test("export: on real sold prices the file says what est. means and how solid the comparable sales are, stays marked for a program, and sold homes keep their address", () => {
   const { r, plan } = analysed(300_000);
-  const real = withGate(r, { areaTested: false });
+  const real = withGate(r);
+  assert.deepEqual([real.deal.verdict, real.arv.confidence !== "LOW"], ["GO", true]);
   const sales = real.arv.comps.map((c, i) => ({ ...c, sale: { ...c.sale, address: `${100 + i} Real St, Tacoma, WA 98402` } }));
   const withAddr = { ...real, arv: { ...real.arv, comps: sales } };
   const out = buildDealExport(input({ report: withAddr, plan, demo: false, untested: true }));
-  assert.ok(out.marks.some((m) => m.startsWith("UNTESTED:")));
+  assert.ok(out.marks.some((m) => m.startsWith("EST. (real sold prices): An estimate from real sold prices near this house.")));
+  assert.ok(!out.marks.some((m) => m.startsWith("UNTESTED:")), "the word that read as 'not real' is gone from what a person reads");
+  assert.ok(!out.marks.some((m) => /accuracy test|is a GO|CHECK FIRST/.test(m)), "nothing about an accuracy test or a GO withheld");
+  // A program still has it as a flag.
+  assert.deepEqual([out.flags.untested, out.flags.noSoldPrices, out.flags.needsResaleValue], [true, false, false]);
   assert.ok(!out.marks.some((m) => m.startsWith("DEMO:")));
-  assert.notEqual(out.analysis.verdict, "GO");
+  // Solid comparable sales: the numbers' own GO is exported, with the confidence it rests on and the range.
+  assert.equal(out.analysis.verdict, "GO");
+  assert.equal(out.analysis.workedFromLowEndOfRange, null);
+  assert.deepEqual(out.resaleConfidence, { level: real.arv.confidence === "HIGH" ? "High" : "Medium", reason: out.resaleConfidence!.reason, rangeLow: real.arv.low, rangeHigh: real.arv.high, middle: real.arv.point });
+  assert.match(out.resaleConfidence!.reason, /^\d+ sold homes within [\d.]+ miles? in the last \d+ months$/);
   assert.equal(out.soldHomes[0].address, "100 Real St, Tacoma, WA 98402");
+});
+
+test("export: weak comparable sales are exported as that: CHECK THE COMPS, the low end the deal was worked from, and the middle it was not", () => {
+  const { subject, sales: all } = generateMarketData({ seed: 11, asOf: ASOF });
+  const three = new Set(analysed(300_000).r.arv.comps.slice(0, 3).map((c) => c.sale.id));
+  const weak = withGate(evaluate({ subject, sales: all.filter((x) => three.has(x.id)), asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 300_000, rehab: 70_000 }, careful: true }));
+  const out = buildDealExport(input({ report: weak, demo: false, untested: true }));
+  assert.equal(out.analysis.verdict, "CHECK THE COMPS");
+  assert.notEqual(out.analysis.verdict, "GO");
+  assert.equal(out.analysis.resale, weak.arv.low);
+  assert.deepEqual(out.analysis.workedFromLowEndOfRange, { low: weak.arv.low, insteadOf: weak.arv.point, rangeHigh: weak.arv.high });
+  assert.equal(out.resaleConfidence?.level, "Low");
+  assert.match(out.resaleConfidence!.reason, /^only 3 comparable sales/);
 });
 
 test("export: no photo, no image data and no account in the file", () => {

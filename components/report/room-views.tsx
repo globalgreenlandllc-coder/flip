@@ -12,6 +12,7 @@ import { StandingChip, TONE } from "@/components/ui/tone";
 import { dealStanding, toneOf } from "@/lib/engine/deal-line";
 import { Marks, OPTION_WORD } from "./advisor";
 import type { Studio } from "./studio";
+import { needsResale, onOwnResale } from "@/lib/engine/own-resale";
 import { resaleIsEstimate } from "./resale";
 import type { PhotosUsed } from "./result-view";
 import { RoomPicture, type PictureKit } from "./room-pictures";
@@ -187,16 +188,18 @@ function RoomLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
   const cost = a ? a.now.cost.lines.find((l) => l.key === item.key) : null;
   const used = cost ? cost.used : item.action === "refresh" || item.action === "replace" || item.action === "required" ? item.costLikely : 0;
   const shared = SHARED_LINE[item.key];
+  // No sold prices: nothing says what a line adds, and "the block" has nothing behind it.
+  const own = onOwnResale(studio.shown.deal);
   const status = item.action === "required" ? "Required: a system stays in the plan" : item.action === "inspect" ? (item.costLikely > 0 ? "Not in the photos · budgeted until seen" : "Not in the photos · check on site") : null;
   return (
     <li className="space-y-2 py-3" data-room-line={item.key} data-room-line-option={chooseable ? option : item.action}>
       <div className="min-w-0">
         <p className="font-semibold text-ink-950">{item.label}</p>
         <p className="mt-0.5 text-xs text-ink-500">
-          {status ?? (item.need === "none" ? "At par for the block" : item.need === "replace" ? "Needs a full replace" : "Needs a refresh")}
+          {status ?? (item.need === "none" ? (own ? "Nothing to do in the photos" : "At par for the block") : item.need === "replace" ? "Needs a full replace" : "Needs a refresh")}
           {shared ? ` · ${shared}: changing it here changes it everywhere` : ""}
         </p>
-        {item.valueAdded > 0 && (
+        {item.valueAdded > 0 && !own && (
           <p className="mt-1 text-xs text-ink-700">
             Adds about <span className="tabular font-semibold text-ink-950">{money(item.valueAdded)}</span> to the resale
             <Marks demo={demo} untested={untested} estimate={!demo} />
@@ -327,7 +330,13 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                       </p>
                     </div>
                   )}
-                  {/* The design's "Profit with this choice": the deal as it stands with the work chosen here. */}
+                  {/* The design's "Profit with this choice": the deal as it stands with the work chosen here. Without a
+                      resale value (no sold prices, none entered yet) there is no profit to show: it says so. */}
+                  {needsResale(studio.shown.deal) ? (
+                    <p className="mt-3 rounded-lg bg-[#f4f7f3] px-3 py-2 text-sm text-ink-700" data-room-profit-needs>
+                      The profit with this plan needs your resale value: enter it above.
+                    </p>
+                  ) : (
                   <p className="mt-3 flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-[#f4f7f3] px-3 py-2 text-sm" data-room-profit>
                     <span className="flex flex-wrap items-center gap-2 text-ink-700">
                       Potential net profit with this plan
@@ -338,7 +347,8 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                       <Marks demo={demo} untested={untested} estimate={!demo && resaleIsEstimate(studio.shown.deal)} />
                     </span>
                   </p>
-                  {!a && <p className="mt-2 text-xs text-ink-500">The plan is shown as analyzed: this result cannot be changed in Deal Studio.</p>}
+                  )}
+                  {!a && <p className="mt-2 text-xs text-ink-500">{needsResale(studio.shown.deal) ? "Once you enter your resale value, each line can be left, refreshed or replaced here." : "The plan is shown as analyzed: this result cannot be changed in Deal Studio."}</p>}
                 </div>
               ) : (
                 <p className="text-sm text-ink-500" data-room-lines-none>No line of the plan is about this room alone; the whole-house lines are under Renovation budget.</p>

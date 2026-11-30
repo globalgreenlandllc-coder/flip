@@ -9,6 +9,8 @@ const FILTERS = [
   { key: "GO", label: "Go" },
   { key: "TIGHT", label: "Tight" },
   { key: "PASS", label: "Pass" },
+  { key: "CHECK THE COMPS", label: "Check the comps" },
+  { key: "WORKS", label: "Works by your resale" },
   { key: "CHECK FIRST", label: "Check first" },
 ] as const;
 

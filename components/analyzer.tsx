@@ -12,6 +12,8 @@ import { browserNotes, takeFullAnalysisOnce } from "@/lib/finder/hand-off";
 import { analysisStarted, browserRead, formFromPrefill, houseLearned, linkGiven, linkPasted, listingToSend, pagePasted, photoLinksAdded, type HouseForm } from "@/lib/listing/form";
 import { webLink } from "@/lib/listing/house";
 import { ResultView } from "@/components/report/result-view";
+import { OwnResult } from "@/components/report/own-result";
+import type { NoSalesBase } from "@/lib/engine/own-resale";
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { zillowHref } from "@/components/finder/shared";
 import { isUntestedProvider } from "@/lib/data/demo";
@@ -37,9 +39,15 @@ interface AnalyzeResponse {
   photosUsed?: { uploaded: number; fromListing: number; failed: number; leftOut?: number };
   /** Where each photo read came from, in the reading's numbering (lib/pictures/listing-photo.ts). */
   photoSources?: PhotoSource[];
+  /** The analysis' seal on a result worked out from real sold prices, sent back when it is saved (lib/api/result-seal.ts). */
+  seal?: string;
   assessment: PhotoAssessment;
   plan: RenovationPlan;
-  report: Report;
+  /** Absent when no sold prices could be had for the house: then `noSales` and `base` come in its place. */
+  report?: Report;
+  /** No sold prices could be had (lib/engine/own-resale.ts): what the result holds that needs no sale. */
+  noSales?: boolean;
+  base?: NoSalesBase;
 }
 
 type Photo = { url: string } | { base64: string; mediaType: "image/jpeg" };
@@ -292,7 +300,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   }
 
   // A result that does not say it is real is treated as a demo. A real one is built on real sold
-  // prices by a method not yet accuracy-tested, and says so wherever its verdict is shown.
+  // prices: an estimate, which says how solid its own comparable sales are. One with no sold prices behind it is neither.
   const demo = result ? result.demo !== false : false;
   const untested = result ? !demo && isUntestedProvider(result.provider) : false;
   // What the box beside the form says about the listing as this browser read it.
@@ -472,7 +480,28 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         </section>
       )}
 
-      {result && (
+      {result && result.noSales && result.base && (
+        <OwnResult
+          base={result.base}
+          resale={null}
+          why={result.fallback?.message}
+          whyCode={result.fallback?.code}
+          plan={result.plan}
+          assessment={result.assessment}
+          listing={result.listing}
+          sources={result.subjectSources}
+          conditionFrom="photos"
+          photosUsed={result.photosUsed}
+          previews={previews}
+          photoSources={result.photoSources}
+          pictures={pictures ? { ...pictures, list: [] } : undefined}
+          title={result.listing?.address ?? result.listing?.title ?? "This house"}
+          // Keyed on the analysis, not on its numbers: the resale value the person enters works the same result again.
+          key={`${result.base.subject.id}-${result.base.askingPrice}-${result.base.asOf}-own`}
+          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources } }}
+        />
+      )}
+      {result && result.report && !result.noSales && (
         <ResultView
           report={result.report}
           plan={result.plan}
@@ -480,7 +509,6 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           listing={result.listing}
           demo={demo}
           untested={untested}
-          fallbackWhy={result.fallback?.message}
           sources={result.subjectSources}
           data={result.data}
           conditionFrom="photos"
@@ -492,7 +520,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources } }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}) } }}
         />
       )}
     </div>

@@ -72,14 +72,31 @@ test("scenario: a deal saved before its terms were kept cannot take one", () => 
   if (!res.ok) assert.match(res.error, /saved before RenoFlip kept its assumptions/);
 });
 
-test("scenario: on real sold prices a scenario's verdict is never a GO", () => {
-  const r = withGate(report(), { areaTested: false });
+test("scenario: on real sold prices a scenario's verdict is the gate's: GO on solid comparable sales, CHECK THE COMPS on weak ones", () => {
+  const r = withGate(report());
+  assert.notEqual(r.arv.confidence, "LOW");
   const base = inputsOf(r);
   const res = scenarioFor(r, { ...base.inputs, purchase: 150_000 }, { demo: false, now: NOW });
   assert.ok(res.ok && res.scenario);
-  if (res.ok && res.scenario) assert.equal(res.scenario.snapshot.verdict, "CHECK FIRST");
+  if (res.ok && res.scenario) assert.equal(res.scenario.snapshot.verdict, "GO");
   const demo = scenarioFor(r, { ...base.inputs, purchase: 150_000 }, { demo: true, now: NOW });
   if (demo.ok && demo.scenario) assert.equal(demo.scenario.snapshot.verdict, "GO");
+
+  // The same house with three comparable sales: Low confidence, worked from the low end of the range.
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const three = new Set(r.arv.comps.slice(0, 3).map((c) => c.sale.id));
+  const weak = withGate(evaluate({ subject, sales: sales.filter((s) => three.has(s.id)), asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab: 70_000 }, careful: true }));
+  assert.equal(weak.arv.confidence, "LOW");
+  const wb = inputsOf(weak);
+  const kept = scenarioFor(weak, { ...wb.inputs, purchase: 150_000 }, { demo: false, now: NOW });
+  assert.ok(kept.ok && kept.scenario);
+  if (kept.ok && kept.scenario) {
+    assert.equal(kept.scenario.snapshot.verdict, "CHECK THE COMPS");
+    // Worked from the low end of the range too: the profit is the one that resale gives, not the middle's.
+    assert.ok(Math.abs(wb.resale - weak.arv.low) < 1 && weak.arv.low < weak.arv.point);
+    assert.equal(kept.scenario.snapshot.profit, liveNumbers(wb.rehab, weak.arv.low, { ...wb.inputs, purchase: 150_000 }).deal.profit);
+    assert.ok(kept.scenario.snapshot.profit < liveNumbers(wb.rehab, weak.arv.point, { ...wb.inputs, purchase: 150_000 }).deal.profit);
+  }
 });
 
 test("scenario: a stored scenario reads back as its inputs; anything else reads as none", () => {

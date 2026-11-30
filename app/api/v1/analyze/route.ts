@@ -10,6 +10,7 @@ import { rentcastFor } from "@/lib/data/rentcast-for";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { analyzePhotos } from "@/lib/vision/analyze-photos";
 import { fetchPhotos } from "@/lib/vision/fetch-photo";
+import { resultSealKey } from "@/lib/api/result-seal-store";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 import { numbersOf } from "@/lib/numbers/store";
 
@@ -33,4 +34,5 @@ export const POST = createAnalyzeHandler({
   photoKey: () => listingPhotoKey(),
   // The person's own lender, closing and holding numbers ("My numbers"), or the typical ones.
   numbers: (userId) => numbersOf(userId),
+  sealKey: () => resultSealKey(),
 });

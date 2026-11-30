@@ -18,11 +18,11 @@ export const LEAST_PER_ZIP = MAX_LISTING_PAGES + 1;
 
 /**
  * What happens when the lookups run out, in one sentence kept apart from the rest: an analysis and a search do not do
- * the same thing (lib/data/house-data.ts falls back to the demo's data and says why; lib/data/deal-finder.ts leaves
- * the zip code unsearched and says why). The demo fallback is to be replaced by "no made-up numbers": when it is, this
- * is the sentence to change.
+ * the same thing (lib/data/house-data.ts hands back a house with no sold prices and says why, and the analysis shows
+ * what is real and asks for the person's resale value, lib/engine/own-resale.ts; lib/data/deal-finder.ts leaves the
+ * zip code unsearched and says why). Until 2026-11-30 an analysis fell back to the demo's made-up data, marked DEMO.
  */
-export const WHEN_LOOKUPS_RUN_OUT = "When they run out, an analysis says so and falls back to demo data, marked DEMO; a search says so and does not search that ZIP code.";
+export const WHEN_LOOKUPS_RUN_OUT = "When they run out, an analysis says so and makes nothing up: it shows the photo reading and the renovation's cost, and asks for the resale value you expect; a search says so and does not search that ZIP code.";
 
 export interface LookupWords {
   /** How many there are: everyone's budget, and one person's share of it where that is smaller. */

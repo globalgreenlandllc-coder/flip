@@ -23,12 +23,14 @@ const PIN: Record<Heat, { radius: number; color: string; fill: string; fillOpaci
 /** What a pin's popup says of the profit at the asking price, and its colour: the one rule's words, for a first look. */
 const POPUP_WORDS: Record<Standing, string> = {
   makes: "Your target is reached",
+  comps: "Your target is reached at the low end of what similar homes sold for: the sales are few or far apart, so check them",
+  check: "Your target is reached, but check first",
   downside: "Your target is reached, but not on the downside (value 10% lower, repair 20% higher)",
   short: "Some profit, short of your target",
   none: "No profit at the asking price",
   loss: "No profit at the asking price",
 };
-const POPUP_TONE: Record<Standing, string> = { makes: "font-medium text-good", downside: "font-medium text-thin", short: "text-thin", none: "text-bad", loss: "text-bad" };
+const POPUP_TONE: Record<Standing, string> = { makes: "font-medium text-good", comps: "font-medium text-thin", check: "font-medium text-thin", downside: "font-medium text-thin", short: "text-thin", none: "text-bad", loss: "text-bad" };
 
 /** The popup of a pin, built as elements: every word in it came from a listing record and is set as text, never as markup. */
 function popupContent(home: MapHome): HTMLElement {
@@ -42,13 +44,13 @@ function popupContent(home: MapHome): HTMLElement {
   };
   line(home.address, "font-semibold");
   line(`Asking ${money(home.price)}${home.listingType && home.listingType !== "Standard" ? ` · ${home.listingType}` : ""}`);
-  if (home.value) line(`Similar homes sold for ${money(home.value.point)} (${home.value.sales} sale${home.value.sales === 1 ? "" : "s"}, ${home.value.confidence} confidence)`);
+  if (home.value) line(`Similar homes sold for ${money(home.value.point)} (${home.value.sales} sale${home.value.sales === 1 ? "" : "s"}, ${home.value.confidence} confidence${home.value.careful && typeof home.value.low === "number" ? `; worked from the low end, ${money(home.value.low)}` : ""})`);
   // Where it stands, by the one rule (components/finder/finder.tsx gives it): green only where the target is reached
   // and the downside still leaves a profit. The pin keeps its heat colour.
   if (home.profit !== null && home.standing) line(`${POPUP_WORDS[home.standing]}: ${money(home.profit)} left at asking`, POPUP_TONE[home.standing]);
   else line(home.why ?? "Cannot be valued.", "text-ink-500");
   if (home.maxOffer !== null) line(`Most you could pay for your target, on that value: ${home.maxOffer < 0 ? "none" : money(wholeOffer(home.maxOffer))}`);
-  line("A first look: the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.", "text-[11px] text-ink-500");
+  line("A first look: the value, the profit and the most to pay are estimates (est.) from real sold prices; the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.", "text-[11px] text-ink-500");
   const links = document.createElement("div");
   links.className = "flex gap-3 pt-1";
   // Both in a new tab: the search stays where it is. Full analysis's click leaves the note that starts the analysis

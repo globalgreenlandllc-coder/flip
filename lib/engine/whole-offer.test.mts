@@ -66,10 +66,15 @@ test("the report's narrative and the gated sentence name the same whole-dollar o
   const offer = wholeOffer(report.deal.maxAllowableOffer);
   const line = report.narrative.find((n) => n.startsWith("Max allowable offer"))!;
   assert.equal(line, `Max allowable offer at $${fmt(DEFAULT_DEAL_TERMS.targetProfit)} target profit: $${fmt(offer)}.`);
-  // On real sold prices a GO is withheld, and its sentence says how far under the offer the price is: the dollars shown.
-  const gated = withGate(report, { areaTested: false });
-  if (gated.deal.verdict === "CHECK FIRST") assert.equal(dollarsIn(gated.deal.decidingFactor, /is \$([\d,]+) under the max offer/), offer - Math.round(report.deal.purchasePrice), gated.deal.decidingFactor);
-  else assert.notEqual(report.deal.verdict, "GO");
+  // Where the comparable sales are weak the GO is CHECK THE COMPS, and its sentence says how far under the offer the
+  // price is: the dollars shown, of the offer worked from the low end of the range.
+  const three = new Set(report.arv.comps.slice(0, 3).map((c) => c.sale.id));
+  const weak = evaluate({ subject, sales: sales.filter((s) => three.has(s.id)), asOf: "2026-09-01", config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 }, careful: true });
+  assert.deepEqual([weak.arv.confidence, weak.deal.verdict], ["LOW", "GO"]);
+  const gated = withGate(weak);
+  assert.equal(gated.deal.verdict, "CHECK THE COMPS");
+  assert.equal(dollarsIn(gated.deal.decidingFactor, /is \$([\d,]+) under the max offer/), wholeOffer(weak.deal.maxAllowableOffer) - Math.round(weak.deal.purchasePrice), gated.deal.decidingFactor);
+  assert.equal(weak.narrative.find((n) => n.startsWith("Max allowable offer")), `Max allowable offer at $${fmt(DEFAULT_DEAL_TERMS.targetProfit)} target profit: $${fmt(wholeOffer(weak.deal.maxAllowableOffer))}.`);
 });
 
 // ── The deal finder's first look ────────────────────────────────────────────

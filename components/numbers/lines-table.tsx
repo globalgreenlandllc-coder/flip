@@ -1,5 +1,6 @@
 import type { MoneyLines } from "@/lib/engine/money";
 import { shownMoney, type ShownMoney } from "@/lib/engine/shown";
+import { EstMark } from "@/components/ui/demo";
 
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 const longDay = (iso: string) => {
@@ -7,11 +8,12 @@ const longDay = (iso: string) => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 };
 
-function Line({ k, v, sub, strong, data }: { k: string; v: string; sub?: string; strong?: boolean; data?: string }) {
+function Line({ k, v, sub, strong, data, est = false }: { k: string; v: string; sub?: string; strong?: boolean; data?: string; /** Rests on the resale estimate from real sold prices. */ est?: boolean }) {
   return (
     <div className={`flex items-baseline justify-between gap-4 py-1.5 text-sm ${strong ? "font-bold text-ink-950" : "text-ink-700"}`} data-money-line={data}>
       <span className="min-w-0">
         {k}
+        {est && <EstMark className="ml-1.5" />}
         {sub && <span className="block text-[11px] font-normal leading-snug text-ink-500">{sub}</span>}
       </span>
       <span className="tabular shrink-0" data-money-line-value>{v}</span>
@@ -20,11 +22,14 @@ function Line({ k, v, sub, strong, data }: { k: string; v: string; sub?: string;
 }
 
 /** A group of lines and the total they add up to. */
-function Group({ title, total, children, data }: { title: string; total: number; children: React.ReactNode; data: string }) {
+function Group({ title, total, children, data, est = false }: { title: string; total: number; children: React.ReactNode; data: string; /** Rests on the resale estimate from real sold prices. */ est?: boolean }) {
   return (
     <div className="border-t border-ink-200 py-2 first:border-t-0" data-money-lines-group={data}>
       <div className="flex items-baseline justify-between gap-4 pb-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">
-        <span>{title}</span>
+        <span>
+          {title}
+          {est && <EstMark className="ml-1.5 normal-case" />}
+        </span>
         <span className="tabular" data-money-group-total>{usd(total)}</span>
       </div>
       {children}
@@ -38,7 +43,7 @@ function Group({ title, total, children, data }: { title: string; total: number;
  * with the price and the renovation to the deal's total project cost (lib/engine/shown.ts: whole dollars that add up;
  * `shown` is the deal table's, else each group is rounded to its own total). Nothing is worked out here.
  */
-export function MoneyCostLines({ lines, shown }: { lines: MoneyLines; shown?: ShownMoney }) {
+export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLines; shown?: ShownMoney; /** Real sold prices: the groups that rest on the resale estimate carry "est." (selling; the lender's where the loan is capped against the resale). */ est?: boolean }) {
   const { loan, buy, sell, hold } = lines;
   const s = shown ?? shownMoney(lines);
   const tax = sell.excise;
@@ -48,7 +53,7 @@ export function MoneyCostLines({ lines, shown }: { lines: MoneyLines; shown?: Sh
   return (
     <div data-money-lines data-money-costs>
       {loan.amount > 0 && (
-        <Group title="What the lender charges" total={s.lender.total} data="lender">
+        <Group title="What the lender charges" total={s.lender.total} data="lender" est={est && loan.binding === "resale"}>
           <Line k={`Interest for ${hold.months} month${hold.months === 1 ? "" : "s"}`} v={usd(s.lender.interest)} data="interest" />
           <Line k="Points" v={usd(s.lender.points)} data="points" />
           {lines.lender.flatFees > 0 && <Line k="Documents, processing, valuation" v={usd(s.lender.flatFees)} data="lender-fees" />}
@@ -66,7 +71,7 @@ export function MoneyCostLines({ lines, shown }: { lines: MoneyLines; shown?: Sh
         <Line k="Utilities" v={usd(s.hold.utilities)} data="hold-utilities" sub={month(hold.utilities)} />
         {hold.hoa > 0 && <Line k="HOA dues" v={usd(s.hold.hoa)} data="hold-hoa" sub={`${month(hold.hoa)}${hold.hoaFrom === "listing" ? ", as the listing states them" : ""}`} />}
       </Group>
-      <Group title="When you sell" total={s.sell.total} data="sell">
+      <Group title="When you sell" total={s.sell.total} data="sell" est={est}>
         <Line k="Agents' commission" v={usd(s.sell.commission)} data="commission" />
         {tax.washington ? (
           <>
@@ -94,7 +99,7 @@ export function MoneyCostLines({ lines, shown }: { lines: MoneyLines; shown?: Sh
  * A partner's share of what the costs leave, as its own line after them. Nothing when there is no partner. `shown`:
  * the deal table's share and what the costs leave as it shows them (resale - total - share = profit, in dollars).
  */
-export function PartnerLine({ lines, shown }: { lines: MoneyLines; shown?: { cut: number; before: number } }) {
+export function PartnerLine({ lines, shown, est = false }: { lines: MoneyLines; shown?: { cut: number; before: number }; /** Real sold prices: the share rests on the resale estimate ("est."). */ est?: boolean }) {
   const { partner } = lines;
   if (!(partner.share > 0)) return null;
   const cut = shown ? shown.cut : Math.round(partner.cut);
@@ -105,6 +110,7 @@ export function PartnerLine({ lines, shown }: { lines: MoneyLines; shown?: { cut
         k={`Your partner's ${Math.round(partner.share * 100)}% of what is left`}
         v={cut > 0 ? `-${usd(cut)}` : usd(0)}
         data="partner-cut"
+        est={est}
         sub={partner.before > 0 ? `Of ${usd(before)} left after every cost.` : "Nothing is left after the costs, and a loss is not shared."}
       />
     </div>
@@ -114,10 +120,13 @@ export function PartnerLine({ lines, shown }: { lines: MoneyLines; shown?: { cut
 /**
  * How the deal is paid for, apart from what it costs: the loan and which of its limits decided it, the down payment,
  * the reserve (never lent), and the cash the deal needs before the sale. Its own block, so no list of costs holds it.
+ * `est`: real sold prices. Where the loan is held by its limit against the resale value, the loan, the down payment and
+ * the cash rest on the resale estimate, and carry "est." (no other line here does).
  */
-export function MoneyPaidFor({ lines }: { lines: MoneyLines }) {
+export function MoneyPaidFor({ lines, est = false }: { lines: MoneyLines; /** Real sold prices: see above. */ est?: boolean }) {
   const { loan } = lines;
   const partnerMoney = lines.pay === "partner";
+  const byResale = est && loan.binding === "resale";
   return (
     <div data-money-lines data-money-paid>
       <div className="pb-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">How it is paid for</div>
@@ -127,13 +136,14 @@ export function MoneyPaidFor({ lines }: { lines: MoneyLines }) {
             k="Loan"
             v={usd(loan.amount)}
             data="loan"
+            est={byResale}
             sub={
               loan.binding === "resale"
                 ? `Held by the limit against the resale value (${usd(loan.byResale)}); by the shares of the price and the work it would be ${usd(loan.byCost)}.`
                 : `Decided by the shares of the price and the work (${usd(loan.byCost)}); the limit against the resale value is ${usd(loan.byResale)}.`
             }
           />
-          <Line k="Your down payment on the house" v={usd(loan.downPayment)} data="down" />
+          <Line k="Your down payment on the house" v={usd(loan.downPayment)} data="down" est={byResale} />
         </>
       ) : (
         <Line k={partnerMoney ? "Paid with your partner's cash" : "Paid in cash"} v={usd(loan.downPayment)} data="down" sub="No loan: no interest, no points." />
@@ -144,6 +154,7 @@ export function MoneyPaidFor({ lines }: { lines: MoneyLines }) {
         v={usd(lines.cashNeeded)}
         strong
         data="cash"
+        est={byResale}
         sub={`Every cost paid before the sale, less the loan${partnerMoney ? ": your partner's money, and the return on cash is on theirs" : ""}.`}
       />
     </div>

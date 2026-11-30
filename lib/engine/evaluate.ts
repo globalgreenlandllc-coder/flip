@@ -4,6 +4,7 @@ import { RELAXATION_TIERS } from "./comps";
 import { evaluateDeal, fmt, noPriceNarrative, wholeOffer } from "./deal";
 import { shownDeal } from "./shown";
 import { rehabFromCondition } from "./rehab";
+import { carefulResale, lowWords } from "./confidence";
 
 export interface EvaluateOptions {
   subject: PropertyFacts;
@@ -20,6 +21,12 @@ export interface EvaluateOptions {
    * taken as bringing the house up to the renovated homes it is compared with.
    */
   resale?: { afterPlan: number; leftBelowPar: { label: string; why: "skipped" | "refresh-only"; lost: number }[] };
+  /**
+   * Real sold prices (2026-11-30): where the comparable sales are weak (Low confidence), the deal is worked from the low
+   * end of the resale range, not its middle (lib/engine/confidence.ts carefulResale). Not set for a demo, whose
+   * numbers stay as they always were.
+   */
+  careful?: boolean;
 }
 
 const DEFAULT_MAX_RENOVATION_SPREAD = 0.15;
@@ -27,6 +34,17 @@ const DEFAULT_MAX_RENOVATION_SPREAD = 0.15;
 const STALE_AFTER_MONTHS = 4;
 
 const monthOf = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** What the year a house was built in says to check, or that the year is not known. No sale is needed to say it. */
+export function ageFlags(yearBuilt: number | null): RiskFlag[] {
+  if (yearBuilt === null) {
+    return [{ code: "YEAR_UNKNOWN", message: "The year built is not known. Find it before offering: before 1978 means lead paint handling and likely asbestos, before 1960 an inspection of the sewer line, panel and plumbing." }];
+  }
+  const flags: RiskFlag[] = [];
+  if (yearBuilt < 1978) flags.push({ code: "PRE_1978", message: "Built before 1978: budget for lead paint handling and likely asbestos in flooring or insulation." });
+  if (yearBuilt < 1960) flags.push({ code: "OLD_SYSTEMS", message: "Pre-1960: assume the sewer line, electrical panel and plumbing need inspection before closing." });
+  return flags;
+}
 
 export function evaluate(opts: EvaluateOptions): Report {
   const { subject, sales, asOf, config } = opts;
@@ -40,14 +58,19 @@ export function evaluate(opts: EvaluateOptions): Report {
   const dealInputs: DealInputs = { ...opts.deal, rehab: opts.deal.rehab ?? rehab.likely };
   // The value the deal is worked out on: what the planned work reaches, or else the fully renovated value.
   const afterPlan = opts.resale && Number.isFinite(opts.resale.afterPlan) && Number.isFinite(arv.point) ? Math.min(opts.resale.afterPlan, arv.point) : null;
-  const deal = evaluateDeal(afterPlan ?? arv.point, dealInputs);
+  const usual = afterPlan ?? arv.point;
+  const low = opts.careful ? carefulResale(arv, usual) : null;
+  const deal = evaluateDeal(low ?? usual, dealInputs);
+  if (low !== null) deal.careful = { low, middle: usual, high: arv.high };
+  // Kept whenever the comparable sales are weak, so that nothing worked from this result later goes above it.
+  if (opts.careful && arv.confidence === "LOW" && Number.isFinite(arv.low)) deal.lowEnd = arv.low;
   deal.resaleBasis = afterPlan !== null ? "after-plan" : "fully-renovated";
   deal.fullyRenovated = arv.point;
   if (afterPlan !== null) {
     const left = opts.resale!.leftBelowPar;
     deal.belowPar = left.length === 0 ? "none" : afterPlan >= arv.point ? "absorbed" : "costs";
   }
-  const resaleName = afterPlan !== null ? "resale after this plan" : "the fully renovated value";
+  const resaleName = low !== null ? "the low end of the resale range" : afterPlan !== null ? "resale after this plan" : "the fully renovated value";
 
   const riskFlags: RiskFlag[] = [];
   const narrative: string[] = [];
@@ -55,7 +78,11 @@ export function evaluate(opts: EvaluateOptions): Report {
   narrative.push(`VERDICT: ${deal.verdict}. ${deal.decidingFactor}`);
   if (!Number.isNaN(arv.point)) {
     if (afterPlan === null) {
-      narrative.push("The deal uses the fully renovated value: it takes the renovation (typed in, or priced from the condition) as bringing the house up to the renovated homes it is compared with.");
+      narrative.push(
+        low !== null
+          ? "The deal takes the renovation (typed in, or priced from the condition) as bringing the house up to the renovated homes it is compared with."
+          : "The deal uses the fully renovated value: it takes the renovation (typed in, or priced from the condition) as bringing the house up to the renovated homes it is compared with.",
+      );
     } else {
       const left = opts.resale!.leftBelowPar;
       const names = left.map((b) => `${b.label.toLowerCase()} (${b.why === "skipped" ? "left as it is" : "refreshed where a replace was needed"})`).join(", ");
@@ -64,7 +91,7 @@ export function evaluate(opts: EvaluateOptions): Report {
       } else if (deal.belowPar === "absorbed") {
         narrative.push(`Resale after this plan $${fmt(afterPlan)}: the plan leaves ${names} below par, but the block's ceiling stops the value at $${fmt(arv.point)} anyway, so that costs no resale here.`);
       } else {
-        narrative.push(`Resale after this plan $${fmt(afterPlan)}, not the fully renovated $${fmt(arv.point)}: the plan leaves ${names} below par, and a buyer pays less for that. The deal is worked out on $${fmt(afterPlan)}.`);
+        narrative.push(`Resale after this plan $${fmt(afterPlan)}, not the fully renovated $${fmt(arv.point)}: the plan leaves ${names} below par, and a buyer pays less for that.${low !== null ? "" : ` The deal is worked out on $${fmt(afterPlan)}.`}`);
       }
     }
   }
@@ -136,17 +163,11 @@ export function evaluate(opts: EvaluateOptions): Report {
 
   if (arv.confidence === "LOW") {
     riskFlags.push({ code: "LOW_CONFIDENCE", message: "Comp set is thin or scattered. Get a broker opinion before offering." });
-  }
-  if (subject.yearBuilt === null) {
-    riskFlags.push({ code: "YEAR_UNKNOWN", message: "The year built is not known. Find it before offering: before 1978 means lead paint handling and likely asbestos, before 1960 an inspection of the sewer line, panel and plumbing." });
-  } else {
-    if (subject.yearBuilt < 1978) {
-      riskFlags.push({ code: "PRE_1978", message: "Built before 1978: budget for lead paint handling and likely asbestos in flooring or insulation." });
-    }
-    if (subject.yearBuilt < 1960) {
-      riskFlags.push({ code: "OLD_SYSTEMS", message: "Pre-1960: assume the sewer line, electrical panel and plumbing need inspection before closing." });
+    if (low !== null) {
+      narrative.push(`Low confidence (${lowWords(arv).join(", ") || "a thin comp set"}): the deal is worked from the low end of the resale range, $${fmt(low)}, not from $${fmt(usual)}. The range is $${fmt(arv.low)} to $${fmt(arv.high)}.`);
     }
   }
+  riskFlags.push(...ageFlags(subject.yearBuilt));
   if (opts.deal.rehab === undefined) {
     riskFlags.push({ code: "REHAB_FROM_CONDITION", message: `Rehab $${fmt(rehab.likely)} is a condition-tier estimate ($${fmt(rehab.low)} to $${fmt(rehab.high)}), not a photo-based scope. A ${Math.round(dealInputs.hiddenRiskReserve * 100)}% reserve was added on top.` });
   }

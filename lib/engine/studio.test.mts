@@ -8,9 +8,15 @@ import type { Report } from "./types.ts";
 
 const ASOF = "2026-09-01";
 
-/** A demo analysis as the analyze route works it: a plan, and the deal on what the plan reaches. */
-function demoReport(asking = 420_000): Report {
-  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+/**
+ * A demo analysis as the analyze route works it: a plan, and the deal on what the plan reaches. `weak`: the same house
+ * with only three of its comparable sales (Low confidence), worked as a result on real sold prices is, from the low
+ * end of the resale range (evaluate's `careful`).
+ */
+function demoReport(asking = 420_000, weak = false): Report {
+  const { subject, sales: all } = generateMarketData({ seed: 11, asOf: ASOF });
+  const three = weak ? new Set(evaluate({ subject, sales: all, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: asking } }).arv.comps.slice(0, 3).map((c) => c.sale.id)) : null;
+  const sales = three ? all.filter((s) => three.has(s.id)) : all;
   const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: asking } });
   const plan = planRenovation({
     subject,
@@ -24,6 +30,7 @@ function demoReport(asking = 420_000): Report {
     subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG,
     deal: { ...DEFAULT_DEAL_TERMS, askingPrice: asking, rehab: plan.rehab.likely },
     resale: plan.afterPlanValue === undefined ? undefined : { afterPlan: plan.afterPlanValue, leftBelowPar: plan.leftBelowPar ?? [] },
+    careful: weak,
   });
 }
 
@@ -121,7 +128,7 @@ test("studio: the cash needed is every cost before the sale less the loan, and t
   assert.ok(near(live.roiOnCash!, live.deal.profit / live.cashNeeded));
 });
 
-test("studio: on real sold prices a live deal is never a GO — CHECK FIRST with the gate's reasons; a demo keeps its verdict", () => {
+test("studio: on real sold prices a live GO stands where the comparable sales are solid, and is CHECK THE COMPS where they are weak; a demo keeps its verdict", () => {
   const report = demoReport();
   const base = studioBase(report);
   assert.ok(base.editable);
@@ -129,26 +136,53 @@ test("studio: on real sold prices a live deal is never a GO — CHECK FIRST with
   // Bought cheaply the numbers alone say GO.
   const cheap = liveNumbers(base.rehab, base.resale, { ...base.inputs, purchase: 150_000 });
   assert.equal(cheap.deal.verdict, "GO");
+  // Solid comparable sales: the GO is the numbers' own, on real sold prices as on a demo, and nothing is withheld.
+  assert.notEqual(report.arv.confidence, "LOW");
   const real = liveReport(report, cheap.deal, { demo: false });
-  assert.equal(real.deal.verdict, "CHECK FIRST");
-  assert.ok(real.deal.withheld?.some((r) => r.code === "AREA_UNTESTED"));
-  assert.equal(real.deal.profit, cheap.deal.profit, "the gate changes the word, not the numbers");
+  assert.deepEqual([real.deal.verdict, real.deal.withheld, real.deal.careful], ["GO", undefined, undefined]);
+  assert.equal(real.deal.decidingFactor, cheap.deal.decidingFactor);
+  assert.equal(real.deal.profit, cheap.deal.profit);
   const demo = liveReport(report, cheap.deal, { demo: true });
   assert.equal(demo.deal.verdict, "GO");
   // What the resale is stays said.
   assert.equal(real.deal.resaleBasis, report.deal.resaleBasis);
   assert.equal(real.deal.fullyRenovated, report.deal.fullyRenovated);
+
+  // Weak comparable sales: the analysis is worked from the low end of the range, and Deal Studio opens on that end.
+  const weak = withGate(demoReport(420_000, true));
+  assert.deepEqual([weak.arv.confidence, weak.deal.verdict], ["LOW", "CHECK THE COMPS"]);
+  const wb = studioBase(weak);
+  assert.ok(wb.editable);
+  if (!wb.editable) return;
+  assert.ok(near(wb.resale, weak.arv.low) && weak.arv.low < weak.arv.point);
+  for (const purchase of [1_000, 150_000, 420_000]) {
+    const live = liveNumbers(wb.rehab, wb.resale, { ...wb.inputs, purchase });
+    assert.equal(live.deal.verdict, "GO", `the numbers alone at $${purchase}`);
+    const shown = liveReport(weak, live.deal, { demo: false });
+    assert.equal(shown.deal.verdict, "CHECK THE COMPS");
+    assert.deepEqual(shown.deal.withheld?.map((r) => r.code), ["LOW_CONFIDENCE"]);
+    assert.deepEqual(shown.deal.careful, weak.deal.careful, "still worked from the low end, and it says so");
+    assert.ok(near(shown.deal.arv, weak.arv.low));
+    assert.equal(shown.deal.profit, live.deal.profit, "the gate changes the word, not the numbers");
+  }
+  // A resale the person types in place of the low end is theirs (no longer "the low end"), and still never a GO.
+  const typed = liveReport(weak, liveNumbers(wb.rehab, weak.arv.point, { ...wb.inputs, purchase: 150_000 }).deal, { demo: false });
+  assert.deepEqual([typed.deal.verdict, typed.deal.careful], ["CHECK THE COMPS", undefined]);
 });
 
 test("studio: at the analysis' own inputs the live gated verdict is the server's gated verdict", () => {
-  const raw = demoReport(150_000);
-  const served = withGate(raw, { areaTested: false });
-  const base = studioBase(served);
-  assert.ok(base.editable);
-  if (!base.editable) return;
-  const shown = liveReport(served, liveNumbers(base.rehab, base.resale, base.inputs).deal, { demo: false });
-  assert.equal(shown.deal.verdict, served.deal.verdict);
-  assert.equal(shown.deal.decidingFactor, served.deal.decidingFactor);
+  // Solid comparable sales: the GO the server gave. Weak ones: its CHECK THE COMPS, in the same words.
+  for (const weak of [false, true]) {
+    const served = withGate(demoReport(150_000, weak));
+    assert.equal(served.deal.verdict, weak ? "CHECK THE COMPS" : "GO");
+    const base = studioBase(served);
+    assert.ok(base.editable);
+    if (!base.editable) return;
+    const shown = liveReport(served, liveNumbers(base.rehab, base.resale, base.inputs).deal, { demo: false });
+    assert.equal(shown.deal.verdict, served.deal.verdict);
+    assert.equal(shown.deal.decidingFactor, served.deal.decidingFactor);
+    assert.deepEqual(shown.deal.careful, served.deal.careful);
+  }
 });
 
 test("studio: a deal saved before the terms were kept opens read-only; so does one whose numbers do not come back", () => {
@@ -192,11 +226,15 @@ test("studio: the deciding sentence calls the price 'Asking' only at the asking 
   const dear = liveNumbers(base.rehab, base.resale, { ...base.inputs, purchase: 2_000_000 }, asking);
   assert.equal(dear.deal.verdict, "PASS");
   assert.match(dear.deal.decidingFactor, /^Your price is \$[\d,]+ ABOVE your max offer/);
-  // Gated on real sold prices: "your price is … under the max offer … It is not a GO yet".
-  const real = liveReport(report, cheap.deal, { demo: false });
-  assert.match(real.deal.decidingFactor, /^The numbers work at this price: your price is \$[\d,]+ under the max offer/);
-  const realAtAsking = liveReport(withGate(demoReport(150_000), { areaTested: false }), liveNumbers(base.rehab, base.resale, { ...base.inputs, purchase: 150_000 }, 150_000).deal, { demo: false });
-  assert.match(realAtAsking.deal.decidingFactor, /^The numbers work at this price: asking is \$/);
+  // Weak comparable sales on real sold prices: "your price is … under the max offer … Check the comps".
+  const weak = withGate(demoReport(asking, true));
+  const wb = studioBase(weak);
+  assert.ok(wb.editable);
+  if (!wb.editable) return;
+  const real = liveReport(weak, liveNumbers(wb.rehab, wb.resale, { ...wb.inputs, purchase: 150_000 }, asking).deal, { demo: false });
+  assert.match(real.deal.decidingFactor, /^The numbers work at this price, worked from the low end of the resale range: your price is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. Check the comps before you offer: there are only 3 comparable sales/);
+  const realAtAsking = liveReport(weak, liveNumbers(wb.rehab, wb.resale, wb.inputs, asking).deal, { demo: false });
+  assert.match(realAtAsking.deal.decidingFactor, /^The numbers work at this price, worked from the low end of the resale range: asking is \$/);
 });
 
 test("studio: a payload without a report or a deal opens read-only instead of failing", () => {

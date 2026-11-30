@@ -32,5 +32,7 @@ test("what uses the lookups is read from the code, and what happens when they ru
   assert.equal(words.uses, "An analysis uses 2 to 5 lookups; a search 2 or 3 for each ZIP code not searched that day; a closer look (“Check the hot ones”) 2 to 5 for each home, 5 homes at most.");
   // An analysis falls back to the demo's data; a search does not search the zip code. One sentence, the one to change when the demo fallback goes.
   assert.equal(words.runOut, WHEN_LOOKUPS_RUN_OUT);
-  assert.match(words.runOut, /an analysis says so and falls back to demo data, marked DEMO; a search says so and does not search that ZIP code\./);
+  // Nothing is made up when they run out (2026-11-30): no demo data, and the sentence promises none.
+  assert.match(words.runOut, /an analysis says so and makes nothing up: it shows the photo reading and the renovation's cost, and asks for the resale value you expect; a search says so and does not search that ZIP code\./);
+  assert.doesNotMatch(words.runOut, /demo/i);
 });

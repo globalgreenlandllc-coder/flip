@@ -119,7 +119,11 @@ export interface CompResult {
   weight: number;
 }
 
-export type Confidence = "HIGH" | "MEDIUM" | "LOW";
+/**
+ * How solid a resale value is, from its comparable sales (lib/engine/arv.ts confidenceFor). "own": there are no
+ * comparable sales, the value is the one the person entered (lib/engine/own-resale.ts): no level is claimed for it.
+ */
+export type Confidence = "HIGH" | "MEDIUM" | "LOW" | "own";
 
 export interface CeilingResult {
   /** 90th percentile $/sqft among the sales in the submarket that the ceiling is drawn from. */
@@ -160,6 +164,12 @@ export interface ArvEstimate {
   conditionKnown: boolean;
   /** Why the confidence is LOW: each reason that holds. Empty when it is not LOW. */
   lowBecause: LowReason[];
+  /**
+   * On a SAVED result only (lib/engine/gate.ts confirmedToStore): its comparable sales could not be confirmed when it
+   * was saved. "seal": the analysis' seal on it did not check out for the person (lib/api/result-seal.ts); "comps": it
+   * did, but the sales are not solid by their own figures. Such a deal is never a GO, worked again or not (gateReasons).
+   */
+  unconfirmed?: "seal" | "comps";
 }
 
 /** Why a value is low-confidence: fewer than five comps ("few"), comps whose prices lie far apart ("apart"), or comps that had to be looked for far away or long ago ("wide"). */
@@ -220,11 +230,17 @@ export interface DealInputs {
 export type DealTerms = Omit<DealInputs, "askingPrice">;
 
 /**
- * CHECK FIRST is not a result of the deal math. It stands in for a GO that
- * may not be given yet (lib/engine/gate.ts): the numbers work, and something
- * outside them is still open.
+ * GO, TIGHT and PASS are the deal math's own. The other three stand where the math says GO and something about the
+ * resale it is worked on has to be said with it (lib/engine/gate.ts, 2026-11-30):
+ *
+ *   CHECK THE COMPS  the comparable sales are weak (Low confidence): the deal is worked from the low end of the resale
+ *                    range, and even so the numbers work. Amber, like TIGHT.
+ *   WORKS            no sold prices could be had for the house, and the numbers work on the resale value the person
+ *                    entered ("Works by your resale value"): never a bare GO, nothing checked their number.
+ *   CHECK FIRST      Deal Studio: a resale the person typed above the house's fully renovated value. (Until 2026-11-30
+ *                    also every GO on real sold prices, the estimate not being accuracy-tested: deals saved then keep it.)
  */
-export type Verdict = "GO" | "TIGHT" | "PASS" | "CHECK FIRST";
+export type Verdict = "GO" | "TIGHT" | "PASS" | "CHECK THE COMPS" | "WORKS" | "CHECK FIRST";
 
 /** A line of a Deal Studio scope priced below the typical range for its work (the person's cost or crew discount). */
 export interface CostBelowTypical {
@@ -240,8 +256,14 @@ export interface CostBelowTypical {
 
 /** Why a GO was withheld. */
 export interface GateReason {
-  /** RESALE_ABOVE_FULL: Deal Studio only, a resale the person typed above the fully renovated value. */
-  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL";
+  /**
+   * LOW_CONFIDENCE: the comparable sales are weak. RESALE_ABOVE_FULL: Deal Studio only, a resale the person typed above
+   * the fully renovated value. OWN_RESALE: no sold prices could be had for the house, and the deal is worked on the
+   * resale value the person entered (own-resale.ts). AREA_UNTESTED is on deals saved before 2026-11-30 only: until then
+   * no result on real sold prices was a GO. SAVED_BEFORE: a deal saved before 28 November (gate.ts regated). NOT_SEALED:
+   * a saved result whose seal did not check out when it was saved (ArvEstimate.unconfirmed).
+   */
+  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE" | "SAVED_BEFORE" | "NOT_SEALED";
   /** What is open, in plain words. */
   message: string;
   /** What would clear it. */
@@ -280,14 +302,29 @@ export interface DealResult {
   askingVsMao: number;
   sensitivity: SensitivityCell[];
   worstCaseProfit: number;
-  /** Set when the deal math said GO and the verdict shown is CHECK FIRST: the reasons a GO was withheld. */
+  /** Set when the deal math said GO and the verdict shown is CHECK THE COMPS or CHECK FIRST: why. */
   withheld?: GateReason[];
+  /**
+   * The comparable sales are weak (Low confidence), so the deal is worked from the low end of the resale range
+   * (lib/engine/confidence.ts carefulResale): `low` is the resale used (`arv`), `middle` what it would have used (the
+   * middle of the range, or what the planned work reaches), `high` the top of the range. Absent: not applied.
+   */
+  careful?: { low: number; middle: number; high: number };
+  /**
+   * Set on a result worked the careful way (real sold prices) whose comparable sales are weak: the low end of the
+   * resale range. No resale of this deal is worked above it: not the analysis' own (where it would have been, `careful`
+   * says so), and not a scope's estimate in Deal Studio (lib/engine/advisor.ts AdvisorBase.cap). A plan that reaches
+   * less than the low end is worked from what it reaches: then `lowEnd` is set and `careful` is not.
+   */
+  lowEnd?: number;
   /**
    * Which resale value `arv` is (2026-11-28): "after-plan" = what the planned renovation reaches (a full analysis);
    * "fully-renovated" = the comps' renovated value, the work taken as bringing the house up to them (Quick numbers).
+   * "own" (2026-11-30) = no sold prices could be had for the house, and `arv` is the resale value the person entered
+   * (lib/engine/own-resale.ts); until they enter one it is not a number, and nothing that rests on it is either.
    * Absent on deals saved before 2026-11-28: their `arv` is the fully renovated value.
    */
-  resaleBasis?: "after-plan" | "fully-renovated";
+  resaleBasis?: "after-plan" | "fully-renovated" | "own";
   /** The comps' fully renovated value, for comparison with `arv`. Absent on deals saved before 2026-11-28. */
   fullyRenovated?: number;
   /**

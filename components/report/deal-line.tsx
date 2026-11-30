@@ -2,16 +2,20 @@
 
 import type { ReactNode } from "react";
 import type { Report } from "@/lib/engine/types";
-import { dealSentences, dealStanding, meetsTarget, offerGap, priceWords, toneOf, toneWords, wholeOffer, type DealTone, type ResaleKind } from "@/lib/engine/deal-line";
-import { DemoTag, EstimateTag, UntestedTag } from "@/components/ui/demo";
+import { dealSentences, dealStanding, meetsTarget, offerGap, pendingSentences, priceWords, toneOf, toneWords, wholeOffer, type DealTone, type ResaleKind } from "@/lib/engine/deal-line";
+import { needsResale } from "@/lib/engine/own-resale";
+import { confidenceSaid } from "@/lib/engine/confidence";
+import { ConfidenceMark } from "./confidence";
+import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 import { TONE, ToneChip } from "@/components/ui/tone";
 import { resaleIsEstimate, resaleWords } from "./resale";
 import type { Studio } from "./studio";
 
-/** Where a step of the line jumps to: the price field, or one of the result's tabs. */
-export type LineJump = "price" | "plan" | "comps" | "overview";
+/** Where a step of the line jumps to: the price field, one of the result's tabs, or (no sold prices) the field the
+ *  person's own resale value is entered in. */
+export type LineJump = "price" | "plan" | "comps" | "overview" | "risk" | "resale";
 
 type Variant = "plain" | "offer" | "profit";
 
@@ -109,10 +113,16 @@ const small = "block text-xs leading-snug";
  * same thing as a sentence. Every figure is the deal's own (the result as analysed, or Deal Studio's live deal:
  * `deal` is what the card shows), so the line moves with the price, the plan and the timeline and nothing is worked
  * out here. The profit's colour is the arithmetic (lib/engine/deal-line.ts), not the verdict: the verdict stays the
- * pill above, and every figure keeps its DEMO, UNTESTED or ESTIMATE mark.
+ * pill above, and every figure keeps its mark: DEMO on made-up sales (with ESTIMATE where it applies), a small "est."
+ * on real sold prices, none on the person's own resale value (the label says whose number it is).
+ *
+ * A result with no resale value yet (no sold prices could be had, and the person has not entered theirs) shows the two
+ * steps that need none, the price and the work, and says in words that the rest waits for that number: no figure, no
+ * colour.
  */
 export function DealLine({
   deal,
+  arv,
   analysed,
   studio,
   demo,
@@ -122,6 +132,8 @@ export function DealLine({
   go,
 }: {
   deal: Report["deal"];
+  /** The resale value the deal rests on, as the comparable sales give it: its confidence and its range are said on the line. */
+  arv?: Report["arv"];
   analysed: Report["deal"];
   studio: Studio;
   demo: boolean;
@@ -132,6 +144,8 @@ export function DealLine({
   priceKind: "asking" | "entered";
   go: (to: LineJump) => void;
 }) {
+  if (needsResale(deal)) return <PendingLine deal={deal} priceKind={priceKind} go={go} />;
+  const own = deal.resaleBasis === "own";
   const editable = studio.editable && !!studio.inputs;
   const sameAsAnalysed = Math.abs(deal.purchasePrice - analysed.purchasePrice) < 0.5;
   // The target is the person's when they typed it: in Quick numbers, or in the Studio's target field.
@@ -153,25 +167,32 @@ export function DealLine({
   // The resale rests on placeholder shares of what each part adds (a scope's estimate, or a plan that leaves part of
   // the house below par): every figure solved from it says ESTIMATE, the offer included.
   const estimate = !demo && resaleIsEstimate(deal);
-  const resaleKind: ResaleKind = deal.resaleChoice === "mine" ? "mine" : deal.resaleChoice === "kept" ? "kept" : resaleIsEstimate(deal) ? "estimate" : "found";
+  const resaleKind: ResaleKind = own ? "own" : deal.resaleChoice === "mine" ? "mine" : deal.resaleChoice === "kept" ? "kept" : resaleIsEstimate(deal) ? "estimate" : "found";
   // The figures that rest on the resale (the offer is solved from it, the profit is what it leaves).
-  const marks = (
+  // On real sold prices one small "est." says the figure is an estimate built on them (components/ui/demo.tsx
+  // EstMark); how solid it is for this house is the confidence mark's to say. A resale the person typed in Deal Studio
+  // is theirs, not an estimate from sold prices: it and what is solved from it carry no "est." (the label says whose
+  // number it is), as on a result with no sold prices. A demo keeps ESTIMATE beside DEMO.
+  const est = untested && deal.resaleChoice !== "mine";
+  const marks = demo ? (
     <>
       {estimate && <EstimateTag />}
-      {demo ? <DemoTag /> : untested ? <UntestedTag /> : null}
+      <DemoTag />
     </>
-  );
-  // On the dark cell the UNTESTED chip (dark itself) takes an outline, or it would be a word with no chip.
-  const offerMarks = (
-    <>
-      {estimate && <EstimateTag />}
-      {demo ? <DemoTag /> : untested ? <UntestedTag className="border border-white/40" /> : null}
-    </>
-  );
+  ) : est ? (
+    <EstMark />
+  ) : null;
+  const offerMarks = demo ? marks : est ? <EstMark onDark /> : null;
   // The renovation is priced from the house and placeholder contractor rates, not from sold prices: it is made up
-  // with a demo's made-up house, and never "untested" (that word is about the method that values the house).
+  // with a demo's made-up house, and never "est." (that mark is about the value drawn from sold prices).
   const workMarks = demo ? <DemoTag /> : null;
-  const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}` : "For the profit target";
+  // How solid the resale is, from its own comparable sales (real sold prices and the demo alike; none on the person's
+  // own resale value). Said on the line while the resale is the analysis' own or a scope's estimate of it.
+  const said = arv && !own && deal.resaleChoice !== "mine" && deal.resaleChoice !== "kept" ? confidenceSaid(arv) : null;
+  // A target set as a share of the resale (My numbers), where that share is more than the dollars: it rests on the
+  // resale estimate too, and says so.
+  const shareSets = est && typeof target === "number" && typeof deal.terms?.targetProfit === "number" && target > deal.terms.targetProfit + 0.5;
+  const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}${shareSets ? " (a share of the resale, est.)" : ""}` : "For the profit target";
   const sentences = dealSentences({
     price: deal.purchasePrice,
     analysedPrice: analysed.purchasePrice,
@@ -187,6 +208,10 @@ export function DealLine({
     downside: deal.worstCaseProfit,
     demo,
     untested,
+    verdict: deal.verdict,
+    withheld: deal.withheld,
+    confidence: said ? { label: said.label, reason: said.reason } : null,
+    careful: deal.careful ? { middle: deal.careful.middle } : null,
   });
   // How far the profit is toward the target, for the bar under it (a picture of the words beside it, nothing more).
   const toward = typeof target === "number" && target > 0 ? Math.min(1, Math.max(0, deal.profit / target)) : meetsTarget(deal) ? 1 : 0;
@@ -243,6 +268,8 @@ export function DealLine({
               {studio.live && (
                 <span className={`${small} text-ink-700`} data-line-cash>
                   Cash needed: <span className="tabular font-bold text-ink-950">{money(studio.live.cashNeeded)}</span>
+                  {/* The loan held by its limit against the resale value: the cash rests on the resale estimate. */}
+                  {est && studio.live.deal.lines?.loan.binding === "resale" && <EstMark className="ml-1" />}
                 </span>
               )}
             </>
@@ -253,13 +280,18 @@ export function DealLine({
         <Step
           step="resale"
           tone={tone}
-          label="Sells for about"
+          label={own ? "Sells for" : "Sells for about"}
           tags={marks}
           value={money(deal.arv)}
           row={{ "data-card-row": "Resale value", "data-resale-basis": deal.resaleBasis ?? "saved" }}
-          under={<span className={`${small} text-ink-500`}>{resale.label}</span>}
-          hint="See what supports it"
-          onGo={() => go("comps")}
+          under={
+            <>
+              <span className={`${small} text-ink-500`}>{own ? "Your resale value: the one you entered" : resale.label}</span>
+              {said && arv && <ConfidenceMark arv={arv} careful={deal.careful} resale={deal.arv} compact />}
+            </>
+          }
+          hint={own ? "Change it" : "See what supports it"}
+          onGo={() => go(own ? "resale" : "comps")}
         />
         <Step
           step="profit"
@@ -312,6 +344,45 @@ export function DealLine({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The line of a result that has no resale value yet: what the listing asks and what the work costs, as figures, and
+ * the three steps that rest on a resale as one plain cell that says what they wait for. No number, no colour.
+ */
+function PendingLine({ deal, priceKind, go }: { deal: Report["deal"]; priceKind: "asking" | "entered"; go: (to: LineJump) => void }) {
+  const sentences = pendingSentences({ price: deal.purchasePrice, priceKind, rehabWithReserve: deal.rehabWithReserve });
+  return (
+    <div className="@container mt-6" data-deal-line data-line-pending>
+      <ol className="grid grid-cols-1 overflow-hidden rounded-[12px] border border-[#dce4de] bg-[#f4f7f3] @4xl:grid-cols-5" aria-label="The deal, step by step">
+        <Step step="price" first tone="thin" label={priceKind === "asking" ? "For sale at" : "Your price"} value={money(deal.purchasePrice)} under={<span className={`${small} text-ink-500`}>{priceKind === "asking" ? "What the listing asks" : "The price you entered"}</span>} />
+        <Step
+          step="work"
+          tone="thin"
+          label="Put in"
+          value={money(deal.rehabWithReserve)}
+          row={{ "data-card-row": "Renovation + reserve" }}
+          under={<span className={`${small} text-ink-500`}>The renovation, with a reserve for what photos cannot show</span>}
+          hint="See the budget"
+          onGo={() => go("plan")}
+        />
+        <li className="relative min-w-0 border-t border-[#dce4de] @4xl:col-span-3 @4xl:border-l @4xl:border-t-0" data-deal-step="needs-resale">
+          <button type="button" onClick={() => go("resale")} className="group flex h-full w-full flex-col items-start justify-center gap-1.5 bg-white p-4 text-left @5xl:p-5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-ink-700">Offer up to · Sells for · You make</span>
+            <span className="text-[17px] font-bold leading-snug tracking-tight text-ink-950" data-line-needs>Need your resale value</span>
+            <span className={`${small} text-ink-700`}>RenoFlip found no sold prices for this house. Enter what you expect it to sell for after the work, and the offer and the profit are worked out from it.</span>
+            <span className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-semibold text-ink-700 underline-offset-2 group-hover:underline print:hidden">
+              Enter the resale value
+              <Icon name="chevron-right" className="h-3 w-3" strokeWidth={2.2} />
+            </span>
+          </button>
+        </li>
+      </ol>
+      <p className="mt-4 border-l-4 border-ink-300 pl-4 text-[15px] leading-relaxed text-ink-900" data-deal-sentence>
+        {sentences.join(" ")}
+      </p>
     </div>
   );
 }

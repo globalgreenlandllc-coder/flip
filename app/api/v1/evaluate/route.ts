@@ -1,6 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { createEvaluateHandler } from "@/lib/api/evaluate";
 import { demoProviders } from "@/lib/data";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 import { limitsFromEnv } from "@/lib/usage/limits";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { numbersOf } from "@/lib/numbers/store";
@@ -11,8 +12,10 @@ export const POST = createEvaluateHandler({
   usage: prismaUsageStore,
   limits: () => limitsFromEnv(),
   now: () => new Date(),
-  // The numbers-only route takes no address and spends no paid data request: it runs on the demo's house.
+  // The numbers-only route takes no address and spends no paid data request. Where no data provider is connected it
+  // runs on the demo's house; where one is, on the person's own numbers and nothing made up (lib/api/evaluate.ts).
   providers: demoProviders,
   // The person's own lender, closing and holding numbers ("My numbers"), or the typical ones.
   numbers: (userId) => numbersOf(userId),
+  realData: () => rentcastFromEnv() !== null,
 });

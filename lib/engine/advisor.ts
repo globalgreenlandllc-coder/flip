@@ -16,7 +16,7 @@
  * Pure: no React, no network. Nothing here asks the server, the AI or a data provider.
  */
 import type { CompResult, CostBelowTypical, Report, SaleCondition } from "./types";
-import { DEFAULT_RENOVATION_COSTS, isChoiceLine, scopePlan, type CategoryKey, type PlanAction, type RenovationBasis, type RenovationPlan, type ScopeOption } from "./renovation";
+import { DEFAULT_RENOVATION_COSTS, costOnly, isChoiceLine, scopePlan, type CategoryKey, type PlanAction, type RenovationBasis, type RenovationPlan, type ScopeOption } from "./renovation";
 import { costsAt } from "./deal";
 import { dealInputs, liveNumbers, type LiveNumbers, type ScopeNotes, type StudioInputs } from "./studio";
 import { monthsFor, scopeWeight, type ScopeWeight } from "./money";
@@ -49,7 +49,21 @@ export interface AdvisorBase {
    * and the resale is under the fully renovated value. Then Market-ready's resale is an ESTIMATE like the others'.
    */
   analysisEstimated: boolean;
+  /**
+   * No sold prices could be had for the house and the deal is worked on the person's own resale value (own-resale.ts):
+   * the advisor then has a cost side only. Every scope sells for the number they entered, nothing is an estimate of
+   * what a part adds, and a change of scope never opens "review the resale" (they change their number themselves).
+   */
+  own?: boolean;
+  /**
+   * The comparable sales are weak (DealResult.lowEnd): no scope's resale goes above the low end of the resale range,
+   * so an approach is never worked from more than the careful end, whatever its work would reach.
+   */
+  cap?: number;
 }
+
+/** What a scope's plan reaches as the advisor uses it: never above the fully renovated value, nor above the careful end. */
+const reach = (base: Pick<AdvisorBase, "fullValue" | "cap" | "resale">, plan: RenovationPlan): number => Math.min(plan.afterPlanValue ?? base.resale, base.fullValue, base.cap ?? Number.POSITIVE_INFINITY);
 
 export type AdvisorBaseResult = { ok: true; base: AdvisorBase } | { ok: false; why: "no-plan" | "saved-before" | "numbers-differ" };
 
@@ -77,20 +91,25 @@ const scopeKey = (m: ScopeMap, keys: CategoryKey[]) => keys.map((k) => m[k] ?? "
  */
 export function advisorBase(report: Report, plan: RenovationPlan | null | undefined, studio: { rehab: number; resale: number }): AdvisorBaseResult {
   if (!plan) return { ok: false, why: "no-plan" };
-  if (!plan.basis || report.deal.resaleBasis !== "after-plan") return { ok: false, why: "saved-before" };
+  const own = report.deal.resaleBasis === "own";
+  if (!plan.basis || (report.deal.resaleBasis !== "after-plan" && !own)) return { ok: false, why: "saved-before" };
   const basis = plan.basis;
   const keys = choiceKeys(basis);
   const advised = finalOptions(plan, keys);
-  const fullValue = typeof report.deal.fullyRenovated === "number" ? report.deal.fullyRenovated : report.arv.point;
+  const fullValue = own ? studio.resale : typeof report.deal.fullyRenovated === "number" ? report.deal.fullyRenovated : report.arv.point;
   const again = scopePlan(basis, advised, { mode: "chosen" });
-  const resale = Math.min(again.afterPlanValue ?? NaN, fullValue);
+  // Weak comparable sales: the analysis' resale is the low end of the range, and so is every scope's at most.
+  const cap = own ? undefined : typeof report.deal.lowEnd === "number" ? report.deal.lowEnd : report.deal.careful ? report.deal.careful.low : undefined;
+  const reached = Math.min(again.afterPlanValue ?? NaN, fullValue);
+  const resale = Math.min(reached, cap ?? Number.POSITIVE_INFINITY);
   // The renovation the analysis used is the plan's at the person's crew prices (0 for nearly every deal: typical).
   const crewRaw = report.deal.terms?.crew;
   const crew = typeof crewRaw === "number" && Number.isFinite(crewRaw) ? Math.min(ADVISOR_BOUNDS.crewPct.max, Math.max(ADVISOR_BOUNDS.crewPct.min, crewRaw)) : 0;
   const rehabAgain = crew === 0 ? again.rehab.likely : scopeCost(again, { costs: [], crewPct: crew }).rehab;
   if (!(Math.abs(rehabAgain - studio.rehab) <= 1) || !(Math.abs(resale - studio.resale) <= 1)) return { ok: false, why: "numbers-differ" };
   const sqft = typeof report.subject?.sqft === "number" && report.subject.sqft > 0 ? report.subject.sqft : null;
-  return { ok: true, base: { basis, advised, analysisPlan: plan, fullValue, resale: studio.resale, rehab: studio.rehab, crew, sqft, analysisEstimated: studio.resale < fullValue - 0.5 } };
+  // "Estimated" is about the placeholder shares: the plan leaves part of the house below par (not about the careful end).
+  return { ok: true, base: { basis, advised, analysisPlan: plan, fullValue, resale: studio.resale, rehab: studio.rehab, crew, sqft, analysisEstimated: !own && reached < fullValue - 0.5, ...(own ? { own: true } : {}), ...(cap !== undefined ? { cap } : {}) } };
 }
 
 /** A cost the person typed for one line, for the option it was typed for. */
@@ -144,9 +163,10 @@ export function cleanAdvisor(base: AdvisorBase, s: AdvisorState): AdvisorState {
     .filter((c) => KEYS.includes(c.key) && Number.isFinite(c.cost))
     .map((c) => ({ ...c, cost: clamp(c.cost, ADVISOR_BOUNDS.cost) }))
     .filter((c) => (seen.has(`${c.key}:${c.action}`) ? false : (seen.add(`${c.key}:${c.action}`), true)));
-  const resale = s.resale.basis === "analysis" ? { basis: "analysis" as const, value: base.resale } : { basis: s.resale.basis, value: clamp(s.resale.value, ADVISOR_BOUNDS.resale) };
+  // On the person's own resale value there is one resale, theirs, and nothing to review.
+  const resale = base.own || s.resale.basis === "analysis" ? { basis: "analysis" as const, value: base.resale } : { basis: s.resale.basis, value: clamp(s.resale.value, ADVISOR_BOUNDS.resale) };
   // A crew share that is not a number is typical prices (0), never the bottom of the range (50% dearer).
-  return { choices, costs, crewPct: Number.isFinite(s.crewPct) ? clamp(s.crewPct, ADVISOR_BOUNDS.crewPct) : 0, resale, reviewOpen: !!s.reviewOpen };
+  return { choices, costs, crewPct: Number.isFinite(s.crewPct) ? clamp(s.crewPct, ADVISOR_BOUNDS.crewPct) : 0, resale, reviewOpen: base.own ? false : !!s.reviewOpen };
 }
 
 /** Two states that work out the same deal. */
@@ -163,13 +183,15 @@ export function sameAdvisor(base: AdvisorBase, a: AdvisorState, b: AdvisorState)
 /** The plan for a scope: the analysis' own (reasons and all) when it is the advised one, else the person's choices. */
 export function scopeOf(base: AdvisorBase, choices: ScopeMap): RenovationPlan {
   const keys = choiceKeys(base.basis);
-  return scopeKey(choices, keys) === scopeKey(base.advised, keys) ? base.analysisPlan : scopePlan(base.basis, choices, { mode: "chosen" });
+  if (scopeKey(choices, keys) === scopeKey(base.advised, keys)) return base.analysisPlan;
+  const plan = scopePlan(base.basis, choices, { mode: "chosen" });
+  // No sold prices: a scope says what it costs, and nothing of what it adds (renovation.ts costOnly).
+  return base.own ? costOnly(plan) : plan;
 }
 
 /** The estimated resale of a scope: what its work reaches, never above the fully renovated value. */
 export function estimateFor(base: AdvisorBase, choices: ScopeMap): number {
-  const plan = scopeOf(base, choices);
-  return Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
+  return reach(base, scopeOf(base, choices));
 }
 
 /** A line of the scope that costs money, with the cost used. */
@@ -250,7 +272,7 @@ export interface AdvisorLive {
 export function advisorLive(base: AdvisorBase, inputs: StudioInputs, state: AdvisorState, asking?: number): AdvisorLive {
   const plan = scopeOf(base, state.choices);
   const cost = scopeCost(plan, state);
-  const estimate = Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
+  const estimate = reach(base, plan);
   const resale = state.resale.basis === "analysis" ? base.resale : state.resale.value;
   const used = scopeInputs(base, inputs, state.choices);
   return { plan, inputs: used, cost, resale, estimate, live: liveNumbers(cost.rehab, resale, used, asking) };
@@ -305,8 +327,8 @@ export function approaches(base: AdvisorBase, inputs: StudioInputs, crewPct: num
     const plan = scopeOf(base, choices);
     const cost = scopeCost(plan, { costs: [], crewPct });
     const ready = a.id === "ready";
-    const resale = ready ? base.resale : Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
-    return { ...a, choices, rehab: cost.rehab, resale, estimated: !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(cost.rehab, resale, scopeInputs(base, inputs, choices), asking) };
+    const resale = ready ? base.resale : reach(base, plan);
+    return { ...a, choices, rehab: cost.rehab, resale, estimated: base.own ? false : !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(cost.rehab, resale, scopeInputs(base, inputs, choices), asking) };
   });
 }
 
@@ -355,7 +377,7 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Pi
     }
     const plan = scopeOf(base, choices);
     const rehab = scopeCost(plan, state).rehab;
-    const resale = Math.min(plan.afterPlanValue ?? base.resale, base.fullValue);
+    const resale = reach(base, plan);
     const profit = costsAt(inputs.purchase, resale, rehab * (1 + inputs.reserve), { ...termsFor(scopeInputs(base, inputs, choices)), rehab }).profit;
     if (!best || profit > best.profit + 0.005 || (Math.abs(profit - best.profit) <= 0.005 && rehab < best.rehab)) best = { choices, rehab, resale, profit };
   }
@@ -379,7 +401,7 @@ export function bestAgainstNow(base: AdvisorBase, inputs: StudioInputs, state: A
  * it is one, or a value kept from either. A resale the person typed is theirs.
  */
 export function resaleIsEstimate(base: AdvisorBase, s: AdvisorState): boolean {
-  if (s.resale.basis === "mine") return false;
+  if (base.own || s.resale.basis === "mine") return false;
   if (s.resale.basis === "analysis") return base.analysisEstimated;
   // A scope's estimate is one (as its card says), the analysis' scope aside; a kept value equal to the analysis' resale
   // is the analysis' own, and any other kept value came from a scope's estimate.
@@ -391,7 +413,12 @@ export function resaleIsEstimate(base: AdvisorBase, s: AdvisorState): boolean {
 export function scopeNotes(base: AdvisorBase, s: AdvisorState, now: AdvisorLive): ScopeNotes {
   const left = now.plan.leftBelowPar ?? [];
   const belowPar = left.length === 0 ? "none" : (now.plan.afterPlanValue ?? 0) >= base.fullValue ? "absorbed" : "costs";
-  return { belowPar, resaleChoice: s.resale.basis === "analysis" ? undefined : s.resale.basis, resaleEstimated: resaleIsEstimate(base, s), costsBelowTypical: belowTypical(now.cost.lines) };
+  if (base.own) return { costsBelowTypical: belowTypical(now.cost.lines) };
+  // Weak comparable sales: where this scope's work would reach more than the low end of the range, its estimate is
+  // held at the low end, and the deal says so with what it would otherwise have been.
+  const uncapped = Math.min(now.plan.afterPlanValue ?? base.resale, base.fullValue);
+  const held = base.cap !== undefined && s.resale.basis === "estimate" && uncapped > base.cap + 0.5 ? { cappedFrom: uncapped } : {};
+  return { belowPar, resaleChoice: s.resale.basis === "analysis" ? undefined : s.resale.basis, resaleEstimated: resaleIsEstimate(base, s), costsBelowTypical: belowTypical(now.cost.lines), ...held };
 }
 
 /** How many of the comparable sales, adjusted to this house, sold at or above a value. */
@@ -447,6 +474,7 @@ function onAnalysisScope(base: AdvisorBase, choices: ScopeMap): boolean {
  * analysis' scope with the analysis' resale, nothing is open.
  */
 export function changeScope(base: AdvisorBase, s: AdvisorState, choices: ScopeMap): AdvisorState {
+  if (base.own) return { ...s, choices: { ...choices }, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
   const atAnalysisResale = s.resale.basis === "analysis" || (s.resale.basis === "kept" && Math.abs(s.resale.value - base.resale) < 0.5);
   if (onAnalysisScope(base, choices) && atAnalysisResale) return { ...s, choices: { ...choices }, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
   const resale = s.resale.basis === "analysis" ? { basis: "kept" as const, value: base.resale } : s.resale.basis === "estimate" ? { basis: "kept" as const, value: s.resale.value } : s.resale;
@@ -459,6 +487,7 @@ export function changeScope(base: AdvisorBase, s: AdvisorState, choices: ScopeMa
  * analysis' resale back, with nothing to review.
  */
 export function applyWholeScope(base: AdvisorBase, s: AdvisorState, choices: ScopeMap): AdvisorState {
+  if (base.own) return { ...s, choices: { ...choices }, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
   if (onAnalysisScope(base, choices)) return { ...s, choices: { ...choices }, resale: { basis: "analysis", value: base.resale }, reviewOpen: false };
   return { ...s, choices: { ...choices }, resale: { basis: "estimate", value: estimateFor(base, choices) }, reviewOpen: true };
 }

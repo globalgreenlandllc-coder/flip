@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
-import type { DealPayload } from "@/lib/deals";
-import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
+import { dealReport, type DealPayload } from "@/lib/deals";
+import { isDemoProvider, isNoSalesProvider, isUntestedProvider } from "@/lib/data/demo";
 import { ResultView } from "@/components/report/result-view";
+import { OwnResult } from "@/components/report/own-result";
 import { DeleteDealButton } from "@/components/app/delete-deal-button";
 import { money } from "@/components/ui/format";
 import { AREA_TIME_ZONE } from "@/lib/area";
@@ -46,11 +47,42 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   // The person's numbers now, so Deal Studio can offer them where the deal was worked out with others (no request).
   const person = await numbersOf(userId);
   const saved = deal.createdAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: AREA_TIME_ZONE });
+  // The deal as it is worked. One with no sold prices behind it (the column says so) is worked from its saved base and
+  // the resale value the person entered; any other from the report it was saved with.
+  const worked = dealReport(isNoSalesProvider(deal.provider) ? payload : { ...payload, noSales: undefined });
+  if (!worked) notFound();
+
+  if (worked.own) {
+    return (
+      <OwnResult
+        base={worked.own.base}
+        resale={worked.own.resale}
+        why={worked.own.why}
+        quick={worked.own.quick}
+        plan={payload.plan}
+        assessment={payload.assessment}
+        listing={payload.listing}
+        sources={payload.subjectSources}
+        conditionFrom={quick ? "record" : "photos"}
+        title={deal.title}
+        titleAs="h1"
+        priceWhat={quick && deal.source === null ? "The price you entered" : undefined}
+        targetSet={quick}
+        subtitle={`${quick && deal.source === null ? "Your price" : "Asking"} ${money(deal.askingPrice)} · saved ${saved}${worked.own.quick ? " · your own numbers" : ""}`}
+        back={{ href: "/app/deals", label: "Back to my deals" }}
+        actions={<DeleteDealButton id={deal.id} />}
+        save={{ kind: "saved", dealId: deal.id }}
+        scenario={readScenario(payload.scenario)}
+        pictures={pictures}
+        photoSources={photoSources}
+      />
+    );
+  }
 
   return (
     <MyNumbersProvider mine={{ money: person.money, saved: person.saved }}>
     <ResultView
-      report={payload.report}
+      report={worked.report}
       plan={payload.plan}
       assessment={payload.assessment}
       listing={payload.listing}

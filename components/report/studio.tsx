@@ -29,7 +29,7 @@ import {
 } from "@/lib/engine/advisor";
 import type { OpenScenario, StoredAdvisor } from "@/lib/api/scenario";
 import { saveScenario } from "@/app/app/deals/actions";
-import { DemoTag } from "@/components/ui/demo";
+import { DemoTag, EstMark } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 import { TONE, lossText } from "@/components/ui/tone";
@@ -116,8 +116,18 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
   const analysed = base.editable ? base.inputs : null;
   const ab = useMemo(() => (base.editable ? advisorBase(report, plan, base) : null), [base, report, plan]);
   const adv = ab && ab.ok ? ab.base : null;
-  const [raw, setInputs] = useState<StudioInputs | null>(() => (base.editable ? clampInputs(stored?.inputs ?? base.inputs) : null));
-  const [state, setState] = useState<AdvisorState | null>(() => (adv ? cleanAdvisor(adv, stored?.advisor ?? defaultAdvisor(adv)) : null));
+  // What the person changed, kept apart from the base it was changed on: a result's base can change under the same
+  // screen (no sold prices: the deal exists once they enter their resale value, and is worked again when they change
+  // it, lib/engine/own-resale.ts), and what they set must stay while the rest follows the new base.
+  const [inputsSet, setInputsSet] = useState<StudioInputs | null>(() => (base.editable ? clampInputs(stored?.inputs ?? base.inputs) : null));
+  const raw = useMemo(() => (base.editable ? (inputsSet ?? base.inputs) : null), [base, inputsSet]);
+  /** Change the inputs from what they are now (the base's own where none were set). */
+  const setInputs = (change: StudioInputs | null | ((was: StudioInputs | null) => StudioInputs | null)) =>
+    setInputsSet((was) => (typeof change === "function" ? change(base.editable ? (was ?? base.inputs) : was) : change));
+  const [stateSet, setStateSet] = useState<AdvisorState | null>(() => (adv ? cleanAdvisor(adv, stored?.advisor ?? defaultAdvisor(adv)) : null));
+  const state = useMemo(() => (adv ? cleanAdvisor(adv, stateSet ?? defaultAdvisor(adv)) : null), [adv, stateSet]);
+  /** Change the advisor's state from what it is now (the state as held to the base in force). */
+  const setState = (change: (s: AdvisorState | null) => AdvisorState | null) => setStateSet((was) => change(adv ? cleanAdvisor(adv, was ?? defaultAdvisor(adv)) : was));
   // The timeline is the person's own once they move it, or when a saved scenario is opened (it kept its months).
   const [monthsMine, setMonthsMine] = useState<boolean>(() => !!stored);
   // The person's numbers, once taken over for this deal ("Work it again with my current numbers").
@@ -204,10 +214,10 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
     },
     monthsFollow,
     reset: () => {
-      setInputs(analysed);
+      setInputsSet(null);
+      setStateSet(null);
       setMonthsMine(false);
       setTaken(null);
-      if (adv) setState(defaultAdvisor(adv));
     },
     changed,
     live,
@@ -300,12 +310,12 @@ export function NumberField({ id, label, value, onChange, unit, scale = 1, disab
 }
 
 /** One figure of the lab: a label, the number, and a line under it. */
-function Figure({ label, value, sub, tag, data }: { label: string; value: string; sub: string; tag?: boolean; data: string }) {
+function Figure({ label, value, sub, tag, est, data }: { label: string; value: string; sub: string; tag?: boolean; /** Rests on the resale estimate from real sold prices. */ est?: boolean; data: string }) {
   return (
     <div className="min-w-0" data-lab={data}>
       <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-ink-500">
         {label}
-        {tag && <DemoTag />}
+        {tag ? <DemoTag /> : est ? <EstMark /> : null}
       </p>
       <p className="tabular mt-1 text-xl font-bold tracking-tight text-ink-950">{value}</p>
       <p className="mt-0.5 text-[11px] leading-snug text-ink-500">{sub}</p>
@@ -319,11 +329,14 @@ function Figure({ label, value, sub, tag, data }: { label: string; value: string
  * the timeline, and what one more month costs; the target and every assumption, to change. All worked in the browser:
  * nothing here asks the server.
  */
-export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; report: Report; demo: boolean; priceWhat: string }) {
+export function OfferLab({ studio, report, demo, untested = false, priceWhat }: { studio: Studio; report: Report; demo: boolean; /** Real sold prices: what rests on the resale estimate carries "est." (not a resale the person typed, nor their own value). */ untested?: boolean; priceWhat: string }) {
   const [open, setOpen] = useState(false);
   const asking = report.deal.purchasePrice;
   // The resale's own words: the analysis', or (a changed scope) where it comes from now.
   const resale = resaleWords(studio.shown.deal);
+  // Real sold prices: the most to offer, the resale and the returns rest on the resale estimate ("est."), unless the
+  // resale is one the person typed or their own value (no sold prices).
+  const labEst = untested && !demo && studio.shown.deal.resaleChoice !== "mine" && studio.shown.deal.resaleBasis !== "own";
   if (!studio.editable || !studio.inputs || !studio.live) {
     return (
       <div className="card flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4" data-price-bar data-studio-readonly>
@@ -393,7 +406,7 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
                 <span className={`tabular font-bold ${TONE[dealTone(live.deal)].text}`} data-lab-gap-amount>{money(gap.by)} {gap.kind}</span> the most to offer, <span className="tabular font-bold text-ink-950" data-lab-offer>{money(wholeOffer(maxOffer))}</span>
               </>
             )}
-            {demo && <DemoTag className="ml-2 align-middle" />}
+            {demo ? <DemoTag className="ml-2 align-middle" /> : labEst ? <EstMark className="ml-2" /> : null}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" className="btn-accent text-sm" disabled={maxOffer < 0} onClick={() => studio.set("purchase", wholeOffer(maxOffer))} data-use-max-offer>
@@ -407,10 +420,10 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
 
         <div className="min-w-0 space-y-5">
           <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
-            <Figure label={resale.label} value={money(studio.resale)} sub={studio.advisor?.changed && studio.advisor.state.resale.basis !== "analysis" ? "Set under Renovation budget; these numbers do not move it" : "What the analysis found; these numbers do not move it"} tag={demo} data="resale" />
-            <Figure label="Cash needed" value={money(live.cashNeeded)} sub={x.money?.pay === "partner" ? "Every cost before the sale: your partner's money" : "Every cost before the sale, less the loan"} tag={demo} data="cash" />
-            <Figure label="Return on project cost" value={pctText(live.roiOnCost)} sub="Profit ÷ total project cost" tag={demo} data="roi-cost" />
-            <Figure label="Return on cash" value={pctText(live.roiOnCash, 0)} sub={x.money?.pay === "partner" ? "Your profit ÷ your partner's cash" : "Profit ÷ the cash you put in"} tag={demo} data="roi-cash" />
+            <Figure label={resale.label} value={money(studio.resale)} sub={studio.shown.deal.resaleBasis === "own" ? "The value you entered; these numbers do not move it" : studio.advisor?.changed && studio.advisor.state.resale.basis !== "analysis" ? "Set under Renovation budget; these numbers do not move it" : "What the analysis found; these numbers do not move it"} tag={demo} est={labEst} data="resale" />
+            <Figure label="Cash needed" value={money(live.cashNeeded)} sub={x.money?.pay === "partner" ? "Every cost before the sale: your partner's money" : "Every cost before the sale, less the loan"} tag={demo} est={labEst && live.deal.lines?.loan.binding === "resale"} data="cash" />
+            <Figure label="Return on project cost" value={pctText(live.roiOnCost)} sub="Profit ÷ total project cost" tag={demo} est={labEst} data="roi-cost" />
+            <Figure label="Return on cash" value={pctText(live.roiOnCash, 0)} sub={x.money?.pay === "partner" ? "Your profit ÷ your partner's cash" : "Profit ÷ the cash you put in"} tag={demo} est={labEst} data="roi-cash" />
           </div>
           <div className="rounded-[12px] bg-[#f4f7f3] p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -451,7 +464,7 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
             <p className="mt-2 text-sm text-ink-700" data-lab-month>
               One more month costs <span className="tabular font-bold text-ink-950">{money(live.oneMoreMonth.cost)}</span> and leaves {money(live.oneMoreMonth.profit)}. With the downside on top (resale 10% lower, the work 20% higher):{" "}
               <span className={`tabular font-bold ${lossText(live.downsideWithMonth)}`}>{money(live.downsideWithMonth)}</span>.
-              {demo && <DemoTag className="ml-2 align-middle" />}
+              {demo ? <DemoTag className="ml-2 align-middle" /> : labEst ? <EstMark className="ml-2" /> : null}
             </p>
           </div>
         </div>

@@ -1,6 +1,6 @@
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate } from "@/lib/engine";
-import type { PropertyFacts } from "@/lib/engine";
-import { DEMO_WARNING, isDemoProvider, type Providers } from "@/lib/data";
+import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, ownNumbersBase, ownResaleReport, validOwnResale, withGate } from "@/lib/engine";
+import type { DealTerms, PropertyFacts } from "@/lib/engine";
+import { DEMO_WARNING, NO_SALES_NOTE, isDemoProvider, type Providers } from "@/lib/data";
 import { admit, type Admission, type UsageLimits, type UsageStore } from "@/lib/usage/limits";
 import { json } from "./analyze";
 import { InputError, mergeDeal, readAsOf, readDeal, readSales, readSubject, readText } from "./inputs";
@@ -17,6 +17,12 @@ import { crewOf, dealTermsFor, type PersonNumbers } from "@/lib/numbers/terms";
  *   { subject: PropertyFacts, sales?: Sale[] } bring your own facts and comps
  *   deal?: Partial<DealInputs>                 override any assumption; askingPrice is required
  *   asOf?: string                              valuation date, YYYY-MM-DD (default today)
+ *   resale?: number                            the resale value you expect after the work (see below)
+ *
+ * Where real sold prices are connected (2026-11-30), nothing is run on the demo's made-up house and sales any more: a
+ * caller who does not bring both `subject` and `sales` sends the `resale` value they expect and `deal.rehab`, and gets
+ * the deal math on their own numbers (lib/engine/own-resale.ts), marked as that: `provider` "none", never a bare GO (where the numbers work the verdict is WORKS). A
+ * deployment with no data provider keeps running on the demo, marked DEMO.
  *
  * This is the same call a brokerage or lender would make from their side.
  * Per-organization API keys are added in phase 4. It costs nothing to run, so
@@ -30,6 +36,8 @@ export interface EvaluateDeps {
   providers: () => Providers;
   /** The person's own numbers ("My numbers"). Absent: the six rough numbers every deal had before. */
   numbers?: (userId: string) => Promise<PersonNumbers>;
+  /** Real sold prices are connected on this deployment (lib/data/house-data.ts rentcastFromEnv). Absent: they are not. */
+  realData?: () => boolean;
 }
 
 export function createEvaluateHandler(deps: EvaluateDeps) {
@@ -54,6 +62,7 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
         sales: body.sales === undefined || body.sales === null ? null : readSales(body.sales),
         deal: readDeal(body.deal),
         asOf: readAsOf(body.asOf),
+        resale: body.resale === undefined || body.resale === null ? null : body.resale,
       };
     } catch (err) {
       if (err instanceof InputError) return json({ error: err.message }, 400);
@@ -79,6 +88,22 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       const providers = deps.providers();
       const asOf = input.asOf ?? startedAt.toISOString().slice(0, 10);
 
+      // Real sold prices are connected: no made-up house, no made-up sales. The person's own numbers, or the caller's
+      // own subject and sales (below); nothing else.
+      if (deps.realData?.() && !(input.subject && input.sales)) {
+        if (!validOwnResale(input.resale)) return json({ error: "Enter the resale value you expect after the work." }, 400);
+        if (input.deal.rehab === undefined) return json({ error: "Enter what the renovation will cost." }, 400);
+        // The person's own lender, closing and holding numbers ("My numbers") where the route has them; else the six
+        // rough numbers, as before. The renovation is the one they typed.
+        const person = deps.numbers ? await deps.numbers(userId) : null;
+        const merged = mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
+        const rough: DealTerms = { rehab: input.deal.rehab, hiddenRiskReserve: merged.hiddenRiskReserve, holdingMonths: merged.holdingMonths, monthlyHolding: merged.monthlyHolding, financing: merged.financing, closingBuyPct: merged.closingBuyPct, closingSellPct: merged.closingSellPct, targetProfit: merged.targetProfit };
+        const terms: DealTerms = person ? { ...dealTermsFor(person, { rehab: input.deal.rehab, rehabTyped: true, sqft: null, house: { places: [input.address], asOf }, overrides: input.deal }), rehab: input.deal.rehab } : rough;
+        const base = ownNumbersBase({ asOf, askingPrice, terms });
+        ok = true;
+        return json({ provider: "none", demo: false, noSales: true, warning: NO_SALES_NOTE.quick, base, resale: input.resale, report: ownResaleReport(base, input.resale) });
+      }
+
       let subject: PropertyFacts | null = input.subject;
       if (!subject && input.address) subject = await providers.parcels.lookup(input.address);
       if (!subject) return json({ error: "Provide `subject` facts or an `address` the parcel provider can resolve." }, 400);
@@ -91,12 +116,14 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
       const crew = person && typed === undefined ? crewOf(person, input.deal) : 0;
       const terms = person ? dealTermsFor(person, { rehab: typed ?? typical, rehabTyped: typed !== undefined, sqft: subject.sqft, house: { places: [input.address, subject.submarket], asOf }, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
-      // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
-      const report = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) } });
-
       // The caller's own facts and sales are theirs to vouch for; ours are a demo until a real provider is connected.
       const ours = !input.subject || !input.sales;
       const demo = ours && isDemoProvider(providers.name);
+      // Anything but the demo is held to the rule a result on real sold prices is (lib/engine/gate.ts): weak comparable
+      // sales are worked from the low end of the range, and where the numbers still say GO the verdict is CHECK THE COMPS.
+      // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
+      const worked = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) }, careful: !demo });
+      const report = demo ? worked : withGate(worked);
       ok = true;
       return json({ provider: ours ? providers.name : "caller", demo, warning: demo ? DEMO_WARNING.quick : undefined, report });
     } catch (err) {

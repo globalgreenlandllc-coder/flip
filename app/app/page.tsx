@@ -8,6 +8,7 @@ import { limitsFor, limitsFromEnv, usageSummary, type UsageSummary } from "@/lib
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { LOOK_WORDS, NOTHING_DONE, bestDeals, monthWords, needsALook, pathSteps } from "@/lib/usage/progress";
 import { readDone, scenarioFacts, type ScenarioFacts } from "@/lib/usage/progress-store";
+import { scenarioVerdictsToday, verdictsToday } from "@/lib/deal-scenarios";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
@@ -65,7 +66,10 @@ async function savedDeals(userId: string | null): Promise<{ list: DealSummary[];
  * deals, best first, their month, and a plain list of what to check.
  *
  * Every number on it is the person's own (their saved deals as analysed, their month as the limits count it) and
- * keeps its DEMO or UNTESTED mark; the one colour rule is the deal line's (lib/engine/deal-line.ts). Opening Home
+ * keeps its mark: DEMO on made-up sales, "est." on real sold prices, "by your resale value" where none were found
+ * (and no money figure but the price while the person has entered no resale value). Every verdict and every count
+ * is the deal's verdict as it reads today (lib/deal-scenarios.ts verdictsToday: a deal saved before 2026-11-30 under
+ * the old rule); the one colour rule is the deal line's (lib/engine/deal-line.ts). Opening Home
  * runs nothing: no analysis, no lookup. What could not be read is said as that, never as a zero.
  */
 export default async function HomePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -87,7 +91,11 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     userId && pictures ? pictureMonth(userId) : Promise.resolve<PictureAllowance | null>(null),
     currentUser(),
   ]);
-  const list = deals?.list ?? [];
+  // Each deal with its verdict as it reads today: a deal saved on real sold prices before 2026-11-30 holds CHECK FIRST
+  // in its column where today's rule gives it GO or CHECK THE COMPS (only those rows are read again, by id).
+  const saved = deals?.list ?? [];
+  const today = userId && saved.length > 0 ? await verdictsToday(userId, saved) : new Map<string, string>();
+  const list = saved.map((d) => ({ ...d, verdict: today.get(d.id) ?? d.verdict }));
   // A database that could not be read says nothing rather than "0".
   const unread = deals === null;
   const latest = list[0] ?? null;
@@ -95,15 +103,21 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   // The scenarios of the deals this page reads (all of them, up to 200: the ones shown and the ones "To check" looks
   // through), in one question (lib/usage/progress-store.ts), asked beside the steps': the badge, the third step and
   // the list of what to check all read from it.
-  const [scenarios, steps0] = await Promise.all([
+  const [facts, steps0] = await Promise.all([
     userId && list.length > 0 ? scenarioFacts(userId, list.map((d) => d.id)) : Promise.resolve(new Map<string, ScenarioFacts>()),
     userId ? readDone(userId, deals?.total ?? 0) : Promise.resolve(NOTHING_DONE),
   ]);
+  // A scenario that came to CHECK FIRST reads by today's rule, with why where it is known (lib/deals.ts
+  // scenarioVerdictToday): only those deals are read again.
+  const checkFirst = [...facts].filter(([, f]) => f.verdict === "CHECK FIRST").map(([id]) => id);
+  const scenarioToday = userId ? await scenarioVerdictsToday(userId, checkFirst) : new Map();
+  const scenarios = new Map([...facts].map(([id, f]) => [id, scenarioToday.has(id) ? { ...f, ...scenarioToday.get(id)! } : f] as const));
   const done = { ...steps0, scenario: [...scenarios.values()].some((f) => f.scenario) };
   const withBadge = (d: DealSummary): DealSummary => ({ ...d, scenario: scenarios.get(d.id)?.scenario === true });
   const steps = pathSteps(done, { latestDeal: latest?.id ?? null, pictures });
   const month = monthWords(usage, pictureLeft);
-  const look = needsALook(list, scenarios, 4);
+  // A CHECK FIRST whose deal could not be read again today is given no reason (`read`: the ids that were).
+  const look = needsALook(list, scenarios, 4, new Set(today.keys()));
   const returning = steps.some((s) => s.state === "done");
   // The Admin strip shows to whoever the Admin link shows to; the pages themselves check again.
   const admin = isAdmin(user, adminEmails());
@@ -179,7 +193,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             <h2 id="deals-title" className="text-xl font-bold tracking-tight text-ink-900">
               Your other deals, best first
             </h2>
-            <p className="mt-1 text-sm text-ink-500">Deals on real sold prices come before demo ones; then the ones on target, then by profit.</p>
+            <p className="mt-1 text-sm text-ink-500">Deals on real sold prices come before demo ones; then the ones on target, then the ones to check, then by profit.</p>
           </div>
           {/* Said once on the page: not again here when the deal above is a demo too. */}
           {!(latest && isDemoProvider(latest.provider)) && rest.some((d) => isDemoProvider(d.provider)) && demoLine}

@@ -1,4 +1,5 @@
 import { estimateArv } from "./arv";
+import { carefulResale } from "./confidence";
 import { evaluateDeal } from "./deal";
 import { rehabFromCondition } from "./rehab";
 import type { CompCriteria, Condition, Confidence, DealInputs, LowReason, MarketConfig, PropertyFacts, Sale } from "./types";
@@ -66,6 +67,11 @@ export interface ScreenResult {
   maxOffer: number | null;
   /** The profit the home was held to: the search's target, or the greater share of the resale a person's numbers ask for. Absent on a screen kept before 2026-11-30. */
   target?: number;
+  /**
+   * The comparable sales are weak (Low confidence), so the profit and the offer are worked from the low end of the
+   * range (`arv.low`), not from `arv.point`: the same rule as the full analysis (lib/engine/confidence.ts).
+   */
+  careful?: boolean;
   /** The sales the value was drawn from, when asked for (withComps). */
   comps?: ScreenComp[];
 }
@@ -83,7 +89,10 @@ export function screenListing(input: ScreenInput): ScreenResult {
   const arv = estimateArv(subject, sales, asOf, config, { tiers });
   if (!Number.isFinite(arv.point)) return { heat: "unknown", arv: null, rehab, profit: null, worstCaseProfit: null, maxOffer: null };
 
-  const deal = evaluateDeal(arv.point, { ...terms, askingPrice, rehab: rehab.likely });
+  // Weak comparable sales: the first look is worked from the low end of the range too, so a home is never hot on the
+  // middle of a range nobody should lean on.
+  const low = carefulResale(arv, arv.point);
+  const deal = evaluateDeal(low ?? arv.point, { ...terms, askingPrice, rehab: rehab.likely });
   // The target the deal itself was held to (with a person's numbers it may be a share of the resale).
   const heat: Heat = heatOf(deal.profit, deal.targetProfit ?? terms.targetProfit);
   return {
@@ -103,6 +112,7 @@ export function screenListing(input: ScreenInput): ScreenResult {
     worstCaseProfit: deal.worstCaseProfit,
     maxOffer: deal.maxAllowableOffer,
     target: deal.targetProfit ?? terms.targetProfit,
+    ...(low !== null ? { careful: true } : {}),
     ...(input.withComps
       ? { comps: arv.comps.map((c) => ({ address: c.sale.address ?? null, price: c.sale.price, saleDate: c.sale.saleDate, distanceMiles: Math.round(c.distanceMiles * 100) / 100, adjustedPrice: Math.round(c.adjustedPrice) })) }
       : {}),
