@@ -15,7 +15,7 @@
  */
 import type { DealInputs, DealResult, GateReason, Report } from "./types";
 import { costsAt, evaluateDeal } from "./deal";
-import { clampMoney, sameMoney, washingtonOf, type HouseMoney, type MoneyTerms } from "./money";
+import { SCOPE_WORDS, clampMoney, sameMoney, washingtonOf, type HouseMoney, type MoneyTerms, type MonthsRule } from "./money";
 import { gateReasons, resaleAboveFullReason, withReasons } from "./gate";
 
 /** What the person can change in PR 1 of Deal Studio. Rates are fractions (0.11 = 11%). */
@@ -167,6 +167,22 @@ export function withMoney(x: StudioInputs, money: MoneyTerms, house?: HouseMoney
 }
 
 /** Whose a deal's itemised numbers are, from its terms or inputs: "mine", "typical", "deal" (changed for this deal), or null (none: the six rough numbers). */
+/**
+ * What the timeline says under the months when the rule chose them: the kind of work, what it costs a square foot,
+ * and whose months they are. The person's ("Your months for that kind of work, from My numbers") when the numbers on
+ * screen are theirs, or were the analysis' and were changed here, even where they equal RenoFlip's; RenoFlip's
+ * starting guess only with the typical numbers. The cost a square foot is at typical prices unless the renovation was
+ * typed (MonthsRule.typed): then it is the one entered.
+ * `now`: whose the numbers on screen are (moneyWhose). `analysed`: whose the analysis used (DealTerms.moneyFrom).
+ */
+export function monthsRuleWords(rule: MonthsRule, months: number, now: "mine" | "typical" | "deal" | null, analysed: "mine" | "typical" | undefined): { text: string; theirs: boolean } {
+  const theirs = now === "mine" || (now === "deal" && analysed === "mine");
+  const perSqft = rule.perSqft === null || !Number.isFinite(rule.perSqft) ? null : `$${Math.round(rule.perSqft).toLocaleString("en-US")}`;
+  const per = perSqft === null ? "" : rule.typed ? ` (the renovation as entered, about ${perSqft} a square foot)` : ` (about ${perSqft} a square foot at typical prices)`;
+  const whose = theirs ? "Your months for that kind of work, from My numbers" : "RenoFlip's starting guess, not a measured figure";
+  return { text: `${months} month${months === 1 ? "" : "s"}: ${SCOPE_WORDS[rule.weight]}, by what the work costs${per}. ${whose}; change it here or in My numbers.`, theirs };
+}
+
 export function moneyWhose(x: { money?: MoneyTerms; moneyFrom?: "mine" | "typical" } | undefined): "mine" | "typical" | "deal" | null {
   if (!x?.money) return null;
   return x.moneyFrom ?? "deal";

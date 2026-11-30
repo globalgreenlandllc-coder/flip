@@ -402,15 +402,17 @@ export const monthsFor = (m: MoneyTerms, weight: ScopeWeight): number => m.month
  */
 export interface MonthsRule {
   weight: ScopeWeight;
-  /** The renovation's typical cost a square foot the weight was read from; null when the house's size is not known. */
+  /** The renovation's cost a square foot the weight was read from; null when the house's size is not known. */
   perSqft: number | null;
+  /** The renovation was the one the person typed (Quick numbers), not one priced at typical prices. */
+  typed?: true;
 }
 
-/** The rule's months and how they were found, for a renovation and a house's size. */
-export function monthsRuleFor(m: MoneyTerms, rehab: number, sqft: number | null | undefined): { months: number; rule: MonthsRule } {
+/** The rule's months and how they were found, for a renovation and a house's size. `typed`: the renovation was typed. */
+export function monthsRuleFor(m: MoneyTerms, rehab: number, sqft: number | null | undefined, typed = false): { months: number; rule: MonthsRule } {
   const weight = scopeWeight(rehab, sqft);
   const perSqft = typeof sqft === "number" && sqft > 0 && Number.isFinite(rehab) ? rehab / sqft : null;
-  return { months: monthsFor(m, weight), rule: { weight, perSqft } };
+  return { months: monthsFor(m, weight), rule: { weight, perSqft, ...(typed ? { typed: true as const } : {}) } };
 }
 
 /** The profit a deal must clear: the greater of the dollars and the share of the resale. */

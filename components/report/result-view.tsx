@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -13,6 +13,7 @@ import { DemoBanner, DemoTag, EstimateTag, UntestedBanner, UntestedTag } from "@
 import { Icon } from "@/components/ui/icon";
 import { StandingChip, TONE, lossText } from "@/components/ui/tone";
 import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
+import { inTodaysWords } from "@/lib/engine/deal";
 import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, SubjectLine, ValueStats, WithheldNote, money } from "./report-view";
 import { PlanView } from "./plan-view";
 import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
@@ -317,7 +318,10 @@ function Tabs({ id, tabs, active, onChange }: { id: string; tabs: { key: TabKey;
  * carries (DEMO, UNTESTED, where each fact came from) is kept where it was.
  */
 export function ResultView(p: ResultViewProps) {
-  const { report, demo, untested } = p;
+  const { demo, untested } = p;
+  // An old deal's stored sentences in today's words, so one card never says a negative offer beside "no price works"
+  // (lib/engine/deal.ts inTodaysWords: display only, the figures and the stored row stay as they are).
+  const report = useMemo(() => inTodaysWords(p.report), [p.report]);
   // Deal Studio: the deal worked again in the browser as the person changes the price, the timeline, the assumptions
   // or (where the result has a plan) the renovation scope.
   const studio = useStudio(report, demo, p.scenario, p.plan);

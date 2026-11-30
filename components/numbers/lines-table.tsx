@@ -1,4 +1,5 @@
 import type { MoneyLines } from "@/lib/engine/money";
+import { shownMoney, type ShownMoney } from "@/lib/engine/shown";
 
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 const longDay = (iso: string) => {
@@ -33,11 +34,13 @@ function Group({ title, total, children, data }: { title: string; total: number;
 
 /**
  * The costs of a deal beyond the price and the renovation (lib/engine/money.ts MoneyLines), in four groups: what the
- * lender charges, buying, holding and selling. Every group's lines add up to its total, and the four totals with the
- * price and the renovation to the deal's total project cost. Nothing is worked out here: every figure is the engine's.
+ * lender charges, buying, holding and selling. Every group's lines add up to its total as shown, and the four totals
+ * with the price and the renovation to the deal's total project cost (lib/engine/shown.ts: whole dollars that add up;
+ * `shown` is the deal table's, else each group is rounded to its own total). Nothing is worked out here.
  */
-export function MoneyCostLines({ lines }: { lines: MoneyLines }) {
-  const { loan, lender, buy, sell, hold } = lines;
+export function MoneyCostLines({ lines, shown }: { lines: MoneyLines; shown?: ShownMoney }) {
+  const { loan, buy, sell, hold } = lines;
+  const s = shown ?? shownMoney(lines);
   const tax = sell.excise;
   const taxWords = { mine: "your own number", record: "a twelfth of the year's tax on the county record", listing: "a twelfth of the year's tax the listing states", typical: "a typical share of the price, as the record gives none" }[hold.taxFrom];
   const month = (n: number) => `${usd(n)} a month × ${hold.months}`;
@@ -45,59 +48,64 @@ export function MoneyCostLines({ lines }: { lines: MoneyLines }) {
   return (
     <div data-money-lines data-money-costs>
       {loan.amount > 0 && (
-        <Group title="What the lender charges" total={lender.total} data="lender">
-          <Line k={`Interest for ${hold.months} month${hold.months === 1 ? "" : "s"}`} v={usd(lender.interest)} data="interest" />
-          <Line k="Points" v={usd(lender.points)} data="points" />
-          {lender.flatFees > 0 && <Line k="Documents, processing, valuation" v={usd(lender.flatFees)} data="lender-fees" />}
-          {lender.drawFees > 0 && <Line k="Draw fees" v={usd(lender.drawFees)} data="draws" />}
+        <Group title="What the lender charges" total={s.lender.total} data="lender">
+          <Line k={`Interest for ${hold.months} month${hold.months === 1 ? "" : "s"}`} v={usd(s.lender.interest)} data="interest" />
+          <Line k="Points" v={usd(s.lender.points)} data="points" />
+          {lines.lender.flatFees > 0 && <Line k="Documents, processing, valuation" v={usd(s.lender.flatFees)} data="lender-fees" />}
+          {lines.lender.drawFees > 0 && <Line k="Draw fees" v={usd(s.lender.drawFees)} data="draws" />}
         </Group>
       )}
-      <Group title="When you buy" total={buy.total} data="buy">
-        <Line k="Escrow / closing fee, your half" v={usd(buy.escrow)} data="buy-escrow" sub={buy.escrowTypical ? "Typical for the price" : undefined} />
-        <Line k="Title and recording" v={usd(buy.title)} data="buy-title" />
-        {buy.other > 0 && <Line k="Inspection and other" v={usd(buy.other)} data="buy-other" />}
+      <Group title="When you buy" total={s.buy.total} data="buy">
+        <Line k="Escrow / closing fee, your half" v={usd(s.buy.escrow)} data="buy-escrow" sub={buy.escrowTypical ? "Typical for the price" : undefined} />
+        <Line k="Title and recording" v={usd(s.buy.title)} data="buy-title" />
+        {buy.other > 0 && <Line k="Inspection and other" v={usd(s.buy.other)} data="buy-other" />}
       </Group>
-      <Group title={`While you hold, ${hold.months} month${hold.months === 1 ? "" : "s"}`} total={hold.total} data="hold">
-        <Line k="Property tax" v={usd(hold.tax * hold.months)} data="hold-tax" sub={`${month(hold.tax)}, from ${taxWords}.`} />
-        <Line k="Insurance" v={usd(hold.insurance * hold.months)} data="hold-insurance" sub={month(hold.insurance)} />
-        <Line k="Utilities" v={usd(hold.utilities * hold.months)} data="hold-utilities" sub={month(hold.utilities)} />
-        {hold.hoa > 0 && <Line k="HOA dues" v={usd(hold.hoa * hold.months)} data="hold-hoa" sub={`${month(hold.hoa)}${hold.hoaFrom === "listing" ? ", as the listing states them" : ""}`} />}
+      <Group title={`While you hold, ${hold.months} month${hold.months === 1 ? "" : "s"}`} total={s.hold.total} data="hold">
+        <Line k="Property tax" v={usd(s.hold.tax)} data="hold-tax" sub={`${month(hold.tax)}, from ${taxWords}.`} />
+        <Line k="Insurance" v={usd(s.hold.insurance)} data="hold-insurance" sub={month(hold.insurance)} />
+        <Line k="Utilities" v={usd(s.hold.utilities)} data="hold-utilities" sub={month(hold.utilities)} />
+        {hold.hoa > 0 && <Line k="HOA dues" v={usd(s.hold.hoa)} data="hold-hoa" sub={`${month(hold.hoa)}${hold.hoaFrom === "listing" ? ", as the listing states them" : ""}`} />}
       </Group>
-      <Group title="When you sell" total={sell.total} data="sell">
-        <Line k="Agents' commission" v={usd(sell.commission)} data="commission" />
+      <Group title="When you sell" total={s.sell.total} data="sell">
+        <Line k="Agents' commission" v={usd(s.sell.commission)} data="commission" />
         {tax.washington ? (
           <>
             <Line
               k="Washington excise tax, state"
-              v={usd(tax.state)}
+              v={usd(s.sell.state)}
               data="excise-state"
               sub={`Worked out from the sale price by the Department of Revenue's graduated table: ${tax.table}${closing ? `, for a sale closing in ${closing}` : ""}.`}
             />
-            {tax.local > 0 && <Line k="Excise tax, local" v={usd(tax.local)} data="excise-local" />}
+            {tax.local > 0 && <Line k="Excise tax, local" v={usd(s.sell.local)} data="excise-local" />}
           </>
         ) : (
-          <Line k="Transfer tax" v={usd(tax.state)} data="transfer-tax" sub={tax.state > 0 ? "Your own rate (My numbers)." : "None set: enter your state's or county's rate in My numbers."} />
+          <Line k="Transfer tax" v={usd(s.sell.state)} data="transfer-tax" sub={tax.state > 0 ? "Your own rate (My numbers)." : "None set: enter your state's or county's rate in My numbers."} />
         )}
-        <Line k="Escrow / closing fee, your half" v={usd(sell.escrow)} data="sell-escrow" sub={sell.escrowTypical ? "Typical for the sale price" : undefined} />
-        <Line k="Owner's title policy" v={usd(sell.title)} data="sell-title" />
-        {sell.staging > 0 && <Line k="Staging and cleaning" v={usd(sell.staging)} data="staging" />}
-        {sell.concessions > 0 && <Line k="Credits to the buyer" v={usd(sell.concessions)} data="concessions" />}
+        <Line k="Escrow / closing fee, your half" v={usd(s.sell.escrow)} data="sell-escrow" sub={sell.escrowTypical ? "Typical for the sale price" : undefined} />
+        <Line k="Owner's title policy" v={usd(s.sell.title)} data="sell-title" />
+        {sell.staging > 0 && <Line k="Staging and cleaning" v={usd(s.sell.staging)} data="staging" />}
+        {sell.concessions > 0 && <Line k="Credits to the buyer" v={usd(s.sell.concessions)} data="concessions" />}
       </Group>
     </div>
   );
 }
 
-/** A partner's share of what the costs leave, as its own line after them. Nothing when there is no partner. */
-export function PartnerLine({ lines }: { lines: MoneyLines }) {
+/**
+ * A partner's share of what the costs leave, as its own line after them. Nothing when there is no partner. `shown`:
+ * the deal table's share and what the costs leave as it shows them (resale - total - share = profit, in dollars).
+ */
+export function PartnerLine({ lines, shown }: { lines: MoneyLines; shown?: { cut: number; before: number } }) {
   const { partner } = lines;
   if (!(partner.share > 0)) return null;
+  const cut = shown ? shown.cut : Math.round(partner.cut);
+  const before = shown ? shown.before : Math.round(partner.before);
   return (
     <div data-money-lines-group="partner">
       <Line
         k={`Your partner's ${Math.round(partner.share * 100)}% of what is left`}
-        v={partner.cut > 0 ? `-${usd(partner.cut)}` : usd(0)}
+        v={cut > 0 ? `-${usd(cut)}` : usd(0)}
         data="partner-cut"
-        sub={partner.before > 0 ? `Of ${usd(partner.before)} left after every cost.` : "Nothing is left after the costs, and a loss is not shared."}
+        sub={partner.before > 0 ? `Of ${usd(before)} left after every cost.` : "Nothing is left after the costs, and a loss is not shared."}
       />
     </div>
   );

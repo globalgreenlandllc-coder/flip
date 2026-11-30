@@ -82,7 +82,7 @@ export function houseMoney(facts: HouseFacts): HouseMoney {
  * otherwise it is read off the renovation's cost a square foot. The caller's own hold, reserve and target, when sent,
  * stand over the person's.
  */
-export function dealTermsFor(person: PersonNumbers, opts: { rehab: number; sqft: number | null | undefined; house: HouseFacts; overrides?: DealOverrides; weight?: ScopeWeight }): DealTermsFor {
+export function dealTermsFor(person: PersonNumbers, opts: { rehab: number; sqft: number | null | undefined; house: HouseFacts; overrides?: DealOverrides; weight?: ScopeWeight; rehabTyped?: boolean }): DealTermsFor {
   const o = opts.overrides ?? {};
   if (sentRoughTerms(o) || !usesMoney(person)) {
     const { askingPrice: _a, rehab: _r, ...rest } = mergeDeal(DEFAULT_DEAL_TERMS, o) as DealTermsFor & { askingPrice?: number; rehab?: number };
@@ -92,7 +92,7 @@ export function dealTermsFor(person: PersonNumbers, opts: { rehab: number; sqft:
   }
   // The months: the caller's, else the person's for the kind of work (the deal finder's repair level, else the
   // renovation's typical cost a square foot, which the result then says).
-  const rule = o.holdingMonths === undefined && !opts.weight ? monthsRuleFor(person.money, opts.rehab, opts.sqft) : null;
+  const rule = o.holdingMonths === undefined && !opts.weight ? monthsRuleFor(person.money, opts.rehab, opts.sqft, opts.rehabTyped === true) : null;
   const months = o.holdingMonths ?? (opts.weight ? monthsFor(person.money, opts.weight) : rule!.months);
   const base = termsFromMoney(person.money, { months, house: houseMoney(opts.house), from: person.saved ? "mine" : "typical", ...(rule ? { monthsRule: rule.rule } : {}) });
   return {

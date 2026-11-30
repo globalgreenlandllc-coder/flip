@@ -6,9 +6,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TYPICAL_MONEY, clampMoney, closingDay, dayOf, drawnInterest, exciseTableFor, isWashingtonZip, moneyCosts, monthsRuleFor, washingtonOf, withPay, monthsFor, sameMoney, scopeWeight, solveOffer, targetFor, termsFromMoney, typicalEscrowHalf, washingtonExcise, type MoneyTerms } from "./money";
-import { costsAt, evaluateDeal, maxAllowableOffer, wholeOffer } from "./deal";
+import { costsAt, evaluateDeal, fmt, inTodaysWords, maxAllowableOffer, noPriceNarrative, wholeOffer } from "./deal";
 import { DEFAULT_DEAL_TERMS } from "./defaults";
-import { dealInputs, liveNumbers, studioBase, withMoney, type StudioInputs } from "./studio";
+import { dealInputs, liveNumbers, monthsRuleWords, studioBase, withMoney, type StudioInputs } from "./studio";
 import type { DealInputs, Report } from "./types";
 
 const near = (a: number, b: number, eps = 0.005) => assert.ok(Math.abs(a - b) <= eps, `${a} is not ${b}`);
@@ -555,4 +555,98 @@ test("no price works: the sentences say how far $0 misses, never a negative offe
   const rough = evaluateDeal(420_000, { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000, rehab: 300_000 });
   assert.ok(rough.maxAllowableOffer < 0);
   assert.match(rough.decidingFactor, /^No price works: even at \$0 the deal is \$[\d,]+ short/);
+});
+
+test("an old deal's no-price sentences are shown in today's words, rebuilt from its own figures; the row is not touched", () => {
+  // A deal saved before 2026-11-30 with the six rough numbers, as it was stored: a negative offer in its sentences, no
+  // shortAtZero. Its figures are the engine's own (they have not changed); only the words have.
+  const oldWords = (deal: ReturnType<typeof evaluateDeal>) => {
+    const offer = wholeOffer(deal.maxAllowableOffer);
+    const target = deal.targetProfit!;
+    return deal.profit > 0
+      ? `Profitable but $${fmt(target - deal.profit)} short of the $${fmt(target)} target. Offer $${fmt(offer)} or walk.`
+      : `Asking is $${fmt(Math.max(1, Math.round(deal.purchasePrice) - offer))} ABOVE your max offer of $${fmt(offer)}. Projected loss $${fmt(-deal.profit)}.`;
+  };
+  const stored = (deal: ReturnType<typeof evaluateDeal>, keep: "terms" | "nothing"): Report => {
+    const { shortAtZero: _s, ...rest } = deal;
+    void _s;
+    const old = { ...rest, decidingFactor: oldWords(deal) } as Report["deal"];
+    if (keep === "nothing") {
+      // Saved before 2026-11-28: no terms and no target kept.
+      delete old.terms;
+      delete old.targetProfit;
+    }
+    const narrative = [`VERDICT: ${deal.verdict}. ${old.decidingFactor}`, "The resale is about $400,000.", `Max allowable offer at $${fmt(deal.targetProfit!)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`];
+    return { deal: old, narrative } as unknown as Report;
+  };
+  let seed = 7;
+  const r = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  let checked = 0;
+  for (let i = 0; i < 4_000 && checked < 1_500; i++) {
+    const d: DealInputs = {
+      ...DEFAULT_DEAL_TERMS,
+      askingPrice: 10_000 + r() * 900_000,
+      rehab: r() * 400_000,
+      hiddenRiskReserve: r() * 0.3,
+      holdingMonths: 1 + Math.round(r() * 12),
+      monthlyHolding: r() * 3_000,
+      financing: { rate: r() * 0.15, ltc: r(), points: r() * 0.04 },
+      closingBuyPct: r() * 0.04,
+      closingSellPct: r() * 0.09,
+      targetProfit: r() * 150_000,
+    };
+    const now = evaluateDeal(100_000 + r() * 600_000, d);
+    if (!(now.maxAllowableOffer < 0)) continue;
+    checked++;
+    for (const keep of ["terms", "nothing"] as const) {
+      const before = stored(now, keep);
+      const frozen = JSON.stringify(before);
+      const shown = inTodaysWords(before);
+      assert.equal(JSON.stringify(before), frozen, "the stored report is not changed");
+      assert.equal(shown.deal.decidingFactor, now.decidingFactor, `${keep}: ${before.deal.decidingFactor}`);
+      near(shown.deal.shortAtZero!, now.shortAtZero!, 1e-4);
+      assert.equal(shown.narrative[0], `VERDICT: ${now.verdict}. ${now.decidingFactor}`);
+      assert.equal(shown.narrative[1], "The resale is about $400,000.");
+      assert.equal(shown.narrative[2], noPriceNarrative(now.targetProfit!, now.shortAtZero!));
+      assert.doesNotMatch(shown.narrative.join(" ") + shown.deal.decidingFactor, /\$-\d/);
+      // Every figure as stored.
+      const { decidingFactor: _a, shortAtZero: _b, ...figures } = shown.deal;
+      const { decidingFactor: _c, ...storedFigures } = before.deal;
+      void [_a, _b, _c];
+      assert.deepEqual(figures, storedFigures);
+    }
+  }
+  assert.ok(checked >= 500, `only ${checked} deals where no price works`);
+  // A deal that has an offer, one already in today's words, and an itemised one pass through as they are.
+  const fine = evaluateDeal(700_000, { ...DEFAULT_DEAL_TERMS, askingPrice: 400_000, rehab: 50_000 });
+  const report = { deal: fine, narrative: ["x"] } as unknown as Report;
+  assert.equal(inTodaysWords(report), report);
+  const today = evaluateDeal(300_000, { ...DEFAULT_DEAL_TERMS, askingPrice: 250_000, rehab: 200_000 });
+  assert.ok(today.maxAllowableOffer < 0);
+  const todayReport = { deal: today, narrative: ["x"] } as unknown as Report;
+  assert.equal(inTodaysWords(todayReport), todayReport);
+});
+
+test("the months line says whose months they are, and a typed renovation is not 'at typical prices'", () => {
+  const rule = { weight: "ready" as const, perSqft: 45.2 };
+  // The person's own numbers: "your months", even though 5 is also RenoFlip's starting guess.
+  const mine = monthsRuleWords(rule, 5, "mine", "mine");
+  assert.equal(mine.theirs, true);
+  assert.equal(mine.text, "5 months: a market-ready remodel, by what the work costs (about $45 a square foot at typical prices). Your months for that kind of work, from My numbers; change it here or in My numbers.");
+  // The typical numbers: RenoFlip's starting guess.
+  const typical = monthsRuleWords(rule, 5, "typical", "typical");
+  assert.equal(typical.theirs, false);
+  assert.match(typical.text, /RenoFlip's starting guess, not a measured figure; change it here or in My numbers\.$/);
+  // Changed here: whose the analysis used.
+  assert.equal(monthsRuleWords(rule, 5, "deal", "mine").theirs, true);
+  assert.equal(monthsRuleWords(rule, 5, "deal", "typical").theirs, false);
+  // A renovation typed (Quick numbers): its own cost a square foot, never "at typical prices".
+  const typed = monthsRuleWords({ ...rule, typed: true }, 5, "typical", "typical");
+  assert.match(typed.text, /\(the renovation as entered, about \$45 a square foot\)/);
+  assert.doesNotMatch(typed.text, /typical prices/);
+  // No size known: no cost a square foot.
+  assert.equal(monthsRuleWords({ weight: "cosmetic", perSqft: null }, 1, "mine", "mine").text, "1 month: cosmetic work, by what the work costs. Your months for that kind of work, from My numbers; change it here or in My numbers.");
+  // The rule says when the renovation was typed, and only then.
+  assert.equal(monthsRuleFor(T, 90_000, 2_000, true).rule.typed, true);
+  assert.equal("typed" in monthsRuleFor(T, 90_000, 2_000).rule, false);
 });

@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import type { Report } from "@/lib/engine/types";
 import type { CategoryKey, PlanAction, RenovationPlan, ScopeOption } from "@/lib/engine/renovation";
-import { STUDIO_BOUNDS, clampInputs, houseOfReport, liveNumbers, liveReport, moneyWhose, sameInputs, studioBase, withMoney, type LiveNumbers, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
-import { SCOPE_WORDS, TYPICAL_MONEY, monthsFor, sameMoney, scopeWeight, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
+import { STUDIO_BOUNDS, clampInputs, houseOfReport, liveNumbers, liveReport, moneyWhose, monthsRuleWords, sameInputs, studioBase, withMoney, type LiveNumbers, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
+import { SCOPE_WORDS, monthsFor, sameMoney, scopeWeight, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
 import { NumbersLine, StudioMoney, TakeMine } from "@/components/numbers/studio-money";
 import {
   advisorBase,
@@ -424,12 +424,12 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
             {/* Where the months came from, when the rule chose them (the largest single mover of the money): said on the result. */}
             {(() => {
               const rule = report.deal.terms?.monthsRule;
-              if (!rule || studio.monthsFollow || !x.money || x.months !== studio.analysed?.months) return null;
-              const guess = x.money.months[rule.weight] === TYPICAL_MONEY.months[rule.weight];
-              const per = rule.perSqft === null ? "" : ` (about $${Math.round(rule.perSqft).toLocaleString("en-US")} a square foot at typical prices)`;
+              // Only while the months are still the rule's: the analysis' own, and the numbers on screen's for that kind of work.
+              if (!rule || studio.monthsFollow || !x.money || x.months !== studio.analysed?.months || x.months !== x.money.months[rule.weight]) return null;
+              const said = monthsRuleWords(rule, x.months, moneyWhose(x), report.deal.terms?.moneyFrom);
               return (
-                <p className="mt-1 text-[11px] leading-snug text-ink-500" data-lab-months-rule>
-                  {x.months} month{x.months === 1 ? "" : "s"}: {SCOPE_WORDS[rule.weight]}, by what the work costs{per}. {guess ? "RenoFlip's starting guess, not a measured figure" : "Your months for that kind of work, from My numbers"}; change it here or in My numbers.
+                <p className="mt-1 text-[11px] leading-snug text-ink-500" data-lab-months-rule data-months-whose={said.theirs ? "mine" : "guess"}>
+                  {said.text}
                 </p>
               );
             })()}

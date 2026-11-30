@@ -9,6 +9,7 @@
  * Pure: built in the browser from what the result already holds; nothing is sent anywhere.
  */
 import type { Report } from "@/lib/engine/types";
+import { inTodaysWords } from "@/lib/engine/deal";
 import { moneyWhose, type StudioInputs, type LiveNumbers } from "@/lib/engine/studio";
 import type { ApproachId, CostEdit, CostLine, ResaleBasis, ScopeMap } from "@/lib/engine/advisor";
 import type { PhotoAssessment } from "@/lib/vision/schema";
@@ -76,6 +77,8 @@ function dealPart(deal: Report["deal"]) {
     buyingCosts: deal.closingBuy,
     sellingCosts: deal.closingSell,
     totalProjectCost: deal.totalCost,
+    // A partner's share of what the costs leave: not a cost, and resale - totalProjectCost - partnerCut = profit.
+    partnerCut: deal.partnerCut ?? 0,
     profit: deal.profit,
     marginPct: deal.arv > 0 ? pct(deal.profit / deal.arv) : null,
     maximumOffer: deal.maxAllowableOffer,
@@ -83,9 +86,8 @@ function dealPart(deal: Report["deal"]) {
     downsideProfit: deal.worstCaseProfit,
     decidingFactor: deal.decidingFactor,
     withheld: (deal.withheld ?? []).map((r) => r.message),
-    // A deal worked out from itemised numbers (My numbers, 2026-11-30): every line, as the screen's full deal math
-    // shows it, and whose numbers they are. Null for a deal worked out with the six rough numbers.
-    // Whose the itemised numbers are: "mine", "typical", "deal" (changed for this deal), or null (the six rough numbers).
+    // A deal worked out from itemised numbers (My numbers, 2026-11-30): whose numbers they are ("mine", "typical" or
+    // "deal", changed for this deal) and every line, unrounded. Both null for a deal worked out with the six rough numbers.
     numbers: moneyWhose(deal.terms),
     lines: deal.lines ?? null,
   };
@@ -113,7 +115,8 @@ function marks(x: ExportInput): string[] {
 
 /** The deal as a plain object, ready for JSON.stringify. */
 export function buildDealExport(x: ExportInput) {
-  const { report } = x;
+  // The words the screen shows: an old deal's no-price sentences as today's (the figures are the deal's own).
+  const report = inTodaysWords(x.report);
   const s = x.scenario;
   const below = s ? (s.shown.costsBelowTypical ?? []) : (report.deal.costsBelowTypical ?? []);
   return {

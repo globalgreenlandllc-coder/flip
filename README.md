@@ -1025,17 +1025,21 @@ is read on the server with the page); it never stands in the way.
   the line names the table and that month. A house outside Washington gets the person's own transfer tax rate (0 until
   they set it, and the line says so): RenoFlip has no other state's table. Whether a house is in Washington is read
   from the first place that says (the typed address, the record's address, the zip code searched): in each the state
-  first (a two-letter code, or a state name after a comma), then a zip code only where it ends the address (98001 to
-  99403), so a house number is never taken for a zip code (`washingtonOf`). When none says, the person's own "where I
-  flip".
+  first (a state name after a comma, or a two-letter code where a city part ends: after a comma or before a zip code,
+  never at the end of a street line, so "8512 20th Ave NE" is not Nebraska nor "123 Maple Ct" Connecticut), then a zip
+  code only where it ends the address (98001 to 99403), so a house number is never taken for a zip code
+  (`washingtonOf`). When none says, the person's own "where I flip".
 - *Property tax* a month is the person's own number when they give one; else a twelfth of the year's tax on the
   county record, when the data provider gives it (RentCast's `propertyTaxes`: the newest year); else a twelfth of the
   tax the listing states; else a typical share of the price. The line says which.
 - *The months* follow how heavy the work is: its typical cost a square foot (up to $30 cosmetic, up to $58
   market-ready, above that heavy: `SCOPE_PER_SQFT`, drawn from the engine's own condition tiers) picks the person's
   months for that kind of work. The 3 / 5 / 7 are RenoFlip's starting guess, not a measured figure, and the screens
-  say so: the result records the rule (`terms.monthsRule`) and Deal Studio says it under the months. In Deal Studio, a scope other than the analysis' takes its own kind's months on the
-  approach cards, in "Find highest profit" and once it is in use alike (`advisor.ts` `scopeInputs`), until the person
+  say so: the result records the rule (`terms.monthsRule`, with `typed` when the renovation was the one typed) and
+  Deal Studio says it under the months (`studio.ts` `monthsRuleWords`): "your months" when the numbers are the
+  person's, even where they equal RenoFlip's, and "RenoFlip's starting guess" only with the typical numbers; the cost a
+  square foot "at typical prices" unless the renovation was typed. In Deal Studio, a scope other than the analysis'
+  takes its own kind's months on the approach cards, in "Find highest profit" and once it is in use alike (`advisor.ts` `scopeInputs`), until the person
   moves the timeline themselves.
 - *A partner's share* is not a cost: it comes off what every cost leaves, as a line of its own after the total
   project cost, so the groups add up to the total and resale less total less share is the profit. A loss is not
@@ -1074,6 +1078,18 @@ changed there. When the person's saved numbers are no longer the ones a deal sho
 current numbers": a change on the screen, saved only when the person saves the scenario. The page reads the person's
 numbers on the server (`MyNumbersProvider`), so the Studio asks nothing of the server for them. A deal worked out with the
 six rough numbers opens on them, with its old editor, and can be taken over the same way.
+
+**Shown in dollars that add up** (`lib/engine/shown.ts`). The deal table and its lines are rounded so that each list
+adds up to the total it shows (largest remainder): the lines of a group to the group, the price, the renovation and
+the groups to the total project cost, and resale less total less a partner's share to the profit; the resale and the
+profit are shown as everywhere else, and every figure is within a dollar of the exact one. The narrative's sum of an
+itemised deal is rounded the same way. Display only: the deal's figures, the export's and the stored ones, are exact.
+The export's flat fields carry the partner's share too (`partnerCut`).
+
+**Old deals in today's words** (`lib/engine/deal.ts` `inTodaysWords`). A deal saved before 2026-11-30 where no price
+makes the target said a negative offer ("Offer $-11,701 or walk."); today's results say how far even $0 misses it. The
+result screen and the export rebuild the old sentences from the deal's own stored figures, so one card never says
+both. The stored row is never rewritten, and no figure changes.
 
 **Whose they are.** One row a person (`PersonNumbers`: the document as JSON text, checked field by field on the way
 in by `lib/numbers/schema.ts`). `GET`, `PUT` and `DELETE /api/v1/numbers` read, save and reset the session's person's

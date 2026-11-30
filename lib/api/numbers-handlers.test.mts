@@ -217,6 +217,12 @@ test("evaluate (Quick numbers): the person's numbers, a typed renovation as type
   assert.equal(t.terms?.targetProfit, 80_000);
   assert.equal(t.terms?.holdingMonths, 9);
   assert.ok(t.lines);
+  // The months from the rule: on a renovation typed, the rule says so (its cost a square foot is not at typical
+  // prices); on one priced from the condition, it does not.
+  const typedRule = (await r.evaluate({ address: "demo", deal: { askingPrice: 610_000, rehab: 120_000 } })).body.report.deal.terms?.monthsRule;
+  assert.equal(typedRule?.typed, true);
+  assert.equal(a.terms?.monthsRule?.typed, undefined);
+  assert.ok(a.terms?.monthsRule, "priced from the condition, the months came from the rule");
   // The old rough terms from an API caller: the old model.
   const rough = await r.evaluate({ address: "demo", deal: { askingPrice: 610_000, financing: { rate: 0.11, ltc: 0.85, points: 0.02 } } });
   assert.equal(rough.body.report.deal.lines, undefined);
@@ -373,6 +379,14 @@ test("whose numbers a deal shows is carried through: taken over, changed here, i
   const own = await rig({ numbers: person }).analyze(HOUSE);
   const ownOut = buildDealExport({ title: "t", source: null, report: own.body.report, demo: true, demoKind: "analysis", untested: false, analysisEstimate: false, scenario: null, exportedAt: new Date() });
   assert.equal(ownOut.analysis.numbers, "mine");
+  // The partner's share is a flat field of its own (0 without one), so resale - total - share = profit in the file too.
+  assert.equal(ownOut.analysis.partnerCut, own.body.report.deal.partnerCut ?? 0);
+  const partnered = await rig({ numbers: mine((m) => ((m.pay = "partner"), (m.partnerShare = 0.5))) }).analyze(HOUSE);
+  const partneredOut = buildDealExport({ title: "t", source: null, report: partnered.body.report, demo: true, demoKind: "analysis", untested: false, analysisEstimate: false, scenario: null, exportedAt: new Date() });
+  if (partnered.body.report.deal.profit > 0) {
+    assert.ok(partneredOut.analysis.partnerCut > 0);
+    near(partneredOut.analysis.resale - partneredOut.analysis.totalProjectCost - partneredOut.analysis.partnerCut, partneredOut.analysis.profit);
+  }
   // A saved scenario keeps the label it was sent with, and nothing else of it.
   const saved = scenarioFor(report, { inputs: taken }, { demo: true, now: new Date(), plan: rough.body.plan });
   assert.ok(saved.ok && saved.scenario);
@@ -382,7 +396,9 @@ test("whose numbers a deal shows is carried through: taken over, changed here, i
 test("a Washington house is read as one when its address has no zip code, whatever the person's own setting", async () => {
   const listing = (address: string) => ({ listing: { url: "", fetched: true, address, price: 640_000, beds: 3, baths: 2, sqft: 1_840, photos: [] as string[] }, photos: HOUSE.photos });
   const outside = mine((m) => ((m.sell.washington = false), (m.sell.transferTax = 0)));
-  for (const address of ["12345 NE 85th St, Kirkland, WA", "16404 SE 260th St, Covington WA", "12345 NE 85th St, Kirkland, Washington"]) {
+  // The re-check: a street line ending in a street's word that is also a state's code ("NE", "Ct") is not that state:
+  // the record's address decides.
+  for (const address of ["12345 NE 85th St, Kirkland, WA", "16404 SE 260th St, Covington WA", "12345 NE 85th St, Kirkland, Washington", "8512 20th Ave NE", "123 Maple Ct"]) {
     const res = await rig({ numbers: outside }).analyze(listing(address));
     assert.equal(res.status, 200, address);
     const lines = res.body.report.deal.lines!;
@@ -405,7 +421,7 @@ test("the months a result says came from the rule, and a partner's share after t
     const sum = narrative.find((l) => l.startsWith("Deal: "))!;
     const parts = [...sum.split(" = ")[0].matchAll(/\$([\d,]+)/g)].map((m) => Number(m[1].replace(/,/g, "")));
     const total = Number(/= \$([\d,]+) all-in/.exec(sum)![1].replace(/,/g, ""));
-    assert.ok(Math.abs(parts.reduce((a, b) => a + b, 0) - total) <= parts.length, `the parts add up to the total: ${sum}`);
+    assert.equal(parts.reduce((a, b) => a + b, 0), total, `the parts add up to the total, to the dollar: ${sum}`);
     assert.match(sum, /The partner's 50% of what is left, \$[\d,]+, comes off after the costs\./);
   }
 });
