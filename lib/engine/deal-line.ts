@@ -17,6 +17,7 @@
  * Pure: no React, no network.
  */
 
+import { weakComps } from "./confidence";
 import { wholeOffer } from "./deal";
 
 /** Green, amber, red. */
@@ -109,8 +110,9 @@ export function screenStanding(screen: { profit: number | null; worstCaseProfit:
   if (screen.profit === null || screen.maxOffer === null) return null;
   // The profit the screen itself was held to, when it says (a person's target may be a share of the resale: My numbers).
   const target = typeof screen.target === "number" && Number.isFinite(screen.target) ? screen.target : targetProfit;
-  // Weak comparable sales: never green, as on the full analysis (the first look is worked from the low end too).
-  return dealStanding({ profit: screen.profit, targetProfit: target, purchasePrice: askingPrice, maxAllowableOffer: screen.maxOffer, worstCaseProfit: screen.worstCaseProfit ?? undefined, ...(screen.arv?.confidence === "LOW" ? { verdict: CHECK_THE_COMPS } : {}) });
+  // Weak comparable sales: never green, as on the full analysis (the first look is worked from the low end too). The
+  // same rule as the heat's "Check the comps" (screen.ts heatOf) and the result's CHECK THE COMPS (gate.ts).
+  return dealStanding({ profit: screen.profit, targetProfit: target, purchasePrice: askingPrice, maxAllowableOffer: screen.maxOffer, worstCaseProfit: screen.worstCaseProfit ?? undefined, ...(weakComps(screen.arv) ? { verdict: CHECK_THE_COMPS } : {}) });
 }
 
 /** The words that go with the colour, so the colour is never the only thing that says it. */

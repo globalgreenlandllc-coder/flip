@@ -11,7 +11,7 @@ export type { MoneyTerms, MoneyLines, HouseMoney, LenderTerms, PayKind, ScopeWei
 export { gateReasons, gatedToStore, regated, solidByItsOwnFigures, withGate } from "./gate";
 export type { GateContext } from "./gate";
 export { rehabFromCondition } from "./rehab";
-export { REPAIR_CONDITION, REPAIR_LEVELS, byPromise, heatOf, screenListing } from "./screen";
+export { HEATS, REPAIR_CONDITION, REPAIR_LEVELS, byPromise, heatOf, heatShown, screenListing, screenLowWords } from "./screen";
 export type { Heat, RepairLevel, ScreenComp, ScreenInput, ScreenResult } from "./screen";
 export { weightedMedian, weightedPercentile, haversineMiles, monthsBetween } from "./math";
 export { DEFAULT_MARKET_CONFIG, DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS } from "./defaults";

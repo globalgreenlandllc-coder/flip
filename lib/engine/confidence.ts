@@ -30,27 +30,47 @@ export type Level = "High" | "Medium" | "Low";
 export const levelOf = (arv: Pick<ArvEstimate, "confidence">): Level => (arv.confidence === "HIGH" ? "High" : arv.confidence === "MEDIUM" ? "Medium" : "Low");
 
 /**
+ * Weak comparable sales: a Low value. The one rule behind each place that will not call a deal good on them: a
+ * result's verdict (gate.ts gateReasons: CHECK THE COMPS, never GO), the resale it is worked from (carefulResale: the
+ * low end), and a home in Find deals (screen.ts heatOf: "check", never "hot"; deal-line.ts screenStanding: amber,
+ * never green). Anything that does not say Low is not weak by this rule; a value whose confidence cannot be read is
+ * not called good either, since none of those places has a GO for it to stand in for.
+ */
+export function weakComps<T extends { confidence?: unknown }>(arv: T | null | undefined): arv is T & { confidence: "LOW" } {
+  return arv?.confidence === "LOW";
+}
+
+/**
  * The resale a Low-confidence value is worked from: the low end of its range, where that is under what the deal would
  * use anyway (the middle of the range, or what the planned work reaches). Null: not Low, no range, or the deal's own
  * resale is already at or under the low end (a plan that leaves much of the house below par).
  */
 export function carefulResale(arv: Pick<ArvEstimate, "confidence" | "low">, resale: number): number | null {
-  if (arv.confidence !== "LOW" || !Number.isFinite(arv.low) || !Number.isFinite(resale)) return null;
+  if (!weakComps(arv) || !Number.isFinite(arv.low) || !Number.isFinite(resale)) return null;
   return arv.low < resale - 0.5 ? arv.low : null;
 }
 
 const miles = (n: number) => `${n} mile${n === 1 ? "" : "s"}`;
 
+/**
+ * Why a value is Low, each reason that holds, in a few words, from its figures: how many comparable sales, how far
+ * apart in price (left out where it is not known: "far apart"), and how far the search went. Reasons this code does
+ * not know are left out.
+ */
+export function lowWordsFor(v: { comps: number; spreadPct?: number; radiusMiles: number; months: number; lowBecause?: readonly unknown[] }): string[] {
+  const word: Record<LowReason, string> = {
+    few: v.comps === 1 ? "only 1 comparable sale" : `only ${v.comps} comparable sales`,
+    apart: typeof v.spreadPct === "number" && Number.isFinite(v.spreadPct) ? `comparable sales are ${Math.round(v.spreadPct * 100)}% apart in price` : "comparable sales are far apart in price",
+    // What the search had to do, not where each sale lies: the ones found may all be near.
+    wide: `comparable sales looked for as far as ${miles(v.radiusMiles)} away and ${v.months} months back`,
+  };
+  const known = (r: unknown): r is LowReason => r === "few" || r === "apart" || r === "wide";
+  return (Array.isArray(v.lowBecause) ? v.lowBecause : []).filter(known).map((r) => word[r]);
+}
+
 /** Why a value is Low, each reason that holds, in a few words (ArvEstimate.lowBecause). */
 export function lowWords(arv: Pick<ArvEstimate, "comps" | "spreadPct" | "criteriaUsed" | "lowBecause">): string[] {
-  const { comps, spreadPct, criteriaUsed } = arv;
-  const word: Record<LowReason, string> = {
-    few: comps.length === 1 ? "only 1 comparable sale" : `only ${comps.length} comparable sales`,
-    apart: `comparable sales are ${Math.round(spreadPct * 100)}% apart in price`,
-    // What the search had to do, not where each sale lies: the ones found may all be near.
-    wide: `comparable sales looked for as far as ${miles(criteriaUsed.radiusMiles)} away and ${criteriaUsed.months} months back`,
-  };
-  return (arv.lowBecause ?? []).map((r) => word[r]);
+  return lowWordsFor({ comps: arv.comps.length, spreadPct: arv.spreadPct, radiusMiles: arv.criteriaUsed.radiusMiles, months: arv.criteriaUsed.months, lowBecause: arv.lowBecause });
 }
 
 /** The one short reason beside the level: for High and Medium what the value rests on, for Low what makes it weak. */

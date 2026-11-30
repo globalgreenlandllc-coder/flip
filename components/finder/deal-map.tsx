@@ -3,7 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 import type { CircleMarker, LayerGroup, Map as LeafletMap } from "leaflet";
-import type { Heat } from "@/lib/engine/screen";
+import type { Heat } from "@/lib/engine/heat";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { analyzeHref, money, zillowHref, type MapHome } from "./shared";
 import { wholeOffer, type Standing } from "@/lib/engine/deal-line";
@@ -12,9 +12,14 @@ import type { MapTiles } from "@/lib/map-tiles";
 
 export type { MapTiles };
 
-/** Hot pins stand out: bigger, and in the color of the profit reached. */
-const PIN: Record<Heat, { radius: number; color: string; fill: string; fillOpacity: number; weight: number }> = {
+/**
+ * Hot pins stand out: bigger, and in the color of the profit reached. A home whose target is reached only on weak
+ * comparable sales ("Check the comps") is nearly as big, in the amber of a deal to check (app/globals.css --color-thin,
+ * --color-thin-tint), with a broken ring: not a solid find yet.
+ */
+const PIN: Record<Heat, { radius: number; color: string; fill: string; fillOpacity: number; weight: number; dashArray?: string }> = {
   hot: { radius: 11, color: "#ffffff", fill: "#ea580c", fillOpacity: 0.95, weight: 3 },
+  check: { radius: 10, color: "#855407", fill: "#f5cf85", fillOpacity: 0.95, weight: 3, dashArray: "4 3" },
   warm: { radius: 8, color: "#ffffff", fill: "#f59e0b", fillOpacity: 0.9, weight: 2 },
   cold: { radius: 6, color: "#ffffff", fill: "#94a3b8", fillOpacity: 0.85, weight: 1.5 },
   unknown: { radius: 6, color: "#94a3b8", fill: "#ffffff", fillOpacity: 0.9, weight: 2 },
@@ -45,6 +50,8 @@ function popupContent(home: MapHome): HTMLElement {
   line(home.address, "font-semibold");
   line(`Asking ${money(home.price)}${home.listingType && home.listingType !== "Standard" ? ` · ${home.listingType}` : ""}`);
   if (home.value) line(`Similar homes sold for ${money(home.value.point)} (${home.value.sales} sale${home.value.sales === 1 ? "" : "s"}, ${home.value.confidence} confidence${home.value.careful && typeof home.value.low === "number" ? `; worked from the low end, ${money(home.value.low)}` : ""})`);
+  // Its target is reached only on weak comparable sales: never hot, as a result is never a GO on them (lib/engine/heat.ts).
+  if (home.heat === "check") line(`Check the comps: ${home.weak?.length ? home.weak.join(", ") : "the comparable sales are weak"}.`, "font-medium text-thin");
   // Where it stands, by the one rule (components/finder/finder.tsx gives it): green only where the target is reached
   // and the downside still leaves a profit. The pin keeps its heat colour.
   if (home.profit !== null && home.standing) line(`${POPUP_WORDS[home.standing]}: ${money(home.profit)} left at asking`, POPUP_TONE[home.standing]);
@@ -108,7 +115,7 @@ export function DealMap({ homes, selected, onSelect, tiles }: { homes: MapHome[]
     };
   }, [tiles]);
 
-  // The pins: drawn again whenever the homes change, the hot ones last so they lie on top.
+  // The pins: drawn again whenever the homes change, the hot ones last so they lie on top (the ones to check the comps of just under them).
   useEffect(() => {
     let gone = false;
     void import("leaflet").then((L) => {
@@ -117,11 +124,12 @@ export function DealMap({ homes, selected, onSelect, tiles }: { homes: MapHome[]
         if (!map.current || !layer.current) return void setTimeout(draw, 50);
         layer.current.clearLayers();
         pins.current.clear();
-        const order: Heat[] = ["unknown", "cold", "warm", "hot"];
+        const order: Heat[] = ["unknown", "cold", "warm", "check", "hot"];
         const placed = [...homes].sort((a, b) => order.indexOf(a.heat) - order.indexOf(b.heat));
         for (const home of placed) {
-          const style = PIN[home.heat];
-          const pin = L.circleMarker([home.lat, home.lng], { radius: style.radius, color: style.color, weight: style.weight, fillColor: style.fill, fillOpacity: style.fillOpacity })
+          // A heat this page does not know is drawn as a home it cannot value, never not at all.
+          const style = PIN[home.heat] ?? PIN.unknown;
+          const pin = L.circleMarker([home.lat, home.lng], { radius: style.radius, color: style.color, weight: style.weight, fillColor: style.fill, fillOpacity: style.fillOpacity, ...(style.dashArray ? { dashArray: style.dashArray } : {}) })
             .bindPopup(() => popupContent(home), { maxWidth: 280 })
             .on("click", () => select.current(home.id));
           pin.addTo(layer.current);

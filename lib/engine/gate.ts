@@ -1,6 +1,7 @@
 import type { ArvEstimate, CompResult, GateReason, Report } from "./types";
 import { weightedMedian, weightedPercentile } from "./math";
 import { fmt, wholeOffer } from "./deal";
+import { weakComps } from "./confidence";
 
 /**
  * What stands where the deal math says GO (2026-11-30, the owner's decision "Confidence per house").
@@ -71,7 +72,8 @@ export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[]
   if (report.deal.resaleBasis === "own") return [];
   const mark = report.arv?.unconfirmed;
   const unconfirmed = mark === "seal" ? [NOT_SEALED_REASON] : mark === "comps" ? [NOT_SHOWN_SOLID] : [];
-  if (report.arv?.confidence !== "LOW") return unconfirmed;
+  // The one rule for weak comparable sales (confidence.ts weakComps): Find deals' "Check the comps" is the same one.
+  if (!weakComps(report.arv)) return unconfirmed;
   const why = lowConfidenceWhy(report.arv);
   return [
     {
