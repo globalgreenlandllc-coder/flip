@@ -5,7 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TYPICAL_MONEY, clampMoney, closingDay, dayOr, drawnInterest, exciseTableFor, isWashingtonZip, moneyCosts, monthsRuleFor, washingtonOf, withPay, monthsFor, sameMoney, scopeWeight, solveOffer, targetFor, termsFromMoney, typicalEscrowHalf, washingtonExcise, type MoneyTerms } from "./money";
+import { TYPICAL_MONEY, clampMoney, closingDay, dayOf, drawnInterest, exciseTableFor, isWashingtonZip, moneyCosts, monthsRuleFor, washingtonOf, withPay, monthsFor, sameMoney, scopeWeight, solveOffer, targetFor, termsFromMoney, typicalEscrowHalf, washingtonExcise, type MoneyTerms } from "./money";
 import { costsAt, evaluateDeal, maxAllowableOffer, wholeOffer } from "./deal";
 import { DEFAULT_DEAL_TERMS } from "./defaults";
 import { dealInputs, liveNumbers, studioBase, withMoney, type StudioInputs } from "./studio";
@@ -42,13 +42,17 @@ test("the bands move on January 1, 2027, and the closing day decides which table
   near(washingtonExcise(1_551_000, "2027-03-01"), 6_061 + 12_800);
   // A deal analysed in November 2026 and held five months closes in April 2027: the new table.
   assert.equal(closingDay("2026-11-30", 5), "2027-04-30");
-  // A day that cannot be read is today, never an "Invalid Date".
-  const now = new Date("2026-12-03T15:00:00Z");
-  assert.equal(closingDay("tomorrow", 2, now), "2027-02-03");
-  assert.equal(closingDay("2026-13-45", 0, now), "2026-12-03");
-  assert.equal(dayOr(now, undefined), "2026-12-03");
-  assert.equal(dayOr(now, "2026-02-30"), "2026-12-03");
-  assert.equal(dayOr(now, "2026-02-28T10:00:00Z"), "2026-02-28");
+  // A day that cannot be read gives no closing day (never an "Invalid Date", and never the clock's day).
+  assert.equal(closingDay("tomorrow", 2), undefined);
+  assert.equal(closingDay("2026-13-45", 0), undefined);
+  assert.equal(closingDay("2026-02-30", 1), undefined);
+  assert.equal(dayOf(undefined), undefined);
+  assert.equal(dayOf("2026-02-30"), undefined);
+  assert.equal(dayOf("2026-02-28T10:00:00Z"), "2026-02-28");
+  // Worked out with it: the table without a month, the same on any day.
+  const unread = moneyCosts(400_000, 540_000, 50_000, 5, T, { washington: true, asOf: "garbage" });
+  assert.equal(unread.sell.excise.closing, null);
+  near(unread.sell.excise.state, moneyCosts(400_000, 540_000, 50_000, 5, T, { washington: true }).sell.excise.state);
   const lines = moneyCosts(400_000, 540_000, 50_000, 5, T, { washington: true, asOf: "2026-11-30" });
   near(lines.sell.excise.state, 540_000 * 0.011);
   assert.equal(lines.sell.excise.closing, "2027-04-30");
@@ -90,6 +94,36 @@ test("a zip code says whether the house is in Washington, the last five digits o
   assert.equal(isWashingtonZip("98765 Some Rd, Somewhere"), undefined, "a five-digit house number with no state and no zip code says nothing");
   assert.equal(isWashingtonZip("12345 Washington St"), undefined, "a street named Washington is not the state");
   assert.equal(isWashingtonZip("Washington"), undefined);
+  // The re-check of 2026-11-30: a street line that ends in a street's word which is also a state's code says nothing,
+  // so the record or the zip code decides. Two letters are a state only after a comma or before a zip code.
+  assert.equal(isWashingtonZip("8512 20th Ave NE"), undefined, "NE is the street's, not Nebraska");
+  assert.equal(isWashingtonZip("123 Maple Ct"), undefined, "Ct is a court, not Connecticut");
+  assert.equal(isWashingtonZip("100 Pine Wy"), undefined, "Wy is a way, not Wyoming");
+  assert.equal(isWashingtonZip("45 Elm La"), undefined, "La is a lane, not Louisiana");
+  assert.equal(isWashingtonZip("8512 20th Ave NE, Seattle"), undefined);
+  assert.equal(isWashingtonZip("8512 20th Ave NE 98115"), true, "the zip code decides");
+  assert.equal(isWashingtonZip("Apt 4, 8512 20th Ave NE"), undefined, "a street line after a comma is still a street line");
+  assert.equal(isWashingtonZip("12345 NE 85th St Kirkland WA"), undefined, "no comma and no zip code: the record or the zip code decides");
+  assert.equal(isWashingtonZip("45 Elm La, Seattle, WA"), true);
+  assert.equal(isWashingtonZip("123 Maple Ct, Hartford, CT 06103"), false);
+  assert.equal(isWashingtonZip("1234 Ocean Dr, Miami, FL"), false);
+  assert.equal(isWashingtonZip("12345 SE 312th St, Auburn, WA 98092, USA"), true);
+  assert.equal(isWashingtonZip("12345 SE 312th St, Auburn, WA 98092, United States"), true);
+  assert.equal(isWashingtonZip("1 Main St, Seattle, wa 98101"), true);
+  assert.equal(isWashingtonZip("1 Main St, Seattle, Wa."), true);
+  assert.equal(isWashingtonZip("100 Main St, Washington, DC 20001"), false);
+  assert.equal(isWashingtonZip("10 Main St, Washington, PA 15301"), false);
+  assert.equal(isWashingtonZip("500 Pine St, Seattle, Washington 98101"), true);
+  assert.equal(isWashingtonZip("Seattle, WA, 98101"), true);
+  assert.equal(isWashingtonZip("Spokane WA 99201-1234"), true);
+  assert.equal(isWashingtonZip("WA 98101"), true);
+  assert.equal(isWashingtonZip("1234 Main St, Portland, OR 97201"), false);
+  assert.equal(isWashingtonZip(""), undefined);
+  assert.equal(washingtonOf("8512 20th Ave NE", "8512 20th Ave NE, Seattle, WA 98115", "98115"), true, "the record says, not the street's NE");
+  assert.equal(washingtonOf("8512 20th Ave NE", undefined, "98115"), true, "the zip code says");
+  assert.equal(washingtonOf("123 Maple Ct", undefined, "zip not on record"), undefined, "nothing says: the person's own setting");
+  // And the excise follows: a Washington house on a street ending NE keeps its excise tax.
+  assert.equal(moneyCosts(400_000, 600_000, 50_000, 5, money((x) => (x.sell.washington = false)), { washington: washingtonOf("8512 20th Ave NE", undefined, "98115") }).sell.excise.washington, true);
   // From the first place that says: the address, the record's, the zip code; none, and nothing is guessed.
   assert.equal(washingtonOf("12345 NE 85th St, Kirkland", "12345 NE 85th St, Kirkland, WA 98033", "98033"), true);
   assert.equal(washingtonOf("98765 Some Rd, Somewhere", undefined, "97201"), false);

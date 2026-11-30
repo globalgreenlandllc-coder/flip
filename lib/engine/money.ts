@@ -275,16 +275,22 @@ export const WA_EXCISE_TABLES: { from: string; label: string; bands: { upTo: num
   { from: "2027-01-01", label: "the table in force from January 1, 2027", bands: [{ upTo: 551_000, rate: 0.011 }, { upTo: 1_551_000, rate: 0.0128 }, { upTo: 3_051_000, rate: 0.0275 }, { upTo: Infinity, rate: 0.03 }] },
 ];
 
-/** A day as YYYY-MM-DD, when the text is one; today's (UTC) when it is not. */
-export function dayOr(today: Date, text: string | null | undefined): string {
+/** A day as YYYY-MM-DD, when the text starts with a real day of the calendar; undefined when it does not. */
+export function dayOf(text: string | null | undefined): string | undefined {
   const iso = typeof text === "string" && /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
   const d = new Date(`${iso}T00:00:00Z`);
-  return iso && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : today.toISOString().slice(0, 10);
+  return iso && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : undefined;
 }
 
-/** The day a resale closes: the day of the analysis plus the months held (YYYY-MM-DD). A day that cannot be read is today. */
-export function closingDay(asOf: string, months: number, today: Date = new Date()): string {
-  const d = new Date(`${dayOr(today, asOf)}T00:00:00Z`);
+/**
+ * The day a resale closes: the day of the analysis plus the months held (YYYY-MM-DD). The engine never reads the
+ * clock: a day that cannot be read gives no closing day, as a deal with no day does (the excise line then names the
+ * table without a month). Every deal the app works out carries the day it was analysed on.
+ */
+export function closingDay(asOf: string, months: number): string | undefined {
+  const day = dayOf(asOf);
+  if (!day) return undefined;
+  const d = new Date(`${day}T00:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() + Math.round(Number.isFinite(months) ? months : 0));
   return d.toISOString().slice(0, 10);
 }
@@ -320,18 +326,32 @@ const STATE_NAMES = /\b(alabama|alaska|arizona|arkansas|california|colorado|conn
  * Whether one place is in Washington, when it says so for certain; undefined when it does not.
  *  - Its state, where the text ends in one: a two-letter code or a state's name, with or without a zip code after it
  *    ("…, Kirkland, WA", "…, Covington WA 98042", "…, Kirkland, Washington"). Any other state: not Washington.
+ *    Two letters count as a state's code only where a city part can end: after a comma, or before a zip code, and
+ *    never at the end of a street line. "8512 20th Ave NE", "123 Maple Ct", "100 Pine Wy" and "45 Elm La" end in a
+ *    street's words that are also codes (Nebraska, Connecticut, Wyoming, Louisiana): they say nothing.
  *  - Else a zip code, only when it is the text's last word ("98203", "… 98402-1234"): Washington's run from 98001 to
  *    99403. A five-digit number anywhere else (a house number such as 12345, a street such as 16404 SE…) is not one.
+ * A country at the end ("…, WA 98092, USA") is set aside first.
  */
 export function isWashingtonZip(place: string | null | undefined): boolean | undefined {
   if (typeof place !== "string") return undefined;
-  const text = place.trim().replace(/[.,;]+$/, "");
+  const text = place
+    .trim()
+    .replace(/[.,;]+$/, "")
+    .replace(/(?:^|[\s,])(?:USA|U\.S\.A|US|United States(?: of America)?)$/i, "")
+    .trim()
+    .replace(/[.,;]+$/, "");
   if (!text) return undefined;
   const zipAtEnd = /(?:^|[\s,])(\d{5})(?:-\d{4})?$/.exec(text);
   const beforeZip = zipAtEnd ? text.slice(0, zipAtEnd.index).trim().replace(/[.,]+$/, "") : text;
-  // The word before the zip code (or the last word), when it is a state's code.
+  // The word before the zip code (or the last word), when it is a state's code where a city part ends: the part it
+  // ends (from the last comma) is not a street line (one starting with a house number), and a comma comes before it
+  // or a zip code after it.
   const code = /(?:^|[\s,])([A-Za-z]{2})\.?$/.exec(beforeZip);
-  if (code && STATE_CODES.has(code[1].toUpperCase())) return code[1].toUpperCase() === "WA";
+  if (code && STATE_CODES.has(code[1].toUpperCase())) {
+    const part = beforeZip.slice(beforeZip.lastIndexOf(",") + 1).trim();
+    if ((beforeZip.includes(",") || zipAtEnd) && !/^\d/.test(part)) return code[1].toUpperCase() === "WA";
+  }
   const name = STATE_NAMES.exec(beforeZip);
   // A state's name is the state only after a comma or as the text's own end ("…, Kirkland, Washington"); "Washington"
   // alone is also a street's or a city's name, so a bare one with nothing before it is not read as the state.
