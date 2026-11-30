@@ -1,4 +1,4 @@
-import { gatedToStore, notStoredAsGo, regated } from "@/lib/engine/gate";
+import { confirmedToStore, gateReasons, gatedToStore, notStoredAsGo, regated } from "@/lib/engine/gate";
 import { evaluateDeal } from "@/lib/engine/deal";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -155,15 +155,18 @@ export function dealHoldsTogether(deal: Report["deal"] | null | undefined): bool
  * A result as it may be stored (app/app/deals/actions.ts saveDeal), decided on the server from the copy the browser
  * sent back:
  *   - its deal must hold together (dealHoldsTogether): otherwise the save is refused with a plain message;
- *   - on real sold prices (`real`) the gate runs again on the report's own comparable sales (lib/engine/gate.ts
- *     gatedToStore), and a GO is kept only where the analysis' seal on it checks out for this person (`sealed`,
- *     lib/api/result-seal.ts): otherwise it is stored as CHECK THE COMPS.
+ *   - on real sold prices (`real`), whatever its verdict, a result whose stated confidence would allow a GO is marked
+ *     where its comparable sales cannot be confirmed: the analysis' seal on it does not check out for this person
+ *     (`sealed`, lib/api/result-seal.ts), or they are not solid by their own figures (lib/engine/gate.ts
+ *     confirmedToStore). Then the gate runs again on it (gatedToStore): a GO is kept only where neither holds;
+ *     otherwise it is stored as CHECK THE COMPS. The mark stays with the stored result, so the deal is never a GO
+ *     when it is worked again either (Deal Studio, a scenario kept with it, Home).
  * A demo, or a result the person's own resale value is worked on (made here, never sent), is stored as it is.
  */
 export function reportToStore(report: Report, opts: { real: boolean; sealed: boolean }): { ok: true; report: Report } | { ok: false; error: string } {
   if (!dealHoldsTogether(report?.deal)) return { ok: false, error: NOT_SAVED };
   if (!opts.real) return { ok: true, report };
-  const gated = gatedToStore(report);
+  const gated = gatedToStore(confirmedToStore(report, opts.sealed));
   return { ok: true, report: gated.deal.verdict === "GO" && !opts.sealed ? notStoredAsGo(gated) : gated };
 }
 
@@ -194,5 +197,6 @@ export function scenarioVerdictToday(payload: DealPayload | null | undefined): {
   const full = worked.report.deal.fullyRenovated;
   if (resale?.basis === "mine" && typeof resale.value === "number" && typeof full === "number" && resale.value > full + 0.5) return { verdict, why: "resale-above-full" };
   if ((worked.report.deal.withheld ?? []).some((r) => r?.code === "SAVED_BEFORE")) return { verdict, why: "saved-before" };
-  return { verdict: worked.report.arv?.confidence === "LOW" ? "CHECK THE COMPS" : "GO", why: null };
+  // Weak comparable sales, or ones not confirmed when the deal was saved (lib/engine/gate.ts gateReasons): never a GO.
+  return { verdict: gateReasons(worked.report).length ? "CHECK THE COMPS" : "GO", why: null };
 }

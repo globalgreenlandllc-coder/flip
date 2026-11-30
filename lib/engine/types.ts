@@ -164,6 +164,12 @@ export interface ArvEstimate {
   conditionKnown: boolean;
   /** Why the confidence is LOW: each reason that holds. Empty when it is not LOW. */
   lowBecause: LowReason[];
+  /**
+   * On a SAVED result only (lib/engine/gate.ts confirmedToStore): its comparable sales could not be confirmed when it
+   * was saved. "seal": the analysis' seal on it did not check out for the person (lib/api/result-seal.ts); "comps": it
+   * did, but the sales are not solid by their own figures. Such a deal is never a GO, worked again or not (gateReasons).
+   */
+  unconfirmed?: "seal" | "comps";
 }
 
 /** Why a value is low-confidence: fewer than five comps ("few"), comps whose prices lie far apart ("apart"), or comps that had to be looked for far away or long ago ("wide"). */
@@ -254,9 +260,10 @@ export interface GateReason {
    * LOW_CONFIDENCE: the comparable sales are weak. RESALE_ABOVE_FULL: Deal Studio only, a resale the person typed above
    * the fully renovated value. OWN_RESALE: no sold prices could be had for the house, and the deal is worked on the
    * resale value the person entered (own-resale.ts). AREA_UNTESTED is on deals saved before 2026-11-30 only: until then
-   * no result on real sold prices was a GO.
+   * no result on real sold prices was a GO. SAVED_BEFORE: a deal saved before 28 November (gate.ts regated). NOT_SEALED:
+   * a saved result whose seal did not check out when it was saved (ArvEstimate.unconfirmed).
    */
-  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE" | "SAVED_BEFORE";
+  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE" | "SAVED_BEFORE" | "NOT_SEALED";
   /** What is open, in plain words. */
   message: string;
   /** What would clear it. */

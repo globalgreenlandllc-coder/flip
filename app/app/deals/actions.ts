@@ -72,13 +72,15 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // What is stored is decided here, not by the browser (lib/deals.ts reportToStore). The deal must be the engine's own
   // for its resale, price and terms, worked out again here (else the save is refused). A result on real sold prices may
   // be a GO where its comparable sales are solid by their own figures (the gate runs again on them), and only where the
-  // analysis' seal on it checks out for this person: a GO cannot be made in a browser. A demo's verdict is its own,
-  // and marked DEMO. A result with no sold prices behind it is worked out here from its base (dealReport), never sent.
+  // analysis' seal on it checks out for this person: a GO cannot be made in a browser. The seal is checked whatever the
+  // verdict: a result whose seal does not check out is stored marked, and is not a GO when it is worked again either
+  // (Deal Studio, a kept scenario). A demo's verdict is its own, and marked DEMO. A result with no sold prices behind it
+  // is worked out here from its base (dealReport), never sent.
   const realDataOn = rentcastFromEnv() !== null;
   let storedReport = sent.report;
   if (!sent.own) {
     const real = realDataOn && payload.provider === "rentcast";
-    const sealed = real && sent.report.deal.verdict === "GO" ? await sealedFor(userId, sent.report, payload.seal) : false;
+    const sealed = real ? await sealedFor(userId, sent.report, payload.seal) : false;
     const check = reportToStore(sent.report, { real, sealed });
     if (!check.ok) return { ok: false, error: check.error };
     storedReport = check.report;

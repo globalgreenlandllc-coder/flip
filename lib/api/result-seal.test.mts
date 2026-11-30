@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, evaluate, withGate } from "../engine/index.ts";
 import type { PropertyFacts, Report, Sale } from "../engine/index.ts";
 import { resultDigest, resultSealed, sealResult } from "./result-seal.ts";
-import { NOT_SAVED, dealHoldsTogether, reportToStore } from "../deals.ts";
+import { NOT_SAVED, dealHoldsTogether, reportToStore, scenarioVerdictToday, verdictToday } from "../deals.ts";
+import { liveNumbers, liveReport, studioBase, type StudioInputs } from "../engine/studio.ts";
+import { dealStanding } from "../engine/deal-line.ts";
+import { scenarioFor } from "./scenario.ts";
 
 const ASOF = "2026-11-10";
 const MILE = 1 / 69.0;
@@ -92,4 +95,83 @@ test("what is stored: the deal must hold together, and a GO on real sold prices 
   void _t;
   assert.equal(SAVE({ ...solid, deal: noTerms as Report["deal"] }, true).ok, false);
   for (const odd of [{}, { deal: {} }, { deal: { verdict: "GO" } }, null]) assert.doesNotThrow(() => reportToStore(odd as unknown as Report, { real: true, sealed: true }));
+});
+
+/** A stored report worked again as Deal Studio works it (components/report/studio.tsx): its verdict at these inputs. */
+function studioAt(stored: Report, change: (x: StudioInputs) => StudioInputs = (x) => x) {
+  const base = studioBase(stored);
+  assert.ok(base.editable);
+  if (!base.editable) throw new Error("not editable");
+  const live = liveNumbers(base.rehab, base.resale, change(base.inputs), stored.deal.purchasePrice);
+  return { base, deal: liveReport(stored, live.deal, { demo: false }).deal };
+}
+const NOW = new Date("2026-11-30T12:00:00Z");
+const stored = (report: Report, sealed: boolean): Report => {
+  const kept = SAVE(report, sealed);
+  if (!kept.ok) throw new Error(kept.error);
+  return carried(kept.report);
+};
+
+test("a result saved without its seal is never a GO again: not on the deal page, in Deal Studio, in a kept scenario or on Home (the review's probes B and D)", () => {
+  const solid = analysed(town(12));
+  assert.equal(solid.deal.verdict, "GO");
+  assert.equal(solid.arv.confidence, "MEDIUM");
+  // Sealed: stored as GO, unmarked, and a GO in Deal Studio at its own inputs (the mark is what decides, below).
+  const sealedOne = stored(solid, true);
+  assert.equal(sealedOne.deal.verdict, "GO");
+  assert.equal(sealedOne.arv.unconfirmed, undefined);
+  assert.equal(studioAt(sealedOne).deal.verdict, "GO");
+
+  // Probe B: the same Medium GO saved unsealed. Stored as CHECK THE COMPS and marked; worked again, never a GO.
+  const b = stored(solid, false);
+  assert.equal(b.deal.verdict, "CHECK THE COMPS");
+  assert.equal(b.arv.unconfirmed, "seal");
+  assert.deepEqual(b.deal.withheld?.map((r) => r.code), ["NOT_SEALED"]);
+  assert.match(b.deal.decidingFactor, /Check the comps before you offer: this result could not be checked against the analysis RenoFlip ran when it was saved/);
+  const atOwn = studioAt(b);
+  assert.equal(atOwn.deal.verdict, "CHECK THE COMPS", "Deal Studio at the deal's own inputs");
+  assert.deepEqual(atOwn.deal.withheld?.map((r) => r.code), ["NOT_SEALED"], "the reason once, not twice");
+  assert.equal(dealStanding(atOwn.deal), "comps");
+  const cheaper = (x: StudioInputs) => ({ ...x, purchase: 100_000 });
+  assert.equal(studioAt(b, cheaper).deal.verdict, "CHECK THE COMPS", "Deal Studio at a lower price");
+  // A scenario kept with it (worked on the server from the stored report): its snapshot, which Home and the export read.
+  const kept = scenarioFor(b, cheaper(atOwn.base.inputs), { demo: false, now: NOW });
+  assert.ok(kept.ok && kept.scenario);
+  if (kept.ok && kept.scenario) assert.equal(kept.scenario.snapshot.verdict, "CHECK THE COMPS");
+  // The list's and Home's verdict today, and an old scenario's CHECK FIRST read by today's rule.
+  assert.equal(verdictToday(JSON.stringify({ report: b })), "CHECK THE COMPS");
+  assert.deepEqual(scenarioVerdictToday({ report: b, scenario: { snapshot: { verdict: "CHECK FIRST" } } } as never), { verdict: "CHECK THE COMPS", why: null });
+
+  // Probe D: a result that says CHECK THE COMPS with a MEDIUM claim, sent unsealed. It is seal-checked like any other,
+  // stored marked, and never a GO when worked again.
+  const d = stored({ ...solid, deal: { ...solid.deal, verdict: "CHECK THE COMPS" } }, false);
+  assert.equal(d.deal.verdict, "CHECK THE COMPS");
+  assert.equal(d.arv.unconfirmed, "seal");
+  assert.equal(studioAt(d).deal.verdict, "CHECK THE COMPS");
+  assert.equal(studioAt(d, cheaper).deal.verdict, "CHECK THE COMPS");
+  const keptD = scenarioFor(d, cheaper(studioAt(d).base.inputs), { demo: false, now: NOW });
+  assert.ok(keptD.ok && keptD.scenario);
+  if (keptD.ok && keptD.scenario) assert.equal(keptD.scenario.snapshot.verdict, "CHECK THE COMPS");
+
+  // Whatever the verdict: a Medium PASS saved unsealed is marked too, and a lower price in Deal Studio is no GO.
+  const pass = stored(analysed(town(12), 900_000), false);
+  assert.equal(pass.deal.verdict, "PASS");
+  assert.equal(pass.arv.unconfirmed, "seal");
+  assert.equal(studioAt(pass, cheaper).deal.verdict, "CHECK THE COMPS");
+
+  // Sealed, but not solid by its own figures (one sale sent twice under a new id): marked "comps", the same way.
+  const raw = evaluate({ subject: SUBJECT, sales: town(12), asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 }, careful: true });
+  const twice = stored({ ...raw, arv: { ...raw.arv, comps: [...raw.arv.comps, { ...raw.arv.comps[0], sale: { ...raw.arv.comps[0].sale, id: "sale-copy" } }] } }, true);
+  assert.equal(twice.arv.unconfirmed, "comps");
+  assert.notEqual(twice.deal.verdict, "GO");
+  assert.notEqual(studioAt(twice, cheaper).deal.verdict, "GO");
+
+  // A mark the browser sends is never the one kept: worked out on the server every time.
+  assert.equal(stored({ ...solid, arv: { ...solid.arv, unconfirmed: "x" as never } }, false).arv.unconfirmed, "seal");
+  assert.equal(stored({ ...solid, arv: { ...solid.arv, unconfirmed: "seal" } }, true).arv.unconfirmed, undefined);
+  // A Low result is not marked: it is never a GO anyway, by its own reasons.
+  const weak = stored(analysed(town(4)), false);
+  assert.equal(weak.arv.confidence, "LOW");
+  assert.equal(weak.arv.unconfirmed, undefined);
+  assert.notEqual(studioAt(weak, cheaper).deal.verdict, "GO");
 });

@@ -51,12 +51,27 @@ export function lowConfidenceWhy(arv: Pick<ArvEstimate, "comps" | "spreadPct" | 
   );
 }
 
-/** Why a GO is not given on this result's comparable sales: one reason at most, that they are weak, said as what makes them so. */
+/** The reason a GO is not stored where the report's comparable sales are not solid by its own figures. */
+const NOT_SHOWN_SOLID: GateReason = { code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." };
+
+/** The reason a saved result whose seal did not check out (lib/deals.ts reportToStore) is never a GO. */
+export const NOT_SEALED_REASON: GateReason = {
+  code: "NOT_SEALED",
+  message: "This result could not be checked against the analysis RenoFlip ran when it was saved, so its comparable sales are not taken as solid.",
+  clears: "A new analysis of the same house.",
+};
+
+/**
+ * Why a GO is not given on this result's comparable sales: that they are weak, said as what makes them so; or, on a
+ * saved result, that they could not be confirmed when it was saved (ArvEstimate.unconfirmed). Each reason once.
+ */
 export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[] {
   void ctx;
   // The person's own resale value (own-resale.ts): there are no comparable sales to be weak. Its GO is worded apart (withGate).
   if (report.deal.resaleBasis === "own") return [];
-  if (report.arv?.confidence !== "LOW") return [];
+  const mark = report.arv?.unconfirmed;
+  const unconfirmed = mark === "seal" ? [NOT_SEALED_REASON] : mark === "comps" ? [NOT_SHOWN_SOLID] : [];
+  if (report.arv?.confidence !== "LOW") return unconfirmed;
   const why = lowConfidenceWhy(report.arv);
   return [
     {
@@ -64,6 +79,7 @@ export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[]
       message: why.length ? `The resale value is low-confidence: ${why.join(", and ")}.` : "The resale value is low-confidence.",
       clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby.",
     },
+    ...unconfirmed.filter((r) => r.code !== "LOW_CONFIDENCE"),
   ];
 }
 
@@ -118,11 +134,27 @@ export function solidByItsOwnFigures(report: Report): boolean {
   return finite(deal.arv) && deal.arv <= middle + 0.5;
 }
 
-/** The reason a GO is not stored where the report's comparable sales are not solid by its own figures. */
-const NOT_SHOWN_SOLID: GateReason = { code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." };
-
 /** A GO that may not be stored as one (lib/deals.ts reportToStore: its seal does not check out): CHECK THE COMPS. */
-export const notStoredAsGo = (report: Report): Report => withReasons(report, [NOT_SHOWN_SOLID]);
+export const notStoredAsGo = (report: Report): Report => withReasons(report, [NOT_SEALED_REASON]);
+
+/**
+ * A result on real sold prices about to be STORED, with its comparable sales marked where they cannot be confirmed
+ * (ArvEstimate.unconfirmed), whatever its verdict: any result whose stated confidence would allow a GO (anything but
+ * Low) is marked "seal" where the analysis' seal on it did not check out for the person (`sealed` false), and "comps"
+ * where it did but its comparable sales are not solid by their own figures (solidByItsOwnFigures). A mark the browser
+ * sent is never kept: it is worked out here. A Low result (never a GO), or one on the person's own resale value, is
+ * not marked. The mark is what keeps such a deal from a GO when it is worked again: in Deal Studio, in a scenario kept
+ * with it, and on Home (gateReasons reads it).
+ */
+export function confirmedToStore(report: Report, sealed: boolean): Report {
+  const arv = report?.arv as (ArvEstimate & { unconfirmed?: unknown }) | undefined;
+  if (!arv || typeof arv !== "object" || !report.deal || report.deal.resaleBasis === "own") return report;
+  const { unconfirmed: _sent, ...rest } = arv;
+  void _sent;
+  if (rest.confidence === "LOW") return { ...report, arv: rest };
+  const unconfirmed = !sealed ? "seal" : solidByItsOwnFigures(report) ? null : "comps";
+  return { ...report, arv: unconfirmed ? { ...rest, unconfirmed } : rest };
+}
 
 /**
  * A result on real sold prices as it may be STORED (app/app/deals/actions.ts): through the gate again, on the copy the
@@ -135,8 +167,10 @@ export function gatedToStore(report: Report, price?: string): Report {
   if (!report?.deal || typeof report.deal !== "object") return report;
   if (report.deal.verdict !== "GO" || report.deal.resaleBasis === "own") return withGate(report, { price });
   const arv = report.arv as Partial<ArvEstimate> | undefined;
-  // Weak by its own word: the gate's own reasons, as the analysis gave them.
+  // Weak by its own word: the gate's own reasons, as the analysis gave them. Marked unconfirmed when it was stored
+  // (confirmedToStore): that reason.
   if (arv && arv.confidence === "LOW" && Array.isArray(arv.comps) && arv.criteriaUsed) return withGate(report, { price });
+  if (arv && (arv.unconfirmed === "seal" || arv.unconfirmed === "comps")) return withGate(report, { price });
   if (solidByItsOwnFigures(report)) return report;
   return withReasons(report, [NOT_SHOWN_SOLID], price);
 }
@@ -219,7 +253,7 @@ export function withReasons(report: Report, reasons: GateReason[], price?: strin
   const weak = why.replace(/^The resale value is low-confidence: /, "");
   const checkComps = weak ? ` Check the comps before you offer: ${weak[0].toLowerCase()}${weak.slice(1)}.` : "";
   const decidingFactor = saved
-    ? `${works} ${saved.message}${rest.length && rest.every((r) => r.code === "LOW_CONFIDENCE") ? checkComps : rest.length ? ` It is not a GO yet: ${why}.` : ""}`
+    ? `${works} ${saved.message}${rest.length && rest.every((r) => r.code === "LOW_CONFIDENCE" || r.code === "NOT_SEALED") ? checkComps : rest.length ? ` It is not a GO yet: ${why}.` : ""}`
     : verdict === "CHECK THE COMPS"
       ? `${works}${checkComps}`
       : `${works} It is not a GO yet: ${why}.`;

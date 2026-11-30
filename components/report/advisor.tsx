@@ -8,6 +8,7 @@ import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { dealStanding as standingOf, toneOf, wholeOffer, withWeakComps, type ToneInput } from "@/lib/engine/deal-line";
+import { gateReasons } from "@/lib/engine/gate";
 import { NumberField, type Studio } from "./studio";
 import { Block } from "./report-view";
 import { ScopeLadder } from "./plan-view";
@@ -70,8 +71,9 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
   const atYourPrice = Math.abs(x.purchase - asking) < 0.5 ? `at the asking price of ${money(asking)}` : `at your price of ${money(x.purchase)}`;
   // No sold prices: every approach is worked on the person's own resale value, and none says what a part adds.
   const own = !!a.base.own;
-  // Weak comparable sales (real sold prices): an approach whose numbers work is amber, "Check the comps", never green.
-  const weak = !demo && !own && report.arv.confidence === "LOW";
+  // Weak comparable sales (real sold prices), or ones not confirmed when the deal was saved (lib/engine/gate.ts
+  // gateReasons): an approach whose numbers work is amber, "Check the comps", never green.
+  const weak = !demo && !own && gateReasons(report).length > 0;
   const dealStanding = (d: ToneInput) => standingOf(withWeakComps(d, weak));
 
   return (

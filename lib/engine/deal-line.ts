@@ -79,8 +79,8 @@ export function dealStanding(d: ToneInput): Standing {
   const holds = known(d.worstCaseProfit) ? d.worstCaseProfit > 0 : (d.holdsOnDownside ?? true);
   if (!holds) return "downside";
   // Weak comparable sales, whatever the verdict says beside them (with a resale typed above the fully renovated value
-  // it is CHECK FIRST, and the comps are still weak): amber, "check the comps".
-  if (d.verdict === CHECK_THE_COMPS || (d.withheld ?? []).some((r) => r?.code === "LOW_CONFIDENCE")) return "comps";
+  // it is CHECK FIRST, and the comps are still weak), or not confirmed when the deal was saved: amber, "check the comps".
+  if (d.verdict === CHECK_THE_COMPS || (d.withheld ?? []).some((r) => r?.code === "LOW_CONFIDENCE" || r?.code === "NOT_SEALED")) return "comps";
   if (d.verdict === "CHECK FIRST") return "check";
   return "makes";
 }
