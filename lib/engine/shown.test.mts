@@ -1,7 +1,8 @@
 /**
  * The deal table's whole dollars (lib/engine/shown.ts): every list adds up to the total it shows, resale - total -
- * a partner's share = profit, and every figure is within a dollar of the exact one. The review of addbc4d found the
- * lines a dollar or two off their totals when each was rounded alone.
+ * a partner's share = profit, the price, the renovation, the resale and the profit are the dollars every other screen
+ * shows, and the figures shown only in the table stay within $2 of the exact ones (nearly always $1). The re-check of
+ * addbc4d found the lines a dollar or two off their totals when each was rounded alone.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +15,7 @@ import { roundToTotal, shownDeal, shownMoney } from "./shown";
 import type { DealInputs } from "./types";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-const within = (shown: number, exact: number, what: string) => assert.ok(Math.abs(shown - exact) < 1 + 1e-9, `${what}: ${shown} is not within a dollar of ${exact}`);
+const within = (shown: number, exact: number, what: string) => assert.ok(Math.abs(shown - exact) < 2, `${what}: ${shown} is not within $2 of ${exact}`);
 
 test("largest remainder: the parts add up to the total rounded, each within a dollar, a whole part and a zero left alone", () => {
   assert.deepEqual(roundToTotal([0.4, 0.4, 0.2], 1), [1, 0, 0]);
@@ -51,14 +52,17 @@ test("the deal table adds up, line by line, on 3,000 random itemised deals and 1
     assert.equal(s.resale - s.total - s.cut, s.profit);
     assert.equal(s.resale, Math.round(deal.arv));
     assert.equal(s.profit, Math.round(deal.profit));
+    // The four shown elsewhere (the deal line, the Studio, the cards) are the same dollars here.
     assert.equal(s.purchase, deal.purchasePrice, "a price typed in whole dollars is shown as typed");
+    assert.equal(s.rehab, Math.round(deal.rehabWithReserve), "the renovation as the deal line shows it");
     assert.equal(s.before, s.resale - s.total);
     // Each group's lines add up to its total.
     assert.equal(g.lender.interest + g.lender.points + g.lender.flatFees + g.lender.drawFees, g.lender.total);
     assert.equal(g.buy.escrow + g.buy.title + g.buy.other, g.buy.total);
     assert.equal(g.hold.tax + g.hold.insurance + g.hold.utilities + g.hold.hoa, g.hold.total);
     assert.equal(sum([g.sell.commission, g.sell.state, g.sell.local, g.sell.escrow, g.sell.title, g.sell.staging, g.sell.concessions]), g.sell.total);
-    // Every figure within a dollar of the exact one; a line that is nothing stays nothing (so a hidden line hides no dollar).
+    // The table's own figures within $2 of the exact ones (they take up the four roundings above); a line that is
+    // nothing stays nothing (so a hidden line hides no dollar).
     within(s.total, deal.totalCost, "total");
     within(s.cut, L.partner.share > 0 ? L.partner.cut : 0, "partner");
     within(g.lender.total, L.loan.amount > 0 ? L.lender.total : 0, "lender");
@@ -78,8 +82,11 @@ test("the deal table adds up, line by line, on 3,000 random itemised deals and 1
     assert.equal(s.purchase + s.rehab + s.rough!.holding + s.rough!.financing + s.rough!.closing, s.total);
     assert.equal(s.resale - s.total, s.profit);
     assert.equal(s.cut, 0);
-    within(s.purchase, deal.purchasePrice, "price");
+    assert.equal(s.purchase, Math.round(deal.purchasePrice));
+    assert.equal(s.rehab, Math.round(deal.rehabWithReserve));
+    assert.equal(s.profit, Math.round(deal.profit));
     within(s.rough!.financing, deal.financingCost, "financing");
+    within(s.rough!.holding, deal.holdingCost, "holding");
   }
 });
 
@@ -115,4 +122,25 @@ test("the narrative's sum of an itemised deal adds up too; a rough deal's senten
   const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
   const want = `Deal: purchase $${fmt(d.purchasePrice)} + rehab $${fmt(d.rehabWithReserve)} + holding $${fmt(d.holdingCost)} + financing $${fmt(d.financingCost)} + closing $${fmt(d.closingBuy + d.closingSell)} = $${fmt(d.totalCost)} all-in`;
   assert.ok(rough.narrative.some((l) => l.startsWith(want)), want);
+});
+
+test("more than a dollar from the exact figure is rare: under 0.5% of the table's own figures", () => {
+  let seed = 5;
+  const r = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (a: number, b: number) => a + (b - a) * r();
+  let figures = 0;
+  let over = 0;
+  for (let i = 0; i < 2_000; i++) {
+    const m = clampMoney({ ...TYPICAL_MONEY, pay: (["lender", "cash", "partner"] as const)[Math.floor(r() * 3)], partnerShare: r() < 0.5 ? 0 : pick(0.1, 0.9), hold: { ...TYPICAL_MONEY.hold, hoa: pick(0, 300) } });
+    const t = termsFromMoney(m, { months: Math.round(pick(1, 12)), house: { washington: r() < 0.7, asOf: "2026-11-30", taxAnnual: pick(2_000, 12_000) }, from: "mine" });
+    const deal = evaluateDeal(pick(3e5, 1.5e6), { askingPrice: pick(2e5, 9e5), rehab: pick(1e4, 2e5), ...t });
+    const s = shownDeal(deal);
+    const g = s.money!;
+    const L = deal.lines!;
+    for (const [shown, exact] of [[s.total, deal.totalCost], [g.lender.total, L.loan.amount > 0 ? L.lender.total : 0], [g.buy.total, L.buy.total], [g.hold.total, L.hold.total], [g.sell.total, L.sell.total], [g.sell.commission, L.sell.commission], [g.sell.state, L.sell.excise.state], [g.hold.tax, L.hold.tax * L.hold.months]] as const) {
+      figures++;
+      if (Math.abs(shown - exact) > 1) over++;
+    }
+  }
+  assert.ok(over / figures < 0.005, `${over} of ${figures}`);
 });

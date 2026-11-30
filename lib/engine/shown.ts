@@ -1,8 +1,9 @@
 /**
  * The figures of a deal as the screen shows them: in whole dollars that add up. Rounded one by one, the lines of a
  * group could miss its total by a dollar or two, and the costs miss the total project cost; here each list is rounded
- * so that it adds up to the total it shows (largest remainder). Display only: the deal's figures stay exact, and every
- * figure shown is within a dollar of its exact value.
+ * so that it adds up to the total it shows (largest remainder). Display only: the deal's figures stay exact. The price,
+ * the renovation, the resale and the profit are shown as everywhere else; the figures shown only in the table take up
+ * the rounding, within $2 of their exact value (nearly always within $1).
  */
 import type { MoneyLines } from "./money";
 import type { DealResult } from "./types";
@@ -64,9 +65,11 @@ export function shownMoney(lines: MoneyLines, totals?: { lender: number; buy: nu
 
 /**
  * The deal table as shown ("The full picture"): the price, the renovation and the costs adding up to the total
- * project cost, and resale - total - partner's share = profit. The resale and the profit are shown as they are
- * everywhere else (rounded); the total and the partner's share, shown only here, are the ones that take up the
- * dollar. With the six rough numbers there are no lines: holding, financing and the closing costs are the parts.
+ * project cost, and resale - total - partner's share = profit. The price, the renovation, the resale and the profit
+ * are shown as they are everywhere else (each rounded: the deal line, the Studio and the cards show the same
+ * dollars); the cost groups, their lines, the total and a partner's share, shown only here, take up the rounding.
+ * That puts all four roundings on the groups, so a group can be up to $2 from its exact figure (nearly always under
+ * $1). With the six rough numbers there are no lines: holding, financing and the closing costs are the parts.
  */
 export interface ShownDeal {
   purchase: number;
@@ -86,14 +89,21 @@ export interface ShownDeal {
 export function shownDeal(deal: Pick<DealResult, "purchasePrice" | "rehabWithReserve" | "holdingCost" | "financingCost" | "closingBuy" | "closingSell" | "totalCost" | "arv" | "profit" | "partnerCut" | "lines">): ShownDeal {
   const resale = Math.round(deal.arv);
   const profit = Math.round(deal.profit);
+  const purchase = Math.round(deal.purchasePrice);
+  const rehab = Math.round(deal.rehabWithReserve);
+  // What the costs beyond the price and the renovation, and a partner's share, must show between them.
+  const rest = resale - profit - purchase - rehab;
   const lines = deal.lines;
-  const cutExact = lines && lines.partner.share > 0 ? lines.partner.cut : 0;
-  const [total, cut] = roundToTotal([deal.totalCost, cutExact], resale - profit);
   if (lines) {
     const lenderPart = lines.loan.amount > 0 ? lines.lender.total : 0;
-    const [purchase, rehab, lender, buy, hold, sell] = roundToTotal([deal.purchasePrice, deal.rehabWithReserve, lenderPart, lines.buy.total, lines.hold.total, lines.sell.total], total);
+    const partner = lines.partner.share > 0;
+    const parts = roundToTotal([lenderPart, lines.buy.total, lines.hold.total, lines.sell.total, ...(partner ? [lines.partner.cut] : [])], rest);
+    const [lender, buy, hold, sell] = parts;
+    const cut = partner ? parts[4] : 0;
+    const total = purchase + rehab + lender + buy + hold + sell;
     return { purchase, rehab, money: shownMoney(lines, { lender, buy, hold, sell }), rough: null, total, resale, cut, before: resale - total, profit };
   }
-  const [purchase, rehab, holding, financing, closing] = roundToTotal([deal.purchasePrice, deal.rehabWithReserve, deal.holdingCost, deal.financingCost, deal.closingBuy + deal.closingSell], total);
-  return { purchase, rehab, money: null, rough: { holding, financing, closing }, total, resale, cut, before: resale - total, profit };
+  const [holding, financing, closing] = roundToTotal([deal.holdingCost, deal.financingCost, deal.closingBuy + deal.closingSell], rest);
+  const total = purchase + rehab + holding + financing + closing;
+  return { purchase, rehab, money: null, rough: { holding, financing, closing }, total, resale, cut: 0, before: resale - total, profit };
 }
