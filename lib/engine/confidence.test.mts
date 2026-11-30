@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, REAL_SALES_CONFIG, REAL_SALES_TIERS, estimateArv, evaluate, evaluateDeal, gateReasons, gatedToStore, regated, screenListing, solidByItsOwnFigures, withGate } from "./index.ts";
 import { withReasons } from "./gate.ts";
-import { dealReport, readsAsReport, scenarioVerdictToday, verdictToday, type DealPayload } from "../deals.ts";
+import { dealHoldsTogether, dealReport, readsAsReport, scenarioVerdictToday, verdictToday, type DealPayload } from "../deals.ts";
+import { TYPICAL_MONEY, termsFromMoney } from "./money.ts";
 import type { ArvEstimate, PropertyFacts, Report, Sale } from "./index.ts";
 import { generateMarketData } from "./synthetic.ts";
 import { carefulResale, confidenceReason, confidenceSaid, levelOf, lowWords } from "./confidence.ts";
@@ -296,4 +297,46 @@ test("a scenario's CHECK FIRST reads by today's rule: kept for a typed resale ab
   assert.deepEqual(scenarioVerdictToday({ report: solid, scenario: scenario({ snapshot: { verdict: "TIGHT" } }) } as unknown as DealPayload), { verdict: "TIGHT", why: null });
   assert.deepEqual(scenarioVerdictToday({ scenario: scenario() } as unknown as DealPayload), { verdict: "CHECK FIRST", why: null });
   assert.deepEqual(scenarioVerdictToday(null), { verdict: null, why: null });
+});
+
+test("My numbers' money model: a Low result's low end feeds the itemised solver, Deal Studio works from it, and the save's recompute uses the deal's own kind of terms", () => {
+  const money = termsFromMoney(TYPICAL_MONEY, { months: 6, house: { washington: true, asOf: ASOF }, from: "typical" });
+  const run = (sales: Sale[], askingPrice = 150_000) => evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, ...money, askingPrice }, careful: true });
+  const weak = run(town(3));
+  assert.ok(weak.deal.lines, "worked out line by line");
+  assert.equal(weak.arv.confidence, "LOW");
+  // The resale the solver works from is the low end of the range, never the middle.
+  assert.equal(weak.deal.arv, weak.arv.low);
+  assert.ok(weak.arv.low < weak.arv.point);
+  const fromLow = evaluateDeal(weak.arv.low, { ...weak.deal.terms!, askingPrice: 150_000 });
+  const fromMiddle = evaluateDeal(weak.arv.point, { ...weak.deal.terms!, askingPrice: 150_000 });
+  assert.deepEqual([weak.deal.maxAllowableOffer, weak.deal.profit], [fromLow.maxAllowableOffer, fromLow.profit]);
+  assert.ok(weak.deal.maxAllowableOffer < fromMiddle.maxAllowableOffer);
+  const gated = withGate(weak);
+  assert.equal(gated.deal.verdict, "CHECK THE COMPS");
+  // Deal Studio opens on the low end and reproduces the itemised deal; a live deal there is never a GO.
+  const s = studioBase(gated);
+  assert.ok(s.editable);
+  if (s.editable) {
+    assert.equal(s.resale, weak.arv.low);
+    const live = liveNumbers(s.rehab, s.resale, s.inputs);
+    assert.ok(Math.abs(live.deal.profit - gated.deal.profit) <= 1 && Math.abs(live.deal.maxAllowableOffer - gated.deal.maxAllowableOffer) <= 1);
+    assert.notEqual(liveReport(gated, liveNumbers(s.rehab, s.resale, { ...s.inputs, purchase: 1_000 }).deal, { demo: false }).deal.verdict, "GO");
+  }
+  // The save's recompute: an itemised deal holds together on its own terms; altered, it does not. An old six-number
+  // deal holds together on its six numbers.
+  const carried = (r: Report) => JSON.parse(JSON.stringify(r)) as Report;
+  assert.equal(dealHoldsTogether(carried(gated).deal), true);
+  assert.equal(dealHoldsTogether({ ...carried(gated).deal, profit: gated.deal.profit + 5 }), false);
+  assert.equal(dealHoldsTogether({ ...carried(gated).deal, verdict: "GO", profit: -1 }), false);
+  const sixNumbers = evaluate({ subject: SUBJECT, sales: town(12), asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 } });
+  assert.equal(sixNumbers.deal.lines, undefined);
+  assert.equal(dealHoldsTogether(carried(sixNumbers).deal), true);
+  // Treated as the other kind (its itemised terms stripped), the itemised deal does not reproduce: the kind is the deal's own.
+  const { money: _m, house: _h, moneyFrom: _f, monthsRule: _r, ...rough } = gated.deal.terms!;
+  void _m;
+  void _h;
+  void _f;
+  void _r;
+  assert.equal(dealHoldsTogether({ ...carried(gated).deal, terms: rough as typeof gated.deal.terms }), false);
 });

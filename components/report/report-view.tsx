@@ -346,7 +346,7 @@ export function DealTable({ report, demo = false, untested = false }: { report: 
         <Row k="Total project cost" v={money(shown.total)} bold est={est} />
         <Row k={resaleWords(deal).label} v={money(shown.resale)} est={est} />
         {/* A partner's share is not a cost: it comes off what the costs leave, on a line of its own. */}
-        {deal.lines && <PartnerLine lines={deal.lines} shown={shown} />}
+        {deal.lines && <PartnerLine lines={deal.lines} shown={shown} est={est} />}
         <div className={`mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 ${TONE[toneOf(dealStanding(deal))].soft}`} data-deal-table-profit data-tone={toneOf(dealStanding(deal))}>
           <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink-900">
             Profit at this price

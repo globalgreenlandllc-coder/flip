@@ -8,11 +8,12 @@ const longDay = (iso: string) => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 };
 
-function Line({ k, v, sub, strong, data }: { k: string; v: string; sub?: string; strong?: boolean; data?: string }) {
+function Line({ k, v, sub, strong, data, est = false }: { k: string; v: string; sub?: string; strong?: boolean; data?: string; /** Rests on the resale estimate from real sold prices. */ est?: boolean }) {
   return (
     <div className={`flex items-baseline justify-between gap-4 py-1.5 text-sm ${strong ? "font-bold text-ink-950" : "text-ink-700"}`} data-money-line={data}>
       <span className="min-w-0">
         {k}
+        {est && <EstMark className="ml-1.5" />}
         {sub && <span className="block text-[11px] font-normal leading-snug text-ink-500">{sub}</span>}
       </span>
       <span className="tabular shrink-0" data-money-line-value>{v}</span>
@@ -98,7 +99,7 @@ export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLine
  * A partner's share of what the costs leave, as its own line after them. Nothing when there is no partner. `shown`:
  * the deal table's share and what the costs leave as it shows them (resale - total - share = profit, in dollars).
  */
-export function PartnerLine({ lines, shown }: { lines: MoneyLines; shown?: { cut: number; before: number } }) {
+export function PartnerLine({ lines, shown, est = false }: { lines: MoneyLines; shown?: { cut: number; before: number }; /** Real sold prices: the share rests on the resale estimate ("est."). */ est?: boolean }) {
   const { partner } = lines;
   if (!(partner.share > 0)) return null;
   const cut = shown ? shown.cut : Math.round(partner.cut);
@@ -109,6 +110,7 @@ export function PartnerLine({ lines, shown }: { lines: MoneyLines; shown?: { cut
         k={`Your partner's ${Math.round(partner.share * 100)}% of what is left`}
         v={cut > 0 ? `-${usd(cut)}` : usd(0)}
         data="partner-cut"
+        est={est}
         sub={partner.before > 0 ? `Of ${usd(before)} left after every cost.` : "Nothing is left after the costs, and a loss is not shared."}
       />
     </div>
