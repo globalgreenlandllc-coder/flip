@@ -29,6 +29,7 @@
 
 import { MAX_HTML_CHARS, MAX_LINES, MAX_TEXT_CHARS, decodeEntities, jsonLd, pageText } from "./html";
 import { houseEnd } from "./zone";
+import { cutText } from "./cut";
 
 export { pageText } from "./html";
 
@@ -120,11 +121,11 @@ export function saneFact(key: string, fact: unknown): Fact | null {
     kept.value = value;
   } else if ((TEXT_FACTS as readonly string[]).includes(key)) {
     if (typeof value !== "string" || !value.trim()) return null;
-    kept.value = value.trim().slice(0, 160);
+    kept.value = cutText(value.trim(), 160);
   } else {
     return null;
   }
-  if (typeof seen === "string" && seen.trim()) kept.seen = seen.trim().slice(0, 120);
+  if (typeof seen === "string" && seen.trim()) kept.seen = cutText(seen.trim(), 120);
   if (loose === true) kept.loose = true;
   return kept;
 }
@@ -451,11 +452,11 @@ function readLines(lines: string[], source: FactSource): { facts: ListingFacts; 
   // The first statement of a fact stands. A page says its own house first, and a later line
   // that says otherwise ("Year built: 2021" in a card further down) is another home's.
   const note = (hit: Found, seen: string) => {
-    if (!found.has(hit.key)) found.set(hit.key, { value: hit.value, seen: seen.slice(0, 120), line: at });
+    if (!found.has(hit.key)) found.set(hit.key, { value: hit.value, seen: cutText(seen, 120), line: at });
   };
   const detail = (labelRaw: string, valueRaw: string) => {
     const label = DETAIL_LABELS.get(normalLabel(labelRaw));
-    const value = valueRaw.replace(/\s+/g, " ").trim().slice(0, 160);
+    const value = cutText(valueRaw.replace(/\s+/g, " ").trim(), 160);
     if (!label || !value || details.length >= MAX_DETAILS) return;
     const key = `${label}|${value.toLowerCase()}`;
     if (have.has(key)) return;
@@ -656,7 +657,7 @@ function underHeading(lines: string[], i: number, opening: string | undefined): 
     if (MAYBE_SECTION.test(line) && !isProse(lines[j + 1] ?? "")) break;
     if (isKnownPair(line) && isKnownPair(lines[j + 1])) break;
     if (size + line.length > MAX_DESCRIPTION_CHARS) {
-      kept.push(line.slice(0, Math.max(0, MAX_DESCRIPTION_CHARS - size)));
+      kept.push(cutText(line, Math.max(0, MAX_DESCRIPTION_CHARS - size)));
       cut = true;
       break;
     }
@@ -709,7 +710,7 @@ function descriptionUnderHeading(lines: string[]): Described | undefined {
 function firstProse(lines: string[]): Described | undefined {
   for (const line of lines) {
     if (!looksLikeRemarks(line)) continue;
-    return line.length > MAX_DESCRIPTION_CHARS ? { text: line.slice(0, MAX_DESCRIPTION_CHARS), cut: true, unsure: true } : { text: line, unsure: true };
+    return line.length > MAX_DESCRIPTION_CHARS ? { text: cutText(line, MAX_DESCRIPTION_CHARS), cut: true, unsure: true } : { text: line, unsure: true };
   }
   return undefined;
 }

@@ -95,7 +95,8 @@ const BLOCK_BUTTON = {
   fontSize: "15px",
   fontWeight: 600,
   "&:hover": { background: C.hover, borderColor: `${C.borderHover} !important` },
-  "&:focus-visible": { outline: RING, outlineOffset: "2px", boxShadow: "none !important" },
+  // Clerk's own focus shadow is taken away above, so the ring must win too: keyboard focus always shows.
+  "&:focus-visible": { outline: `${RING} !important`, outlineOffset: "2px !important", boxShadow: "none !important" },
 } as const;
 
 type FormAppearance = NonNullable<ComponentProps<typeof SignIn>["appearance"]>;

@@ -11,12 +11,12 @@ function contrast(a: string, b: string): number {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
-const px = (v: unknown) => Number(String(v).replace("px", ""));
+const px = (v: unknown) => Number(String(v).replace(" !important", "").replace("px", ""));
 type Style = Record<string, unknown>;
 type Styles = Record<string, Style>;
 const el = AUTH_FORM_APPEARANCE.elements as Styles;
 /** The colour of a "3px solid #rrggbb" outline. */
-const ringColour = (style: Style) => String(style.outline).match(/^3px solid (#[0-9a-f]{6})$/i)?.[1] ?? "";
+const ringColour = (style: Style) => String(style.outline).match(/^3px solid (#[0-9a-f]{6})( !important)?$/i)?.[1] ?? "";
 const HIDDEN = (style: Style | undefined) => !!style && (style.display === "none" || style.visibility === "hidden" || style.opacity === 0 || style.height === 0 || style.height === "0");
 
 test("it is plain data: every element is a style object, never a class Clerk's own styles would beat", () => {
@@ -42,6 +42,8 @@ test("the form sits flat on the page: no card shadow, border or padding, Google 
     assert.equal(style.border, `1px solid ${AUTH_COLORS.border} !important`, part);
     assert.equal(style.boxShadow, "none !important", part);
     assert.equal((style["&:hover"] as Record<string, unknown>).borderColor, `${AUTH_COLORS.borderHover} !important`, part);
+    // Its focus ring wins over Clerk's as its border does: with Clerk's focus shadow gone, the ring is what shows focus.
+    assert.match(String((style["&:focus-visible"] as Record<string, unknown>).outline), /^3px solid #[0-9a-f]{6} !important$/i, part);
   }
   assert.ok(contrast(AUTH_COLORS.border, "#ffffff") >= 3, `the button's edge: ${contrast(AUTH_COLORS.border, "#ffffff").toFixed(2)}`);
   // On a 320px phone a fixed-width CAPTCHA is wider than the form: it takes the form's width.
@@ -121,7 +123,8 @@ test("focus is a solid ring a person can see, on fields and buttons alike: 3px, 
   for (const [what, ring] of rings) {
     assert.ok(ring, what);
     // A solid line, not "outline: none" with a soft halo (the halo alone was 1.45:1).
-    assert.match(String(ring.outline), /^3px solid #[0-9a-f]{6}$/i, what);
+    // (" !important" where the ring must win over Clerk's own style, as on the bordered buttons.)
+    assert.match(String(ring.outline), /^3px solid #[0-9a-f]{6}( !important)?$/i, what);
     assert.ok(contrast(ringColour(ring), AUTH_COLORS.ground) >= 3, `${what}: ${contrast(ringColour(ring), AUTH_COLORS.ground).toFixed(2)}`);
     assert.ok(px(ring.outlineOffset) >= 2, what);
   }

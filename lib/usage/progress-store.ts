@@ -31,11 +31,31 @@ export const SCENARIOS_READ = 200;
 /** A kept scenario is the payload's top-level "scenario" object (lib/deals.ts DealPayload, lib/deal-scenarios.ts). */
 const HAS_SCENARIO = '"scenario":{';
 /**
- * A NUL written into the JSON text (JSON.stringify of a scraped description can hold one). Postgres's jsonb holds no
- * NUL, so the cast of such a payload throws, and one such payload used to fail the whole question: every badge, the
- * third step and the scenarios in "To check" went with it (the re-check of 2026-11-30). Such a payload is passed over.
+ * What jsonb cannot hold, as JSON.stringify writes it: a NUL ("\u0000", from a scraped description) and half of a
+ * character ("\ud83d", where a string was cut through an emoji; lib/listing/cut.ts now cuts on a character's edge,
+ * but deals saved before can hold one). JSON.stringify writes these escapes in lower case, and a whole emoji as the
+ * character itself, so a whole one never matches. The backslash before "u" must itself not be escaped (an odd number
+ * of backslashes): "\\ud83d" is a backslash and some letters, which jsonb reads well.
  */
-const NUL_IN_JSON = "\\u0000";
+const UNREADABLE = "(^|[^\\\\])(\\\\\\\\)*\\\\u(0000|d[89a-f])";
+
+/** The scenarios of the given deals, in one question. Throws when the database cannot answer it. */
+async function readScenarios(userId: string, ids: string[]) {
+  return db.$queryRaw<{ id: string; scenario: boolean | null; review: string | null; verdict: string | null }[]>`
+    select d.id,
+           (d.j ? 'scenario') as scenario,
+           d.j #>> '{scenario,advisor,reviewOpen}' as review,
+           d.j #>> '{scenario,snapshot,verdict}' as verdict
+    from (
+      select id, payload::jsonb as j
+      from "Deal"
+      where "userId" = ${userId}
+        and id = any(${ids})
+        and strpos(payload, ${HAS_SCENARIO}) > 0
+        and payload !~ ${UNREADABLE}
+      offset 0
+    ) d`;
+}
 
 /**
  * The scenarios of the deals Home shows and looks through (`ids`: its list, the latest it reads), for Home: which
@@ -44,31 +64,36 @@ const NUL_IN_JSON = "\\u0000";
  * One question to the database, which picks the three small values out of each payload itself (a payload is JSON
  * text of up to about 900,000 characters: none of it is read into the app). Only the payloads that hold a scenario
  * are parsed at all, each once (OFFSET 0 keeps the database from parsing it again for each value); the rest are only
- * searched for the word, which is fast. A payload the database cannot parse is passed over (a NUL in it), and says
- * nothing; so does a deal not asked about. A question that fails says nothing for all of them.
+ * searched for the word, which is fast. A payload jsonb cannot hold (UNREADABLE) is passed over and says nothing.
+ *
+ * And should some other payload still be one the database cannot parse, one bad deal never blanks the rest: the
+ * question is then asked again deal by deal, and only the one that fails says nothing (the review of 2026-11-30: one
+ * such row in 200 failed the whole question). A deal not asked about says nothing either.
  */
 export async function scenarioFacts(userId: string, ids: string[]): Promise<Map<string, ScenarioFacts>> {
   const out = new Map<string, ScenarioFacts>();
   const asked = [...new Set(ids)].slice(0, SCENARIOS_READ);
   if (asked.length === 0) return out;
-  try {
-    const rows = await db.$queryRaw<{ id: string; scenario: boolean | null; review: string | null; verdict: string | null }[]>`
-      select d.id,
-             (d.j ? 'scenario') as scenario,
-             d.j #>> '{scenario,advisor,reviewOpen}' as review,
-             d.j #>> '{scenario,snapshot,verdict}' as verdict
-      from (
-        select id, payload::jsonb as j
-        from "Deal"
-        where "userId" = ${userId}
-          and id = any(${asked})
-          and strpos(payload, ${HAS_SCENARIO}) > 0
-          and strpos(payload, ${NUL_IN_JSON}) = 0
-        offset 0
-      ) d`;
+  const keep = (rows: Awaited<ReturnType<typeof readScenarios>>) => {
     for (const r of rows) out.set(r.id, { scenario: r.scenario === true, reviewOpen: r.review === "true", verdict: r.verdict });
+  };
+  try {
+    keep(await readScenarios(userId, asked));
+    return out;
+  } catch (err) {
+    console.error("[home] the scenarios could not be read together; asking deal by deal", err instanceof Error ? err.name : err);
+  }
+  // Deal by deal: only those that hold a scenario at all (a cheap question), a few at a time.
+  let holding: string[] = [];
+  try {
+    holding = (await db.deal.findMany({ where: { userId, id: { in: asked }, payload: { contains: HAS_SCENARIO } }, select: { id: true } })).map((d) => d.id);
   } catch (err) {
     console.error("[home] the scenarios could not be read", err instanceof Error ? err.name : err);
+    return out;
+  }
+  for (let i = 0; i < holding.length; i += 8) {
+    const results = await Promise.allSettled(holding.slice(i, i + 8).map((id) => readScenarios(userId, [id])));
+    for (const r of results) if (r.status === "fulfilled") keep(r.value);
   }
   return out;
 }

@@ -12,7 +12,7 @@ const url = process.env.FLIP_TEST_DATABASE_URL;
 const local = url ? ["127.0.0.1", "localhost", "::1", "[::1]"].includes(new URL(url).hostname) : false;
 const skip = !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false;
 
-test("the scenarios: one payload with a NUL in it is passed over, and the others are still read", { skip }, async () => {
+test("the scenarios: payloads with a NUL or half an emoji in them are passed over, one bad row never blanks the rest, and the others are still read", { skip }, async () => {
   process.env.DATABASE_URL = url;
   process.env.DATABASE_URL_UNPOOLED = url;
   const store = await import("./progress-store.ts");
@@ -30,16 +30,27 @@ test("the scenarios: one payload with a NUL in it is passed over, and the others
         row("nul", { report: {}, listing: { description: "Roof 2019\u0000 new" }, scenario: scenario(true, "GO") }, 4),
         // A deal that only mentions the word in its text, with no scenario object: not a scenario.
         row("word", { report: {}, listing: { description: 'says "scenario" in passing' } }, 5),
+        // A title cut through an emoji before titles were cut on a character's edge: JSON.stringify writes the half
+        // left as \ud83c, which jsonb cannot hold either.
+        row("half", { report: {}, listing: { title: "Sunny 🏡 home".slice(0, 7) }, scenario: scenario(true, "GO") }, 6),
+        // A backslash in the text followed by "ud83d" is only letters: read as usual.
+        row("slash", { report: {}, listing: { description: "C:\\ud83d is a path" }, scenario: scenario(false, "GO") }, 7),
       ],
     });
-    const ids = ["plain", "review", "check", "nul", "word"].map((i) => `${user}_${i}`);
+    const ids = ["plain", "review", "check", "nul", "word", "half", "slash"].map((i) => `${user}_${i}`);
     assert.ok(JSON.stringify({ d: "\u0000" }).includes("\\u0000"));
+    assert.ok(JSON.stringify("Sunny 🏡 home".slice(0, 7)).includes("\\ud83c"));
     const facts = await store.scenarioFacts(user, ids);
     // The NUL one is passed over; it does not take the others with it (it used to fail the whole question).
     assert.deepEqual(
       Object.fromEntries([...facts].map(([id, f]) => [id.slice(user.length + 1), f])),
-      { review: { scenario: true, reviewOpen: true, verdict: "GO" }, check: { scenario: true, reviewOpen: false, verdict: "CHECK FIRST" } },
+      { review: { scenario: true, reviewOpen: true, verdict: "GO" }, check: { scenario: true, reviewOpen: false, verdict: "CHECK FIRST" }, slash: { scenario: true, reviewOpen: false, verdict: "GO" } },
     );
+    // A payload the database cannot parse that the pattern does not know of (here: a broken one, which no app write
+    // makes): the question is asked again deal by deal, and only that deal says nothing.
+    await db.$executeRaw`insert into "Deal" (id, "userId", title, "askingPrice", verdict, arv, "maxOffer", profit, payload, "createdAt") values (${`${user}_broken`}, ${user}, 'broken', 1, 'GO', 1, 1, 1, ${'{"scenario":{ not json'}, now())`;
+    const after = await store.scenarioFacts(user, [...ids, `${user}_broken`]);
+    assert.deepEqual([...after.keys()].map((id) => id.slice(user.length + 1)).sort(), ["check", "review", "slash"]);
     // Only the deals asked about, and only this person's.
     assert.deepEqual([...(await store.scenarioFacts(user, [`${user}_check`])).keys()], [`${user}_check`]);
     assert.equal((await store.scenarioFacts(`${user}_other`, ids)).size, 0);

@@ -279,6 +279,19 @@ export function TrafficMap({
     again.current = layout;
   }, [layout]);
 
+  /**
+   * How far out the map may zoom: as far as the world still fills the map's height (the world is 256 px tall at zoom
+   * 0 and doubles each step), so no grey band shows above or below it; zoom 1 at the furthest. A phone's map (440 px)
+   * may go to zoom 1, where the whole world's width fits and visitors as far apart as London and Honolulu can all be
+   * shown; a taller map stops at 2. Changing it is the page's own move, never the owner's.
+   */
+  const fillHeight = useCallback((m: LeafletMap) => {
+    const height = m.getSize().y;
+    if (!(height > 0)) return;
+    const least = Math.max(1, Math.ceil(Math.log2(height / 256)));
+    if (m.getMinZoom() !== least) auto.current(() => m.setMinZoom(least));
+  }, []);
+
   const fit = useCallback(() => {
     const L = leaflet.current;
     const m = map.current;
@@ -301,9 +314,6 @@ export function TrafficMap({
       if (gone || !host || !frame.current || map.current) return;
       const m = createMap(L, host, tileUrl ? { url: tileUrl, attribution: tileCredit } : null, { center: [39.5, -98.35], zoom: 3, maxZoom: 12 });
       leaflet.current = L;
-      // The whole world fits a phone's width at zoom 1 (at 2 it does not): visitors as far apart as London and Honolulu
-      // can then all be shown on a narrow map.
-      m.setMinZoom(1);
       layer.current = L.layerGroup().addTo(m);
       map.current = m;
       const moves = trackMoves(m, () => {
@@ -311,6 +321,7 @@ export function TrafficMap({
         setMoved(true);
       });
       auto.current = moves.auto;
+      fillHeight(m);
       // The pins in the order of the list: newest first.
       keys.current = pinKeyboard(
         m,
@@ -342,6 +353,7 @@ export function TrafficMap({
       const resized = () =>
         queueMicrotask(() => {
           if (map.current !== m) return;
+          fillHeight(m);
           if (!movedRef.current && !reading(m)) fit();
           settle();
         });
@@ -381,7 +393,7 @@ export function TrafficMap({
       needsFit.current = true;
       movedRef.current = false;
     };
-  }, [tileUrl, tileCredit, layout, measure, fit]);
+  }, [tileUrl, tileCredit, layout, measure, fit, fillHeight]);
 
   // The pins: only what changed since the last refresh is touched.
   useEffect(() => {
@@ -504,6 +516,7 @@ export function TrafficMap({
     const raf = requestAnimationFrame(() => {
       if (!m || map.current !== m) return;
       auto.current(() => m.invalidateSize({ pan: false }));
+      fillHeight(m);
       // An untouched map still shows everyone, in the room it has now.
       if (!movedRef.current) fit();
       layout();
@@ -534,7 +547,7 @@ export function TrafficMap({
       document.documentElement.style.overflow = before;
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [full, fit, layout, measure]);
+  }, [full, fit, layout, measure, fillHeight]);
 
   const everyone = () => {
     movedRef.current = false;
