@@ -1,0 +1,218 @@
+import Link from "next/link";
+import { auth } from "@clerk/nextjs/server";
+import { BuyButton, PortalButton } from "@/components/billing/buy-button";
+import { PlanCards } from "@/components/billing/plan-cards";
+import { BLOCKED_WORDS } from "@/lib/billing/checkout";
+import { buyingFor, billingMode, myPlan, myUsage } from "@/lib/billing/me";
+import { prismaBillingStore } from "@/lib/billing/prisma-store";
+import { revoked } from "@/lib/billing/rules";
+import { rentcastFromEnv } from "@/lib/data/house-data";
+import type { Purchase } from "@/lib/billing/store";
+import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
+import { REPORT_CREDIT_MONTHS, analysesWords, money } from "@/lib/plans/settings";
+import { planSettings } from "@/lib/plans/store";
+
+export const metadata = { title: "Plan & billing" };
+export const dynamic = "force-dynamic";
+
+const day = (d: Date | string) => new Date(d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+function Meter({ label, used, limit, name }: { label: string; used: number; limit: number; name: string }) {
+  const share = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return (
+    <div className="min-w-0" data-meter={name}>
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="font-semibold text-ink-900">{label}</span>
+        <span className="tabular text-ink-700" data-meter-count>
+          {used} of {limit} used
+        </span>
+      </div>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-ink-100" role="img" aria-label={`${used} of ${limit} used`}>
+        <div className={`h-full rounded-full ${used >= limit ? "bg-thin" : "bg-ink-950"}`} style={{ width: `${share}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** A read that may fail leaves its part of the page out, not the page. */
+async function read<T>(what: string, get: () => Promise<T>): Promise<T | null> {
+  try {
+    return await get();
+  } catch (err) {
+    console.error(`[billing] could not read ${what}`, err instanceof Error ? err.name : err);
+    return null;
+  }
+}
+
+export default async function BillingPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const [{ userId }, params] = await Promise.all([auth(), searchParams]);
+  if (!userId) return null;
+  const now = new Date();
+  const settings = await planSettings();
+  const mode = billingMode();
+  const [plan, usage, buy, purchases, customer, pictureUse] = await Promise.all([
+    myPlan(userId, now),
+    read("the month", () => myUsage(userId, now)),
+    buyingFor(userId, settings),
+    mode ? read("the purchases", () => prismaBillingStore.purchasesOf(userId, mode)) : Promise.resolve<Purchase[] | null>([]),
+    mode ? read("the customer", () => prismaBillingStore.customerOf(userId, mode)) : Promise.resolve(null),
+    picturesSetUp() ? read("the pictures", () => pictureMonth(userId)) : Promise.resolve(null),
+  ]);
+  const sub = plan.sub;
+  const credits = usage?.credits ?? 0;
+  const open = (purchases ?? []).filter((p) => p.status === "paid" && p.used < p.credits && p.expiresAt > now);
+  const sale = !buy.allowed ? "soon" : buy.test ? "test" : "open";
+  const month = sub ? "this billing month" : "this month";
+  // Find deals exists where real sold prices are connected (its houses may have no photos: see below).
+  const finder = rentcastFromEnv() !== null;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-7" data-billing>
+      <div>
+        <p className="eyebrow mb-2.5">Your account</p>
+        <h1 className="page-title">Plan &amp; billing</h1>
+        <p className="page-lede max-w-2xl">What you are on, what is used, and how to get more. Payments are taken by Stripe: RenoFlip never sees or stores your card.</p>
+      </div>
+
+      {params.canceled && (
+        <p className="rounded-xl border border-ink-200 bg-white p-3 text-sm text-ink-700" data-billing-canceled>
+          The payment was not finished, and nothing was charged.
+        </p>
+      )}
+
+      <section className="card grid grid-cols-1 gap-7 p-5 sm:p-7 lg:grid-cols-[1fr_1.2fr]" data-billing-plan={plan.plan}>
+        <div className="min-w-0">
+          <p className="kicker text-ink-500">Your plan</p>
+          <h2 className="mt-3 text-2xl font-bold tracking-tight text-ink-950" data-plan-name>
+            {sub ? "Monthly plan" : plan.admin ? "Admin" : "Free plan"}
+          </h2>
+          {sub ? (
+            <p className="mt-2 text-sm leading-relaxed text-ink-700" data-plan-terms>
+              {sub.priceCents !== null ? `${money(sub.priceCents)} a month. ` : ""}
+              {sub.cancelAtPeriodEnd ? `Cancelled: it runs until ${day(sub.periodEnd)} and is not billed again.` : `Renews on ${day(sub.periodEnd)}.`}
+            </p>
+          ) : plan.admin ? (
+            <p className="mt-2 text-sm leading-relaxed text-ink-700">You run this site: {analysesWords(plan.usage.monthlyAnalyses)} a month, counted from the 1st. No card on file.</p>
+          ) : (
+            <p className="mt-2 text-sm leading-relaxed text-ink-700">No card on file. {analysesWords(settings.free.analyses)} a month, counted from the 1st.</p>
+          )}
+          {sub?.status === "past_due" && (
+            <p className="mt-3 rounded-lg border border-thin-line bg-thin-soft px-3 py-2 text-xs text-thin" data-plan-past-due>
+              Your last payment did not go through. Stripe will try again; update your card under Manage billing so the plan does not end.
+            </p>
+          )}
+          {sub && plan.usage.renewing && (
+            <p className="mt-3 rounded-lg border border-ink-200 bg-[#f6f7f3] px-3 py-2 text-xs text-ink-700" data-plan-renewing>
+              Stripe is taking the payment for your new billing month. Its analyses and pictures open as soon as it is paid; until then you have what was left of the month before.
+            </p>
+          )}
+          {!sub && plan.blocked && (
+            <p className="mt-3 rounded-lg border border-thin-line bg-thin-soft px-3 py-2 text-xs text-thin" data-plan-open-at-stripe={plan.blocked.why}>
+              {BLOCKED_WORDS[plan.blocked.why]}
+            </p>
+          )}
+          {plan.admin && sub && (
+            <p className="mt-3 text-xs text-ink-500" data-plan-admin>
+              You run this site, so your own allowance is never less than an admin&apos;s ({plan.usage.monthlyAnalyses} analyses), whatever you buy here.
+            </p>
+          )}
+          {customer && (
+            <div className="mt-5">
+              <PortalButton label="Manage billing" />
+              <p className="mt-2 text-xs text-ink-500">Card, invoices and cancelling, on Stripe&apos;s own page.</p>
+            </div>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-col gap-5">
+          {usage ? <Meter name="analyses" label={`Full analyses ${month}`} used={usage.used} limit={usage.limit} /> : <p className="text-sm text-ink-500">Your month could not be read just now. Reload the page in a minute.</p>}
+          {pictureUse && !pictureUse.unread && (
+            <>
+              <Meter name="pictures" label={`Renovation pictures ${month}`} used={pictureUse.picture.used} limit={pictureUse.picture.limit} />
+              <Meter name="staging" label={`Staged pictures ${month}`} used={pictureUse.stage.used} limit={pictureUse.stage.limit} />
+            </>
+          )}
+          {usage && (
+            <p className="text-xs text-ink-500" data-billing-resets>
+              The counts start again on {day(usage.resetsOn)}. Quick numbers, deal searches and your saved deals do not count.
+            </p>
+          )}
+          <div className="rounded-lg bg-[#f6f7f3] px-4 py-3" data-billing-credits>
+            <p className="text-sm font-semibold text-ink-900">
+              Report credits: <span className="tabular" data-credits-left>{credits}</span>
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-ink-500">
+              {open.length
+                ? `Used only after your ${sub ? "billing month's" : "month's"} own analyses are spent, oldest first. The next to run out is good until ${day(open[0].expiresAt)}.`
+                : `A report bought here gives ${settings.report.analyses === 1 ? "a credit: one more full analysis" : `${settings.report.analyses} credits: ${analysesWords(settings.report.analyses)} more`}, used only after your month's own are spent, good for ${REPORT_CREDIT_MONTHS} months.`}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="flex min-w-0 flex-col gap-4" data-billing-buy={sale}>
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 className="text-lg font-bold tracking-tight text-ink-900">{sale !== "soon" ? "Get more" : sub ? "Buying more" : "The plans to come"}</h2>
+          {sale === "soon" && <p className="text-sm text-ink-500">{sub ? "Nothing more can be bought right now. Your plan runs as it is." : "Not on sale yet: nothing here can be bought, and no card is asked for."}</p>}
+          {sale === "open" && !buy.public && (
+            <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900" data-admin-only-banner>
+              Selling is off: only admins see these buttons. A LIVE key is connected, so what you pay here is real money.
+            </p>
+          )}
+          {sale === "test" && (
+            <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900" data-test-banner>
+              TEST MODE: no real money. Only admins see these buttons. Stripe&apos;s test card is 4242 4242 4242 4242, any future date, any code.
+            </p>
+          )}
+        </div>
+        <PlanCards
+          settings={settings}
+          pictures={picturesSetUp()}
+          sale={sale}
+          hasPlan={Boolean(sub)}
+          report={<BuyButton kind="report" label={`Buy a report for ${money(settings.report.priceCents)}`} />}
+          plan={
+            sub ? (
+              <p className="text-sm text-ink-700">You are on it{revoked(sub) ? "" : `, until ${day(sub.periodEnd)}`}.</p>
+            ) : plan.blocked ? (
+              // An earlier plan of theirs is still open at Stripe: settled first under Manage billing, or a second checkout could bill twice.
+              <p className="text-sm text-ink-700" data-plan-blocked={plan.blocked.why}>
+                {BLOCKED_WORDS[plan.blocked.why]}
+              </p>
+            ) : (
+              <BuyButton kind="plan" label={`Start the plan for ${money(settings.plan.priceCents)} a month`} accent />
+            )
+          }
+        />
+        {sale !== "soon" && (
+          <p className="max-w-3xl text-xs leading-relaxed text-ink-500" data-billing-honest>
+            What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when a run gives a result{finder ? " (a house from Find deals with no photos, worked from your repair choice, included)" : ""} or when its photos are read; a run that ends before either gives it back. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
+          </p>
+        )}
+      </section>
+
+      {(purchases ?? []).length > 0 && (
+        <section className="card p-5 sm:p-7" data-billing-purchases>
+          <h2 className="text-[15px] font-bold tracking-tight text-ink-900">Reports you bought</h2>
+          <ul className="mt-3 divide-y divide-ink-100 text-sm">
+            {(purchases ?? []).map((p) => (
+              <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5" data-purchase={p.status}>
+                <span className="text-ink-900">
+                  {day(p.createdAt)} · {money(p.amountCents)}
+                </span>
+                <span className="text-ink-500">
+                  {p.status === "refunded" ? "Refunded: its unused credit was taken back" : p.status === "disputed" ? "Disputed: its unused credit was taken back" : p.expiresAt <= now && p.used < p.credits ? `Ran out on ${day(p.expiresAt)}` : `${p.used} of ${p.credits} used · good until ${day(p.expiresAt)}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <p className="text-xs text-ink-500">
+        <Link href="/app/analyze" className="font-semibold text-ink-900 underline underline-offset-2">
+          Back to analyzing
+        </Link>
+      </p>
+    </div>
+  );
+}

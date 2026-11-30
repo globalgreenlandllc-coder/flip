@@ -4,14 +4,14 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { isDemoProvider } from "@/lib/data/demo";
 import { rentcastFromEnv } from "@/lib/data/house-data";
-import { limitsFor, limitsFromEnv, usageSummary, type UsageSummary } from "@/lib/usage/limits";
+import type { UsageSummary } from "@/lib/usage/limits";
+import { myUsage } from "@/lib/billing/me";
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { LOOK_WORDS, NOTHING_DONE, bestDeals, monthWords, needsALook, pathSteps } from "@/lib/usage/progress";
 import { readDone, scenarioFacts, type ScenarioFacts } from "@/lib/usage/progress-store";
 import { scenarioVerdictsToday, verdictsToday } from "@/lib/deal-scenarios";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
-import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import type { DealSummary } from "@/components/app/deal-card";
 import { HomeStart } from "@/components/app/home-start";
@@ -28,11 +28,14 @@ export const dynamic = "force-dynamic";
 /** What a link to the analysis carries. Links made before it had its own address (the browser button, the bookmark, the deal finder) still reach it. */
 const ANALYSIS_PARAMS = ["listing", "photos", "text", "price", "from", "address", "link"];
 
-/** Where this person's month stands, on the limits that are theirs (an admin's month is their own). */
-async function monthSoFar(userId: string | null, admin: boolean): Promise<UsageSummary | null> {
+/**
+ * Where this person's month stands, on the limits that are theirs: the free plan's, the monthly plan's, or an admin's
+ * own (lib/billing/me.ts), with the report credits they bought.
+ */
+async function monthSoFar(userId: string | null): Promise<UsageSummary | null> {
   if (!userId) return null;
   try {
-    return await usageSummary(prismaUsageStore, limitsFor(limitsFromEnv(), admin), userId, new Date());
+    return await myUsage(userId);
   } catch (err) {
     console.error("[home] could not read usage", err);
     return null;
@@ -87,7 +90,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const numbersSaved = userId ? (await numbersOf(userId)).saved : true;
   const [deals, usage, pictureLeft, user] = await Promise.all([
     savedDeals(userId),
-    monthSoFar(userId, adminMonth),
+    monthSoFar(userId),
     userId && pictures ? pictureMonth(userId) : Promise.resolve<PictureAllowance | null>(null),
     currentUser(),
   ]);
@@ -180,7 +183,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         </section>
       )}
 
-      <HomeStart finder={finder} left={usage ? Math.max(0, usage.limit - usage.used) : null} off={usage?.limit === 0} returning={returning} />
+      {/* A report bought is one more the box can start: "turned away" is said only when there is none of either. */}
+      <HomeStart finder={finder} left={usage ? Math.max(0, usage.limit - usage.used) + (usage.credits ?? 0) : null} off={usage?.limit === 0} returning={returning} />
 
       {/* "Set my numbers", offered once to a person who has saved none (the analysis page offers it too; one skip hides both). */}
       <NumbersNudge saved={numbersSaved} className="mt-6" />
@@ -211,7 +215,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             This month
           </h2>
           <span className="rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-700" data-home-plan>
-            {adminMonth ? "Admin" : "Free plan"}
+            {adminMonth ? "Admin" : usage?.plan === "plan" ? "Monthly plan" : "Free plan"}
           </span>
         </div>
         <p className="mt-3 text-[15px] font-semibold leading-relaxed text-ink-900" data-home-month-sentence>
@@ -223,7 +227,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </div>
         )}
         <p className="mt-3 text-xs leading-relaxed text-ink-500" data-home-month-detail>
-          {month.detail ? `${month.detail} ` : ""}Quick numbers, Find deals and your saved deals use none of your full analyses.
+          {month.detail ? `${month.detail} ` : ""}
+          {usage?.credits ? `On top of that, ${usage.credits === 1 ? "1 report you bought is" : `${usage.credits} reports you bought are`} left. ` : ""}
+          Quick numbers, Find deals and your saved deals use none of your full analyses.
         </p>
       </section>
 

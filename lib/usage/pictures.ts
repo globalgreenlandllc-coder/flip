@@ -21,6 +21,10 @@ export interface PictureLimits {
   dailyAll: number;
   /** Refusals by the picture service per person per day, past which that person's pictures pause until tomorrow. */
   refusalsPerDay: number;
+  /** The stretch the two monthly numbers are counted over, when it is not the calendar month: a subscriber's billing month. */
+  period?: { start: Date; end: Date };
+  /** A sentence for the end of the "month is used up" message: what the person could buy (lib/billing/offers.ts). */
+  offer?: string;
 }
 
 export const DEFAULT_PICTURE_LIMITS: PictureLimits = { monthlyPictures: 10, monthlyStaging: 5, dailyAll: 200, refusalsPerDay: 3 };
@@ -80,12 +84,12 @@ export function allowanceOf(limits: PictureLimits, used: Record<PictureKind, num
   return {
     picture: { used: Math.min(Math.max(0, used.picture), limits.monthlyPictures), limit: limits.monthlyPictures },
     stage: { used: Math.min(Math.max(0, used.stage), limits.monthlyStaging), limit: limits.monthlyStaging },
-    resetsOn: nextMonthStart(at).toISOString().slice(0, 10),
+    resetsOn: (limits.period?.end ?? nextMonthStart(at)).toISOString().slice(0, 10),
   };
 }
 
 export async function pictureAllowance(store: PictureStore, limits: PictureLimits, userId: string, at: Date): Promise<PictureAllowance> {
-  return allowanceOf(limits, await store.monthUsed({ userId, monthStart: monthStart(at), startedSince: startedSince(at) }), at);
+  return allowanceOf(limits, await store.monthUsed({ userId, monthStart: limits.period?.start ?? monthStart(at), startedSince: startedSince(at) }), at);
 }
 
 /** The allowance when the month cannot be read: the limits in force, and nothing claimed about what was used. */
@@ -98,10 +102,12 @@ export type PictureAdmission = { ok: true; runId: string } | { ok: false; reason
 /** Let a picture in, or turn it away before anything is asked of the picture service. */
 export async function admitPicture(store: PictureStore, limits: PictureLimits, run: { userId: string; kind: PictureKind; at: Date }): Promise<PictureAdmission> {
   const { at } = run;
+  const periodStart = limits.period?.start ?? monthStart(at);
+  const periodEnd = limits.period?.end ?? nextMonthStart(at);
   const runId = await store.start(run);
   let counts: PictureCounts;
   try {
-    counts = await store.counts({ userId: run.userId, kind: run.kind, monthStart: monthStart(at), dayStart: dayStart(at), startedSince: startedSince(at) });
+    counts = await store.counts({ userId: run.userId, kind: run.kind, monthStart: periodStart, dayStart: dayStart(at), startedSince: startedSince(at) });
   } catch (err) {
     await store.discard(runId).catch(() => {});
     throw err;
@@ -118,8 +124,8 @@ export async function admitPicture(store: PictureStore, limits: PictureLimits, r
     const what = run.kind === "stage" ? "staging pictures" : "renovation pictures";
     refusal = {
       reason: "monthly",
-      message: `You have used all ${limit} ${what} for this month. The count starts again on ${longDate(nextMonthStart(at))}. Pictures you made are still here, and the numbers work as before.`,
-      retryAfterSeconds: Math.ceil((nextMonthStart(at).getTime() - at.getTime()) / 1000),
+      message: `You have used all ${limit} ${what} for this month. The count starts again on ${longDate(periodEnd)}. Pictures you made are still here, and the numbers work as before.${limits.offer ?? ""}`,
+      retryAfterSeconds: Math.max(1, Math.ceil((periodEnd.getTime() - at.getTime()) / 1000)),
     };
   } else if (counts.dayAll > limits.dailyAll) {
     refusal = {

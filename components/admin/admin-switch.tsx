@@ -8,12 +8,14 @@ const VIEWS = [
   { key: "traffic", label: "Traffic", href: "/app/admin/traffic" },
   { key: "statistics", label: "Statistics", href: "/app/admin" },
   { key: "prices", label: "Renovation prices", href: "/app/admin/prices" },
+  { key: "payments", label: "Payments", href: "/app/admin/payments" },
+  { key: "plans", label: "Plans & limits", href: "/app/admin/plans" },
 ] as const;
 
-/** The admin's two views, as the design's segmented control. Both keep the rail's one Admin item lit. */
+/** The admin's views, as the design's segmented control. All keep the rail's one Admin item lit. */
 export function AdminSwitch({ on }: { on: (typeof VIEWS)[number]["key"] }) {
   return (
-    <nav aria-label="Admin views" className="flex w-fit rounded-[10px] bg-[#e9ebe5] p-1 text-sm" data-admin-switch>
+    <nav aria-label="Admin views" className="flex w-fit max-w-full flex-wrap rounded-[10px] bg-[#e9ebe5] p-1 text-sm" data-admin-switch>
       {VIEWS.map((v) => (
         <Link
           key={v.key}

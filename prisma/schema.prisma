@@ -189,3 +189,201 @@ model RenovationPriceChange {
 
   @@index([rowId, createdAt])
 }
+
+/// A plan number or price an admin has set (lib/plans/settings.ts has the keys, the defaults and the bounds). A key
+/// that is not here falls back to the project's setting where one exists (FLIP_MONTHLY_ANALYSES…), then to the code's
+/// default. Read through lib/plans/store.ts, which remembers the answer for half a minute.
+model PlanSetting {
+  key       String   @id
+  /// JSON: a whole number, or true / false.
+  value     String
+  updatedAt DateTime @default(now())
+  /// The admin's account (Clerk user id).
+  updatedBy String
+}
+
+/// Every change of a plan number or price: who, when, what it was and what it became. Shown on Admin → Plans & limits.
+model PlanSettingChange {
+  id       String   @id @default(cuid())
+  at       DateTime @default(now())
+  key      String
+  /// What was in force before (JSON), whether saved, set on the project or the code's default.
+  oldValue String
+  newValue String
+  byUserId String
+  /// The admin's name as the sign-in service gave it, for the page.
+  byName   String?
+
+  @@index([at])
+}
+
+/// A person's customer at Stripe. `mode` is "test" or "live": a customer made with a test key does not exist for a
+/// live key, so each mode has its own.
+model BillingCustomer {
+  userId           String
+  mode             String
+  stripeCustomerId String   @unique
+  createdAt        DateTime @default(now())
+
+  @@id([userId, mode])
+}
+
+/// The Stripe products and prices RenoFlip has made, one per mode, kind ("plan" or "report") and amount. A Stripe
+/// price never changes: a new amount is a new price, and people already subscribed keep theirs.
+model BillingPrice {
+  id              String   @id @default(cuid())
+  mode            String
+  kind            String
+  amountCents     Int
+  stripeProductId String
+  stripePriceId   String   @unique
+  createdAt       DateTime @default(now())
+
+  @@unique([mode, kind, amountCents])
+}
+
+/// A monthly plan, as Stripe's events describe it (lib/billing/webhook.ts is the only writer). Access follows
+/// `status` (lib/billing/rules.ts says which count) within the period, unless it was taken back for that period.
+model BillingSubscription {
+  id                   String    @id @default(cuid())
+  userId               String
+  mode                 String
+  stripeSubscriptionId String    @unique
+  stripeCustomerId     String
+  status               String
+  stripePriceId        String?
+  /// What the person pays each month, in cents: the price they signed up at.
+  priceCents           Int?
+  periodStart          DateTime
+  periodEnd            DateTime
+  cancelAtPeriodEnd    Boolean   @default(false)
+  /// Access taken back at once (a full refund, a dispute): it holds for the period this moment falls in.
+  revokedAt            DateTime?
+  /// "refund" or "dispute".
+  revokedFor           String?
+  /// The FIRST failed payment of the month not yet paid (the days of grace count from it); cleared once it is paid.
+  paymentFailedAt      DateTime?
+  /// The newer of two plans of a person that both give access (two checkouts paid, or an old plan whose retry went
+  /// through after a new one was bought): it gives nothing, and a BillingTask cancels it at Stripe and refunds its own
+  /// first payment. The id of the plan it duplicates.
+  duplicateOf          String?
+  /// When Stripe made the subscription: which of two plans is the newer.
+  stripeCreatedAt      DateTime
+  /// The last billing month recorded as paid (invoice.paid, or the latest invoice when Stripe was asked). A month the
+  /// plan has moved to opens its quota only once it is paid (lib/billing/rules.ts periodPaid).
+  paidPeriodStart      DateTime?
+  paidThrough          DateTime?
+  /// When what is kept here was true: the moment Stripe was asked (or, when it could not be, the event's own time).
+  /// Something older arriving late changes nothing.
+  eventAt              DateTime
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @default(now())
+
+  @@index([userId, mode])
+  @@index([stripeCustomerId])
+}
+
+/// A single report bought: `credits` full analyses, used after the person's own month is spent, oldest purchase first.
+model BillingPurchase {
+  id                    String    @id @default(cuid())
+  userId                String
+  mode                  String
+  /// "report"
+  kind                  String
+  credits               Int
+  used                  Int       @default(0)
+  amountCents           Int
+  /// "paid" | "refunded" | "disputed"
+  status                String
+  stripeSessionId       String    @unique
+  stripePaymentIntentId String?   @unique
+  createdAt             DateTime  @default(now())
+  /// Credits not used by then are gone (twelve months after the purchase).
+  expiresAt             DateTime
+  endedAt               DateTime?
+
+  @@index([userId, mode, status])
+}
+
+/// Which run used which report credit (the run is a UsageRun row; that table is not changed). A run that ends without
+/// the AI having answered gives its credit back: `returned`.
+model BillingCreditUse {
+  runId      String   @id
+  purchaseId String
+  userId     String
+  /// The run's own time.
+  at         DateTime
+  returned   Boolean  @default(false)
+
+  @@index([userId, at])
+  @@index([purchaseId])
+}
+
+/// Each Stripe event handled, by Stripe's own id: an event delivered twice is applied once.
+model BillingEvent {
+  id            String   @id
+  type          String
+  mode          String
+  stripeCreated DateTime
+  processedAt   DateTime @default(now())
+  /// "applied", or "ignored" (nothing of RenoFlip's in it).
+  outcome       String
+
+  @@index([processedAt])
+}
+
+/// Something that must be done at Stripe after a change is recorded, and is tried again until it is done or given up
+/// on (each is written in the same transaction as the change that calls for it, lib/billing/tasks.ts):
+///   cancel_subscription  a plan refunded in full or disputed: stop it so it is not billed again;
+///   cancel_duplicate     a second plan of the same person: stop it, then refund its own first payment;
+///   reversal             a full refund or a dispute of a payment not recorded yet: applied when its purchase is.
+model BillingTask {
+  id                   String    @id @default(cuid())
+  kind                 String
+  userId               String
+  mode                 String
+  stripeSubscriptionId String?
+  paymentIntent        String?
+  /// "refund" or "dispute"
+  reason               String
+  createdAt            DateTime  @default(now())
+  /// Taken by one runner at a time; a claim older than two minutes may be taken again.
+  claimedAt            DateTime?
+  attempts             Int       @default(0)
+  lastError            String?
+  /// Not tried again before this (the wait grows with each failed try).
+  nextTryAt            DateTime?
+  /// Tried as many times as it is tried and still failing: shown on Admin → Payments for a person to see to.
+  gaveUpAt             DateTime?
+  doneAt               DateTime?
+  /// "<mode>:<kind>:<subscription or payment>" while the task is open, null once it is done: the database itself
+  /// keeps one open task of a kind per subscription or payment, however many changes add it at the same moment.
+  openKey              String?   @unique
+
+  @@index([mode, doneAt])
+  @@index([doneAt, kind])
+  @@index([userId])
+  @@index([paymentIntent])
+}
+
+/// A disputed payment (a report, a month of the plan, or a payment of a known customer not recorded yet). While one
+/// is not cleared the person may not buy. Only an admin clears it (Admin → Payments); the record stays.
+model BillingDispute {
+  id              String    @id @default(cuid())
+  userId          String
+  mode            String
+  /// Stripe's id of the dispute: one record per dispute, however often its event arrives.
+  stripeDisputeId String    @unique
+  paymentIntent   String?
+  /// "report" | "plan" | "payment"
+  what            String
+  /// When the dispute was opened (the event's own time).
+  at              DateTime
+  clearedAt       DateTime?
+  /// The admin who cleared it (their name, or their account when they have none).
+  clearedBy       String?
+  createdAt       DateTime  @default(now())
+
+  @@index([userId, mode])
+  @@index([mode, clearedAt])
+}

@@ -4,10 +4,8 @@ import { createHouseData } from "@/lib/data/house-data";
 import { prismaDataStore } from "@/lib/data/prisma-data-store";
 import { fetchListing } from "@/lib/listing/read-listing";
 import { resolveByAddress } from "@/lib/listing/resolve";
-import { limitsFor, limitsFromEnv } from "@/lib/usage/limits";
-import { isAdminId } from "@/lib/admin/who";
+import { appUsageStore, myPlan } from "@/lib/billing/me";
 import { rentcastFor } from "@/lib/data/rentcast-for";
-import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { analyzePhotos } from "@/lib/vision/analyze-photos";
 import { fetchPhotos } from "@/lib/vision/fetch-photo";
 import { resultSealKey } from "@/lib/api/result-seal-store";
@@ -20,9 +18,11 @@ export const maxDuration = 120;
 /** POST /api/v1/analyze. What it accepts and does is in lib/api/analyze.ts; this file plugs in the real session, database, network, data provider and AI. */
 export const POST = createAnalyzeHandler({
   userId: async () => (await auth()).userId,
-  usage: prismaUsageStore,
-  // The free plan's month for everyone, an admin's own for the people who run the site.
-  limits: async (userId) => limitsFor(limitsFromEnv(), await isAdminId(userId)),
+  // The runs, with a person's report credits joined on (lib/billing/usage.ts).
+  usage: appUsageStore(),
+  // The plan the person is on (lib/billing/allowance.ts): the free plan's month, a subscriber's own billing month, an
+  // admin's own month for the people who run the site. The numbers are the settings in force (lib/plans).
+  limits: async (userId) => (await myPlan(userId)).usage,
   now: () => new Date(),
   // Real sold prices when RENTCAST_API_KEY is set on the project, the demo's made-up ones when it is not. Each person
   // has a share of the lookups; an admin is bounded by the whole budget only.

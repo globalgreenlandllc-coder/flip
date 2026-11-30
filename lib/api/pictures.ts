@@ -152,7 +152,8 @@ export interface PictureDeps {
   storage(): PictureStorage | null;
   settings(): PictureSettings | null;
   usage: PictureStore;
-  limits(): PictureLimits;
+  /** The picture limits of this person: the free plan's, or their paid plan's in its own billing month (lib/billing/allowance.ts). */
+  limits(userId: string): PictureLimits | Promise<PictureLimits>;
   draw(settings: PictureSettings, photo: Uint8Array, prompt: string, size: string): Promise<DrawResult>;
   pausedUntil(now: Date): Promise<Date | null>;
   pause(now: Date, reason: string): Promise<void>;
@@ -214,9 +215,10 @@ export function createPictureHandler(deps: PictureDeps) {
     deps.later(() => deps.cleanup(userId, now).catch((err) => console.error("[pictures] cleanup failed", err instanceof Error ? err.name : err)));
 
     const kind: PictureKind = input.mode === "stage" ? "stage" : "picture";
-    const gate = await admitPicture(deps.usage, deps.limits(), { userId, kind, at: now });
+    const limits = await deps.limits(userId);
+    const gate = await admitPicture(deps.usage, limits, { userId, kind, at: now });
     if (!gate.ok) {
-      const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+      const allowance = await pictureAllowance(deps.usage, limits, userId, now).catch(() => null);
       return json({ error: gate.message, limit: gate.reason, allowance }, 429, { "retry-after": String(gate.retryAfterSeconds) });
     }
 
@@ -226,7 +228,7 @@ export function createPictureHandler(deps: PictureDeps) {
       if (drawn.kind === "unknown") {
         // It may have been drawn and charged for (a timeout, or an answer with no picture): it counts, and the person is told.
         await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, ms: drawn.ms }).catch(() => {});
-        const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+        const allowance = await pictureAllowance(deps.usage, limits, userId, now).catch(() => null);
         return json({ error: "The picture service took too long or sent no picture back. It may still have charged for the drawing, so this try counts toward your month.", allowance, again: true }, 502);
       }
       if (drawn.kind === "refused") {
@@ -248,7 +250,7 @@ export function createPictureHandler(deps: PictureDeps) {
     } catch {
       // Drawn and paid for, but not something RenoFlip can show: it counts, and the person is told.
       await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
-      const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+      const allowance = await pictureAllowance(deps.usage, limits, userId, now).catch(() => null);
       return json({ error: "The picture came back in a form RenoFlip cannot show. The picture service charged for it, so this try counts toward your month.", allowance, again: true }, 502);
     }
 
@@ -262,13 +264,13 @@ export function createPictureHandler(deps: PictureDeps) {
       await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
       await storage.del(pictureKeys(userId, id)).catch(() => {});
       console.error("[pictures] could not keep the picture", err instanceof Error ? err.name : err);
-      const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+      const allowance = await pictureAllowance(deps.usage, limits, userId, now).catch(() => null);
       return json({ error: "The picture was drawn but could not be kept. The picture service charged for it, so this try counts toward your month.", allowance, again: true }, 502);
     }
     await deps.usage.finish(gate.runId, { status: "ok", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
 
     const attached = input.dealId ? await deps.attachToDeal(userId, input.dealId, ref).catch(() => false) : false;
-    const allowance: PictureAllowance | null = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => allowanceOf(deps.limits(), { picture: 0, stage: 0 }, now));
+    const allowance: PictureAllowance | null = await pictureAllowance(deps.usage, limits, userId, now).catch(() => allowanceOf(limits, { picture: 0, stage: 0 }, now));
     return json({ picture: ref, attached, allowance });
   };
 }
@@ -353,7 +355,8 @@ export interface PictureRecentDeps {
   now(): Date;
   storage(): PictureStorage | null;
   usage: PictureStore;
-  limits(): PictureLimits;
+  /** This person's picture limits, as the drawing asks them (the free plan's, or their paid plan's). */
+  limits(userId: string): PictureLimits | Promise<PictureLimits>;
   cap?: PictureAskCap;
 }
 
@@ -408,7 +411,9 @@ export function createPictureRecentHandler(deps: PictureRecentDeps) {
       console.error("[pictures] could not list pictures", err instanceof Error ? err.name : err);
       return json({ error: "Your pictures could not be read just now." }, 503);
     }
-    const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+    const allowance = await Promise.resolve(deps.limits(userId))
+      .then((limits) => pictureAllowance(deps.usage, limits, userId, now))
+      .catch(() => null);
     const drawing = deps.usage.drawingNow ? await deps.usage.drawingNow({ userId, since: new Date(now.getTime() - STILL_DRAWING_SECONDS * 1000) }).catch(() => null) : null;
     return json({ pictures, allowance, drawing });
   };

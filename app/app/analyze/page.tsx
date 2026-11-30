@@ -1,9 +1,8 @@
 import { auth } from "@clerk/nextjs/server";
 import { Analyzer } from "@/components/analyzer";
 import { prefillFromParams } from "@/lib/listing/prefill";
-import { limitsFor, limitsFromEnv, usageSummary, type UsageSummary } from "@/lib/usage/limits";
-import { isAdminId } from "@/lib/admin/who";
-import { prismaUsageStore } from "@/lib/usage/prisma-store";
+import type { UsageSummary } from "@/lib/usage/limits";
+import { myUsage } from "@/lib/billing/me";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import { Icon } from "@/components/ui/icon";
 import { NumbersNudge } from "@/components/numbers/nudge";
@@ -16,7 +15,7 @@ export const dynamic = "force-dynamic";
 /** Where this person's month stands. A database that cannot say is no reason to not show the page. */
 async function monthSoFar(userId: string): Promise<UsageSummary | null> {
   try {
-    return await usageSummary(prismaUsageStore, limitsFor(limitsFromEnv(), await isAdminId(userId)), userId, new Date());
+    return await myUsage(userId);
   } catch (err) {
     console.error("[app] could not read usage", err);
     return null;
