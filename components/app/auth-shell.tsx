@@ -1,78 +1,64 @@
-import Link from "next/link";
 import { Logo } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
-import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
 import { rentcastFromEnv } from "@/lib/data/house-data";
+import { picturesSetUp } from "@/lib/pictures/enabled";
 import { siteWords } from "@/lib/site";
-
-const TARGET = DEFAULT_DEAL_TERMS.targetProfit.toLocaleString("en-US");
-
-/** Three plain points, true of this deployment: sold homes come from public records only where real sold prices are connected. */
-const points = (realSales: boolean) => [
-  "The most you can offer for a $" + TARGET + " profit",
-  "A renovation plan read from the listing's photos, room by room",
-  realSales ? "What homes like it sold for, from public records, every sale listed" : "The cash you need, and what is left after every cost",
-];
-
-/** How the Clerk form sits in the shell: no card of its own, no title of its own, no second "sign up" link. */
-export const CLERK_IN_SHELL = {
-  elements: { rootBox: "w-full", cardBox: "w-full shadow-none", headerTitle: "hidden", headerSubtitle: "hidden", footerAction: "hidden" },
-};
+import { ESTIMATES_LINE, LEGAL_PAGES, authPoints } from "@/lib/auth/copy";
+import { AuthPanel, type AuthPanelProps } from "./auth-panel";
+import { AuthPreview } from "./auth-preview";
 
 /**
- * Sign-in and sign-up, in the light edition's palette (the design has no sign-in screen of its own): the headline and
- * three plain points on the left, the form in a white card on the right.
+ * Sign-in and sign-up: the front door. The form on a white page (components/app/auth-panel.tsx), and beside it, on
+ * the design's dark ink, what a person gets: a sample result that reads the way a result reads (components/app/
+ * auth-preview.tsx, the landing page's own sample, worked out by the engine and marked SAMPLE DATA) and the three
+ * things RenoFlip does (lib/auth/copy.ts), each said only where this deployment does it.
+ *
+ * On a phone the form comes first, at the top of the screen, and the dark panel after it.
  */
-export function AuthShell({ title, subtitle, children, swap }: { title: string; subtitle: string; children: React.ReactNode; swap: { text: string; href: string; label: string } }) {
-  // The headline and the points say only what this deployment does (lib/site.ts): no deal finder and no public
-  // records without real sold prices.
-  const realSales = rentcastFromEnv() !== null;
-  const [first, second] = siteWords(realSales).lines;
+export function AuthShell(props: Omit<AuthPanelProps, "legal">) {
+  // The headline and the points say only what this deployment does (lib/site.ts): no deal finder without real sold
+  // prices, no pictures where they are not set up.
+  const deployment = { finder: rentcastFromEnv() !== null, pictures: picturesSetUp() };
+  const [first, second] = siteWords(deployment.finder).lines;
   return (
-    <div className="grid flex-1 grid-cols-1 bg-[#f7f8fa] text-[#141820] lg:grid-cols-[1.05fr_1fr]">
-      <aside className="hidden border-r border-[#dfe3e8] lg:flex lg:flex-col lg:justify-between lg:p-12">
-        <Logo />
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#5d6574]">For house flippers, contractors and small investors</p>
-          <p className="mt-5 text-[56px] font-bold leading-[1.04] tracking-[-0.065em]">
+    <div className="grid flex-1 grid-cols-1 bg-white text-[#141820] lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)]" data-auth-shell>
+      <main className="order-1 flex flex-col items-center px-5 pb-12 pt-6 sm:px-8 lg:order-2 lg:justify-center lg:py-12">
+        <div className="mb-6 w-full max-w-[400px] lg:hidden">
+          <Logo />
+        </div>
+        <AuthPanel {...props} legal={LEGAL_PAGES} />
+      </main>
+
+      <aside className="on-night order-2 flex flex-col gap-9 bg-ink-950 px-5 py-10 text-white sm:px-8 lg:order-1 lg:justify-between lg:gap-7 lg:px-12 lg:py-8" aria-label="What RenoFlip does" data-auth-aside>
+        <div className="hidden lg:block">
+          <Logo tone="light" />
+        </div>
+        <div className="mx-auto w-full max-w-[400px] lg:mx-0 lg:max-w-[520px]">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#aab2c0]">For house flippers, contractors and small investors</p>
+          <p className="mt-4 text-[34px] font-bold leading-[1.05] tracking-[-0.055em] lg:text-[42px] xl:text-[46px]" data-auth-headline>
             {first}
             <br />
-            <span className="text-[#7a818d]">{second}</span>
+            <span className="text-[#8f98a8]">{second}</span>
           </p>
-          <ul className="mt-9 space-y-3.5 text-[15px] text-[#3d4452]">
-            {points(realSales).map((t) => (
-              <li key={t} className="flex gap-3">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-orange text-[#111416]">
-                  <Icon name="check" className="h-3.5 w-3.5" strokeWidth={2.4} />
+          <div className="mt-7">
+            <AuthPreview />
+          </div>
+          <ul className="mt-6 grid grid-cols-1 gap-3 text-sm" data-auth-points>
+            {authPoints(deployment).map((p) => (
+              <li key={p.title} className="flex gap-3.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-white/[0.08] text-orange">
+                  <Icon name={p.icon} className="h-[18px] w-[18px]" />
                 </span>
-                {t}
+                <span className="min-w-0">
+                  <strong className="block font-bold text-white">{p.title}</strong>
+                  <span className="mt-0.5 block leading-relaxed text-[#b7bfcc]">{p.text}</span>
+                </span>
               </li>
             ))}
           </ul>
         </div>
-        <p className="text-sm text-[#596170]">Estimates, not appraisals. Free to start, no card.</p>
+        <p className="mx-auto w-full max-w-[400px] text-sm text-[#8f98a8] lg:mx-0 lg:max-w-none">{ESTIMATES_LINE}</p>
       </aside>
-      <main className="flex flex-col items-center justify-center px-5 py-12 sm:px-8">
-        <div className="mb-8 lg:hidden">
-          <Logo />
-        </div>
-        <div className="w-full max-w-sm">
-          <h1 className="text-[30px] font-bold tracking-[-0.045em]">{title}</h1>
-          <p className="mb-6 mt-1.5 text-[#596170]">{subtitle}</p>
-          {children}
-          <p className="mt-6 text-center text-sm text-[#596170]">
-            {swap.text}{" "}
-            <Link href={swap.href} className="font-bold text-[#b9411d] hover:underline" data-auth-swap>
-              {swap.label}
-            </Link>
-          </p>
-          <p className="mt-8 text-center text-xs text-[#626a77]">
-            <Link href="/" className="hover:text-[#141820]">
-              Back to RenoFlip&apos;s home page
-            </Link>
-          </p>
-        </div>
-      </main>
     </div>
   );
 }

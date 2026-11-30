@@ -439,3 +439,12 @@ export function StrategyChooser() {
     </div>
   );
 }
+
+/**
+ * The sample where it starts (the asking price, the market-ready level, no crew discount), for the sign-in pages'
+ * preview (components/app/auth-preview.tsx): its figures are these and no others, so the two cannot disagree.
+ */
+export function sampleAtStart(): { asking: number; target: number; months: number; deal: DealResult; standing: Standing } {
+  const s = scenario(ASKING, STRATEGIES[1], false);
+  return { asking: ASKING, target: s.target, months: s.strategy.months, deal: s.deal, standing: s.standing };
+}
