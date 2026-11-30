@@ -29,11 +29,12 @@ export const TOOLS: Item[] = [
   // How the person pays for a flip and what it costs them to buy, hold and sell (lib/numbers).
   { href: "/app/numbers", label: "My numbers", icon: "sliders" },
   { href: "/app/extension", label: "Browser button", icon: "puzzle" },
+  { href: "/app/billing", label: "Plan & billing", icon: "layers" },
 ];
 /**
  * Shown only to an admin (lib/admin/access.ts). It opens the live Traffic view (who is on the site, on a map,
  * refreshed every 15 seconds): the owner's ask of 2026-11-30, who had not found it behind the statistics. The
- * statistics (/app/admin) are its second tab, and keep this item lit.
+ * statistics (/app/admin) and the other admin views are its tabs, and keep this item lit.
  */
 export const ADMIN: Item[] = [{ href: "/app/admin/traffic", label: "Admin", icon: "chart", also: ["/app/admin"] }];
 
@@ -43,10 +44,13 @@ const isActive = (item: Item, pathname: string) =>
 /** What the top bar calls the page you are on. */
 export function pageName(pathname: string): string {
   if (/^\/app\/deals\/[^/]+$/.test(pathname)) return "Deal";
-  // Both of the admin's views keep the rail's Admin item lit; the top bar says which view it is.
+  // All the admin's views keep the rail's Admin item lit; the top bar says which view it is.
   if (pathname === "/app/admin/traffic") return "Admin · Traffic";
   if (pathname === "/app/admin") return "Admin · Statistics";
   if (pathname === "/app/admin/prices") return "Admin · Renovation prices";
+  if (pathname === "/app/admin/payments") return "Admin · Payments";
+  if (pathname === "/app/admin/plans") return "Admin · Plans & limits";
+  if (pathname.startsWith("/app/billing")) return "Plan & billing";
   const item = [...WORKSPACE, ...TOOLS, ...ADMIN].find((i) => isActive(i, pathname));
   return item?.label ?? "Workspace";
 }

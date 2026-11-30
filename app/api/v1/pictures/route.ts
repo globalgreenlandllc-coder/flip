@@ -7,7 +7,7 @@ import { drawPicture, pictureSettings } from "@/lib/pictures/openai";
 import { pausePictures, picturesPausedUntil } from "@/lib/pictures/pause";
 import { pictureStorage } from "@/lib/pictures/storage";
 import { countPictureAsk, sweepPictureAskCounts } from "@/lib/pictures/listing-photo-store";
-import { pictureLimitsFromEnv } from "@/lib/usage/pictures";
+import { myPlan } from "@/lib/billing/me";
 import { prismaPictureStore } from "@/lib/usage/pictures-store";
 
 // The picture service takes about 8 seconds; a slow answer is cut off at 40 (lib/pictures/openai.ts), leaving 20 of
@@ -21,7 +21,8 @@ export const POST = createPictureHandler({
   storage: () => pictureStorage(),
   settings: () => pictureSettings(),
   usage: prismaPictureStore,
-  limits: () => pictureLimitsFromEnv(),
+  // The free plan's pictures, or a subscriber's in their own billing month (lib/billing/allowance.ts).
+  limits: async (userId) => (await myPlan(userId)).pictures,
   draw: (settings, photo, prompt, size) => drawPicture(settings, photo, prompt, size),
   pausedUntil: picturesPausedUntil,
   pause: pausePictures,
@@ -42,7 +43,8 @@ const recent = createPictureRecentHandler({
   now: () => new Date(),
   storage: () => pictureStorage(),
   usage: prismaPictureStore,
-  limits: () => pictureLimitsFromEnv(),
+  // The same limits the drawing counts with: the free plan's, or a subscriber's in their own billing month.
+  limits: async (userId) => (await myPlan(userId)).pictures,
   cap,
 });
 export const GET = (req: Request) => recent(req);

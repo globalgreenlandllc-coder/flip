@@ -501,7 +501,14 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
             {usage && (
               <p data-usage className={`-mt-2 text-center text-xs ${usage.used >= usage.limit ? "font-medium text-pass" : "text-ink-500"}`}>
                 {usage.used} of {usage.limit} analyses used this month
+                {usage.credits ? ` · ${usage.credits} report credit${usage.credits === 1 ? "" : "s"} left` : ""}
               </p>
+            )}
+            {/* The month is spent and something is on sale to this person (lib/billing/allowance.ts offersFor): where to get more. */}
+            {usage?.offers && usage.used >= usage.limit && !usage.credits && (
+              <Link href={usage.offers.href} className="-mt-2 text-center text-xs font-semibold text-ink-900 underline underline-offset-2" data-usage-offer>
+                Get more analyses{usage.offers.test ? " (test mode)" : ""}
+              </Link>
             )}
           </div>
         </div>

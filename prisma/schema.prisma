@@ -189,3 +189,133 @@ model RenovationPriceChange {
 
   @@index([rowId, createdAt])
 }
+
+/// A plan number or price an admin has set (lib/plans/settings.ts has the keys, the defaults and the bounds). A key
+/// that is not here falls back to the project's setting where one exists (FLIP_MONTHLY_ANALYSES…), then to the code's
+/// default. Read through lib/plans/store.ts, which remembers the answer for half a minute.
+model PlanSetting {
+  key       String   @id
+  /// JSON: a whole number, or true / false.
+  value     String
+  updatedAt DateTime @default(now())
+  /// The admin's account (Clerk user id).
+  updatedBy String
+}
+
+/// Every change of a plan number or price: who, when, what it was and what it became. Shown on Admin → Plans & limits.
+model PlanSettingChange {
+  id       String   @id @default(cuid())
+  at       DateTime @default(now())
+  key      String
+  /// What was in force before (JSON), whether saved, set on the project or the code's default.
+  oldValue String
+  newValue String
+  byUserId String
+  /// The admin's name as the sign-in service gave it, for the page.
+  byName   String?
+
+  @@index([at])
+}
+
+/// A person's customer at Stripe. `mode` is "test" or "live": a customer made with a test key does not exist for a
+/// live key, so each mode has its own.
+model BillingCustomer {
+  userId           String
+  mode             String
+  stripeCustomerId String   @unique
+  createdAt        DateTime @default(now())
+
+  @@id([userId, mode])
+}
+
+/// The Stripe products and prices RenoFlip has made, one per mode, kind ("plan" or "report") and amount. A Stripe
+/// price never changes: a new amount is a new price, and people already subscribed keep theirs.
+model BillingPrice {
+  id              String   @id @default(cuid())
+  mode            String
+  kind            String
+  amountCents     Int
+  stripeProductId String
+  stripePriceId   String   @unique
+  createdAt       DateTime @default(now())
+
+  @@unique([mode, kind, amountCents])
+}
+
+/// A monthly plan, as Stripe's events describe it (lib/billing/webhook.ts is the only writer). Access follows
+/// `status` (lib/billing/rules.ts says which count) within the period, unless it was taken back for that period.
+model BillingSubscription {
+  id                   String    @id @default(cuid())
+  userId               String
+  mode                 String
+  stripeSubscriptionId String    @unique
+  stripeCustomerId     String
+  status               String
+  stripePriceId        String?
+  /// What the person pays each month, in cents: the price they signed up at.
+  priceCents           Int?
+  periodStart          DateTime
+  periodEnd            DateTime
+  cancelAtPeriodEnd    Boolean   @default(false)
+  /// Access taken back at once (a full refund, a dispute): it holds for the period this moment falls in.
+  revokedAt            DateTime?
+  /// "refund" or "dispute".
+  revokedFor           String?
+  lastPaymentFailedAt  DateTime?
+  /// When Stripe made the newest event applied here: an older one arriving late changes nothing.
+  eventAt              DateTime
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @default(now())
+
+  @@index([userId, mode])
+  @@index([stripeCustomerId])
+}
+
+/// A single report bought: `credits` full analyses, used after the person's own month is spent, oldest purchase first.
+model BillingPurchase {
+  id                    String    @id @default(cuid())
+  userId                String
+  mode                  String
+  /// "report"
+  kind                  String
+  credits               Int
+  used                  Int       @default(0)
+  amountCents           Int
+  /// "paid" | "refunded" | "disputed"
+  status                String
+  stripeSessionId       String    @unique
+  stripePaymentIntentId String?   @unique
+  createdAt             DateTime  @default(now())
+  /// Credits not used by then are gone (twelve months after the purchase).
+  expiresAt             DateTime
+  endedAt               DateTime?
+
+  @@index([userId, mode, status])
+}
+
+/// Which run used which report credit (the run is a UsageRun row; that table is not changed). A run that ends without
+/// the AI having answered gives its credit back: `returned`.
+model BillingCreditUse {
+  runId      String   @id
+  purchaseId String
+  userId     String
+  /// The run's own time.
+  at         DateTime
+  returned   Boolean  @default(false)
+
+  @@index([userId, at])
+  @@index([purchaseId])
+}
+
+/// Each Stripe event handled, by Stripe's own id: an event delivered twice is applied once.
+model BillingEvent {
+  id            String   @id
+  type          String
+  mode          String
+  stripeCreated DateTime
+  processedAt   DateTime @default(now())
+  /// "applied", or "ignored" (nothing of RenoFlip's in it).
+  outcome       String
+
+  @@index([processedAt])
+}

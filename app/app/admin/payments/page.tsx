@@ -1,0 +1,173 @@
+import { headers } from "next/headers";
+import { notFound } from "next/navigation";
+import { AdminSwitch } from "@/components/admin/admin-switch";
+import { CheckButton, SellingSwitch } from "@/components/admin/payments-controls";
+import { adminUser } from "@/lib/admin/me";
+import { billingFigures } from "@/lib/billing/prisma-store";
+import { siteOrigins } from "@/lib/billing/rules";
+import { squareConfig } from "@/lib/billing/square";
+import { keyLooksWrong, stripeConfig } from "@/lib/billing/stripe";
+import { HANDLED_EVENTS } from "@/lib/billing/webhook";
+import { effectWords } from "@/lib/plans/settings";
+import { planSettings } from "@/lib/plans/store";
+import { checkSquareAction, checkStripeAction, setSellingAction } from "./actions";
+
+export const metadata = { title: "Admin · Payments" };
+export const dynamic = "force-dynamic";
+
+function Row({ label, value, tone = "plain", name }: { label: string; value: string; tone?: "plain" | "good" | "bad" | "thin"; name: string }) {
+  const colour = tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : tone === "thin" ? "text-thin" : "text-ink-900";
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5 py-2.5" data-pay-row={name}>
+      <dt className="text-sm text-ink-500">{label}</dt>
+      <dd className={`text-sm font-semibold ${colour}`}>{value}</dd>
+    </div>
+  );
+}
+
+const ago = (at: Date, now: Date) => {
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  return `${Math.round(hours / 24)} days ago`;
+};
+
+/**
+ * Payments, for the people who run the site (the owner's ask of 2026-11-30): is Stripe connected and in which mode,
+ * does it answer, did its events arrive, what is sold; the same for Square, through which nothing is sold yet; and the
+ * one switch that puts the plans on sale. No key or token is ever shown here: they live in the project's settings.
+ */
+export default async function PaymentsAdminPage() {
+  if (!(await adminUser())) notFound();
+  const now = new Date();
+  const [settings, h] = await Promise.all([planSettings({ fresh: true }), headers()]);
+  const stripe = stripeConfig();
+  const square = squareConfig();
+  const figures = stripe
+    ? await billingFigures(stripe.mode, now).catch((err: unknown) => {
+        console.error("[admin] the payment figures could not be read", err instanceof Error ? err.name : err);
+        return null;
+      })
+    : null;
+  // Where Stripe is to send its events: this site's own main address (never taken from the request when the site knows its own).
+  const host = h.get("host");
+  const site = siteOrigins()[0] ?? (host ? `${host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https"}://${host}` : "https://your-site");
+  const webhook = `${site}/api/billing/stripe-webhook`;
+  const who = !stripe
+    ? "Nothing can be bought: no Stripe key is connected."
+    : stripe.mode === "test"
+      ? "A TEST key is connected: only admins see buy buttons, marked test mode, and no real money moves, whatever this switch says."
+      : settings.selling
+        ? "A LIVE key is connected and selling is on: everyone sees the buy buttons and pays real money."
+        : "A LIVE key is connected and selling is off: only admins see buy buttons, and what they pay is real money.";
+
+  return (
+    <div className="flex min-w-0 flex-col gap-7" data-admin-payments>
+      <AdminSwitch on="payments" />
+      <div className="min-w-0">
+        <p className="kicker text-ink-500">Owner · Payments</p>
+        <h1 className="mt-5 text-[40px] font-bold leading-[1.02] tracking-[-0.055em] text-ink-950 sm:text-[52px]">
+          Who takes the money.
+          <br />
+          <span className="text-[#7d878c]">Is it connected.</span>
+        </h1>
+        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ink-500">Stripe takes payments for RenoFlip. Square is checked here too, and nothing is sold through it yet. The keys themselves are kept in the project&apos;s settings on Vercel and are never shown on this page.</p>
+      </div>
+
+      <section className="card flex flex-col gap-4 p-5 sm:p-7" data-selling-card>
+        <h2 className="text-[17px] font-bold tracking-tight text-ink-900">Selling</h2>
+        <p className="max-w-3xl text-sm leading-relaxed text-ink-700" data-selling-who>
+          {who}
+        </p>
+        <SellingSwitch on={settings.selling} set={setSellingAction} turnOn={`${effectWords("selling", false, true)} Before you do, with a live key: the Terms, Privacy and refund pages must exist, and the landing page must still say the resale estimate has not been measured against completed flips.`} turnOff={effectWords("selling", true, false)} />
+      </section>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <section className="card flex min-w-0 flex-col gap-4 p-5 sm:p-7" data-pay-card="stripe">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[17px] font-bold tracking-tight text-ink-900">Stripe</h2>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${!stripe ? "bg-ink-100 text-ink-700" : stripe.mode === "live" ? "bg-good-soft text-good" : "bg-amber-50 text-amber-900"}`} data-stripe-mode>
+              {!stripe ? "Not connected" : stripe.standIn ? "STAND-IN (not Stripe)" : stripe.mode === "live" ? "LIVE mode" : "TEST mode"}
+            </span>
+          </div>
+          {stripe?.standIn && (
+            <p className="rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-sm font-semibold text-bad" data-stand-in>
+              STRIPE_API_BASE points at a stand-in on this machine ({stripe.standIn.host}:{stripe.standIn.port}). This is a test set-up, not Stripe.
+            </p>
+          )}
+          {stripe?.baseIgnored && (
+            <p className="rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-sm font-semibold text-bad" data-base-ignored>
+              STRIPE_API_BASE is set on the project and was IGNORED: it is honoured only with a test key and an address on the server itself. Remove it from the project&apos;s settings.
+            </p>
+          )}
+          <dl className="divide-y divide-ink-100">
+            <Row name="key" label="Secret key (STRIPE_SECRET_KEY)" value={stripe ? `Set, a ${stripe.mode} key` : keyLooksWrong() ? "Set, but it is not a Stripe secret key (it starts with sk_test_ or sk_live_)" : "Not set"} tone={stripe ? "good" : keyLooksWrong() ? "bad" : "plain"} />
+            <Row name="webhook" label="Webhook signing secret (STRIPE_WEBHOOK_SECRET)" value={stripe?.webhookSecret ? "Set" : "Not set"} tone={stripe?.webhookSecret ? "good" : stripe ? "bad" : "plain"} />
+            <Row name="last-event" label="Last event from Stripe" value={!stripe ? "—" : figures === null ? "Could not be read" : figures.lastEvent ? `${figures.lastEvent.type}, ${ago(figures.lastEvent.at, now)} (${figures.lastEvent.outcome})` : "None yet"} tone={stripe && figures && !figures.lastEvent ? "thin" : "plain"} />
+            <Row name="subscribers" label="On the monthly plan now" value={figures ? String(figures.subscribers) : "—"} />
+            <Row name="reports" label="Reports sold" value={figures ? `${figures.reportsSold} in all · ${figures.reportsThisMonth} this month` : "—"} />
+          </dl>
+          <CheckButton name="stripe" check={checkStripeAction} />
+          <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-steps="stripe">
+            <summary className="cursor-pointer font-semibold text-ink-900">How to connect Stripe (test mode first)</summary>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed">
+              <li>Sign in at dashboard.stripe.com. Use an account for RenoFlip alone, or make a new one under your login (the account menu, top left, then New account): a Stripe account shared with another product sends that product&apos;s events here too (they are ignored, but it is cleaner apart).</li>
+              <li>Switch the dashboard to <b>Test mode</b> (a sandbox). Open Developers → API keys and copy the <b>Secret key</b> (it starts with sk_test_).</li>
+              <li>In Vercel, open the project → Settings → Environment Variables → Add: name <code>STRIPE_SECRET_KEY</code>, the key as its value, for <b>Production</b> only.</li>
+              <li>
+                Back in Stripe: Developers → Webhooks → Add endpoint. The endpoint URL is <code className="break-all" data-webhook-url>{webhook}</code>. Tick these events:
+                <span className="mt-1 block break-words font-mono text-xs" data-webhook-events>{HANDLED_EVENTS.join(", ")}</span>
+              </li>
+              <li>Open the endpoint you just made and reveal its <b>Signing secret</b> (it starts with whsec_). In Vercel add <code>STRIPE_WEBHOOK_SECRET</code> with that value, Production only.</li>
+              <li>In Vercel press Redeploy. Then come back here and press Check connection.</li>
+              <li>Try it: open Plan &amp; billing, buy a report with the test card 4242 4242 4242 4242 (any future date, any code). &quot;Last event from Stripe&quot; here should change within seconds.</li>
+              <li>In Stripe, Settings → Billing → Customer portal: press Save once, so &quot;Manage billing&quot; can open (card, invoices, cancel).</li>
+            </ol>
+          </details>
+          <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-steps="live">
+            <summary className="cursor-pointer font-semibold text-ink-900">How to go live later</summary>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed">
+              <li>Finish Stripe&apos;s own account set-up (business details, bank account) until Check connection says charges are enabled.</li>
+              <li>Publish the Terms, Privacy and refund pages. Decide about sales tax (Stripe Tax is not switched on by RenoFlip).</li>
+              <li>In Stripe, leave Test mode. Copy the live Secret key (sk_live_), add a webhook endpoint with the same URL and events in live mode, and copy its signing secret.</li>
+              <li>In Vercel, replace the values of <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> with the live ones, and Redeploy. Save the live Customer portal settings in Stripe once.</li>
+              <li>Buy one report yourself with a real card and refund it in Stripe: the credit should appear, then be taken back.</li>
+              <li>Switch Selling on, above. Test-mode purchases do not carry over to live mode.</li>
+            </ol>
+          </details>
+        </section>
+
+        <section className="card flex min-w-0 flex-col gap-4 p-5 sm:p-7" data-pay-card="square">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[17px] font-bold tracking-tight text-ink-900">Square</h2>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${square ? "bg-amber-50 text-amber-900" : "bg-ink-100 text-ink-700"}`} data-square-mode>
+              {!square ? "Not connected" : square.standIn ? "STAND-IN (not Square)" : square.environment === "sandbox" ? "Sandbox" : "Production"}
+            </span>
+          </div>
+          <p className="rounded-lg border border-ink-200 bg-[#f6f7f3] px-3 py-2 text-sm font-semibold text-ink-900" data-square-not-built>
+            Taking payments through Square is not built yet. Stripe takes payments today.
+          </p>
+          {square?.baseIgnored && (
+            <p className="rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-sm font-semibold text-bad">SQUARE_API_BASE is set on the project and was IGNORED. Remove it from the project&apos;s settings.</p>
+          )}
+          <dl className="divide-y divide-ink-100">
+            <Row name="square-token" label="Access token (SQUARE_ACCESS_TOKEN)" value={square ? "Set" : "Not set"} tone={square ? "good" : "plain"} />
+            <Row name="square-env" label="Environment (SQUARE_ENVIRONMENT)" value={square ? square.environment : "—"} />
+          </dl>
+          <CheckButton name="square" check={checkSquareAction} />
+          <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-steps="square">
+            <summary className="cursor-pointer font-semibold text-ink-900">How to connect Square (for the check only)</summary>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed">
+              <li>Sign in at developer.squareup.com and open (or create) an application for RenoFlip.</li>
+              <li>Open its Credentials page. For a first try use the <b>Sandbox</b> tab and copy the Sandbox access token; for your real business use the Production tab.</li>
+              <li>In Vercel add <code>SQUARE_ACCESS_TOKEN</code> with the token, Production only. For a sandbox token also add <code>SQUARE_ENVIRONMENT</code> with the value <code>sandbox</code>.</li>
+              <li>Redeploy, then press Check connection here: it lists your business and locations, and changes nothing.</li>
+            </ol>
+          </details>
+        </section>
+      </div>
+    </div>
+  );
+}

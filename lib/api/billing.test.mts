@@ -1,0 +1,209 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import Stripe from "stripe";
+import { resolveSettings } from "../plans/settings.ts";
+import { MemoryBillingStore } from "../billing/store.ts";
+import type { Gateway, StripeConfig } from "../billing/stripe.ts";
+import { APP_MARK, type StripeEvent } from "../billing/webhook.ts";
+import { createCheckoutHandler, createPortalHandler, createStatusHandler, createWebhookHandler, type BillingApiDeps } from "./billing.ts";
+
+const T = new Date("2026-12-10T12:00:00Z");
+const SITE = "https://www.example-flip.app";
+const SECRET = "whsec_test_secret";
+const stripe = new Stripe("sk_test_unit", { maxNetworkRetries: 0 });
+const config = (mode: "test" | "live" = "test", webhookSecret: string | null = SECRET): StripeConfig => ({ key: `sk_${mode}_unit`, mode, webhookSecret, standIn: null, baseIgnored: false });
+
+function gateway() {
+  const sessions: unknown[] = [];
+  const g: Gateway = {
+    createCustomer: async (p) => `cus_${p.userId}`,
+    createProduct: async (p) => `prod_${p.kind}`,
+    createPrice: async (p) => `price_${p.kind}_${p.amountCents}`,
+    createCheckout: async (p) => (sessions.push(p), { id: "cs_test_1", url: "https://checkout.stripe.test/pay/1" }),
+    createPortal: async () => "https://billing.stripe.test/session/1",
+    account: async () => ({ name: "Test", chargesEnabled: true, detailsSubmitted: true }),
+    customerOfCharge: async () => null,
+    cancelSubscription: async () => {},
+    subscription: async () => ({}),
+  };
+  return { g, sessions };
+}
+
+function api(over: Partial<BillingApiDeps> & { who?: string | null; admin?: boolean; mode?: "test" | "live" | null; selling?: boolean } = {}) {
+  const store = new MemoryBillingStore();
+  const { g, sessions } = gateway();
+  const deps: BillingApiDeps = {
+    userId: async () => (over.who === undefined ? "ann" : over.who),
+    email: async () => "ann@people.test",
+    isAdmin: async () => over.admin ?? false,
+    config: () => (over.mode === null ? null : config(over.mode ?? "test")),
+    settings: async () => resolveSettings({ selling: over.selling ?? false }, {}),
+    store,
+    gateway: () => g,
+    missing: () => false,
+    problem: () => ({ status: 500, code: null, message: "Stripe refused the request." }),
+    usage: async () => ({ used: 1, limit: 5, resetsOn: "2027-01-01" }),
+    env: () => ({ VERCEL_PROJECT_PRODUCTION_URL: "www.example-flip.app" }),
+    now: () => T,
+    ...over,
+  };
+  return { deps, store, sessions };
+}
+const post = (path: string, body: unknown, origin: string | null = SITE) => new Request(`${SITE}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
+const said = async (res: Response) => ({ status: res.status, body: (await res.json()) as Record<string, unknown> });
+
+test("checkout: only a signed-in person, from the site itself, to whom something is on sale", async () => {
+  // Signed out.
+  assert.deepEqual(await said(await createCheckoutHandler(api({ who: null }).deps)(post("/api/v1/billing/checkout", { kind: "report" }))), { status: 401, body: { error: "Sign in to use the API." } });
+  // A test key: an admin may, nobody else, whatever the selling switch says.
+  for (const selling of [false, true]) {
+    const stranger = api({ admin: false, selling });
+    assert.deepEqual(await said(await createCheckoutHandler(stranger.deps)(post("/api/v1/billing/checkout", { kind: "report" }))), { status: 403, body: { error: "Nothing is on sale yet." } });
+    assert.equal(stranger.sessions.length, 0);
+  }
+  const admin = api({ admin: true });
+  assert.deepEqual(await said(await createCheckoutHandler(admin.deps)(post("/api/v1/billing/checkout", { kind: "report" }))), { status: 200, body: { url: "https://checkout.stripe.test/pay/1", test: true } });
+  // An address that is in the admins' list but not verified is not an admin's (isAdmin answers false for it): refused the same way.
+  assert.equal((await createCheckoutHandler(api({ admin: false }).deps)(post("/api/v1/billing/checkout", { kind: "plan" }))).status, 403);
+  // A live key: closed to everyone but admins until the owner's switch is on, then open to all.
+  assert.equal((await createCheckoutHandler(api({ mode: "live", selling: false, admin: false }).deps)(post("/api/v1/billing/checkout", { kind: "plan" }))).status, 403);
+  assert.equal((await createCheckoutHandler(api({ mode: "live", selling: false, admin: true }).deps)(post("/api/v1/billing/checkout", { kind: "plan" }))).status, 200);
+  const open = api({ mode: "live", selling: true, admin: false });
+  assert.deepEqual(await said(await createCheckoutHandler(open.deps)(post("/api/v1/billing/checkout", { kind: "plan" }))), { status: 200, body: { url: "https://checkout.stripe.test/pay/1", test: false } });
+  // No key: nothing to buy with.
+  assert.equal((await createCheckoutHandler(api({ mode: null, admin: true }).deps)(post("/api/v1/billing/checkout", { kind: "plan" }))).status, 503);
+});
+
+test("checkout: a request from another site's page is refused, and the return address is always the site's own", async () => {
+  const open = api({ mode: "live", selling: true });
+  const handler = createCheckoutHandler(open.deps);
+  for (const origin of ["https://evil.example", "https://www.example-flip.app.evil.example", "http://www.example-flip.app", null]) {
+    assert.deepEqual(await said(await handler(post("/api/v1/billing/checkout", { kind: "report" }, origin))), { status: 403, body: { error: "Open RenoFlip at its own address to do this." } }, String(origin));
+  }
+  assert.equal(open.sessions.length, 0);
+  // The request's own URL (a Host header anyone can send) is not what the return address is built from.
+  const res = await handler(new Request("https://evil.example/api/v1/billing/checkout", { method: "POST", headers: { "content-type": "application/json", origin: SITE }, body: JSON.stringify({ kind: "report" }) }));
+  assert.equal(res.status, 200);
+  const session = open.sessions[0] as { successUrl: string; cancelUrl: string };
+  assert.deepEqual([session.successUrl, session.cancelUrl], [`${SITE}/app/billing/done?session_id={CHECKOUT_SESSION_ID}`, `${SITE}/app/billing?canceled=1`]);
+});
+
+test("checkout: what to buy is one of two things; a body that is not that is turned away before Stripe is asked", async () => {
+  const open = api({ mode: "live", selling: true });
+  const handler = createCheckoutHandler(open.deps);
+  for (const body of [{}, { kind: "gold" }, { kind: ["plan"] }, null, { kind: "plan ", price: 1 }]) assert.equal((await handler(post("/api/v1/billing/checkout", body))).status, 400, JSON.stringify(body));
+  assert.equal((await handler(new Request(`${SITE}/api/v1/billing/checkout`, { method: "POST", headers: { origin: SITE }, body: "not json" }))).status, 400);
+  assert.equal(open.sessions.length, 0);
+  // A price or an amount the browser sends is never used: the session is made from the settings in force.
+  await handler(post("/api/v1/billing/checkout", { kind: "plan", priceCents: 1, amount: 1 }));
+  assert.equal((open.sessions[0] as { priceId: string }).priceId, "price_plan_3900");
+  // Pressing Buy over and over: ten checkout pages in ten minutes, then a wait.
+  const many = api({ mode: "live", selling: true });
+  const again = createCheckoutHandler(many.deps);
+  const statuses = [];
+  for (let i = 0; i < 12; i++) statuses.push((await again(post("/api/v1/billing/checkout", { kind: "report" }))).status);
+  assert.deepEqual([statuses.filter((s) => s === 200).length, statuses.filter((s) => s === 429).length], [10, 2]);
+});
+
+test("checkout: a Stripe that fails is said plainly, with nothing of the failure passed on", async () => {
+  const broken = api({ mode: "live", selling: true });
+  broken.deps.gateway = () => ({ ...gateway().g, createCheckout: async () => Promise.reject(new Error("api key sk_live_secret is invalid")) });
+  const res = await said(await createCheckoutHandler(broken.deps)(post("/api/v1/billing/checkout", { kind: "report" })));
+  assert.deepEqual(res, { status: 502, body: { error: "The payment page could not be opened just now. Nothing was charged; try again in a minute." } });
+});
+
+test("the portal: for the person's own customer, from the site itself, whatever the selling switch says", async () => {
+  const a = api({ mode: "live", selling: false });
+  const handler = createPortalHandler(a.deps);
+  assert.equal((await handler(post("/api/v1/billing/portal", {}))).status, 404);
+  await a.store.linkCustomer("ann", "live", "cus_ann");
+  assert.deepEqual(await said(await handler(post("/api/v1/billing/portal", {}))), { status: 200, body: { url: "https://billing.stripe.test/session/1" } });
+  assert.equal((await handler(post("/api/v1/billing/portal", {}, "https://evil.example"))).status, 403);
+  assert.equal((await createPortalHandler(api({ who: null }).deps)(post("/api/v1/billing/portal", {}))).status, 401);
+});
+
+test("the status the after-payment page asks: only the person's own purchase says anything, and asking changes nothing", async () => {
+  const a = api({});
+  const handler = createStatusHandler(a.deps);
+  const ask = (session: string) => handler(new Request(`${SITE}/api/v1/billing/status?session_id=${session}`));
+  assert.deepEqual((await said(await ask("cs_test_mine"))).body, { landed: false, report: null, plan: null, usage: { used: 1, limit: 5, resetsOn: "2027-01-01" }, test: true });
+  await a.store.addPurchase({ userId: "bob", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_test_bobs", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 1e10) });
+  await a.store.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_test_mine", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 1e10) });
+  // Somebody else's session id, or one that is not an id at all: nothing.
+  for (const session of ["cs_test_bobs", "", "cs_test_mine' or 1=1", "../../etc"]) assert.equal((await said(await ask(encodeURIComponent(session)))).body.landed, false, session);
+  assert.deepEqual((await said(await ask("cs_test_mine"))).body.report, { credits: 1, status: "paid" });
+  assert.equal(a.store.purchases.length, 2);
+  assert.equal((await createStatusHandler(api({ who: null }).deps)(new Request(`${SITE}/api/v1/billing/status?session_id=cs_test_mine`))).status, 401);
+});
+
+// ---- the webhook ----
+
+function hook(mode: "test" | "live" = "test", secret: string | null = SECRET) {
+  const store = new MemoryBillingStore();
+  const handler = createWebhookHandler({ config: () => config(mode, secret), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => gateway().g });
+  return { store, handler };
+}
+const reportEvent = (id = "evt_1", livemode = false) =>
+  JSON.stringify({ id, type: "checkout.session.completed", created: Math.floor(T.getTime() / 1000), livemode, data: { object: { id: "cs_test_r1", mode: "payment", payment_status: "paid", payment_intent: "pi_1", customer: "cus_ann", amount_total: 900, metadata: { app: APP_MARK, userId: "ann", kind: "report", credits: "1" } } } });
+const signed = (payload: string, secret = SECRET, timestamp = Math.floor(Date.now() / 1000)) => stripe.webhooks.generateTestHeaderString({ payload, secret, timestamp });
+const deliver = (handler: (req: Request) => Promise<Response>, payload: string, signature: string | null) => handler(new Request(`${SITE}/api/billing/stripe-webhook`, { method: "POST", headers: signature ? { "stripe-signature": signature } : {}, body: payload }));
+
+test("the webhook: a good signature over the exact bytes is applied; needs no session", async () => {
+  const { store, handler } = hook();
+  const payload = reportEvent();
+  assert.deepEqual(await said(await deliver(handler, payload, signed(payload))), { status: 200, body: { received: true, outcome: "applied" } });
+  assert.equal(await store.creditsLeft({ userId: "ann", mode: "test", at: T }), 1);
+});
+
+test("the webhook: a missing signature, a wrong one, another secret's, or a body changed by one byte grants nothing", async () => {
+  const { store, handler } = hook();
+  const payload = reportEvent();
+  assert.equal((await deliver(handler, payload, null)).status, 400);
+  assert.equal((await deliver(handler, payload, "t=1,v1=deadbeef")).status, 400);
+  assert.equal((await deliver(handler, payload, "nonsense")).status, 400);
+  assert.equal((await deliver(handler, payload, signed(payload, "whsec_someone_elses"))).status, 400);
+  // The signature of one body does not carry to another: the credits raised from 1 to 9.
+  assert.equal((await deliver(handler, payload.replace('"credits":"1"', '"credits":"9"'), signed(payload))).status, 400);
+  // Parsed and written out again is not the bytes that were signed.
+  assert.equal((await deliver(handler, JSON.stringify(JSON.parse(payload), null, 1), signed(payload))).status, 400);
+  assert.deepEqual([store.purchases.length, store.events.length], [0, 0]);
+});
+
+test("the webhook: an old delivery replayed is refused by its age, and a fresh one replayed is applied once", async () => {
+  const { store, handler } = hook();
+  const payload = reportEvent();
+  // Signed ten minutes ago: past Stripe's five minutes.
+  assert.equal((await deliver(handler, payload, signed(payload, SECRET, Math.floor(Date.now() / 1000) - 600))).status, 400);
+  assert.equal(store.purchases.length, 0);
+  // The same fresh delivery captured and sent again, ten times at once.
+  const header = signed(payload);
+  const all = await Promise.all(Array.from({ length: 10 }, () => deliver(handler, payload, header).then(said)));
+  assert.deepEqual([all.filter((r) => r.body.outcome === "applied").length, all.filter((r) => r.body.outcome === "duplicate").length, all.every((r) => r.status === 200)], [1, 9, true]);
+  assert.equal(store.purchases.length, 1);
+});
+
+test("the webhook: not set up answers 503; an event of the other mode is refused; a failure in handling answers 500 and keeps nothing", async () => {
+  const payload = reportEvent();
+  assert.equal((await deliver(hook("test", null).handler, payload, signed(payload))).status, 503);
+  const none = createWebhookHandler({ config: () => null, verify: () => Promise.reject(new Error("never")) as never, store: new MemoryBillingStore(), gateway: () => gateway().g });
+  assert.equal((await deliver(none, payload, signed(payload))).status, 503);
+  // A live event at a test key's endpoint (it could only carry this signature by a mistake of set-up).
+  const live = reportEvent("evt_live", true);
+  const t = hook("test");
+  assert.equal((await deliver(t.handler, live, signed(live))).status, 400);
+  assert.equal(t.store.purchases.length, 0);
+  // The database fails mid-way: 500, so Stripe sends it again; nothing was kept; the next delivery applies it.
+  const f = hook();
+  const add = f.store.addPurchase.bind(f.store);
+  let fail = true;
+  f.store.addPurchase = async (p) => {
+    await add(p);
+    if (fail) throw new Error("gone");
+  };
+  assert.equal((await deliver(f.handler, payload, signed(payload))).status, 500);
+  assert.deepEqual([f.store.purchases.length, f.store.events.length], [0, 0]);
+  fail = false;
+  assert.deepEqual(await said(await deliver(f.handler, payload, signed(payload))), { status: 200, body: { received: true, outcome: "applied" } });
+  // Too large a body is not read into the handler at all.
+  assert.equal((await deliver(hook().handler, "x".repeat(1_000_001), signed("x"))).status, 413);
+});

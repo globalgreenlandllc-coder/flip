@@ -8,6 +8,7 @@ import { MobileMenu } from "@/components/app/mobile-menu";
 import { db } from "@/lib/db";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
+import { myPlan } from "@/lib/billing/me";
 
 /** How many deals this person has saved, for the rail. A database that cannot say leaves the number off. */
 async function savedDeals(userId: string | null): Promise<number | undefined> {
@@ -29,6 +30,8 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   // The plan the header names comes from where the limits come from (lib/admin/who.ts isAdminId, which the analysis
   // and the pages showing "N of M" ask too): so it never says "Admin" beside the free plan's month, nor the reverse.
   const adminMonth = await isAdminId(userId);
+  // The plan the person is on, from the same place the limits come from. (Never throws: the free plan when it cannot be read.)
+  const onPlan = userId && !adminMonth ? (await myPlan(userId)).plan === "plan" : false;
 
   return (
     <div className="flex flex-1">
@@ -59,11 +62,11 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             <Crumb />
           </div>
           <div className="flex items-center gap-3">
-            <span className="hidden items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-500 sm:inline-flex">
+            <Link href="/app/billing" className="hidden items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-500 hover:text-ink-900 sm:inline-flex" data-plan-chip>
               <Icon name="info" className="h-3.5 w-3.5" />
-              {/* The people who run the site are not on the free plan (lib/usage/limits.ts limitsFor). */}
-              {adminMonth ? "Admin" : "Free plan"}
-            </span>
+              {/* The people who run the site are not on the free plan (lib/usage/limits.ts limitsFor); a subscriber is on the monthly plan (lib/billing/allowance.ts). */}
+              {adminMonth ? "Admin" : onPlan ? "Monthly plan" : "Free plan"}
+            </Link>
             <span className="hidden max-w-[200px] truncate text-sm font-semibold text-ink-900 xl:block">{name}</span>
             <div className="lg:hidden">
               <UserButton />

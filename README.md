@@ -66,11 +66,15 @@ returns a JSON 401.
 | `/app/quick` | Deal math without photos |
 | `/app/numbers` | My numbers: how the person pays for a flip and what buying, holding and selling cost them (see "My numbers") |
 | `/app/extension` | The Chrome extension and the bookmark |
+| `/app/billing`, `/app/billing/done` | Plan & billing: the plan, what is used, report credits, buying; the page Stripe's checkout returns to (it grants nothing) |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
+| `/app/admin/payments`, `/app/admin/plans` | Admins only: Stripe and Square connection and the Selling switch; prices and quotas. The third and fourth tabs of the same switch |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
 | `POST /api/v1/evaluate` | Facts + deal terms → report |
 | `GET`, `PUT`, `DELETE /api/v1/numbers` | The person's own numbers: read, save, back to typical |
+| `POST /api/v1/billing/checkout`, `/portal`, `GET /status` | Start a Stripe checkout, open Stripe's billing portal, ask whether a payment is recorded |
+| `POST /api/billing/stripe-webhook` | Stripe's signed events: the only place access is given or taken away |
 
 Links made before the analysis had its own address (the extension's button, the bookmark, the deal finder) carry
 their listing in the query string to `/app`; `/app` forwards any such link to `/app/analyze` with the same query.
@@ -214,8 +218,11 @@ what to offer, what to renovate, how much you put in and what you would make. Th
   before-and-after of the AI-made kitchen concept (labelled as an illustration; the line can be dragged on the
   picture), with what the same planner prices that kitchen at on the sample house, a refresh and a full replace in
   the same layout, and which one it picks (`kitchenOptions`); then which level of work pays, what each verdict means.
-- **Pricing**: the Free plan first, with the number of full analyses the server enforces (`limitsFromEnv`), then the
-  two paid plans, marked coming soon: nothing can be bought.
+- **Pricing**: the Free plan first, with the number of full analyses the server enforces, then the single report and
+  the monthly plan with their prices and what they give, all read from the plan settings (`lib/plans`, see "Payments
+  and plans"). The two paid ones say "coming soon" and cannot be bought unless a live Stripe key is connected and the
+  owner's Selling switch is on; only then do they carry a way to buy, and a line saying the estimate has not been
+  measured against completed flips.
 
 The page says only what this deployment does: the deal finder and "real sold prices" only when RentCast is connected
 (without it the headline is "Check the flip", not "Find the flip": `lib/site.ts`, which the sign-in pages, the page
@@ -278,8 +285,10 @@ use up anyone's allowance.
 | `FLIP_QUICK_PER_10_MIN` | 60 | Quick Numbers runs per person per 10 minutes |
 | `FLIP_DAILY_ANALYSES_ALL` | 60 | full analyses per day (UTC), everyone together: with sign-ups open, this and the lookup budget are what bound a day's bill, however many accounts there are (150 until 2026-11-29) |
 
-The number the landing page, the sign-up page and the pricing state is this limit, read from the same place
-(`limitsFromEnv`). The people who run the site (`lib/admin/who.ts`: a verified address in `FLIP_ADMIN_EMAILS`) have a
+The number the landing page, the sign-up page and the pricing state is this limit, read from the same place: the
+plan settings (`lib/plans`), in which what an admin saved on Admin → Plans & limits wins over these project settings,
+and these over the defaults (see "Payments and plans"). A subscriber of the monthly plan has the plan's numbers in
+their own billing month instead (`lib/billing/allowance.ts`). The people who run the site (`lib/admin/who.ts`: a verified address in `FLIP_ADMIN_EMAILS`) have a
 month of their own (`limitsFor`) and no share of their own in the sold-price lookups (`lib/data/rentcast-for.ts`); the
 short-window limits and the daily ceiling are the same for them. Who the admins are is asked of the sign-in service at
 most every ten minutes, one asking however many requests arrive at once, and for three seconds at most
@@ -335,6 +344,76 @@ as demos stay marked DEMO however they are opened (the list says a new
 analysis of the house replaces them). Quick Numbers and
 `POST /api/v1/evaluate` take no address: with no data provider they run on the
 demo's house; with one, on the person's own numbers (below).
+
+## Payments and plans
+
+Since 2026-11-30 (the owner's choices: Stripe first, Square later; $39 a month for 20 analyses and 40 pictures; $9 for
+one more report; everything in TEST mode until he says go).
+
+**The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free plan's month and
+pictures, the monthly plan's price and what it gives, the single report's price and what it gives, the two ceilings on
+one day, and the Selling switch. Where a number comes from, first that has it: what an admin saved on Admin → Plans &
+limits (the `PlanSetting` table), else the project's setting that existed before (`FLIP_MONTHLY_ANALYSES`,
+`FLIP_MONTHLY_PICTURES`, `FLIP_MONTHLY_STAGING`, `FLIP_DAILY_ANALYSES_ALL`, `FLIP_DAILY_PICTURES_ALL`), else the
+default. Each copy of the server remembers the answer for half a minute, so a change is in force everywhere within a
+minute. Every number has bounds (no negative, no free paid item, an upper end that stops a slip of the keyboard), a
+paid plan may never give less than the free one, and every change is written with who made it, when, what it was and
+what it became (`PlanSettingChange`). A quota reaches everyone on the plan at once; a price reaches new purchases
+only. Admins keep their own allowance (`limitsFor`), whatever is set or bought.
+
+**What is sold** (`lib/billing/`). A single report (one payment) gives report credits: full analyses used only after
+the person's own month is spent, the oldest purchase first, good for twelve months. The monthly plan (a Stripe
+subscription) gives the plan's numbers in each billing month, the period Stripe bills, not the calendar month.
+
+| Setting | What |
+|---|---|
+| `STRIPE_SECRET_KEY` | Stripe's secret key. Its prefix says the mode: `sk_test_` or `sk_live_`. Production only. |
+| `STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint (`whsec_`). Without it a payment would be taken and never heard of: the admin page says so. |
+| `SQUARE_ACCESS_TOKEN`, `SQUARE_ENVIRONMENT` | Only checked ("Check connection": one read-only call). Nothing is sold through Square. |
+| `FLIP_BILLING_ORIGINS` | Extra addresses of this site a checkout may return to, beyond Vercel's own names for the deployment. |
+
+Neither key is ever stored in the database, shown on a page or written to a log.
+
+**Who sees a way to buy** (`rules.ts buying`): nobody without a key; with a TEST key, admins only, marked "TEST MODE:
+no real money", whatever the switch says; with a LIVE key, everyone once the owner's Selling switch (Admin →
+Payments, default off) is on, and admins alone while it is off. The landing page's pricing follows the same rule, so
+no sentence there promises what is switched off.
+
+**Access is given and taken away in one place: the webhook** (`webhook.ts`, `POST /api/billing/stripe-webhook`). The
+signature is checked against the exact bytes received, with Stripe's own five minutes of tolerance; each event is
+applied once, by its id, in one transaction with what it changes (a second delivery, even at the same moment, changes
+nothing; a failure keeps nothing, so Stripe's next try starts clean). The page a person returns to after paying
+(`/app/billing/done`) asks whether the event has been recorded and grants nothing itself.
+
+- `checkout.session.completed` (and `…async_payment_succeeded`): a report's credits, once per session.
+- `customer.subscription.created / updated / deleted`: the plan as Stripe has it. The statuses that give the plan are
+  `active`, `trialing` and `past_due` (a failed renewal keeps access while Stripe retries; when Stripe gives up it
+  moves the subscription to `canceled` or `unpaid`, and access ends). An older event arriving late changes nothing,
+  and nothing revives an ended plan. A plan past its paid month with no word of its renewal counts for three more
+  days, and Stripe is asked what became of it (`me.ts refreshStale`).
+- `invoice.paid`, `invoice.payment_failed`: the billing month moves on; a failed payment is noted for the person's page.
+- `charge.refunded` (in full) and `charge.dispute.created`: an unused report credit is taken back (a used one stays
+  used); a plan ends at once for the period it was in, and is stopped at Stripe. A part refund changes nothing.
+
+Every checkout RenoFlip starts carries `app: "renoflip"` and the person's account in its metadata. A Stripe account
+shared with another product sends that product's events here too: anything not marked RenoFlip's, and not about a
+customer or payment RenoFlip already knows, is ignored. Test and live records are kept apart (`mode` on every row):
+what was bought with a test key does not exist once a live key is connected.
+
+**Counting** stays written-then-counted (`lib/usage/limits.ts admit`). A run past the period's own allowance is
+settled under a lock that takes one person's runs one at a time (`prisma-store.ts settle`): it is within the allowance
+after all, or takes a credit, or is turned away and taken off the record at once, so of a burst at the edge exactly as
+many get in as there is room and credit for. A run that ends without the AI having answered gives its credit back.
+
+**Stripe prices are never edited.** A price changed on Admin → Plans & limits makes a new Stripe price the first time
+it is sold (`checkout.ts priceFor`, one per mode, kind and amount); people already subscribed keep theirs.
+
+**Tests never reach Stripe or Square.** `STRIPE_API_BASE` and `SQUARE_API_BASE` exist for a stand-in on the same
+machine and are honoured only for a test key (Square: the sandbox) and an address that is this machine itself; with a
+live key or any other address they are ignored, and Admin → Payments says in red that the setting is there.
+
+Not built: paying through Square; sales tax (Stripe Tax); Terms, Privacy and refund pages, which must exist before the
+live switch; deleting a person's billing records with their account.
 
 ## Real sold prices
 

@@ -47,6 +47,34 @@ export interface UsageLimits {
   windowMinutes: number;
   /** Full analyses per day (UTC), everyone together: the ceiling on one day's AI bill. */
   dailyAnalysesAll: number;
+  /**
+   * The stretch `monthlyAnalyses` is counted over, when it is not the calendar month: a subscriber's own billing month
+   * (lib/billing/allowance.ts). `end` is when the count starts again.
+   */
+  period?: { start: Date; end: Date };
+  /** Which plan these are the limits of, for the words. Absent: the free plan. */
+  plan?: "free" | "plan";
+  /** What this person could buy when their month is spent, where anything is on sale to them (lib/billing/offers.ts). */
+  offers?: Offers;
+}
+
+/** A way to get more analyses, as the limit message and the screen offer it. Prices are written out ("$9"). */
+export interface Offers {
+  /** Where to buy. */
+  href: string;
+  report: { price: string; analyses: number } | null;
+  plan: { price: string; analyses: number } | null;
+  /** A test key is connected: only admins are offered anything, and no real money moves. */
+  test: boolean;
+}
+
+/** The offers as a sentence for the end of a limit message. Empty when there is nothing to offer. */
+export function offerWords(offers: Offers | undefined): string {
+  if (!offers) return "";
+  const report = offers.report ? `buy ${offers.report.analyses === 1 ? "one more report" : `${offers.report.analyses} more reports`} for ${offers.report.price}` : "";
+  const plan = offers.plan ? `start the monthly plan (${offers.plan.price} for ${offers.plan.analyses} analyses a month)` : "";
+  const ways = [report, plan].filter(Boolean).join(", or ");
+  return ways ? ` You can ${ways} under Plan & billing${offers.test ? " (test mode: no real money)" : ""}.` : "";
 }
 
 export const DEFAULT_LIMITS: UsageLimits = {
@@ -132,6 +160,18 @@ export interface UsageStore {
   finish(id: string, outcome: RunOutcome): Promise<void>;
   /** Take a run back off the record: it was turned away, or could not be counted. */
   discard(id: string): Promise<void>;
+  /**
+   * Report credits (lib/billing), where the store has them. Asked only for a run past the period's own allowance:
+   * "quota" when the run is within it after all (earlier runs were on credits), "credit" when one of the person's
+   * report credits was taken for it, "none" when they have none (the run is then already off the record). One person's
+   * runs are settled one at a time, so two arriving together never take two credits where one was owed, nor pass on
+   * one credit together.
+   */
+  settle?(q: { userId: string; runId: string; at: Date; periodStart: Date; quota: number; startedSince: Date }): Promise<"quota" | "credit" | "none">;
+  /** This person's runs on a report credit since `since`: they are not the period's own. */
+  onCredit?(q: { userId: string; since: Date }): Promise<number>;
+  /** The report credits this person has left. */
+  creditsLeft?(q: { userId: string; at: Date }): Promise<number>;
 }
 
 export const monthStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
@@ -151,6 +191,14 @@ export interface UsageSummary {
   limit: number;
   /** ISO date (YYYY-MM-DD) the monthly count starts again. */
   resetsOn: string;
+  /** The plan the count is of. Absent: the free plan. */
+  plan?: "free" | "plan";
+  /** The report credits the person has left: given when a run used one, when a run was turned away, and where a page asks. */
+  credits?: number;
+  /** This run used one of the person's report credits. */
+  usedCredit?: true;
+  /** What the person could buy, when their month is spent and something is on sale to them. */
+  offers?: Offers;
 }
 
 export type LimitReason = "monthly" | "window" | "daily";
@@ -175,33 +223,54 @@ export function hoursUntil(then: Date, now: Date): string {
  */
 export async function admit(store: UsageStore, limits: UsageLimits, run: { userId: string; kind: RunKind; source?: string | null; at: Date }): Promise<Admission> {
   const { at } = run;
+  // The stretch the allowance is counted over: the calendar month, or a subscriber's own billing month.
+  const periodStart = limits.period?.start ?? monthStart(at);
+  const periodEnd = limits.period?.end ?? nextMonthStart(at);
   const runId = await store.start(run);
   let counts: RunCounts;
+  /** How a run past the period's own allowance was settled: within it after all, on a report credit, or not at all. */
+  let settled: "quota" | "credit" | "none" | null = null;
+  let onCredit = 0;
+  let credits: number | undefined;
   try {
     counts = await store.counts({
       userId: run.userId,
       kind: run.kind,
-      monthStart: monthStart(at),
+      monthStart: periodStart,
       windowStart: new Date(at.getTime() - limits.windowMinutes * 60_000),
       dayStart: dayStart(at),
       startedSince: startedSince(at),
     });
+    if (run.kind === "analyze" && counts.month > limits.monthlyAnalyses && store.settle) {
+      settled = await store.settle({ userId: run.userId, runId, at, periodStart, quota: limits.monthlyAnalyses, startedSince: startedSince(at) });
+      onCredit = (await store.onCredit?.({ userId: run.userId, since: periodStart })) ?? 0;
+      credits = await store.creditsLeft?.({ userId: run.userId, at });
+    }
   } catch (err) {
     await store.discard(runId).catch(() => {});
     throw err;
   }
-  const summary = (used: number): UsageSummary => ({ used: Math.min(Math.max(0, used), limits.monthlyAnalyses), limit: limits.monthlyAnalyses, resetsOn: nextMonthStart(at).toISOString().slice(0, 10) });
+  const monthly = counts.month > limits.monthlyAnalyses && (settled === null || settled === "none");
+  const summary = (paid: number): UsageSummary => ({
+    // Runs on a report credit are not the period's own.
+    used: Math.min(Math.max(0, paid - onCredit), limits.monthlyAnalyses),
+    limit: limits.monthlyAnalyses,
+    resetsOn: periodEnd.toISOString().slice(0, 10),
+    ...(limits.plan ? { plan: limits.plan } : {}),
+    ...(credits !== undefined ? { credits } : {}),
+  });
 
   let refusal: { reason: LimitReason; message: string; retryAfterSeconds: number } | null = null;
   const windowSeconds = limits.windowMinutes * 60;
   const wait = "Give it a few minutes and try again.";
   if (run.kind === "quick") {
     if (counts.windowAll > limits.quickPerWindow) refusal = { reason: "window", message: `That is a lot of runs in ${limits.windowMinutes} minutes. ${wait}`, retryAfterSeconds: windowSeconds };
-  } else if (counts.month > limits.monthlyAnalyses) {
+  } else if (monthly) {
+    const month = limits.plan === "plan" ? "of this billing month" : "for this month";
     refusal = {
       reason: "monthly",
-      message: `You have used all ${limits.monthlyAnalyses} analyses for this month. The count starts again on ${longDate(nextMonthStart(at))}. Quick numbers and your saved deals still work.`,
-      retryAfterSeconds: Math.ceil((nextMonthStart(at).getTime() - at.getTime()) / 1000),
+      message: `You have used all ${limits.monthlyAnalyses} analyses ${month}. The count starts again on ${longDate(periodEnd)}. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`,
+      retryAfterSeconds: Math.max(1, Math.ceil((periodEnd.getTime() - at.getTime()) / 1000)),
     };
   } else if (counts.windowPaid > limits.analysesPerWindow) {
     refusal = { reason: "window", message: `That is ${limits.analysesPerWindow} analyses in ${limits.windowMinutes} minutes, the most one person can run that fast. ${wait}`, retryAfterSeconds: windowSeconds };
@@ -215,17 +284,28 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
     };
   }
 
-  if (!refusal) return { ok: true, runId, usage: summary(counts.month) };
-  // If it cannot be taken back it stays "started", and stops counting by itself (STARTED_COUNTS_FOR_MINUTES).
+  if (!refusal) return { ok: true, runId, usage: { ...summary(counts.month), ...(settled === "credit" ? { usedCredit: true as const } : {}) } };
+  // If it cannot be taken back it stays "started", and stops counting by itself (STARTED_COUNTS_FOR_MINUTES). A store
+  // with report credits gives the run's credit back when the run is taken off the record (lib/billing/usage.ts).
   await store.discard(runId).catch(() => {});
+  if (settled === "credit" && credits !== undefined) credits += 1;
   // The count above included this run; turned away, it is not one of theirs.
-  return { ok: false, ...refusal, usage: summary(counts.month - (run.kind === "analyze" ? 1 : 0)) };
+  const usage = summary(counts.month - (run.kind === "analyze" ? 1 : 0) + (settled === "credit" ? 1 : 0));
+  return { ok: false, ...refusal, usage: { ...usage, ...(credits !== undefined ? { credits } : {}), ...(refusal.reason === "monthly" && limits.offers ? { offers: limits.offers } : {}) } };
 }
 
 /** A person's month so far, without starting a run. */
 export async function usageSummary(store: UsageStore, limits: UsageLimits, userId: string, at: Date): Promise<UsageSummary> {
-  const used = await store.monthUsed({ userId, monthStart: monthStart(at), startedSince: startedSince(at) });
-  return { used: Math.min(used, limits.monthlyAnalyses), limit: limits.monthlyAnalyses, resetsOn: nextMonthStart(at).toISOString().slice(0, 10) };
+  const since = limits.period?.start ?? monthStart(at);
+  const paid = await store.monthUsed({ userId, monthStart: since, startedSince: startedSince(at) });
+  // Runs on a report credit are not the period's own; asked only where the store has credits and the count is past the allowance.
+  const onCredit = paid > limits.monthlyAnalyses ? ((await store.onCredit?.({ userId, since })) ?? 0) : 0;
+  return {
+    used: Math.min(Math.max(0, paid - onCredit), limits.monthlyAnalyses),
+    limit: limits.monthlyAnalyses,
+    resetsOn: (limits.period?.end ?? nextMonthStart(at)).toISOString().slice(0, 10),
+    ...(limits.plan ? { plan: limits.plan } : {}),
+  };
 }
 
 /** The store as a plain list, for tests and scripts. Same counting rules as the database store. */
