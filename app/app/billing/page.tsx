@@ -129,7 +129,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             <p className="mt-1 text-xs leading-relaxed text-ink-500">
               {open.length
                 ? `Used only after your ${sub ? "billing month's" : "month's"} own analyses are spent, oldest first. The next to run out is good until ${day(open[0].expiresAt)}.`
-                : `A report bought here gives a credit: one more full analysis, used only after your month's own are spent, good for ${REPORT_CREDIT_MONTHS} months.`}
+                : `A report bought here gives ${settings.report.analyses === 1 ? "a credit: one more full analysis" : `${settings.report.analyses} credits: ${analysesWords(settings.report.analyses)} more`}, used only after your month's own are spent, good for ${REPORT_CREDIT_MONTHS} months.`}
             </p>
           </div>
         </div>
@@ -160,7 +160,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         />
         {sale !== "soon" && (
           <p className="max-w-3xl text-xs leading-relaxed text-ink-500" data-billing-honest>
-            What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when the photos are read, whatever the result says.
+            What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when the photos are read, whatever the result says. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
           </p>
         )}
       </section>

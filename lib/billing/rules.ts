@@ -19,8 +19,10 @@ export function keyMode(key: string | undefined | null): StripeMode | null {
  * The statuses of a subscription that give the plan:
  *   active    paid up;
  *   trialing  RenoFlip offers no trial, but one given by hand in Stripe is honoured;
- *   past_due  a renewal failed and Stripe is still retrying it: access stays through that window. When Stripe gives up
- *             it moves the subscription to "canceled" or "unpaid" (the account's own retry settings), and access ends.
+ *   past_due  a renewal failed and Stripe is still retrying it. No new month opens while it is unpaid: the person keeps
+ *             what was left of the last month they paid for, for PAST_DUE_GRACE_MS after the failure at most. When
+ *             Stripe gives up it moves the subscription to "canceled" (the owner's steps ask for that setting) or
+ *             "unpaid", and access ends.
  * Everything else does not: incomplete, incomplete_expired, unpaid, canceled, paused.
  */
 export const ACTIVE_STATUSES = ["active", "trialing", "past_due"] as const;
@@ -36,6 +38,8 @@ export const isEndedStatus = (status: string) => (ENDED_STATUSES as readonly str
  * record gone stale does not give the plan away for long.
  */
 export const RENEWAL_GRACE_MS = 3 * 86_400_000;
+/** How long after a failed renewal (or, when no failure is on record, after the unpaid month began) a past-due plan still gives what was left of the paid month. */
+export const PAST_DUE_GRACE_MS = 3 * 86_400_000;
 
 export interface Sub {
   id: string;
@@ -52,19 +56,35 @@ export interface Sub {
   revokedAt: Date | null;
   revokedFor: string | null;
   lastPaymentFailedAt: Date | null;
+  /** A second plan of the same person: it gives nothing (webhook.ts), and is cancelled and refunded at Stripe. */
+  duplicateOf: string | null;
   eventAt: Date;
 }
 
 /** Access taken back holds for the period it happened in: a later period, paid for again, is a new one. */
 export const revoked = (s: Pick<Sub, "revokedAt" | "periodStart">) => s.revokedAt !== null && s.revokedAt.getTime() >= s.periodStart.getTime();
 
+type Access = Pick<Sub, "status" | "periodStart" | "periodEnd" | "revokedAt"> & Partial<Pick<Sub, "cancelAtPeriodEnd" | "lastPaymentFailedAt" | "duplicateOf">>;
+
+/**
+ * Until when this subscription gives the plan, as far as what is kept says (ms). Past the paid month there are days
+ * of grace for a renewal whose word is late, except for a plan cancelled at the end of its month, which simply ends
+ * there; a past-due plan lasts until a few days after the failed payment.
+ */
+export function accessEnds(s: Access): number {
+  // A few days after the failed payment (or, with no failure on record, after the unpaid month began), wherever the
+  // billing month stands: the unpaid month itself gives nothing new (allowance.ts periodOf).
+  if (s.status === "past_due") return (s.lastPaymentFailedAt ?? s.periodStart).getTime() + PAST_DUE_GRACE_MS;
+  return s.periodEnd.getTime() + (s.cancelAtPeriodEnd ? 0 : RENEWAL_GRACE_MS);
+}
+
 /** Does this subscription give the plan now? */
-export function subscriptionActive(s: Pick<Sub, "status" | "periodStart" | "periodEnd" | "revokedAt">, now: Date): boolean {
-  return isActiveStatus(s.status) && !revoked(s) && now.getTime() < s.periodEnd.getTime() + RENEWAL_GRACE_MS;
+export function subscriptionActive(s: Access, now: Date): boolean {
+  return isActiveStatus(s.status) && !revoked(s) && !s.duplicateOf && now.getTime() < accessEnds(s);
 }
 
 /** The one that counts among a person's subscriptions: an active one, the one whose period ends last. */
-export function activeSubscription<S extends Pick<Sub, "status" | "periodStart" | "periodEnd" | "revokedAt">>(subs: S[], now: Date): S | null {
+export function activeSubscription<S extends Access>(subs: S[], now: Date): S | null {
   return subs.filter((s) => subscriptionActive(s, now)).sort((a, b) => b.periodEnd.getTime() - a.periodEnd.getTime())[0] ?? null;
 }
 
@@ -99,15 +119,36 @@ function originOf(value: string | undefined | null): string | null {
   }
 }
 
+/** The www / bare-domain sibling of an https origin (www.renoflip.app ↔ renoflip.app), never for a vercel.app name. */
+function sibling(origin: string): string | null {
+  const u = new URL(origin);
+  if (u.protocol !== "https:" || u.hostname.endsWith(".vercel.app") || LOOPBACK.has(u.hostname)) return null;
+  const host = u.hostname.startsWith("www.") ? u.hostname.slice(4) : `www.${u.hostname}`;
+  return host.includes(".") ? `https://${host}${u.port ? `:${u.port}` : ""}` : null;
+}
+
 /**
  * The addresses of this site a checkout or the billing portal may send the person back to, the main one first:
- * Vercel's own names for the deployment (the production address, this deployment's, the branch's) and whatever the
- * project lists in FLIP_BILLING_ORIGINS. Nothing a request says about itself is ever added to this list.
+ * FLIP_SITE_ORIGIN when the project sets it (the address people use, e.g. https://www.renoflip.app), Vercel's own
+ * names for the deployment (the production address, and its www / bare-domain sibling: the one redirects to the
+ * other, and people are on whichever it redirects to; this deployment's own; the branch's) and whatever the project
+ * lists in FLIP_BILLING_ORIGINS. Nothing a request says about itself is ever added to this list.
  */
 export function siteOrigins(env: Record<string, string | undefined> = process.env): string[] {
-  const named = [env.VERCEL_PROJECT_PRODUCTION_URL, ...(env.FLIP_BILLING_ORIGINS ?? "").split(/[\s,]+/), env.VERCEL_BRANCH_URL, env.VERCEL_URL].map(originOf).filter((o): o is string => o !== null);
+  const site = originOf(env.FLIP_SITE_ORIGIN);
+  const production = originOf(env.VERCEL_PROJECT_PRODUCTION_URL);
+  const named = [site, production, production ? sibling(production) : null, site ? sibling(site) : null, ...(env.FLIP_BILLING_ORIGINS ?? "").split(/[\s,]+/).map(originOf), originOf(env.VERCEL_BRANCH_URL), originOf(env.VERCEL_URL)].filter((o): o is string => o !== null);
   // Only https, except this machine itself.
   return [...new Set(named.filter((o) => o.startsWith("https://") || LOOPBACK.has(new URL(o).hostname)))];
+}
+
+/**
+ * The address Stripe is to send its events to: on the site's main origin (FLIP_SITE_ORIGIN first). It must be the
+ * exact address people's browsers end up on, because Stripe does not follow a redirect.
+ */
+export function webhookAddress(env: Record<string, string | undefined> = process.env): string | null {
+  const main = siteOrigins(env)[0];
+  return main ? `${main}/api/billing/stripe-webhook` : null;
 }
 
 /**

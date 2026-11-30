@@ -12,10 +12,11 @@ import { usageSummary, type UsageStore, type UsageSummary } from "@/lib/usage/li
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import { personPlan, type PersonPlan } from "./allowance";
 import { prismaBillingStore } from "./prisma-store";
-import { buying, isActiveStatus, revoked, type StripeMode, type Sub } from "./rules";
+import { refreshPlans, type Asked } from "./refresh";
+import { buying, type StripeMode, type Sub } from "./rules";
 import { stripeConfig, stripeGateway } from "./stripe";
+import { runTasks } from "./tasks";
 import { usageWithCredits } from "./usage";
-import { handleEvent } from "./webhook";
 
 export const billingMode = (): StripeMode | null => stripeConfig()?.mode ?? null;
 
@@ -29,32 +30,22 @@ export async function buyingFor(userId: string | null, settings?: PlanSettings):
   return { ...buying({ mode: billingMode(), selling: s.selling, admin }), admin };
 }
 
-const HOUR_MS = 3_600_000;
-const askedAt = new Map<string, number>();
+/** When each plan was last asked about, kept on the process (Next builds the server in several bundles). */
+const memory = globalThis as unknown as { __renoflipPlansAsked?: Asked };
+const asked = (memory.__renoflipPlansAsked ??= new Map());
 
 /**
- * A plan whose paid month is over with no word of its renewal: Stripe is asked what became of it, once in ten minutes
- * at most, and the answer is kept as if its event had arrived. (The event normally does arrive; this is for the one
- * that was lost.) A Stripe that cannot be asked changes nothing: the days of grace cover it (rules.ts).
+ * What is kept of this person's plans, freshened where it may be stale (refresh.ts), with their waiting tasks at Stripe
+ * tried again (tasks.ts). Never throws: a Stripe that cannot be asked changes nothing.
  */
-async function refreshStale(subs: Sub[], now: Date): Promise<boolean> {
+async function freshPlans(userId: string, mode: StripeMode, now: Date): Promise<Sub[]> {
+  let subs = await prismaBillingStore.subscriptionsOf(userId, mode);
   const config = stripeConfig();
-  if (!config) return false;
-  let changed = false;
-  for (const sub of subs) {
-    if (!isActiveStatus(sub.status) || revoked(sub) || now.getTime() < sub.periodEnd.getTime() + HOUR_MS) continue;
-    if (now.getTime() - (askedAt.get(sub.stripeSubscriptionId) ?? 0) < 10 * 60_000) continue;
-    askedAt.set(sub.stripeSubscriptionId, now.getTime());
-    try {
-      const gateway = stripeGateway(config);
-      const object = await gateway.subscription(sub.stripeSubscriptionId);
-      const done = await handleEvent(prismaBillingStore, { id: `refresh_${sub.stripeSubscriptionId}_${now.getTime()}`, type: "customer.subscription.updated", created: Math.floor(now.getTime() / 1000), livemode: config.mode === "live", data: { object } }, gateway);
-      changed ||= done.outcome === "applied";
-    } catch (err) {
-      console.error("[billing] a plan past its month could not be refreshed", err instanceof Error ? err.name : err);
-    }
-  }
-  return changed;
+  if (!config) return subs;
+  const gateway = stripeGateway(config);
+  if (await refreshPlans(prismaBillingStore, (id) => gateway.subscription(id), mode, subs, now, asked)) subs = await prismaBillingStore.subscriptionsOf(userId, mode);
+  await runTasks(prismaBillingStore, gateway, { userId, limit: 2 }).catch((err) => console.error("[billing] the person's tasks could not be run", err instanceof Error ? err.name : err));
+  return subs;
 }
 
 /** The plan this person is on and the limits it gives. */
@@ -65,8 +56,7 @@ export async function myPlan(userId: string, now: Date = new Date()): Promise<Pe
   let subs: Sub[] = [];
   if (mode) {
     try {
-      subs = await prismaBillingStore.subscriptionsOf(userId, mode);
-      if (await refreshStale(subs, now)) subs = await prismaBillingStore.subscriptionsOf(userId, mode);
+      subs = await freshPlans(userId, mode, now);
     } catch (err) {
       console.error("[billing] the person's plan could not be read; the free plan stands", err instanceof Error ? err.name : err);
       subs = [];

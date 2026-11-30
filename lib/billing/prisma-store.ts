@@ -2,27 +2,51 @@
  * The payment records in Postgres (the Billing* tables). The rules are in rules.ts, webhook.ts and
  * lib/usage/limits.ts; MemoryBillingStore (store.ts) mirrors what is done here.
  *
- * Dates are only ever compared through Prisma's own queries: the one piece of raw SQL is the lock that settles one
- * person's runs one at a time, which compares nothing.
+ * Dates are only ever compared through Prisma's own queries. The raw SQL is the advisory locks (which compare nothing:
+ * one per subscription, one per person's plans, one per person's runs) and the per-window counter, which writes UTC
+ * times as Prisma does.
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { subscriptionActive, type StripeMode, type Sub } from "./rules";
-import type { BillingStore, BillingTx, EventRecord, Purchase, SubWrite } from "./store";
+import { CLAIM_MS, STRAY_REVERSAL_MS, type Attention, type BillingStore, type BillingTx, type EventRecord, type Purchase, type SubWrite, type Task, type TaskKind } from "./store";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 
 const asMode = (mode: string): StripeMode => (mode === "live" ? "live" : "test");
-const asSub = (r: { id: string; userId: string; mode: string; stripeSubscriptionId: string; stripeCustomerId: string; status: string; stripePriceId: string | null; priceCents: number | null; periodStart: Date; periodEnd: Date; cancelAtPeriodEnd: boolean; revokedAt: Date | null; revokedFor: string | null; lastPaymentFailedAt: Date | null; eventAt: Date }): Sub => ({ ...r, mode: asMode(r.mode) });
+type SubRow = { id: string; userId: string; mode: string; stripeSubscriptionId: string; stripeCustomerId: string; status: string; stripePriceId: string | null; priceCents: number | null; periodStart: Date; periodEnd: Date; cancelAtPeriodEnd: boolean; revokedAt: Date | null; revokedFor: string | null; lastPaymentFailedAt: Date | null; duplicateOf: string | null; eventAt: Date };
+const asSub = (r: SubRow): Sub => ({
+  id: r.id,
+  userId: r.userId,
+  mode: asMode(r.mode),
+  stripeSubscriptionId: r.stripeSubscriptionId,
+  stripeCustomerId: r.stripeCustomerId,
+  status: r.status,
+  stripePriceId: r.stripePriceId,
+  priceCents: r.priceCents,
+  periodStart: r.periodStart,
+  periodEnd: r.periodEnd,
+  cancelAtPeriodEnd: r.cancelAtPeriodEnd,
+  revokedAt: r.revokedAt,
+  revokedFor: r.revokedFor,
+  lastPaymentFailedAt: r.lastPaymentFailedAt,
+  duplicateOf: r.duplicateOf,
+  eventAt: r.eventAt,
+});
 const asPurchase = (r: { id: string; userId: string; mode: string; kind: string; credits: number; used: number; amountCents: number; status: string; stripeSessionId: string; stripePaymentIntentId: string | null; createdAt: Date; expiresAt: Date; endedAt: Date | null }): Purchase => ({
   ...r,
   mode: asMode(r.mode),
   kind: "report",
   status: r.status === "refunded" || r.status === "disputed" ? r.status : "paid",
 });
+type TaskRow = { id: string; kind: string; userId: string; mode: string; stripeSubscriptionId: string | null; paymentIntent: string | null; reason: string; createdAt: Date; claimedAt: Date | null; attempts: number; lastError: string | null; doneAt: Date | null };
+const asTask = (r: TaskRow): Task => ({ ...r, kind: r.kind as TaskKind, mode: asMode(r.mode), reason: r.reason === "dispute" ? "dispute" : r.reason === "duplicate" ? "duplicate" : "refund" });
 
 /** Paid for: finished or failed after the AI answered, or still in flight and recent (lib/usage/limits.ts paidFor). */
 const paid = (startedSince: Date): Prisma.UsageRunWhereInput => ({ OR: [{ status: { in: ["ok", "failed"] } }, { status: "started", createdAt: { gte: startedSince } }] });
+
+/** An advisory lock held until the transaction ends. Only meaningful inside one: outside, it would be let go at once. */
+const lockOn = (c: Client, key: string) => c.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`renoflip:${key}`}, 0))`;
 
 function ops(c: Client): BillingTx {
   return {
@@ -49,6 +73,9 @@ function ops(c: Client): BillingTx {
       // The credits not used are taken back by making the purchase exactly as large as what was used of it.
       await c.billingPurchase.updateMany({ where: { id, status: "paid" }, data: { status, endedAt: at, credits: { set: (await c.billingPurchase.findUnique({ where: { id }, select: { used: true } }))?.used ?? 0 } } });
     },
+    async lock(key) {
+      await lockOn(c, key);
+    },
     async subscriptionByStripeId(stripeSubscriptionId) {
       const row = await c.billingSubscription.findUnique({ where: { stripeSubscriptionId } });
       return row ? asSub(row) : null;
@@ -56,12 +83,27 @@ function ops(c: Client): BillingTx {
     async subscriptionsOfCustomer(customerId) {
       return (await c.billingSubscription.findMany({ where: { stripeCustomerId: customerId } })).map(asSub);
     },
+    async subscriptionsOf(userId, mode) {
+      return (await c.billingSubscription.findMany({ where: { userId, mode } })).map(asSub);
+    },
     async putSubscription(s: SubWrite) {
       const at = new Date();
       await c.billingSubscription.upsert({ where: { stripeSubscriptionId: s.stripeSubscriptionId }, create: { ...s, updatedAt: at }, update: { ...s, updatedAt: at } });
     },
     async patchSubscription(stripeSubscriptionId, patch) {
       await c.billingSubscription.updateMany({ where: { stripeSubscriptionId }, data: { ...patch, updatedAt: new Date() } });
+    },
+    async addTask(t) {
+      // One open task of a kind per subscription or payment: asking twice is asking once.
+      const open = await c.billingTask.findFirst({ where: { kind: t.kind, stripeSubscriptionId: t.stripeSubscriptionId, paymentIntent: t.paymentIntent, doneAt: null }, select: { id: true } });
+      if (!open) await c.billingTask.create({ data: t });
+    },
+    async takeReversal(paymentIntent, at) {
+      const t = await c.billingTask.findFirst({ where: { kind: "reversal", paymentIntent, doneAt: null }, orderBy: { createdAt: "asc" } });
+      if (!t) return null;
+      const took = await c.billingTask.updateMany({ where: { id: t.id, doneAt: null }, data: { doneAt: at } });
+      if (took.count !== 1) return null;
+      return t.reason === "dispute" ? ("dispute" as const) : ("refund" as const);
     },
   };
 }
@@ -76,6 +118,8 @@ async function giveBack(c: Client, runId: string): Promise<void> {
   const flipped = await c.billingCreditUse.updateMany({ where: { runId, returned: false }, data: { returned: true } });
   if (flipped.count === 1) await c.billingPurchase.updateMany({ where: { id: use.purchaseId, used: { gt: 0 } }, data: { used: { decrement: 1 } } });
 }
+
+const PORTAL_KEY = (mode: StripeMode) => `billing:portal-config:${mode}`;
 
 export const prismaBillingStore: BillingStore = {
   ...ops(db),
@@ -94,12 +138,15 @@ export const prismaBillingStore: BillingStore = {
       throw err;
     }
   },
+  async tx(fn) {
+    return db.$transaction((tx) => fn(ops(tx)), TX);
+  },
 
   async customerOf(userId, mode) {
     return (await db.billingCustomer.findUnique({ where: { userId_mode: { userId, mode } }, select: { stripeCustomerId: true } }))?.stripeCustomerId ?? null;
   },
-  async subscriptionsOf(userId, mode) {
-    return (await db.billingSubscription.findMany({ where: { userId, mode } })).map(asSub);
+  async forgetCustomer(userId, mode, customerId) {
+    await db.billingCustomer.deleteMany({ where: { userId, mode, stripeCustomerId: customerId } });
   },
   async purchasesOf(userId, mode) {
     return (await db.billingPurchase.findMany({ where: { userId, mode }, orderBy: { createdAt: "asc" } })).map(asPurchase);
@@ -108,11 +155,15 @@ export const prismaBillingStore: BillingStore = {
     const rows = await db.billingPurchase.findMany({ where: { userId: q.userId, mode: q.mode, status: "paid", expiresAt: { gt: q.at } }, select: { credits: true, used: true } });
     return rows.reduce((n, r) => n + Math.max(0, r.credits - r.used), 0);
   },
+  async hasDispute(userId, mode) {
+    const [purchases, subs] = await Promise.all([db.billingPurchase.count({ where: { userId, mode, status: "disputed" } }), db.billingSubscription.count({ where: { userId, mode, revokedFor: "dispute" } })]);
+    return purchases + subs > 0;
+  },
 
   async settle(q) {
     return db.$transaction(async (tx) => {
       // One person's runs are settled one at a time (the lock is let go when this transaction ends).
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`renoflip:credits:${q.userId}`}, 0))`;
+      await lockOn(tx, `credits:${q.userId}`);
       // A credit whose run no longer counts as paid for (it died in flight, ended without an answer, or is gone) comes back first.
       const holding = await tx.billingCreditUse.findMany({ where: { userId: q.userId, returned: false }, select: { runId: true } });
       if (holding.length) {
@@ -156,15 +207,80 @@ export const prismaBillingStore: BillingStore = {
   async forgetPrice(stripePriceId) {
     await db.billingPrice.deleteMany({ where: { stripePriceId } });
   },
+  async portalConfig(mode) {
+    return (await db.dataCache.findUnique({ where: { key: PORTAL_KEY(mode) }, select: { payload: true } }))?.payload || null;
+  },
+  async savePortalConfig(mode, id) {
+    if (!id) {
+      await db.dataCache.deleteMany({ where: { key: PORTAL_KEY(mode) } });
+      return;
+    }
+    const now = new Date();
+    // Kept as long as there is a reason to: a hundred years (DataCache needs an end).
+    const until = new Date(now.getTime() + 100 * 365 * 86_400_000);
+    await db.dataCache.upsert({ where: { key: PORTAL_KEY(mode) }, create: { key: PORTAL_KEY(mode), provider: "billing", fetchedAt: now, expiresAt: until, payload: id }, update: { fetchedAt: now, payload: id } });
+  },
+
+  async pendingTasks(q) {
+    return (await db.billingTask.findMany({ where: { doneAt: null, kind: { not: "reversal" }, ...(q.userId ? { userId: q.userId } : {}) }, orderBy: { createdAt: "asc" }, take: q.limit })).map(asTask);
+  },
+  async claimTask(id, at) {
+    const stale = new Date(at.getTime() - CLAIM_MS);
+    const took = await db.billingTask.updateMany({ where: { id, doneAt: null, OR: [{ claimedAt: null }, { claimedAt: { lt: stale } }] }, data: { claimedAt: at } });
+    return took.count === 1;
+  },
+  async finishTask(id, outcome, at) {
+    await db.billingTask.update({ where: { id }, data: { attempts: { increment: 1 }, claimedAt: null, ...(outcome.ok ? { doneAt: at, lastError: null } : { lastError: outcome.error.slice(0, 300) }) } });
+  },
+  async attention(mode, at): Promise<Attention> {
+    const [purchases, disputedSubs, dupes, failing, stray] = await Promise.all([
+      db.billingPurchase.findMany({ where: { mode, status: "disputed" }, select: { userId: true, endedAt: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 50 }),
+      db.billingSubscription.findMany({ where: { mode, revokedFor: "dispute" }, select: { userId: true, revokedAt: true, eventAt: true }, take: 50 }),
+      db.billingSubscription.findMany({ where: { mode, duplicateOf: { not: null } }, select: { userId: true, stripeSubscriptionId: true, duplicateOf: true }, take: 50 }),
+      db.billingTask.findMany({ where: { mode, doneAt: null, kind: { not: "reversal" }, attempts: { gt: 0 } }, orderBy: { createdAt: "asc" }, take: 50 }),
+      db.billingTask.findMany({ where: { mode, doneAt: null, kind: "reversal", createdAt: { lt: new Date(at.getTime() - STRAY_REVERSAL_MS) } }, take: 50 }),
+    ]);
+    const dupTasks = dupes.length ? await db.billingTask.findMany({ where: { kind: "cancel_duplicate", stripeSubscriptionId: { in: dupes.map((d) => d.stripeSubscriptionId) } } }) : [];
+    return {
+      disputed: [...purchases.map((p) => ({ userId: p.userId, at: p.endedAt ?? p.createdAt, what: "a report" })), ...disputedSubs.map((s) => ({ userId: s.userId, at: s.revokedAt ?? s.eventAt, what: "the monthly plan" }))],
+      duplicates: dupes.map((d) => {
+        const task = dupTasks.find((t) => t.stripeSubscriptionId === d.stripeSubscriptionId);
+        return { userId: d.userId, stripeSubscriptionId: d.stripeSubscriptionId, duplicateOf: d.duplicateOf ?? "", done: Boolean(task?.doneAt), lastError: task?.lastError ?? null };
+      }),
+      failing: failing.map(asTask),
+      strayReversals: stray.map(asTask),
+    };
+  },
 };
 
-/** What Admin → Payments shows of the record: the newest event, and what is sold. */
+/**
+ * One more in a person's window, counted in one atomic step (the listing photos' pattern, lib/pictures/
+ * listing-photo-store.ts): every request is counted however many arrive at once and on however many copies of the
+ * server. Returns the count including this one. Throws when it cannot be counted (the caller refuses).
+ */
+export async function countInWindow(name: string, userId: string, windowMs: number, now = new Date()): Promise<number> {
+  const start = new Date(Math.floor(now.getTime() / windowMs) * windowMs);
+  const key = `billing:${name}:${userId}:${start.toISOString()}`;
+  const expires = new Date(start.getTime() + 2 * windowMs);
+  const rows = await db.$queryRaw<{ payload: string }[]>`
+    INSERT INTO "DataCache" ("key", "provider", "fetchedAt", "expiresAt", "payload")
+    VALUES (${key}, 'billing', ${now.toISOString()}::timestamp(3), ${expires.toISOString()}::timestamp(3), '1')
+    ON CONFLICT ("key") DO UPDATE SET "payload" = ((CASE WHEN "DataCache"."payload" ~ '^[0-9]{1,9}$' THEN "DataCache"."payload"::integer ELSE 0 END) + 1)::text
+    RETURNING "payload"`;
+  const count = Number.parseInt(rows[0]?.payload ?? "", 10);
+  if (!Number.isInteger(count) || count < 1) throw new Error("the count could not be read");
+  // The windows that are over go now and then, after nothing waits on it.
+  if (count === 1) void db.dataCache.deleteMany({ where: { provider: "billing", key: { startsWith: `billing:${name}:` }, expiresAt: { lt: now } } }).catch(() => {});
+  return count;
+}
+
+/** What Admin → Payments shows of the record: the newest event from Stripe, and what is sold. */
 export async function billingFigures(mode: StripeMode, now: Date): Promise<{ lastEvent: { type: string; at: Date; outcome: string } | null; events: number; subscribers: number; reportsSold: number; reportsThisMonth: number }> {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const [last, events, subs, reportsSold, reportsThisMonth] = await Promise.all([
     db.billingEvent.findFirst({ where: { mode }, orderBy: { processedAt: "desc" }, select: { type: true, processedAt: true, outcome: true } }),
     db.billingEvent.count({ where: { mode } }),
-    db.billingSubscription.findMany({ where: { mode, status: { in: ["active", "trialing", "past_due"] } }, select: { status: true, periodStart: true, periodEnd: true, revokedAt: true } }),
+    db.billingSubscription.findMany({ where: { mode, status: { in: ["active", "trialing", "past_due"] }, duplicateOf: null }, select: { status: true, periodStart: true, periodEnd: true, revokedAt: true, cancelAtPeriodEnd: true, lastPaymentFailedAt: true, duplicateOf: true } }),
     db.billingPurchase.count({ where: { mode, kind: "report", status: "paid" } }),
     db.billingPurchase.count({ where: { mode, kind: "report", status: "paid", createdAt: { gte: monthStart } } }),
   ]);

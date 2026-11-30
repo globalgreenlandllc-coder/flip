@@ -262,7 +262,11 @@ model BillingSubscription {
   /// "refund" or "dispute".
   revokedFor           String?
   lastPaymentFailedAt  DateTime?
-  /// When Stripe made the newest event applied here: an older one arriving late changes nothing.
+  /// A second plan of a person who already had one (two checkouts paid): it gives nothing, and a BillingTask cancels
+  /// it at Stripe and refunds its first payment. The id of the plan it duplicates.
+  duplicateOf          String?
+  /// When what is kept here was true: the moment Stripe was asked (or, when it could not be, the event's own time).
+  /// Something older arriving late changes nothing.
   eventAt              DateTime
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @default(now())
@@ -318,4 +322,30 @@ model BillingEvent {
   outcome       String
 
   @@index([processedAt])
+}
+
+/// Something that must be done at Stripe after a change is recorded, and is tried again until it is done (each is
+/// written in the same transaction as the change that calls for it, lib/billing/tasks.ts):
+///   cancel_subscription  a plan refunded in full or disputed: stop it so it is not billed again;
+///   cancel_duplicate     a second plan of the same person: stop it and refund its first payment;
+///   reversal             a full refund or a dispute of a payment not recorded yet: applied when its purchase is.
+model BillingTask {
+  id                   String    @id @default(cuid())
+  kind                 String
+  userId               String
+  mode                 String
+  stripeSubscriptionId String?
+  paymentIntent        String?
+  /// "refund" or "dispute"
+  reason               String
+  createdAt            DateTime  @default(now())
+  /// Taken by one runner at a time; a claim older than two minutes may be taken again.
+  claimedAt            DateTime?
+  attempts             Int       @default(0)
+  lastError            String?
+  doneAt               DateTime?
+
+  @@index([doneAt, kind])
+  @@index([userId])
+  @@index([paymentIntent])
 }

@@ -10,8 +10,10 @@ let made = 0;
 const ev = (type: string, object: unknown, created = NOW, livemode = false): StripeEvent => ({ id: `evt_${++made}`, type, created, livemode, data: { object } });
 const deps = (over: Partial<WebhookDeps> = {}): WebhookDeps & { cancelled: string[] } => {
   const cancelled: string[] = [];
-  return { cancelled, customerOfCharge: async () => null, cancelSubscription: async (id) => void cancelled.push(id), ...over };
+  return { cancelled, cancelSubscription: async (id) => void cancelled.push(id), refundFirstInvoice: async () => {}, ...over };
 };
+/** A payment of the plan's month starting at `start` (seconds), as Stripe places it. */
+const planPayment = (start: number, sub = "sub_1") => async () => ({ customer: "cus_ann", paymentIntent: "pi_plan", subscription: sub, periodStart: new Date(start * 1000), periodEnd: new Date((start + 30 * DAY) * 1000) });
 const reportSession = (over: Record<string, unknown> = {}) => ({ id: "cs_test_report1", mode: "payment", payment_status: "paid", payment_intent: "pi_1", customer: "cus_ann", client_reference_id: "ann", amount_total: 900, metadata: { app: APP_MARK, userId: "ann", kind: "report", credits: "1" }, ...over });
 const subscription = (over: Record<string, unknown> = {}) => ({
   id: "sub_1",
@@ -84,8 +86,9 @@ test("another product's events on the same Stripe account are ignored", async ()
   // A subscription of a customer RenoFlip does not know, with no mark.
   assert.equal((await handleEvent(store, ev("customer.subscription.created", subscription({ id: "sub_other", customer: "cus_stranger", metadata: {} })), deps())).outcome, "ignored");
   // A refund and a dispute of somebody else's payment.
-  assert.equal((await handleEvent(store, ev("charge.refunded", { id: "ch_x", refunded: true, payment_intent: "pi_stranger", customer: "cus_stranger" }), deps())).outcome, "ignored");
-  assert.equal((await handleEvent(store, ev("charge.dispute.created", { id: "dp_x", charge: "ch_x", payment_intent: "pi_stranger" }), deps({ customerOfCharge: async () => "cus_stranger" }))).outcome, "ignored");
+  const stranger = deps({ paymentContext: async () => ({ customer: "cus_stranger", paymentIntent: "pi_stranger", subscription: null, periodStart: null, periodEnd: null }) });
+  assert.equal((await handleEvent(store, ev("charge.refunded", { id: "ch_x", refunded: true, payment_intent: "pi_stranger", customer: "cus_stranger" }), stranger)).outcome, "ignored");
+  assert.equal((await handleEvent(store, ev("charge.dispute.created", { id: "dp_x", charge: "ch_x", payment_intent: "pi_stranger" }), stranger)).outcome, "ignored");
   assert.equal((await handleEvent(store, ev("payment_intent.succeeded", { id: "pi_any" }), deps())).outcome, "ignored");
   assert.deepEqual([store.purchases.length, store.subs.length, store.customers.length], [0, 0, 0]);
 });
@@ -154,22 +157,24 @@ test("a refund in full takes an unused report credit back; a used one stays used
 test("a plan refunded in full, or disputed, ends at once and is stopped at Stripe; a new period paid for is a new one", async () => {
   for (const why of ["refund", "dispute"] as const) {
     const store = new MemoryBillingStore();
-    const d = deps({ customerOfCharge: async (charge) => (charge === "ch_plan" ? "cus_ann" : null) });
+    const d = deps({ paymentContext: planPayment(NOW) });
     await handleEvent(store, ev("customer.subscription.created", subscription()), d);
     assert.ok(activeSubscription(store.subs, at(NOW + DAY)));
     const event = why === "refund" ? ev("charge.refunded", { id: "ch_plan", refunded: true, payment_intent: "pi_plan", customer: "cus_ann" }, NOW + DAY) : ev("charge.dispute.created", { id: "dp_1", charge: "ch_plan", payment_intent: "pi_plan" }, NOW + DAY);
     assert.equal((await handleEvent(store, event, d)).outcome, "applied");
     assert.equal(activeSubscription(store.subs, at(NOW + DAY + 1)), null, why);
-    assert.deepEqual([store.subs[0].revokedFor, d.cancelled], [why, ["sub_1"]]);
+    // Stopped at Stripe by its task, run right after the event.
+    assert.deepEqual([store.subs[0].revokedFor, d.cancelled, store.tasks.map((t) => [t.kind, Boolean(t.doneAt)])], [why, ["sub_1"], [["cancel_subscription", true]]]);
     // Stripe's own "still active" a moment later does not undo it for this period.
     await handleEvent(store, ev("customer.subscription.updated", subscription(), NOW + DAY + 5), d);
     assert.equal(activeSubscription(store.subs, at(NOW + DAY + 6)), null, why);
-    // Stopping it at Stripe may fail: the record stands all the same.
+    // Stopping it at Stripe may fail: the record stands all the same, and the task waits to be tried again.
     const store2 = new MemoryBillingStore();
-    const d2 = deps({ customerOfCharge: async () => "cus_ann", cancelSubscription: async () => Promise.reject(new Error("Stripe is down")) });
+    const d2 = deps({ paymentContext: planPayment(NOW), cancelSubscription: async () => Promise.reject(new Error("Stripe is down")) });
     await handleEvent(store2, ev("customer.subscription.created", subscription()), d2);
     await handleEvent(store2, why === "refund" ? ev("charge.refunded", { id: "ch_plan", refunded: true, customer: "cus_ann" }, NOW + DAY) : ev("charge.dispute.created", { id: "dp_2", charge: "ch_plan" }, NOW + DAY), d2);
     assert.equal(activeSubscription(store2.subs, at(NOW + DAY + 1)), null, why);
+    assert.deepEqual(store2.tasks.map((t) => [t.kind, t.doneAt, t.attempts, t.lastError]), [["cancel_subscription", null, 1, "Stripe is down"]]);
     // If Stripe then bills the next month all the same, that month is theirs.
     await handleEvent(store2, ev("customer.subscription.updated", subscription({ items: { data: [{ current_period_start: NOW + 30 * DAY, current_period_end: NOW + 60 * DAY, price: { id: "price_plan", unit_amount: 3900 } }] } }), NOW + 30 * DAY), d2);
     assert.ok(activeSubscription(store2.subs, at(NOW + 31 * DAY)), why);
@@ -180,7 +185,7 @@ test("a disputed report: its unused credit is taken back without asking Stripe w
   const store = new MemoryBillingStore();
   await handleEvent(store, ev("checkout.session.completed", reportSession()), deps());
   let asked = 0;
-  const d = deps({ customerOfCharge: async () => (asked++, "cus_ann") });
+  const d = deps({ paymentContext: async () => (asked++, null) });
   assert.equal((await handleEvent(store, ev("charge.dispute.created", { id: "dp_3", charge: "ch_1", payment_intent: "pi_1" }), d)).outcome, "applied");
   assert.deepEqual([store.purchases[0].status, store.purchases[0].credits, asked], ["disputed", 0, 0]);
 });
@@ -192,4 +197,138 @@ test("test and live are kept apart: an event's own mode says which record it wri
   assert.equal(await store.creditsLeft({ userId: "ann", mode: "test", at: at(NOW) }), 1);
   assert.equal(await store.creditsLeft({ userId: "ann", mode: "live", at: at(NOW) }), 1);
   assert.deepEqual([await store.customerOf("ann", "test"), await store.customerOf("ann", "live")], ["cus_ann", "cus_ann_live"]);
+});
+
+// ---- the review of 2026-11-30 ----
+
+test("B1: the same second, out of order: an event's own copy of 'created' never replaces what is kept", async () => {
+  const store = new MemoryBillingStore();
+  await handleEvent(store, ev("customer.subscription.updated", subscription({ status: "active" }), NOW), deps());
+  const late = await handleEvent(store, ev("customer.subscription.created", subscription({ status: "incomplete" }), NOW), deps());
+  assert.equal(late.outcome, "ignored");
+  assert.equal(store.subs[0].status, "active");
+  assert.ok(activeSubscription(store.subs, at(NOW + 60)));
+  // An older "created" (a second earlier) is ignored for the same reason as any older event.
+  assert.equal((await handleEvent(store, ev("customer.subscription.created", subscription({ status: "incomplete" }), NOW - 1), deps())).outcome, "ignored");
+});
+
+test("B1: every subscription event keeps what Stripe says NOW, so the order the events arrive in stops mattering", async () => {
+  // Stripe's state moves on; events about it arrive in any order and each one asks.
+  let stripeNow: Record<string, unknown> = subscription({ status: "incomplete" });
+  let clock = NOW * 1000;
+  const d = deps({ subscription: async () => stripeNow, now: () => (clock += 10) });
+  const store = new MemoryBillingStore();
+  const created = ev("customer.subscription.created", subscription({ status: "incomplete" }), NOW);
+  const updated = ev("customer.subscription.updated", subscription({ status: "active" }), NOW + 2);
+  stripeNow = subscription({ status: "active" });
+  // The newer event is handled first, then the older: both ask Stripe, which says "active".
+  await handleEvent(store, updated, d);
+  await handleEvent(store, created, d);
+  assert.equal(store.subs[0].status, "active");
+  // A "created" whose copy says "incomplete" heals a row an earlier answer left "incomplete" as soon as Stripe is asked.
+  const stuck = new MemoryBillingStore();
+  await handleEvent(stuck, ev("customer.subscription.created", subscription({ status: "incomplete" }), NOW), deps());
+  assert.equal(stuck.subs[0].status, "incomplete");
+  await handleEvent(stuck, ev("invoice.paid", { id: "in_1", subscription: "sub_1", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } }, NOW + 1), d);
+  assert.equal(stuck.subs[0].status, "active");
+});
+
+test("B1: an answer older than what is kept never replaces it; a deletion racing an update ends the plan", async () => {
+  const store = new MemoryBillingStore();
+  let answer: Record<string, unknown> = subscription({ status: "active" });
+  // Two handlings ask Stripe at t=100 and t=200; the later answer lands first.
+  const at100 = deps({ subscription: async () => subscription({ status: "active" }), now: () => NOW * 1000 + 100 });
+  const at200 = deps({ subscription: async () => answer, now: () => NOW * 1000 + 200 });
+  answer = subscription({ status: "canceled" });
+  await handleEvent(store, ev("customer.subscription.deleted", subscription({ status: "canceled" }), NOW + 1), at200);
+  const stale = await handleEvent(store, ev("customer.subscription.updated", subscription({ status: "active" }), NOW), at100);
+  assert.equal(stale.outcome, "ignored");
+  assert.equal(store.subs[0].status, "canceled");
+  // And from the events' own copies: deletion then a late "active" update, in either order of arrival.
+  for (const order of [0, 1]) {
+    const s = new MemoryBillingStore();
+    const pair = [ev("customer.subscription.updated", subscription({ status: "active" }), NOW + 5), ev("customer.subscription.deleted", subscription({ status: "canceled" }), NOW + 6)];
+    for (const e of order ? pair.reverse() : pair) await handleEvent(s, e, deps());
+    assert.equal(s.subs[0].status, "canceled", `order ${order}`);
+  }
+});
+
+test("S3: a second plan of the same person gives nothing, and is cancelled and its first payment refunded at Stripe", async () => {
+  const store = new MemoryBillingStore();
+  const refunded: string[] = [];
+  const d = deps({ refundFirstInvoice: async (id) => void refunded.push(id) });
+  await handleEvent(store, ev("customer.subscription.created", subscription({ id: "sub_a" }), NOW), d);
+  await handleEvent(store, ev("customer.subscription.created", subscription({ id: "sub_b" }), NOW + 5), d);
+  const b = store.subs.find((x) => x.stripeSubscriptionId === "sub_b");
+  assert.equal(b?.duplicateOf, "sub_a");
+  assert.equal(activeSubscription(store.subs, at(NOW + 60))?.stripeSubscriptionId, "sub_a");
+  assert.deepEqual([refunded, d.cancelled], [["sub_b"], ["sub_b"]]);
+  assert.deepEqual(store.tasks.map((t) => [t.kind, t.stripeSubscriptionId, Boolean(t.doneAt)]), [["cancel_duplicate", "sub_b", true]]);
+  // The refund's own event (Stripe sends it) resolves to the second plan: the plan kept is not touched.
+  await handleEvent(store, ev("charge.refunded", { id: "ch_b", refunded: true, payment_intent: "pi_b", customer: "cus_ann" }, NOW + 10), deps({ paymentContext: planPayment(NOW, "sub_b") }));
+  assert.equal(activeSubscription(store.subs, at(NOW + 60))?.stripeSubscriptionId, "sub_a");
+  // Shown on Admin -> Payments.
+  assert.deepEqual((await store.attention("test", at(NOW + 60))).duplicates, [{ userId: "ann", stripeSubscriptionId: "sub_b", duplicateOf: "sub_a", done: true, lastError: null }]);
+  // A plan the person had before, now over, is not "another plan".
+  const later = new MemoryBillingStore();
+  await handleEvent(later, ev("customer.subscription.created", subscription({ id: "sub_old", status: "canceled" }), NOW), deps());
+  await handleEvent(later, ev("customer.subscription.created", subscription({ id: "sub_new" }), NOW + 5), deps());
+  assert.deepEqual(later.subs.map((x) => x.duplicateOf), [null, null]);
+});
+
+test("S4: a task that fails is kept and tried again on the next event until it is done", async () => {
+  const store = new MemoryBillingStore();
+  let down = true;
+  const d = deps({ paymentContext: planPayment(NOW), cancelSubscription: async () => (down ? Promise.reject(new Error("Stripe is down")) : undefined) });
+  await handleEvent(store, ev("customer.subscription.created", subscription()), d);
+  await handleEvent(store, ev("charge.dispute.created", { id: "dp_1", charge: "ch_plan", payment_intent: "pi_plan" }, NOW + DAY), d);
+  assert.deepEqual(store.tasks.map((t) => [t.doneAt, t.attempts]), [[null, 1]]);
+  assert.deepEqual((await store.attention("test", at(NOW + DAY))).failing.map((t) => t.lastError), ["Stripe is down"]);
+  // Any later event runs the waiting tasks.
+  down = false;
+  await handleEvent(store, ev("payment_intent.created", { id: "pi_other" }, NOW + DAY + 60), d);
+  assert.ok(store.tasks[0].doneAt);
+  assert.equal(store.tasks[0].attempts, 2);
+  // The person with a dispute is listed and may not buy again.
+  assert.equal(await store.hasDispute("ann", "test"), true);
+  assert.deepEqual((await store.attention("test", at(NOW + 2 * DAY))).disputed.map((x) => [x.userId, x.what]), [["ann", "the monthly plan"]]);
+});
+
+test("S6: a full refund of an older month changes nothing now; of the month it is in, ends that month", async () => {
+  const store = new MemoryBillingStore();
+  const d = deps();
+  // The plan is in its third month.
+  await handleEvent(store, ev("customer.subscription.created", subscription({ items: { data: [{ current_period_start: NOW + 60 * DAY, current_period_end: NOW + 90 * DAY, price: { id: "price_plan", unit_amount: 3900 } }] } }), NOW + 60 * DAY), d);
+  const old = await handleEvent(store, ev("charge.refunded", { id: "ch_m1", refunded: true, payment_intent: "pi_m1", customer: "cus_ann" }, NOW + 61 * DAY), deps({ paymentContext: planPayment(NOW) }));
+  assert.equal(old.outcome, "ignored");
+  assert.ok(activeSubscription(store.subs, at(NOW + 61 * DAY + 5)));
+  assert.deepEqual([store.tasks.length, d.cancelled.length], [0, 0]);
+  const current = await handleEvent(store, ev("charge.refunded", { id: "ch_m3", refunded: true, payment_intent: "pi_m3", customer: "cus_ann" }, NOW + 62 * DAY), deps({ paymentContext: planPayment(NOW + 60 * DAY) }));
+  assert.equal(current.outcome, "applied");
+  assert.equal(activeSubscription(store.subs, at(NOW + 62 * DAY + 5)), null);
+  // A dispute of an older month keeps the month that is paid for, but stops the person buying again.
+  const s2 = new MemoryBillingStore();
+  await handleEvent(s2, ev("customer.subscription.created", subscription({ items: { data: [{ current_period_start: NOW + 60 * DAY, current_period_end: NOW + 90 * DAY, price: { id: "p", unit_amount: 3900 } }] } }), NOW + 60 * DAY), d);
+  await handleEvent(s2, ev("charge.dispute.created", { id: "dp_old", charge: "ch_m1", payment_intent: "pi_m1" }, NOW + 61 * DAY), deps({ paymentContext: planPayment(NOW) }));
+  assert.ok(activeSubscription(s2.subs, at(NOW + 61 * DAY + 5)));
+  assert.equal(await s2.hasDispute("ann", "test"), true);
+});
+
+test("a full refund that arrives before its purchase is recorded is applied the moment the purchase is", async () => {
+  const store = new MemoryBillingStore();
+  await store.linkCustomer("ann", "test", "cus_ann");
+  const early = await handleEvent(store, ev("charge.refunded", { id: "ch_1", refunded: true, payment_intent: "pi_1", customer: "cus_ann" }, NOW), deps({ paymentContext: async () => ({ customer: "cus_ann", paymentIntent: "pi_1", subscription: null, periodStart: null, periodEnd: null }) }));
+  assert.equal(early.outcome, "applied");
+  assert.deepEqual(store.tasks.map((t) => [t.kind, t.paymentIntent, t.reason]), [["reversal", "pi_1", "refund"]]);
+  await handleEvent(store, ev("checkout.session.completed", reportSession(), NOW + 2), deps());
+  assert.deepEqual([store.purchases[0].status, store.purchases[0].credits, await store.creditsLeft({ userId: "ann", mode: "test", at: at(NOW + 3) })], ["refunded", 0, 0]);
+  assert.ok(store.tasks[0].doneAt);
+  // Not shown as a stray once it found its purchase; a stray one an hour on is.
+  assert.equal((await store.attention("test", at(NOW + 7200))).strayReversals.length, 0);
+});
+
+test("a report checkout that cost nothing (a 100% code) grants nothing", async () => {
+  const store = new MemoryBillingStore();
+  assert.equal((await handleEvent(store, ev("checkout.session.completed", reportSession({ payment_status: "no_payment_required", amount_total: 0 })), deps())).outcome, "ignored");
+  assert.equal(store.purchases.length, 0);
 });

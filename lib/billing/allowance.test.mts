@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MemoryUsageStore, admit, usageSummary, type UsageStore } from "../usage/limits.ts";
 import { MemoryPictureStore, admitPicture, pictureAllowance } from "../usage/pictures.ts";
 import { resolveSettings } from "../plans/settings.ts";
-import { periodOf, personPlan } from "./allowance.ts";
+import { periodOf, personPlan, planEndedAt } from "./allowance.ts";
 import { buying, type Sub } from "./rules.ts";
 import { MemoryBillingStore } from "./store.ts";
 import { usageWithCredits } from "./usage.ts";
@@ -13,7 +13,7 @@ const T = new Date("2026-12-10T12:00:00Z");
 const settings = resolveSettings({}, {});
 const open = buying({ mode: "live", selling: true, admin: false });
 const closed = buying({ mode: null, selling: false, admin: false });
-const sub = (over: Partial<Sub> = {}): Sub => ({ id: "row1", userId: "ann", mode: "live", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: "price_1", priceCents: 3900, periodStart: new Date(T.getTime() - 5 * DAY), periodEnd: new Date(T.getTime() + 25 * DAY), cancelAtPeriodEnd: false, revokedAt: null, revokedFor: null, lastPaymentFailedAt: null, eventAt: T, ...over });
+const sub = (over: Partial<Sub> = {}): Sub => ({ id: "row1", userId: "ann", mode: "live", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: "price_1", priceCents: 3900, periodStart: new Date(T.getTime() - 5 * DAY), periodEnd: new Date(T.getTime() + 25 * DAY), cancelAtPeriodEnd: false, revokedAt: null, revokedFor: null, lastPaymentFailedAt: null, duplicateOf: null, eventAt: T, ...over });
 
 function stores() {
   const usage = new MemoryUsageStore();
@@ -186,4 +186,54 @@ test("pictures follow the plan: 40 and 5 in the billing month, the free plan's 1
   assert.equal(again.ok, true);
   const allowance = await pictureAllowance(pics, paid, "ann", new Date(T.getTime() + 500));
   assert.deepEqual([allowance.picture, allowance.stage.limit, allowance.resetsOn], [{ used: 1, limit: 40 }, 5, "2027-01-09"]);
+});
+
+// ---- the review of 2026-11-30 ----
+
+test("S2: past due, no fresh month: what was left of the paid month, the refusal says why, and it lasts three days after the failure", async () => {
+  const { usage, store } = stores();
+  const failedAt = new Date(T.getTime() - DAY);
+  // Stripe moved the month on (the unpaid one began two days ago); the paid one before it had 12 runs.
+  const s = sub({ status: "past_due", periodStart: new Date(T.getTime() - 2 * DAY), periodEnd: new Date(T.getTime() + 28 * DAY), lastPaymentFailedAt: failedAt });
+  for (let i = 0; i < 12; i++) usage.runs.push({ id: `paid_month_${i}`, userId: "ann", kind: "analyze", source: null, at: new Date(T.getTime() - (10 + i) * DAY / 2), outcome: { status: "ok" } });
+  const p = personPlan({ settings, subs: [s], admin: false, now: T, buying: open, env: {} });
+  assert.deepEqual([p.plan, p.usage.monthlyAnalyses, p.usage.pastDue], ["plan", 20, true]);
+  // Counted from the start of the month paid for, not the unpaid one.
+  assert.equal(p.usage.period?.start.getTime(), s.periodStart.getTime() - 30 * DAY);
+  const limits = { ...p.usage, analysesPerWindow: 99, attemptsPerWindow: 99 };
+  let ok = 0;
+  for (let i = 0; i < 12; i++) if ((await run(store, limits, new Date(T.getTime() + i * 1000))).ok) ok++;
+  assert.equal(ok, 8);
+  const over = await run(store, limits, new Date(T.getTime() + 60_000));
+  assert.match(!over.ok ? over.message : "", /^You have used all 20 analyses of the month you paid for, and the payment for the next one did not go through\. Update your card under Plan & billing/);
+  // Three days after the failure: the free plan.
+  assert.equal(personPlan({ settings, subs: [s], admin: false, now: new Date(failedAt.getTime() + 3 * DAY + 1), buying: open, env: {} }).plan, "free");
+});
+
+test("the free month after a plan ended this month counts from when it ended: runs made on the plan do not use it up", async () => {
+  const { usage, billing, store } = stores();
+  const ended = new Date("2026-12-15T00:00:00Z");
+  const now = new Date("2026-12-20T12:00:00Z");
+  // Twelve runs on the plan, Dec 2 to Dec 13; the plan was cancelled at the end of its month, Dec 15.
+  for (let i = 0; i < 12; i++) usage.runs.push({ id: `on_plan_${i}`, userId: "ann", kind: "analyze", source: null, at: new Date(Date.UTC(2026, 11, 2 + i)), outcome: { status: "ok" } });
+  const gone = sub({ status: "canceled", cancelAtPeriodEnd: true, periodStart: new Date("2026-11-15T00:00:00Z"), periodEnd: ended, eventAt: ended });
+  assert.equal(planEndedAt([gone], now)?.toISOString(), ended.toISOString());
+  await report(billing, 1, now);
+  const free = personPlan({ settings, subs: [gone], admin: false, now, buying: open, env: {} });
+  assert.deepEqual([free.plan, free.usage.period?.start.toISOString(), free.usage.period?.end.toISOString()], ["free", ended.toISOString(), "2027-01-01T00:00:00.000Z"]);
+  // The first run after the plan is the free month's, not the credit's.
+  const g = await run(store, free.usage, now);
+  assert.deepEqual([g.ok, g.ok && g.usage.usedCredit, g.usage.used], [true, undefined, 1]);
+  assert.equal(await billing.creditsLeft({ userId: "ann", mode: "live", at: now }), 1);
+  // A plan that never gave anything (never paid, a duplicate) changes nothing; nor does one that ended last month.
+  assert.equal(planEndedAt([sub({ status: "incomplete_expired", eventAt: ended })], now), null);
+  assert.equal(planEndedAt([sub({ duplicateOf: "x", status: "canceled", eventAt: ended })], now), null);
+  assert.equal(planEndedAt([sub({ status: "canceled", cancelAtPeriodEnd: true, periodEnd: new Date("2026-11-20T00:00:00Z"), eventAt: new Date("2026-11-20T00:00:00Z") })], now), null);
+});
+
+test("a free plan set above the paid one (by a project setting) is never enforced so: the paid plan gets the free number", () => {
+  const s = resolveSettings({}, { FLIP_MONTHLY_ANALYSES: "40" });
+  assert.deepEqual([s.free.analyses, s.plan.analyses], [40, 40]);
+  const p = personPlan({ settings: s, subs: [sub()], admin: false, now: T, buying: open, env: { FLIP_MONTHLY_ANALYSES: "40" } });
+  assert.equal(p.usage.monthlyAnalyses, 40);
 });

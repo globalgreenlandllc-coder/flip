@@ -24,7 +24,7 @@ test("the database store: an event applied once under parallel delivery, credits
   const ann = `ann_${tag}`;
   const now = new Date();
   const created = Math.floor(now.getTime() / 1000);
-  const deps = { customerOfCharge: async () => null, cancelSubscription: async () => {} };
+  const deps = { cancelSubscription: async () => {}, refundFirstInvoice: async () => {} };
   const session = (id: string, credits: number, pi: string) => ({ id: `evt_${tag}_${id}`, type: "checkout.session.completed", created, livemode: false, data: { object: { id: `cs_${tag}_${id}`, mode: "payment", payment_status: "paid", payment_intent: pi, customer: `cus_${tag}`, amount_total: 900, metadata: { app: APP_MARK, userId: ann, kind: "report", credits: String(credits) } } } });
   try {
     // The same event, twenty deliveries at the same moment: applied once.
@@ -108,6 +108,59 @@ test("the database store: an event applied once under parallel delivery, credits
     await db.billingCustomer.deleteMany({ where: { userId: { endsWith: tag } } });
     await db.billingEvent.deleteMany({ where: { id: { startsWith: `evt_${tag}` } } });
     await db.billingPrice.deleteMany({ where: { stripeProductId: `prod_${tag}` } });
+    await db.$disconnect();
+  }
+});
+
+test("the database under requests at once: crossing events about one plan, the per-person counter, one runner per task, a waiting refund used once", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false }, async () => {
+  process.env.DATABASE_URL = url;
+  process.env.DATABASE_URL_UNPOOLED = url;
+  const { prismaBillingStore: store, countInWindow } = await import("./prisma-store.ts");
+  const { handleEvent, APP_MARK } = await import("./webhook.ts");
+  const { db } = await import("../db.ts");
+  const tag = `r${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+  const T = Math.floor(Date.now() / 1000) - 100;
+  const deps = { cancelSubscription: async () => {}, refundFirstInvoice: async () => {} };
+  const sub = (n: number, status: string) => ({ id: `sub_${tag}_${n}`, customer: `cus_${tag}_${n}`, status, metadata: { app: APP_MARK, userId: `u${n}_${tag}` }, items: { data: [{ current_period_start: T, current_period_end: T + 30 * 86_400, price: { id: "p", unit_amount: 3900 } }] } });
+  const ev = (n: number, type: string, status: string, created: number) => ({ id: `evt_${tag}_${n}_${type}`, type, created, livemode: false, data: { object: sub(n, status) } });
+  try {
+    // B1 (the review's probe): "created (incomplete)" at T and "updated (active)" at T+2, handled at the same moment,
+    // in either order; and the same second, "updated (active)" then "created (incomplete)".
+    let stale = 0;
+    for (let n = 0; n < 30; n++) {
+      const pair = [handleEvent(store, ev(n, "customer.subscription.updated", "active", T + 2), deps), handleEvent(store, ev(n, "customer.subscription.created", "incomplete", n % 3 === 0 ? T + 2 : T), deps)];
+      await Promise.all(n % 2 ? pair.reverse() : pair);
+      if ((await db.billingSubscription.findUnique({ where: { stripeSubscriptionId: `sub_${tag}_${n}` }, select: { status: true } }))?.status !== "active") stale++;
+    }
+    assert.equal(stale, 0);
+
+    // The per-person counter: thirty at once each get their own number; another window starts again.
+    const now = new Date();
+    const counts = await Promise.all(Array.from({ length: 30 }, () => countInWindow("checkout", `ann_${tag}`, 600_000, now)));
+    assert.deepEqual([...counts].sort((a, b) => a - b), Array.from({ length: 30 }, (_, i) => i + 1));
+    assert.equal(await countInWindow("checkout", `ann_${tag}`, 600_000, new Date(now.getTime() + 600_000)), 1);
+
+    // One runner per task, however many try to take it at once; a claim gone stale may be taken again.
+    await store.tx((tx) => tx.addTask({ kind: "cancel_subscription", userId: `ann_${tag}`, mode: "test", stripeSubscriptionId: `sub_${tag}_task`, paymentIntent: null, reason: "dispute" }));
+    await store.tx((tx) => tx.addTask({ kind: "cancel_subscription", userId: `ann_${tag}`, mode: "test", stripeSubscriptionId: `sub_${tag}_task`, paymentIntent: null, reason: "dispute" }));
+    const tasks = await db.billingTask.findMany({ where: { userId: `ann_${tag}` } });
+    assert.equal(tasks.length, 1);
+    const claims = await Promise.all(Array.from({ length: 10 }, () => store.claimTask(tasks[0].id, now)));
+    assert.equal(claims.filter(Boolean).length, 1);
+    assert.equal(await store.claimTask(tasks[0].id, new Date(now.getTime() + 3 * 60_000)), true);
+    await store.finishTask(tasks[0].id, { ok: false, error: "Stripe is down" }, now);
+    assert.deepEqual((await store.attention("test", now)).failing.filter((t) => t.userId === `ann_${tag}`).map((t) => [t.attempts, t.lastError]), [[1, "Stripe is down"]]);
+
+    // A refund that came before its purchase: taken once, however many grants race for it.
+    await store.tx((tx) => tx.addTask({ kind: "reversal", userId: `ann_${tag}`, mode: "test", stripeSubscriptionId: null, paymentIntent: `pi_${tag}`, reason: "refund" }));
+    const taken = await Promise.all(Array.from({ length: 6 }, () => store.tx((tx) => tx.takeReversal(`pi_${tag}`, now))));
+    assert.deepEqual(taken.filter(Boolean), ["refund"]);
+  } finally {
+    await db.billingSubscription.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingCustomer.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingEvent.deleteMany({ where: { id: { startsWith: `evt_${tag}` } } });
+    await db.billingTask.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.dataCache.deleteMany({ where: { key: { contains: tag } } });
     await db.$disconnect();
   }
 });

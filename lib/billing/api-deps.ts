@@ -4,8 +4,8 @@ import { isAdminId } from "@/lib/admin/who";
 import type { BillingApiDeps, WebhookRouteDeps } from "@/lib/api/billing";
 import { planSettings } from "@/lib/plans/store";
 import { myUsage } from "./me";
-import { prismaBillingStore } from "./prisma-store";
-import { missing, stripeClient, stripeConfig, stripeGateway, stripeProblem } from "./stripe";
+import { countInWindow, prismaBillingStore } from "./prisma-store";
+import { keyInUse, missing, stripeClient, stripeConfig, stripeGateway, stripeProblem } from "./stripe";
 import type { StripeEvent } from "./webhook";
 
 export const billingApiDeps: BillingApiDeps = {
@@ -18,10 +18,12 @@ export const billingApiDeps: BillingApiDeps = {
   },
   isAdmin: (userId) => isAdminId(userId),
   config: () => stripeConfig(),
-  settings: () => planSettings(),
+  settings: (o) => planSettings(o),
   store: prismaBillingStore,
   gateway: (config) => stripeGateway(config),
   missing,
+  keyInUse,
+  count: (name, userId, windowMs, now) => countInWindow(name, userId, windowMs, now),
   problem: stripeProblem,
   usage: (userId, now) => myUsage(userId, now),
   env: () => process.env,

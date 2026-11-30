@@ -3,14 +3,14 @@ import { notFound } from "next/navigation";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { CheckButton, SellingSwitch } from "@/components/admin/payments-controls";
 import { adminUser } from "@/lib/admin/me";
-import { billingFigures } from "@/lib/billing/prisma-store";
-import { siteOrigins } from "@/lib/billing/rules";
+import { billingFigures, prismaBillingStore } from "@/lib/billing/prisma-store";
+import { webhookAddress } from "@/lib/billing/rules";
 import { squareConfig } from "@/lib/billing/square";
 import { keyLooksWrong, stripeConfig } from "@/lib/billing/stripe";
 import { HANDLED_EVENTS } from "@/lib/billing/webhook";
 import { effectWords } from "@/lib/plans/settings";
 import { planSettings } from "@/lib/plans/store";
-import { checkSquareAction, checkStripeAction, setSellingAction } from "./actions";
+import { checkSquareAction, checkStripeAction, retryTasksAction, setSellingAction } from "./actions";
 
 export const metadata = { title: "Admin · Payments" };
 export const dynamic = "force-dynamic";
@@ -44,6 +44,7 @@ export default async function PaymentsAdminPage() {
   const now = new Date();
   const [settings, h] = await Promise.all([planSettings({ fresh: true }), headers()]);
   const stripe = stripeConfig();
+  const attention = stripe ? await prismaBillingStore.attention(stripe.mode, now).catch(() => null) : null;
   const square = squareConfig();
   const figures = stripe
     ? await billingFigures(stripe.mode, now).catch((err: unknown) => {
@@ -51,10 +52,11 @@ export default async function PaymentsAdminPage() {
         return null;
       })
     : null;
-  // Where Stripe is to send its events: this site's own main address (never taken from the request when the site knows its own).
+  // Where Stripe is to send its events: the site's own main address, FLIP_SITE_ORIGIN first (never taken from the
+  // request when the site knows its own). Stripe does not follow a redirect, so it must be the address people end on.
   const host = h.get("host");
-  const site = siteOrigins()[0] ?? (host ? `${host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https"}://${host}` : "https://your-site");
-  const webhook = `${site}/api/billing/stripe-webhook`;
+  const webhook = webhookAddress() ?? `${host?.startsWith("localhost") || host?.startsWith("127.0.0.1") ? "http" : "https"}://${host ?? "your-site"}/api/billing/stripe-webhook`;
+  const siteSet = Boolean(process.env.FLIP_SITE_ORIGIN?.trim());
   const who = !stripe
     ? "Nothing can be bought: no Stripe key is connected."
     : stripe.mode === "test"
@@ -83,6 +85,61 @@ export default async function PaymentsAdminPage() {
         </p>
         <SellingSwitch on={settings.selling} set={setSellingAction} turnOn={`${effectWords("selling", false, true)} Before you do, with a live key: the Terms, Privacy and refund pages must exist, and the landing page must still say the resale estimate has not been measured against completed flips.`} turnOff={effectWords("selling", true, false)} />
       </section>
+
+      {attention && (attention.disputed.length > 0 || attention.duplicates.length > 0 || attention.failing.length > 0 || attention.strayReversals.length > 0) && (
+        <section className="card flex flex-col gap-4 border-thin-line p-5 sm:p-7" data-attention>
+          <h2 className="text-[17px] font-bold tracking-tight text-ink-900">Needs your attention</h2>
+          {attention.disputed.length > 0 && (
+            <div data-attention-disputed>
+              <p className="text-sm font-semibold text-ink-900">Disputed payments: buying is paused for these people</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
+                {attention.disputed.map((d, i) => (
+                  <li key={i}>
+                    {d.userId}: {d.what}, {d.at.toISOString().slice(0, 10)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {attention.duplicates.length > 0 && (
+            <div data-attention-duplicates>
+              <p className="text-sm font-semibold text-ink-900">A second plan of the same person (two checkouts paid): cancelled and its first payment refunded</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
+                {attention.duplicates.map((d) => (
+                  <li key={d.stripeSubscriptionId}>
+                    {d.userId}: {d.stripeSubscriptionId} (the plan they keep: {d.duplicateOf}) · {d.done ? "cancelled and refunded" : d.lastError ? `not done yet: ${d.lastError}` : "being done"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {attention.failing.length > 0 && (
+            <div data-attention-failing>
+              <p className="text-sm font-semibold text-ink-900">Things to do at Stripe that failed (they are tried again on every event and every visit of the person)</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
+                {attention.failing.map((t) => (
+                  <li key={t.id}>
+                    {t.kind === "cancel_duplicate" ? "Cancel and refund a second plan" : "Stop a refunded or disputed plan"} {t.stripeSubscriptionId} · {t.attempts} tries · {t.lastError ?? "no reason given"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {attention.strayReversals.length > 0 && (
+            <div data-attention-reversals>
+              <p className="text-sm font-semibold text-ink-900">A refund or dispute of a payment RenoFlip has not recorded (an hour on): look it up in Stripe</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
+                {attention.strayReversals.map((t) => (
+                  <li key={t.id}>
+                    {t.userId}: {t.paymentIntent} ({t.reason})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <CheckButton name="tasks" check={retryTasksAction} label="Try again now" />
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         <section className="card flex min-w-0 flex-col gap-4 p-5 sm:p-7" data-pay-card="stripe">
@@ -113,17 +170,22 @@ export default async function PaymentsAdminPage() {
           <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-steps="stripe">
             <summary className="cursor-pointer font-semibold text-ink-900">How to connect Stripe (test mode first)</summary>
             <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed">
+              <li>
+                In Vercel, project → Settings → Environment Variables, add <code>FLIP_SITE_ORIGIN</code> with the value <code>https://www.renoflip.app</code> (the address people use), Production only.{siteSet ? " (It is set.)" : " (Not set yet.)"}
+              </li>
               <li>Sign in at dashboard.stripe.com. Use an account for RenoFlip alone, or make a new one under your login (the account menu, top left, then New account): a Stripe account shared with another product sends that product&apos;s events here too (they are ignored, but it is cleaner apart).</li>
               <li>Switch the dashboard to <b>Test mode</b> (a sandbox). Open Developers → API keys and copy the <b>Secret key</b> (it starts with sk_test_).</li>
               <li>In Vercel, open the project → Settings → Environment Variables → Add: name <code>STRIPE_SECRET_KEY</code>, the key as its value, for <b>Production</b> only.</li>
               <li>
-                Back in Stripe: Developers → Webhooks → Add endpoint. The endpoint URL is <code className="break-all" data-webhook-url>{webhook}</code>. Tick these events:
+                Back in Stripe: Developers → Webhooks → Add endpoint. The endpoint URL is <code className="break-all" data-webhook-url>{webhook}</code>. It must be exactly this address: it must not redirect (Stripe does not follow a redirect, so renoflip.app without www would not do). Tick these events:
                 <span className="mt-1 block break-words font-mono text-xs" data-webhook-events>{HANDLED_EVENTS.join(", ")}</span>
               </li>
               <li>Open the endpoint you just made and reveal its <b>Signing secret</b> (it starts with whsec_). In Vercel add <code>STRIPE_WEBHOOK_SECRET</code> with that value, Production only.</li>
               <li>In Vercel press Redeploy. Then come back here and press Check connection.</li>
+              <li>In Stripe, open the endpoint and press <b>Send test event</b>: it must answer <b>200</b>. Anything else (a 3xx is a redirect, a 4xx a wrong secret) means the address or the secret is not right.</li>
+              <li>In Stripe, Settings → Billing → Subscriptions and emails → <b>Manage failed payments</b>: when all retries for a payment fail, choose <b>cancel the subscription</b>. Until then a plan whose renewal failed keeps only what was left of the month paid for, for three days.</li>
               <li>Try it: open Plan &amp; billing, buy a report with the test card 4242 4242 4242 4242 (any future date, any code). &quot;Last event from Stripe&quot; here should change within seconds.</li>
-              <li>In Stripe, Settings → Billing → Customer portal: press Save once, so &quot;Manage billing&quot; can open (card, invoices, cancel).</li>
+              <li>Nothing to set for &quot;Manage billing&quot;: RenoFlip makes its own billing portal settings at Stripe (cancel at the end of the month, the card, invoices; no plan switching or pausing).</li>
             </ol>
           </details>
           <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-steps="live">
@@ -134,6 +196,7 @@ export default async function PaymentsAdminPage() {
               <li>In Stripe, leave Test mode. Copy the live Secret key (sk_live_), add a webhook endpoint with the same URL and events in live mode, and copy its signing secret.</li>
               <li>In Vercel, replace the values of <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> with the live ones, and Redeploy. Save the live Customer portal settings in Stripe once.</li>
               <li>Buy one report yourself with a real card and refund it in Stripe: the credit should appear, then be taken back.</li>
+              <li>Raise the daily limit for everyone together (Admin → Plans &amp; limits) to what paying customers will need: it stops paid analyses too.</li>
               <li>Switch Selling on, above. Test-mode purchases do not carry over to live mode.</li>
             </ol>
           </details>

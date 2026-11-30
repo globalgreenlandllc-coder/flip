@@ -2,7 +2,7 @@
  * What the sign-in and sign-up pages say, as plain data (components/app/auth-shell.tsx shows it). Every line is true
  * of the deployment it is shown on, the way the landing page's are (lib/site.ts): the deal finder exists only where
  * real sold prices are connected, AI pictures only where they are set up, and the free plan's number is the number
- * that is enforced (lib/usage/limits.ts limitsFromEnv).
+ * that is enforced (the plan settings in force, lib/plans).
  */
 export interface Deployment {
   /** Real sold prices are connected (lib/data/house-data.ts rentcastFromEnv), so the deal finder exists. */

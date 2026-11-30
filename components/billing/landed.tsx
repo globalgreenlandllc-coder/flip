@@ -15,7 +15,7 @@ interface Status {
  * The page a person comes back to from Stripe's checkout. It grants nothing: it asks, every two seconds for up to two
  * minutes, whether Stripe's own event has been recorded (GET /api/v1/billing/status), and says so when it has.
  */
-export function Landed({ sessionId }: { sessionId: string }) {
+export function Landed({ sessionId, kind }: { sessionId: string; kind: "plan" | "report" | null }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [gaveUp, setGaveUp] = useState(false);
   const tries = useRef(0);
@@ -27,7 +27,7 @@ export function Landed({ sessionId }: { sessionId: string }) {
       if (stop) return;
       tries.current += 1;
       try {
-        const res = await fetch(`/api/v1/billing/status?session_id=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+        const res = await fetch(`/api/v1/billing/status?session_id=${encodeURIComponent(sessionId)}${kind ? `&kind=${kind}` : ""}`, { cache: "no-store" });
         const json = (await res.json().catch(() => null)) as Status | null;
         if (!stop && res.ok && json) {
           setStatus(json);
@@ -45,7 +45,7 @@ export function Landed({ sessionId }: { sessionId: string }) {
       stop = true;
       if (timer) clearTimeout(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, kind]);
 
   if (status?.landed) {
     return (

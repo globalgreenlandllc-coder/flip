@@ -54,6 +54,8 @@ export interface UsageLimits {
   period?: { start: Date; end: Date };
   /** Which plan these are the limits of, for the words. Absent: the free plan. */
   plan?: "free" | "plan";
+  /** The plan's renewal failed: the month counted is the last one paid for, and no new one opens until it is paid. */
+  pastDue?: true;
   /** What this person could buy when their month is spent, where anything is on sale to them (lib/billing/offers.ts). */
   offers?: Offers;
 }
@@ -269,7 +271,9 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
     const month = limits.plan === "plan" ? "of this billing month" : "for this month";
     refusal = {
       reason: "monthly",
-      message: `You have used all ${limits.monthlyAnalyses} analyses ${month}. The count starts again on ${longDate(periodEnd)}. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`,
+      message: limits.pastDue
+        ? `You have used all ${limits.monthlyAnalyses} analyses of the month you paid for, and the payment for the next one did not go through. Update your card under Plan & billing: the new month's analyses open once it is paid. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`
+        : `You have used all ${limits.monthlyAnalyses} analyses ${month}. The count starts again on ${longDate(periodEnd)}. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`,
       retryAfterSeconds: Math.max(1, Math.ceil((periodEnd.getTime() - at.getTime()) / 1000)),
     };
   } else if (counts.windowPaid > limits.analysesPerWindow) {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BOUNDS, DEFAULT_PLAN, DEFAULT_REPORT, SETTING_KEYS, checkChanges, effectWords, getSetting, money, pictureLimitsOf, pricingWords, resolveSettings, settingsFromEnv, usageLimitsOf, validValue } from "./settings.ts";
+import { BOUNDS, DEFAULT_PLAN, DEFAULT_REPORT, SETTING_KEYS, checkChanges, effectWords, getSetting, money, pictureLimitsOf, pricingWords, resolveSettings, settingsFromEnv, settingsWarnings, usageLimitsOf, validValue } from "./settings.ts";
 
 test("the defaults are the owner's choices of 2026-11-30: 5 free, $39 for 20 analyses and 40 pictures, $9 for one report, selling off", () => {
   const s = settingsFromEnv({});
@@ -81,4 +81,17 @@ test("the words: prices as written, and what a change does", () => {
   assert.match(effectWords("plan.analyses", 20, 25), /20 becomes 25\. Every subscriber of the monthly plan has the new number from now on/);
   assert.match(effectWords("free.analyses", 5, 3), /Everyone on the free plan has the new number from now on/);
   assert.match(effectWords("selling", false, true), /Selling is switched ON\. With a live Stripe key connected, everyone sees the buy buttons and can pay; with a test key, still only admins\./);
+});
+
+test("a paid plan never gives less than the free one, however the numbers came to be: enforced when read, and said on the admin page", () => {
+  // A project setting raises the free plan above what the paid one gives.
+  const env = { FLIP_MONTHLY_ANALYSES: "40", FLIP_MONTHLY_PICTURES: "50" };
+  const s = resolveSettings({}, env);
+  assert.deepEqual([s.free.analyses, s.plan.analyses, s.free.pictures, s.plan.pictures, s.plan.staging], [40, 40, 50, 50, 5]);
+  const warnings = settingsWarnings({}, env);
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /^The free plan gives 40 full analyses a month and the monthly plan 20: a paid plan never gives less than the free one, so the monthly plan gives 40 until one of the two numbers is changed/);
+  // Saved numbers that keep the rule: nothing to say.
+  assert.deepEqual(settingsWarnings({ "plan.analyses": 60, "plan.pictures": 60 }, env), []);
+  assert.deepEqual(settingsWarnings({}, {}), []);
 });

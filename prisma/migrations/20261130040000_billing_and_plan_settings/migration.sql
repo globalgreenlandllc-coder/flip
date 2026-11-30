@@ -1,4 +1,4 @@
--- Payments and plan settings (2026-11-30). Additive only: eight new tables, nothing altered or dropped, so the
+-- Payments and plan settings (2026-11-30). Additive only: nine new tables, nothing altered or dropped, so the
 -- tables may exist before the code that uses them is live (a branch's preview build applies migrations).
 
 -- CreateTable
@@ -63,6 +63,7 @@ CREATE TABLE "BillingSubscription" (
     "revokedAt" TIMESTAMP(3),
     "revokedFor" TEXT,
     "lastPaymentFailedAt" TIMESTAMP(3),
+    "duplicateOf" TEXT,
     "eventAt" TIMESTAMP(3) NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -112,6 +113,24 @@ CREATE TABLE "BillingEvent" (
     CONSTRAINT "BillingEvent_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "BillingTask" (
+    "id" TEXT NOT NULL,
+    "kind" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "mode" TEXT NOT NULL,
+    "stripeSubscriptionId" TEXT,
+    "paymentIntent" TEXT,
+    "reason" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "claimedAt" TIMESTAMP(3),
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "lastError" TEXT,
+    "doneAt" TIMESTAMP(3),
+
+    CONSTRAINT "BillingTask_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE INDEX "PlanSettingChange_at_idx" ON "PlanSettingChange"("at");
 
@@ -150,4 +169,13 @@ CREATE INDEX "BillingCreditUse_purchaseId_idx" ON "BillingCreditUse"("purchaseId
 
 -- CreateIndex
 CREATE INDEX "BillingEvent_processedAt_idx" ON "BillingEvent"("processedAt");
+
+-- CreateIndex
+CREATE INDEX "BillingTask_doneAt_kind_idx" ON "BillingTask"("doneAt", "kind");
+
+-- CreateIndex
+CREATE INDEX "BillingTask_userId_idx" ON "BillingTask"("userId");
+
+-- CreateIndex
+CREATE INDEX "BillingTask_paymentIntent_idx" ON "BillingTask"("paymentIntent");
 

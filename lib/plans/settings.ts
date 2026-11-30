@@ -106,17 +106,44 @@ function withSetting(s: PlanSettings, key: SettingKey, value: SettingValue): Pla
   return { ...s, [group]: { ...s[group], [field]: value } };
 }
 
-/**
- * The settings in force. A saved value wins when it is one the key may hold; a saved value that is not (the bounds
- * were tightened since, a row was edited by hand) is passed over, so nothing out of bounds is ever enforced or shown.
- */
-export function resolveSettings(saved: SavedSettings, env: Record<string, string | undefined> = process.env): PlanSettings {
+/** The settings exactly as saved and set, before the rule of the whole is applied. */
+function rawSettings(saved: SavedSettings, env: Record<string, string | undefined>): PlanSettings {
   let s = settingsFromEnv(env);
   for (const key of SETTING_KEYS) {
     const value = saved[key];
     if (value !== undefined && validValue(key, value)) s = withSetting(s, key, value);
   }
   return s;
+}
+
+/**
+ * The settings in force. A saved value wins when it is one the key may hold; a saved value that is not (the bounds
+ * were tightened since, a row was edited by hand) is passed over, so nothing out of bounds is ever enforced or shown.
+ * And a paid plan never gives less than the free one, however the numbers came to be (a project setting can raise
+ * the free plan past what was saved for the paid one): where it would, the paid plan is given the free number, and
+ * Admin → Plans & limits says so (settingsWarnings).
+ */
+export function resolveSettings(saved: SavedSettings, env: Record<string, string | undefined> = process.env): PlanSettings {
+  const s = rawSettings(saved, env);
+  return {
+    ...s,
+    plan: { ...s.plan, analyses: Math.max(s.plan.analyses, s.free.analyses), pictures: Math.max(s.plan.pictures, s.free.pictures), staging: Math.max(s.plan.staging, s.free.staging) },
+  };
+}
+
+/** Where the settings as saved and set put the free plan above the paid one: what is in force instead, in words. */
+export function settingsWarnings(saved: SavedSettings, env: Record<string, string | undefined> = process.env): string[] {
+  const s = rawSettings(saved, env);
+  const out: string[] = [];
+  const pairs: [string, number, number][] = [
+    ["full analyses", s.free.analyses, s.plan.analyses],
+    ["renovation pictures", s.free.pictures, s.plan.pictures],
+    ["staged pictures", s.free.staging, s.plan.staging],
+  ];
+  for (const [what, free, plan] of pairs) {
+    if (free > plan) out.push(`The free plan gives ${free} ${what} a month and the monthly plan ${plan}: a paid plan never gives less than the free one, so the monthly plan gives ${free} until one of the two numbers is changed (a project setting such as FLIP_MONTHLY_ANALYSES may be what raised the free plan).`);
+  }
+  return out;
 }
 
 export type SettingsProblem = { key: SettingKey; message: string };

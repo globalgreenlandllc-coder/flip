@@ -4,7 +4,7 @@ import { PlansForm } from "@/components/admin/plans-form";
 import { adminUser } from "@/lib/admin/me";
 import { picturesSetUp } from "@/lib/pictures/setup";
 import { BOUNDS, valueWords, type NumberKey } from "@/lib/plans/settings";
-import { planSettings, savedKeys, settingHistory, type HistoryLine } from "@/lib/plans/store";
+import { planSettings, planWarnings, savedKeys, settingHistory, type HistoryLine } from "@/lib/plans/store";
 import { DEFAULT_ADMIN_MONTHLY_ANALYSES } from "@/lib/usage/limits";
 import { reviewPlanChanges, savePlanChanges } from "./actions";
 
@@ -22,12 +22,13 @@ const what = (line: HistoryLine) => (line.key === "selling" ? "Selling" : BOUNDS
 export default async function PlansAdminPage() {
   if (!(await adminUser())) notFound();
   const settings = await planSettings({ fresh: true });
-  const [keys, history] = await Promise.all([
+  const [keys, history, warnings] = await Promise.all([
     savedKeys().catch(() => new Set<never>()),
     settingHistory(30).catch((err: unknown) => {
       console.error("[admin] the plan history could not be read", err instanceof Error ? err.name : err);
       return null;
     }),
+    planWarnings().catch(() => [] as string[]),
   ]);
 
   return (
@@ -44,6 +45,12 @@ export default async function PlansAdminPage() {
           Every limit that is enforced and every number the site states comes from here. A change is in force everywhere within a minute. Admins keep their own allowance ({DEFAULT_ADMIN_MONTHLY_ANALYSES} analyses a month unless the project sets another): nothing here lowers it.
         </p>
       </div>
+
+      {warnings.map((w) => (
+        <p key={w} className="rounded-lg border border-thin-line bg-thin-soft px-4 py-3 text-sm text-ink-900" data-plans-warning>
+          {w}
+        </p>
+      ))}
 
       <PlansForm settings={settings} savedKeys={[...keys]} pictures={picturesSetUp()} review={reviewPlanChanges} save={savePlanChanges} />
 

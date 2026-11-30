@@ -8,11 +8,13 @@
  *   POST /api/billing/stripe-webhook                                          Stripe's signed events (webhook.ts)
  *
  * The first three need a signed-in person; a POST must also come from one of the site's own addresses (rules.ts).
- * The webhook needs no session: it needs Stripe's signature over the exact bytes received.
+ * Checkout and the portal are limited per person in the database (one atomic count per window, on every copy of the
+ * server). The webhook needs no session: it needs Stripe's signature over the exact bytes received.
  */
 import type { PlanSettings } from "../plans/settings";
 import type { UsageSummary } from "../usage/limits";
 import { openPortal, startCheckout, type CheckoutDeps } from "../billing/checkout";
+import { refreshPlans, type Asked } from "../billing/refresh";
 import { activeSubscription, buying, originAllowed, returnOrigin, type StripeMode } from "../billing/rules";
 import type { BillingStore } from "../billing/store";
 import type { Gateway, StripeConfig } from "../billing/stripe";
@@ -26,10 +28,14 @@ export interface BillingApiDeps {
   email(userId: string): Promise<string | null>;
   isAdmin(userId: string): Promise<boolean>;
   config(): StripeConfig | null;
-  settings(): Promise<PlanSettings>;
+  /** The plan settings; `fresh`: read now, not the half-minute memory (the Selling switch at the moment of buying). */
+  settings(o?: { fresh?: boolean }): Promise<PlanSettings>;
   store: BillingStore;
   gateway(config: StripeConfig): Gateway;
-  missing(err: unknown, what: "price" | "customer"): boolean;
+  missing(err: unknown, what: "price" | "customer" | "configuration"): boolean;
+  keyInUse?(err: unknown): boolean;
+  /** One more of this person's requests of this kind in the current window, counted atomically; the count. Throws when it cannot count. */
+  count(name: "checkout" | "portal", userId: string, windowMs: number, now: Date): Promise<number>;
   /** Stripe's word on a failure, with nothing secret in it. */
   problem(err: unknown): { status: number | null; code: string | null; message: string };
   usage(userId: string, now: Date): Promise<UsageSummary>;
@@ -37,8 +43,23 @@ export interface BillingApiDeps {
   now(): Date;
 }
 
-const STARTS_PER_WINDOW = 10;
-const WINDOW_MS = 10 * 60_000;
+/** Checkout pages a person may open in ten minutes, and billing portal pages. */
+export const STARTS_PER_WINDOW = 10;
+export const PORTALS_PER_WINDOW = 20;
+export const WINDOW_MS = 10 * 60_000;
+
+const TOO_MANY = "That is a lot of tries in a few minutes. Give it a few minutes and try again.";
+
+/** Over the limit (429), or the count could not be taken (503: nothing is opened that cannot be counted). Null: go on. */
+async function limited(deps: BillingApiDeps, name: "checkout" | "portal", userId: string, most: number): Promise<Response | null> {
+  try {
+    if ((await deps.count(name, userId, WINDOW_MS, deps.now())) > most) return json({ error: TOO_MANY }, 429, { "retry-after": String(WINDOW_MS / 1000) });
+    return null;
+  } catch (err) {
+    console.error(`[billing] the ${name} count could not be taken`, err instanceof Error ? err.name : err);
+    return json({ error: "That could not be opened just now. Nothing was charged; try again in a minute." }, 503);
+  }
+}
 
 /** Whoever asks, signed in and from the site itself, with a Stripe key connected and something on sale to them. */
 async function buyer(deps: BillingApiDeps, req: Request): Promise<{ ok: false; res: Response } | { ok: true; userId: string; config: StripeConfig; origin: string; settings: PlanSettings; checkout: CheckoutDeps }> {
@@ -49,11 +70,12 @@ async function buyer(deps: BillingApiDeps, req: Request): Promise<{ ok: false; r
   if (!originAllowed(req.headers.get("origin"), env)) return { ok: false, res: json({ error: "Open RenoFlip at its own address to do this." }, 403) };
   const config = deps.config();
   if (!config) return { ok: false, res: json({ error: "Payments are not set up on this site yet." }, 503) };
-  const settings = await deps.settings();
+  // The switch as it is now, not as it was half a minute ago: a page opened after selling is switched off is refused.
+  const settings = await deps.settings({ fresh: true });
   if (!buying({ mode: config.mode, selling: settings.selling, admin: await deps.isAdmin(userId) }).allowed) return { ok: false, res: json({ error: "Nothing is on sale yet." }, 403) };
   const origin = returnOrigin(req.headers.get("origin"), env);
   if (!origin) return { ok: false, res: json({ error: "Payments are not set up on this site yet." }, 503) };
-  return { ok: true, userId, config, origin, settings, checkout: { store: deps.store, gateway: deps.gateway(config), mode: config.mode, missing: deps.missing } };
+  return { ok: true, userId, config, origin, settings, checkout: { store: deps.store, gateway: deps.gateway(config), mode: config.mode, missing: deps.missing, keyInUse: deps.keyInUse } };
 }
 
 function failed(deps: BillingApiDeps, what: string, err: unknown): Response {
@@ -63,8 +85,6 @@ function failed(deps: BillingApiDeps, what: string, err: unknown): Response {
 }
 
 export function createCheckoutHandler(deps: BillingApiDeps) {
-  // A person pressing Buy over and over makes a checkout page each time: ten in ten minutes is plenty. (Per copy of the server.)
-  const starts = new Map<string, number[]>();
   return async function POST(req: Request): Promise<Response> {
     const who = await buyer(deps, req);
     if (!who.ok) return who.res;
@@ -76,13 +96,13 @@ export function createCheckoutHandler(deps: BillingApiDeps) {
     }
     const kind = (body as { kind?: unknown } | null)?.kind;
     if (kind !== "report" && kind !== "plan") return json({ error: 'Say what to buy: "report" or "plan".' }, 400);
+    // A person pressing Buy over and over makes a checkout page each time: ten in ten minutes is plenty.
+    const over = await limited(deps, "checkout", who.userId, STARTS_PER_WINDOW);
+    if (over) return over;
     const now = deps.now();
-    const mine = (starts.get(who.userId) ?? []).filter((t) => now.getTime() - t < WINDOW_MS);
-    if (mine.length >= STARTS_PER_WINDOW) return json({ error: "That is a lot of tries in a few minutes. Give it a few minutes and try again." }, 429, { "retry-after": "600" });
-    starts.set(who.userId, [...mine, now.getTime()]);
     try {
       const started = await startCheckout(who.checkout, { userId: who.userId, email: await deps.email(who.userId).catch(() => null), kind, origin: who.origin, settings: who.settings, now });
-      return started.ok ? json({ url: started.url, test: who.config.mode === "test" }) : json({ error: started.error }, started.status);
+      return started.ok ? json({ url: started.url, test: who.config.mode === "test" }) : json({ error: started.error, ...(started.portal ? { portal: true } : {}) }, started.status);
     } catch (err) {
       return failed(deps, "checkout", err);
     }
@@ -98,9 +118,11 @@ export function createPortalHandler(deps: BillingApiDeps) {
     const config = deps.config();
     const origin = returnOrigin(req.headers.get("origin"), env);
     if (!config || !origin) return json({ error: "Payments are not set up on this site yet." }, 503);
+    const over = await limited(deps, "portal", userId, PORTALS_PER_WINDOW);
+    if (over) return over;
     // Whoever has bought may always reach their own card, invoices and cancel, whatever the selling switch says now.
     try {
-      const opened = await openPortal({ store: deps.store, gateway: deps.gateway(config), mode: config.mode, missing: deps.missing }, { userId, origin });
+      const opened = await openPortal({ store: deps.store, gateway: deps.gateway(config), mode: config.mode, missing: deps.missing, keyInUse: deps.keyInUse }, { userId, origin });
       return opened.ok ? json({ url: opened.url }) : json({ error: opened.error }, opened.status);
     } catch (err) {
       return failed(deps, "the billing portal", err);
@@ -109,22 +131,34 @@ export function createPortalHandler(deps: BillingApiDeps) {
 }
 
 /**
- * Has what was paid for been recorded? Asked by the page the person lands on after Stripe's checkout, every second or
- * two, until Stripe's event has arrived. It reads the record and changes nothing: paying is not proved by coming here.
+ * Has what was paid for been recorded? Asked by the page the person lands on after Stripe's checkout, every two seconds,
+ * until Stripe's event has arrived. A report waits for that very purchase (a subscriber buying one is not told it is
+ * recorded because they have the plan); the plan waits for an active plan, and a plan still "incomplete" is asked of
+ * Stripe once a minute meanwhile (refresh.ts). Nothing is granted here: paying is not proved by coming here.
  */
+const statusAsked: Asked = new Map();
+
 export function createStatusHandler(deps: BillingApiDeps) {
   return async function GET(req: Request): Promise<Response> {
     const userId = await deps.userId();
     if (!userId) return json({ error: "Sign in to use the API." }, 401);
     const config = deps.config();
     if (!config) return json({ error: "Payments are not set up on this site yet." }, 503);
-    const sessionId = new URL(req.url).searchParams.get("session_id") ?? "";
+    const query = new URL(req.url).searchParams;
+    const sessionId = query.get("session_id") ?? "";
+    const kind = query.get("kind") === "plan" ? "plan" : query.get("kind") === "report" ? "report" : null;
     const now = deps.now();
     const purchase = /^cs_[A-Za-z0-9_]{6,200}$/.test(sessionId) ? await deps.store.purchaseBySession(sessionId) : null;
     // Only their own purchase says anything.
     const report = purchase && purchase.userId === userId && purchase.mode === config.mode ? purchase : null;
-    const plan = activeSubscription(await deps.store.subscriptionsOf(userId, config.mode), now);
-    return json({ landed: Boolean(report) || Boolean(plan), report: report ? { credits: report.credits, status: report.status } : null, plan: plan ? { until: plan.periodEnd.toISOString().slice(0, 10) } : null, usage: await deps.usage(userId, now).catch(() => null), test: config.mode === "test" });
+    let subs = await deps.store.subscriptionsOf(userId, config.mode);
+    if (kind === "plan" && !activeSubscription(subs, now)) {
+      const gateway = deps.gateway(config);
+      if (await refreshPlans(deps.store, (id) => gateway.subscription(id), config.mode, subs, now, statusAsked)) subs = await deps.store.subscriptionsOf(userId, config.mode);
+    }
+    const plan = activeSubscription(subs, now);
+    const landed = kind === "report" ? Boolean(report) : kind === "plan" ? Boolean(plan) : Boolean(report) || Boolean(plan);
+    return json({ landed, report: report ? { credits: report.credits, status: report.status } : null, plan: plan ? { until: plan.periodEnd.toISOString().slice(0, 10) } : null, usage: await deps.usage(userId, now).catch(() => null), test: config.mode === "test" });
   };
 }
 
@@ -158,8 +192,9 @@ export function createWebhookHandler(deps: WebhookRouteDeps) {
     const mode: StripeMode = event.livemode ? "live" : "test";
     if (mode !== config.mode) return json({ error: "This event is not for the key that is connected." }, 400);
     try {
+      // The gateway is the webhook's way to ask Stripe what a plan or a payment is now (webhook.ts).
       const gateway = deps.gateway(config);
-      const done = await handleEvent(deps.store, event, gateway);
+      const done = await handleEvent(deps.store, event, { subscription: (id) => gateway.subscription(id), paymentContext: (p) => gateway.paymentContext(p), cancelSubscription: (id) => gateway.cancelSubscription(id), refundFirstInvoice: (id) => gateway.refundFirstInvoice(id) });
       return json({ received: true, outcome: done.outcome });
     } catch (err) {
       // Not kept (store.once undoes it): Stripe sends it again.

@@ -6,7 +6,7 @@
  * before there was anything to save.
  */
 import { db } from "@/lib/db";
-import { SETTING_KEYS, checkChanges, getSetting, isSettingKey, resolveSettings, type PlanSettings, type SavedSettings, type SettingKey, type SettingValue, type SettingsProblem } from "./settings";
+import { SETTING_KEYS, checkChanges, getSetting, isSettingKey, resolveSettings, settingsWarnings, type PlanSettings, type SavedSettings, type SettingKey, type SettingValue, type SettingsProblem } from "./settings";
 
 const KEPT_MS = 30_000;
 /**
@@ -103,6 +103,11 @@ export async function settingHistory(limit = 30): Promise<HistoryLine[]> {
     }
   }
   return lines;
+}
+
+/** Where the numbers as saved and set put the free plan above the paid one (settings.ts settingsWarnings), for the admin page. */
+export async function planWarnings(): Promise<string[]> {
+  return settingsWarnings(parse(await db.planSetting.findMany({ select: { key: true, value: true } })));
 }
 
 /** Which keys an admin has saved (the rest come from the project's settings or the defaults), for the page to say so. */

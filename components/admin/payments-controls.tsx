@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { CheckResult } from "@/app/app/admin/payments/actions";
 
 /** A "Check connection" button: one read-only call, its answer in plain lines. */
-export function CheckButton({ check, name }: { check: () => Promise<CheckResult>; name: string }) {
+export function CheckButton({ check, name, label = "Check connection" }: { check: () => Promise<CheckResult>; name: string; label?: string }) {
   const [result, setResult] = useState<CheckResult | null>(null);
   const [pending, start] = useTransition();
   return (
@@ -25,7 +25,7 @@ export function CheckButton({ check, name }: { check: () => Promise<CheckResult>
           })
         }
       >
-        {pending ? "Checking…" : "Check connection"}
+        {pending ? "Working…" : label}
       </button>
       {result && (
         <div className={`rounded-lg border px-3 py-2.5 text-sm ${result.ok ? "border-good-line bg-good-soft text-good" : "border-bad-line bg-bad-soft text-bad"}`} role="status" data-check-result={result.ok ? "ok" : "failed"}>

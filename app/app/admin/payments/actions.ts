@@ -2,8 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { adminUser } from "@/lib/admin/me";
+import { prismaBillingStore } from "@/lib/billing/prisma-store";
 import { checkSquare, squareConfig } from "@/lib/billing/square";
 import { stripeConfig, stripeGateway, stripeProblem } from "@/lib/billing/stripe";
+import { runTasks } from "@/lib/billing/tasks";
 import { saveSettings } from "@/lib/plans/store";
 
 /** What a check found, in lines for the page. Never a key, never a token. */
@@ -56,5 +58,19 @@ export async function setSellingAction(on: boolean): Promise<{ ok: true; selling
   } catch (err) {
     console.error("[plans] the selling switch could not be saved", err instanceof Error ? err.name : err);
     return { ok: false, message: "That could not be saved just now. Nothing changed; try again in a minute." };
+  }
+}
+
+/** "Try again now": the tasks at Stripe that are waiting (a plan to stop, a second plan to cancel and refund). */
+export async function retryTasksAction(): Promise<CheckResult> {
+  if (!(await adminUser())) return NOT_FOUND;
+  const config = stripeConfig();
+  if (!config) return { ok: false, message: "No Stripe key is connected." };
+  try {
+    const done = await runTasks(prismaBillingStore, stripeGateway(config), { limit: 20 });
+    revalidatePath("/app/admin/payments");
+    return done.failed ? { ok: false, message: `${done.done} done, ${done.failed} still failing: Stripe's reason is shown beside each.` } : { ok: true, lines: [done.done ? `${done.done} done.` : "Nothing was waiting."] };
+  } catch (err) {
+    return { ok: false, message: stripeProblem(err).message };
   }
 }

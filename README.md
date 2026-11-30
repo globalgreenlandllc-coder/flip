@@ -348,72 +348,111 @@ demo's house; with one, on the person's own numbers (below).
 ## Payments and plans
 
 Since 2026-11-30 (the owner's choices: Stripe first, Square later; $39 a month for 20 analyses and 40 pictures; $9 for
-one more report; everything in TEST mode until he says go).
+one more report; everything in TEST mode until he says go). Reviewed the same day; what that review changed is part of
+what follows.
 
 **The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free plan's month and
 pictures, the monthly plan's price and what it gives, the single report's price and what it gives, the two ceilings on
 one day, and the Selling switch. Where a number comes from, first that has it: what an admin saved on Admin → Plans &
 limits (the `PlanSetting` table), else the project's setting that existed before (`FLIP_MONTHLY_ANALYSES`,
 `FLIP_MONTHLY_PICTURES`, `FLIP_MONTHLY_STAGING`, `FLIP_DAILY_ANALYSES_ALL`, `FLIP_DAILY_PICTURES_ALL`), else the
-default. Each copy of the server remembers the answer for half a minute, so a change is in force everywhere within a
-minute. Every number has bounds (no negative, no free paid item, an upper end that stops a slip of the keyboard), a
-paid plan may never give less than the free one, and every change is written with who made it, when, what it was and
-what it became (`PlanSettingChange`). A quota reaches everyone on the plan at once; a price reaches new purchases
-only. Admins keep their own allowance (`limitsFor`), whatever is set or bought.
+default. Each copy of the server remembers the answer for half a minute (the Selling switch is read fresh when someone
+buys), so a change is in force everywhere within a minute. Every number has bounds (no negative, no free paid item, an
+upper end that stops a slip of the keyboard), a paid plan never gives less than the free one (checked on save, and
+enforced on read too: a project setting that raises the free plan lifts the paid one with it, and the admin page says
+so), and every change is written with who made it, when, what it was and what it became (`PlanSettingChange`). A quota
+reaches everyone on the plan at once; a price reaches new purchases only. Admins keep their own allowance (`limitsFor`).
 
-**What is sold** (`lib/billing/`). A single report (one payment) gives report credits: full analyses used only after
-the person's own month is spent, the oldest purchase first, good for twelve months. The monthly plan (a Stripe
-subscription) gives the plan's numbers in each billing month, the period Stripe bills, not the calendar month.
+**What is sold** (`lib/billing/`). A single report (one card payment) gives report credits: full analyses used only
+after the person's own month is spent, the oldest purchase first, good for twelve months. The monthly plan (a Stripe
+subscription) gives the plan's numbers in each billing month, the period Stripe bills, not the calendar month. Checkout
+takes cards only (Apple Pay and Google Pay are cards): a bank debit that settles days later could make a plan active
+before the money arrives. A checkout page stops taking payment after half an hour.
 
 | Setting | What |
 |---|---|
 | `STRIPE_SECRET_KEY` | Stripe's secret key. Its prefix says the mode: `sk_test_` or `sk_live_`. Production only. |
-| `STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint (`whsec_`). Without it a payment would be taken and never heard of: the admin page says so. |
+| `STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint (`whsec_`). Without it a payment would be taken and never heard of: the admin page says so. Replace it together with the key when going live. |
+| `FLIP_SITE_ORIGIN` | The address people use (`https://www.renoflip.app`). Used first for return addresses and for the webhook address shown to the owner, which must not redirect. |
 | `SQUARE_ACCESS_TOKEN`, `SQUARE_ENVIRONMENT` | Only checked ("Check connection": one read-only call). Nothing is sold through Square. |
-| `FLIP_BILLING_ORIGINS` | Extra addresses of this site a checkout may return to, beyond Vercel's own names for the deployment. |
+| `FLIP_BILLING_ORIGINS` | Extra addresses of this site a checkout may return to, beyond Vercel's own names for the deployment and the www / bare-domain sibling of the production name. |
 
-Neither key is ever stored in the database, shown on a page or written to a log.
+Neither key is ever stored in the database, shown on a page or written to a log (any key-like text in Stripe's own
+messages, shortened or not, is taken out).
 
 **Who sees a way to buy** (`rules.ts buying`): nobody without a key; with a TEST key, admins only, marked "TEST MODE:
 no real money", whatever the switch says; with a LIVE key, everyone once the owner's Selling switch (Admin →
 Payments, default off) is on, and admins alone while it is off. The landing page's pricing follows the same rule, so
-no sentence there promises what is switched off.
+no sentence there promises what is switched off. Refused: a person with a disputed payment ("contact RenoFlip"), the
+plan to someone who has it, and the plan while an earlier plan payment is still open at Stripe (the way out is the
+billing portal). Checkout and the portal are limited per person (10 and 20 in ten minutes), counted in the database.
 
 **Access is given and taken away in one place: the webhook** (`webhook.ts`, `POST /api/billing/stripe-webhook`). The
 signature is checked against the exact bytes received, with Stripe's own five minutes of tolerance; each event is
 applied once, by its id, in one transaction with what it changes (a second delivery, even at the same moment, changes
 nothing; a failure keeps nothing, so Stripe's next try starts clean). The page a person returns to after paying
-(`/app/billing/done`) asks whether the event has been recorded and grants nothing itself.
+(`/app/billing/done`) waits for that very purchase and grants nothing itself.
 
-- `checkout.session.completed` (and `…async_payment_succeeded`): a report's credits, once per session.
-- `customer.subscription.created / updated / deleted`: the plan as Stripe has it. The statuses that give the plan are
-  `active`, `trialing` and `past_due` (a failed renewal keeps access while Stripe retries; when Stripe gives up it
-  moves the subscription to `canceled` or `unpaid`, and access ends). An older event arriving late changes nothing,
-  and nothing revives an ended plan. A plan past its paid month with no word of its renewal counts for three more
-  days, and Stripe is asked what became of it (`me.ts refreshStale`).
-- `invoice.paid`, `invoice.payment_failed`: the billing month moves on; a failed payment is noted for the person's page.
-- `charge.refunded` (in full) and `charge.dispute.created`: an unused report credit is taken back (a used one stays
-  used); a plan ends at once for the period it was in, and is stopped at Stripe. A part refund changes nothing.
+- `customer.subscription.created / updated / deleted`: the event is the reason to ask Stripe what the plan is NOW
+  (`subscriptions.retrieve`), and that is what is kept: under a lock on the subscription, and only if it is newer than
+  what is kept. Two events handled at the same moment can no longer leave the older state (a paid plan left
+  "incomplete"). Where Stripe cannot be asked the event is answered 500 and sent again; where it has no such plan, the
+  event's own copy is used, and an event's copy of "created" never replaces a state of the same second. Nothing revives
+  an ended plan. A plan still "incomplete" is asked about again (once a minute, for a day) when its person's plan is
+  read or their page after paying asks; a plan past its paid month with no word of its renewal is asked about from the
+  end of the month (`refresh.ts`). Those refreshes add no event row.
+- The statuses that give the plan are `active`, `trialing` and `past_due`. Past due (a failed renewal): no new month
+  opens; the person keeps what was left of the last month paid for, until three days after the failure. The owner's
+  steps set Stripe to cancel a plan when all retries fail. A plan cancelled at the end of its month ends there, with no
+  days of grace.
+- `invoice.paid`, `invoice.payment_failed`: the plan is asked of Stripe again, then the paid month moves on, or the
+  failure is noted for the person's page.
+- `checkout.session.completed` (and `…async_payment_succeeded`): a paid report's credits, once per session. A session
+  that cost nothing (a 100% code) grants nothing: every price RenoFlip sells is at least a dollar.
+- `charge.refunded` (in full) and `charge.dispute.created`: a report's unused credit is taken back. A plan's payment is
+  traced to its invoice and billing month (`invoicePayments`): only a refund or dispute of the month it is in now ends
+  that month at once (an older month's refund changes nothing now; an older month's dispute still stops the person
+  buying again), and the plan is stopped at Stripe. A part refund changes nothing. A full refund or dispute that arrives
+  before its purchase is recorded is kept and applied the moment the purchase is.
+- A second plan of the same person (two checkouts paid): it gives nothing, and is cancelled at Stripe and its first
+  payment refunded.
+
+What must be done at Stripe after a change (stopping a plan, cancelling and refunding a second one) is a task
+(`BillingTask`, `tasks.ts`) written in the same transaction as the change, run right after it, and tried again on
+every later event, whenever the person's plan is read, and from Admin → Payments ("Try again now") until it is done.
+Admin → Payments lists under "Needs your attention" the people with a dispute, second plans and what became of them,
+tasks that failed with Stripe's reason, and refunds of payments not recorded an hour later.
 
 Every checkout RenoFlip starts carries `app: "renoflip"` and the person's account in its metadata. A Stripe account
 shared with another product sends that product's events here too: anything not marked RenoFlip's, and not about a
 customer or payment RenoFlip already knows, is ignored. Test and live records are kept apart (`mode` on every row):
-what was bought with a test key does not exist once a live key is connected.
+what was bought with a test key does not exist once a live key is connected. A customer Stripe no longer has is
+forgotten and made again, once.
+
+**The billing portal** is RenoFlip's own configuration, made at Stripe through the API (once per mode): cancelling at
+the end of the month paid for, the card, invoices; no plan switching, quantities, pausing or customer edits. That is
+what makes "Cancel any time; the plan runs to the end of the month paid for" true.
 
 **Counting** stays written-then-counted (`lib/usage/limits.ts admit`). A run past the period's own allowance is
 settled under a lock that takes one person's runs one at a time (`prisma-store.ts settle`): it is within the allowance
 after all, or takes a credit, or is turned away and taken off the record at once, so of a burst at the edge exactly as
 many get in as there is room and credit for. A run that ends without the AI having answered gives its credit back.
+After a plan ends within a calendar month, the free month counts from that moment: runs made on the plan do not use it
+up (so a plan ending gives at most one fresh free allowance in that month). The daily ceiling for everyone together
+stops paid analyses too: the pricing says so, and the owner's steps say to raise it before selling.
 
 **Stripe prices are never edited.** A price changed on Admin → Plans & limits makes a new Stripe price the first time
-it is sold (`checkout.ts priceFor`, one per mode, kind and amount); people already subscribed keep theirs.
+it is sold (`checkout.ts priceFor`, one per mode, kind and amount); people already subscribed keep theirs. A double
+click on Buy within the same minute gets the same checkout page (an idempotency key and a closing time fixed by the
+minute); a 409 for a key still in use is asked again once.
 
 **Tests never reach Stripe or Square.** `STRIPE_API_BASE` and `SQUARE_API_BASE` exist for a stand-in on the same
 machine and are honoured only for a test key (Square: the sandbox) and an address that is this machine itself; with a
 live key or any other address they are ignored, and Admin → Payments says in red that the setting is there.
 
 Not built: paying through Square; sales tax (Stripe Tax); Terms, Privacy and refund pages, which must exist before the
-live switch; deleting a person's billing records with their account.
+live switch; cancelling a person's plan when their account is deleted (turn off self-service account deletion in Clerk
+before selling).
 
 ## Real sold prices
 

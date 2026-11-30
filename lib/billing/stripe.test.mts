@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkSquare, squareConfig } from "./square.ts";
-import { keyLooksWrong, stripeConfig, stripeProblem } from "./stripe.ts";
+import { Stripe, keyLooksWrong, stripeConfig, stripeProblem, withoutKeys } from "./stripe.ts";
 
 test("Stripe's settings: the mode from the key, the webhook secret, and nothing for a key that is not one", () => {
   assert.equal(stripeConfig({}), null);
@@ -51,4 +51,12 @@ test("Square: the token is checked with one read-only call; sandbox or productio
   assert.match(!refused.ok ? refused.message : "", /^Square did not accept the access token \(production\)\. This request could not be authorized\.$/);
   assert.doesNotMatch(JSON.stringify(refused), /tok_secret/);
   assert.deepEqual(await checkSquare(config, (async () => Promise.reject(new Error("offline"))) as typeof fetch), { ok: false, message: "Square could not be reached." });
+});
+
+test("no part of a key is ever shown, not even the shortened form Stripe puts in its own messages", () => {
+  const err = new Stripe.errors.StripePermissionError({ message: "The provided key 'rk_live_********************abCd' does not have the required permissions on account 'acct_1AbC'.", type: "invalid_request_error" });
+  const said = stripeProblem(err);
+  assert.doesNotMatch(said.message, /abCd|rk_live|\*{4}/);
+  assert.match(said.message, /The provided key '\[key\]' does not have the required permissions/);
+  assert.equal(withoutKeys("use sk_test_51Abc and whsec_x9 and pk_live_1 and ****wxyz"), "use [key] and [key] and [key] and [key]");
 });

@@ -20,24 +20,38 @@ function gateway() {
     createProduct: async (p) => `prod_${p.kind}`,
     createPrice: async (p) => `price_${p.kind}_${p.amountCents}`,
     createCheckout: async (p) => (sessions.push(p), { id: "cs_test_1", url: "https://checkout.stripe.test/pay/1" }),
+    createPortalConfiguration: async () => "bpc_1",
     createPortal: async () => "https://billing.stripe.test/session/1",
     account: async () => ({ name: "Test", chargesEnabled: true, detailsSubmitted: true }),
-    customerOfCharge: async () => null,
+    paymentContext: async () => null,
     cancelSubscription: async () => {},
-    subscription: async () => ({}),
+    refundFirstInvoice: async () => {},
+    subscription: async () => null,
   };
   return { g, sessions };
+}
+
+/** The database's per-window counter, as a map (prisma-store.ts countInWindow). */
+function counter() {
+  const counts = new Map<string, number>();
+  return async (name: string, userId: string, windowMs: number, now: Date) => {
+    const key = `${name}:${userId}:${Math.floor(now.getTime() / windowMs)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return counts.get(key)!;
+  };
 }
 
 function api(over: Partial<BillingApiDeps> & { who?: string | null; admin?: boolean; mode?: "test" | "live" | null; selling?: boolean } = {}) {
   const store = new MemoryBillingStore();
   const { g, sessions } = gateway();
+  const fresh: boolean[] = [];
   const deps: BillingApiDeps = {
     userId: async () => (over.who === undefined ? "ann" : over.who),
     email: async () => "ann@people.test",
     isAdmin: async () => over.admin ?? false,
     config: () => (over.mode === null ? null : config(over.mode ?? "test")),
-    settings: async () => resolveSettings({ selling: over.selling ?? false }, {}),
+    settings: async (o) => (fresh.push(o?.fresh === true), resolveSettings({ selling: over.selling ?? false }, {})),
+    count: counter(),
     store,
     gateway: () => g,
     missing: () => false,
@@ -47,7 +61,7 @@ function api(over: Partial<BillingApiDeps> & { who?: string | null; admin?: bool
     now: () => T,
     ...over,
   };
-  return { deps, store, sessions };
+  return { deps, store, sessions, fresh };
 }
 const post = (path: string, body: unknown, origin: string | null = SITE) => new Request(`${SITE}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
 const said = async (res: Response) => ({ status: res.status, body: (await res.json()) as Record<string, unknown> });
@@ -85,7 +99,7 @@ test("checkout: a request from another site's page is refused, and the return ad
   const res = await handler(new Request("https://evil.example/api/v1/billing/checkout", { method: "POST", headers: { "content-type": "application/json", origin: SITE }, body: JSON.stringify({ kind: "report" }) }));
   assert.equal(res.status, 200);
   const session = open.sessions[0] as { successUrl: string; cancelUrl: string };
-  assert.deepEqual([session.successUrl, session.cancelUrl], [`${SITE}/app/billing/done?session_id={CHECKOUT_SESSION_ID}`, `${SITE}/app/billing?canceled=1`]);
+  assert.deepEqual([session.successUrl, session.cancelUrl], [`${SITE}/app/billing/done?kind=report&session_id={CHECKOUT_SESSION_ID}`, `${SITE}/app/billing?canceled=1`]);
 });
 
 test("checkout: what to buy is one of two things; a body that is not that is turned away before Stripe is asked", async () => {
@@ -103,6 +117,12 @@ test("checkout: what to buy is one of two things; a body that is not that is tur
   const statuses = [];
   for (let i = 0; i < 12; i++) statuses.push((await again(post("/api/v1/billing/checkout", { kind: "report" }))).status);
   assert.deepEqual([statuses.filter((s) => s === 200).length, statuses.filter((s) => s === 429).length], [10, 2]);
+  // The count is the database's, shared by every copy of the server: a second handler (another copy) sees the same.
+  assert.equal((await createCheckoutHandler(many.deps)(post("/api/v1/billing/checkout", { kind: "report" }))).status, 429);
+  // A count that cannot be taken opens nothing.
+  const broken = api({ mode: "live", selling: true, count: async () => Promise.reject(new Error("db down")) });
+  assert.equal((await createCheckoutHandler(broken.deps)(post("/api/v1/billing/checkout", { kind: "report" }))).status, 503);
+  assert.equal(broken.sessions.length, 0);
 });
 
 test("checkout: a Stripe that fails is said plainly, with nothing of the failure passed on", async () => {
@@ -206,4 +226,37 @@ test("the webhook: not set up answers 503; an event of the other mode is refused
   assert.deepEqual(await said(await deliver(f.handler, payload, signed(payload))), { status: 200, body: { received: true, outcome: "applied" } });
   // Too large a body is not read into the handler at all.
   assert.equal((await deliver(hook().handler, "x".repeat(1_000_001), signed("x"))).status, 413);
+});
+
+// ---- the review of 2026-11-30 ----
+
+test("S7: the portal is limited per person too; the Selling switch is read fresh when buying", async () => {
+  const a = api({ mode: "live", selling: true });
+  await a.store.linkCustomer("ann", "live", "cus_ann");
+  const portal = createPortalHandler(a.deps);
+  const codes = [];
+  for (let i = 0; i < 22; i++) codes.push((await portal(post("/api/v1/billing/portal", {}))).status);
+  assert.deepEqual([codes.filter((c) => c === 200).length, codes.filter((c) => c === 429).length], [20, 2]);
+  await createCheckoutHandler(a.deps)(post("/api/v1/billing/checkout", { kind: "report" }));
+  assert.equal(a.fresh.at(-1), true);
+});
+
+test("a subscriber buying a report waits for that report, not for the plan they already have", async () => {
+  const a = api({});
+  await a.store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: null, priceCents: 3900, periodStart: T, periodEnd: new Date(T.getTime() + 30 * 86_400_000), cancelAtPeriodEnd: false, eventAt: T });
+  const ask = (kind: string) => createStatusHandler(a.deps)(new Request(`${SITE}/api/v1/billing/status?kind=${kind}&session_id=cs_test_newreport`));
+  assert.equal((await said(await ask("report"))).body.landed, false);
+  assert.equal((await said(await ask("plan"))).body.landed, true);
+  await a.store.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_test_newreport", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 1e10) });
+  assert.equal((await said(await ask("report"))).body.landed, true);
+});
+
+test("the webhook asks Stripe what a plan is now: a crossed 'created' cannot leave a paid plan incomplete", async () => {
+  const store = new MemoryBillingStore();
+  const { g } = gateway();
+  const now = { ...g, subscription: async () => ({ id: "sub_9", customer: "cus_ann", status: "active", metadata: { app: APP_MARK, userId: "ann" }, items: { data: [{ current_period_start: Math.floor(T.getTime() / 1000), current_period_end: Math.floor(T.getTime() / 1000) + 30 * 86_400, price: { id: "p", unit_amount: 3900 } }] } }) };
+  const handler = createWebhookHandler({ config: () => config("test"), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => now });
+  const created = JSON.stringify({ id: "evt_c", type: "customer.subscription.created", created: Math.floor(Date.now() / 1000), livemode: false, data: { object: { id: "sub_9", customer: "cus_ann", status: "incomplete", metadata: { app: APP_MARK, userId: "ann" } } } });
+  assert.deepEqual(await said(await deliver(handler, created, signed(created))), { status: 200, body: { received: true, outcome: "applied" } });
+  assert.equal(store.subs[0].status, "active");
 });
