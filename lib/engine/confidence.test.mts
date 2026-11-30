@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, REAL_SALES_CONFIG, REAL_SALES_TIERS, estimateArv, evaluate, evaluateDeal, gateReasons, gatedToStore, regated, screenListing, solidByItsOwnFigures, withGate } from "./index.ts";
 import { withReasons } from "./gate.ts";
-import { dealReport, readsAsReport, verdictToday, type DealPayload } from "../deals.ts";
+import { dealReport, readsAsReport, scenarioVerdictToday, verdictToday, type DealPayload } from "../deals.ts";
 import type { ArvEstimate, PropertyFacts, Report, Sale } from "./index.ts";
 import { generateMarketData } from "./synthetic.ts";
 import { carefulResale, confidenceReason, confidenceSaid, levelOf, lowWords } from "./confidence.ts";
@@ -279,4 +279,21 @@ test("a deal saved before 28 November (on the fully renovated value) is not lift
     // Reading it twice changes nothing more.
     assert.deepEqual(regated(read), read, name);
   }
+});
+
+test("a scenario's CHECK FIRST reads by today's rule: kept for a typed resale above the fully renovated value or a deal saved before 28 November, else GO or CHECK THE COMPS", () => {
+  const run = (sales: Sale[]) => evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 } });
+  const scenario = (over: Record<string, unknown> = {}) => ({ v: 2, inputs: {}, snapshot: { verdict: "CHECK FIRST" }, savedAt: "2026-11-27T10:00:00Z", ...over });
+  const solid = run(town(12));
+  const weak = run(town(3));
+  // The old rule's CHECK FIRST (no reason the snapshot kept): today's verdict, by the deal's own comparable sales.
+  assert.deepEqual(scenarioVerdictToday({ report: solid, scenario: scenario() } as unknown as DealPayload), { verdict: "GO", why: null });
+  assert.deepEqual(scenarioVerdictToday({ report: weak, scenario: scenario() } as unknown as DealPayload), { verdict: "CHECK THE COMPS", why: null });
+  // A resale the person typed above the fully renovated value: CHECK FIRST, and that is why.
+  const typed = scenario({ advisor: { resale: { basis: "mine", value: solid.deal.fullyRenovated! * 1.3 } } });
+  assert.deepEqual(scenarioVerdictToday({ report: solid, scenario: typed } as unknown as DealPayload), { verdict: "CHECK FIRST", why: "resale-above-full" });
+  // Any other verdict is the snapshot's own; a payload with no report gives no reason.
+  assert.deepEqual(scenarioVerdictToday({ report: solid, scenario: scenario({ snapshot: { verdict: "TIGHT" } }) } as unknown as DealPayload), { verdict: "TIGHT", why: null });
+  assert.deepEqual(scenarioVerdictToday({ scenario: scenario() } as unknown as DealPayload), { verdict: "CHECK FIRST", why: null });
+  assert.deepEqual(scenarioVerdictToday(null), { verdict: null, why: null });
 });

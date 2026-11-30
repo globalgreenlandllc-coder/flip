@@ -123,6 +123,8 @@ export interface HouseData {
   sizeKnown?: boolean;
   /** Set with `noSales`: why. */
   fallback?: Fallback;
+  /** The record says it is not a single home and the listing says it is one: gone by the listing, and said. */
+  typeDiffers?: TypeDiffers;
   recorded: RecordedFacts;
   /** The record with what the listing and the caller say laid over it: what the valuation uses. Its condition is a stand-in until the photos are read. */
   facts: PropertyFacts;
@@ -136,6 +138,12 @@ export interface HouseData {
 export interface HouseAsk {
   address?: string;
   overrides: FactOverrides;
+  /**
+   * What kind of home the listing says it is, in its own words ("Single Family Residence", "Condo"), where it says.
+   * Where the public record says land, an apartment building or a multi-family property and the listing says a single
+   * home, the listing is gone by (and the result says the two differ): the record may be the lot's, or the building's.
+   */
+  listingType?: string | null;
   /** Who is asking: each person has a share of the request budget. Null for a script. */
   userId: string | null;
   /** The valuation date (YYYY-MM-DD). */
@@ -205,7 +213,21 @@ interface KnownRecord {
   lng: number;
   zip: string | null;
   recorded: RecordedFacts;
+  typeDiffers?: TypeDiffers;
 }
+
+/** The public record says the place is not a single home and the listing says it is one: the analysis goes by the listing. */
+export interface TypeDiffers {
+  /** The record's type: "Land", "Multi-Family", "Apartment". */
+  record: string;
+  /** The listing's words. */
+  listing: string;
+}
+
+/** What a listing calls a single home, in its own words: a house, a condo, a townhouse, a manufactured or mobile home. */
+const SINGLE_HOME = /single|condo|town ?(house|home)|manufactured|mobile|co-?op/i;
+/** The kind of sold home to look for, for a house whose listing and record disagree: the listing's. */
+const searchTypeFor = (listing: string): string => (/condo|co-?op/i.test(listing) ? "Condo" : /town/i.test(listing) ? "Townhouse" : /manufactured|mobile/i.test(listing) ? "Manufactured" : "Single Family");
 
 const longDate = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** An address as one line, for showing and for sending. */
@@ -226,7 +248,7 @@ function fallbackFor(err: Unavailable, ask: HouseAsk): Fallback {
     "your-share": `You have used your share of real sold-price lookups for now${opens}.`,
     unavailable: "The service RenoFlip reads real sold prices from did not answer just now. Run it again in a few minutes to get them.",
     refused: "The service RenoFlip reads real sold prices from turned RenoFlip away. That is ours to fix, and running it again will not help until it is.",
-    "not-a-house": `Public records list ${where} as ${type === "Land" ? "land" : type === "Apartment" ? "an apartment building" : "a multi-family property"}, and RenoFlip values single homes only.`,
+    "not-a-house": `Public records list ${where} as ${type === "Land" ? "land" : type === "Apartment" ? "an apartment building" : "a multi-family property"}, and RenoFlip values single homes only.${type === "Apartment" ? " If the home is one unit in it, include the unit number in the address." : ""}`,
     "no-size": `Neither the listing nor the public record gives the living area of ${where}, so it could not be compared with sold homes.`,
     "no-prices": `The public records around ${where} give the dates homes sold on but not the prices (some states do not publish them), so there are no real sold prices to compare with.`,
     // Said by the analysis itself, with how far the search went and what it found (lib/api/analyze.ts); this is the
@@ -285,7 +307,7 @@ function noSalesHouse(ask: HouseAsk, fallback: Fallback, known?: KnownRecord): H
   const address = ask.address ? oneLine(ask.address) : "";
   const zip = known?.zip ?? (address ? takeApart(address).zip : null);
   const facts: PropertyFacts = { id: known?.id ?? `no-record:${address ? addressKey(address) : "no-address"}`, lat: known?.lat ?? 0, lng: known?.lng ?? 0, submarket: zip ?? "zip not on record", ...laid, sqft: laid.sqft ?? 0, condition: "average" };
-  return { provider: NO_SALES_PROVIDER, demo: false, noSales: true, sizeKnown: laid.sqft !== null, fallback, recorded, facts, sales: [], config: REAL_SALES_CONFIG, tiers: [] };
+  return { provider: NO_SALES_PROVIDER, demo: false, noSales: true, sizeKnown: laid.sqft !== null, fallback, ...(known?.typeDiffers ? { typeDiffers: known.typeDiffers } : {}), recorded, facts, sales: [], config: REAL_SALES_CONFIG, tiers: [] };
 }
 
 export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise<HouseData> {
@@ -351,17 +373,22 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
     const record = looked.reply.records.find(mine);
     // No record at all is "not found". A record that cannot be told to be this house's is said as that, with its address.
     if (!record) throw new Unavailable(looked.reply.records.length ? "not-matched" : "not-found", { answered: looked.reply.records[0]?.address });
-    if (record.propertyType && !(HOME_TYPES as readonly string[]).includes(record.propertyType)) throw new Unavailable("not-a-house", { propertyType: record.propertyType });
+    // Not a single home on record: the end, unless the listing says it is one (then it is gone by, and said).
+    let typeDiffers: TypeDiffers | undefined;
+    if (record.propertyType && !(HOME_TYPES as readonly string[]).includes(record.propertyType)) {
+      if (ask.listingType && SINGLE_HOME.test(ask.listingType)) typeDiffers = { record: record.propertyType, listing: ask.listingType };
+      else throw new Unavailable("not-a-house", { propertyType: record.propertyType });
+    }
 
     const recorded: RecordedFacts = { sqft: record.sqft, lotSqft: record.lotSqft, beds: record.beds, baths: record.baths, yearBuilt: record.yearBuilt, garage: record.garage };
     const laid = overlay(recorded, ask.overrides);
     // The zip code is what the ceiling is drawn within. A record without one takes the zip that was asked for.
     const zip = record.zip ?? takeApart(address).zip;
     // From here the record is read: whatever stops the search for sold homes, what the record said of the house is kept.
-    const known: KnownRecord = { id: record.id, lat: record.lat, lng: record.lng, zip: zip ?? null, recorded };
+    const known: KnownRecord = { id: record.id, lat: record.lat, lng: record.lng, zip: zip ?? null, recorded, ...(typeDiffers ? { typeDiffers } : {}) };
     if (laid.sqft === null) throw new Unavailable("no-size", { known });
     try {
-      return await soldHomesAround(settings, ask, run, { address, record, recorded, laid: { ...laid, sqft: laid.sqft }, zip: zip ?? null, looked, timeLeft });
+      return await soldHomesAround(settings, ask, run, { address, record, recorded, laid: { ...laid, sqft: laid.sqft }, zip: zip ?? null, looked, timeLeft, ...(typeDiffers ? { typeDiffers } : {}) });
     } catch (err) {
       if (err instanceof Unavailable && !err.detail.known) err.detail.known = known;
       throw err;
@@ -373,14 +400,14 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
     settings: RentcastSettings,
     ask: HouseAsk,
     run: Run,
-    got: { address: string; record: PropertyRecord; recorded: RecordedFacts; laid: RecordedFacts & { sqft: number }; zip: string | null; looked: Answer; timeLeft: (most: number) => number },
+    got: { address: string; record: PropertyRecord; recorded: RecordedFacts; laid: RecordedFacts & { sqft: number }; zip: string | null; looked: Answer; timeLeft: (most: number) => number; typeDiffers?: TypeDiffers },
   ): Promise<HouseData> {
-    const { address, record, recorded, laid, zip, looked, timeLeft } = got;
+    const { address, record, recorded, laid, zip, looked, timeLeft, typeDiffers } = got;
     void address;
     const facts: PropertyFacts = { id: record.id, lat: record.lat, lng: record.lng, submarket: zip ?? "zip not on record", ...laid, sqft: laid.sqft, condition: "average" };
 
     // The sold homes around it.
-    const propertyType = record.propertyType ?? "Single Family";
+    const propertyType = typeDiffers ? searchTypeFor(typeDiffers.listing) : (record.propertyType ?? "Single Family");
     // The size asked for is this house's to the nearest hundred, so that a listing that says 1,840 and a record
     // that says 1,810 ask the same question; the band is widened by the fifty either side that this may be off.
     const centre = Math.round(facts.sqft / 100) * 100;
@@ -465,6 +492,7 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
       demo: false,
       recorded,
       facts,
+      ...(typeDiffers ? { typeDiffers } : {}),
       sales: usable,
       config: REAL_SALES_CONFIG,
       // The engine widens no further than the search did: sales from two and a half miles are not "comps within five".

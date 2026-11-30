@@ -106,7 +106,10 @@ Top to bottom:
 7. "To check", a plain list, only when there is something: a saved deal whose verdict (as it reads today) is CHECK
    THE COMPS or CHECK FIRST (saved before 28 November), one still waiting for the person's resale value, one whose
    own scenario comes to CHECK THE COMPS or CHECK FIRST, or one whose scenario changed the work and has not had its
-   resale confirmed.
+   resale confirmed. A scenario's CHECK FIRST reads by today's rule too (`lib/deals.ts` `scenarioVerdictToday`): it
+   stays CHECK FIRST for a resale the person typed above the fully renovated value (said so) or a deal saved before 28
+   November; one the old rule gave reads as GO or CHECK THE COMPS. Where the reason cannot be known (a payload that
+   does not read, a read that failed), the words give none: "open it to see why".
 
 The scenarios are read in one question (`scenarioFacts`), asked beside the steps': for the deals Home reads (its
 list, up to 200), so a deal shown or one "To check" looks at always has its own. Only the payloads that hold a
@@ -494,8 +497,14 @@ known to be the reason. (Until 2026-11-30 that house ended before the AI was
 asked, for free; it now gets the photo reading, which is what such a result
 is, and the run counts.) Two cases still end before the photos are read, for
 free: public records list the place as land, an apartment building or a
-multi-family property (RenoFlip values single homes only), and nobody gives
-the living area (the renovation is priced by the square foot).
+multi-family property (RenoFlip values single homes only; for an apartment
+building the message says to include the unit number), and nobody gives the
+living area (the renovation is priced by the square foot). Where the record
+says land, an apartment building or a multi-family property but the listing
+itself says a single home (a house, a condo, a townhouse, a manufactured
+home: `lib/listing/listing-facts.ts` `propertyType`), the listing is gone by:
+the analysis runs, its sold homes are looked for of the listing's kind, and
+one line says the record's type differs (`RECORD_TYPE_DIFFERS`).
 
 **An estimate, and confidence per house** (`lib/engine/gate.ts`,
 `lib/engine/confidence.ts`). The sold prices are real. The method that turns
@@ -559,20 +568,36 @@ analysis' own plan reaches less than it; a scope held there says so: `AdvisorBas
 scenario, the finder's first look (`screenListing`, worked from the low end
 too; its pin and row are amber, "Check the comps"), a deal's card, the
 export (`resaleConfidence`, `workedFromLowEndOfRange`), and the numbers-only
-API where a caller brings their own sales. A deal is put through the gate
-again when it is saved (`gatedToStore`), and a GO is stored only where the
-report's comparable sales are solid by their own figures, worked out again on
-the server rather than read from what the report says of itself
-(`solidByItsOwnFigures`): a search no wider than a mile and a year, five or
-more sales each carrying the figures the engine gives a sale (inside that
-search), their adjusted prices within 18% of each other by weight
-(recomputed), the value stated being the one they give, and the deal worked on
-no more than that. Where any check fails the deal is stored as CHECK THE
-COMPS; a payload that does not read as a report is refused with a plain
-message. What cannot be checked on the server is the sold homes themselves:
-a browser could send made-up ones, and only that person would ever see the
-deal. A demo keeps its verdict and its DEMO marks; its sales say their
-condition, so it can show High.
+API where a caller brings their own sales.
+
+What is stored when a deal is saved is decided on the server
+(`lib/deals.ts` `reportToStore`, from `app/app/deals/actions.ts`), from the
+copy the browser sends back:
+
+- **The deal must be the engine's own.** It is worked out again from its
+  resale, price and terms (`dealHoldsTogether`, `evaluateDeal`): the verdict
+  its numbers give, the profit and the most to offer must match within a
+  dollar, or the save is refused with a plain message. A payload that does
+  not read as a report is refused the same way.
+- **On real sold prices the gate runs again** on the report's own comparable
+  sales (`gatedToStore`, `solidByItsOwnFigures`): a search no wider than a mile
+  and a year, five or more sales each carrying the figures the engine gives a
+  sale (inside that search), no sale id and no address twice, their adjusted
+  prices within 18% of each other by weight (recomputed from the prices), the
+  value stated being the one they give, and the deal worked on no more than
+  that. Where a check fails the deal is stored as CHECK THE COMPS.
+- **A GO needs the analysis' seal.** The analysis seals each result on real
+  sold prices it sends (`lib/api/result-seal.ts`): an HMAC, for that person,
+  under a random key kept in `DataCache` (`deals:result-seal-key`,
+  `lib/api/result-seal-store.ts`), of the comparable sales, the value, its
+  range and confidence, and the deal's basis. The browser sends the seal back
+  with the save; a GO is stored only where it checks out for that person, so a
+  GO cannot be made in a browser, from sales the server never read, or for
+  someone else's result. Without it (or without the key) the result is stored
+  as CHECK THE COMPS. The seal is not kept with the deal.
+
+A demo keeps its verdict and its DEMO marks; its sales say their condition,
+so it can show High.
 
 Before 2026-11-30 no result on real sold prices was a GO at all: CHECK FIRST
 stood in its place, and a box under the verdict ("What would make this a GO")
@@ -637,9 +662,9 @@ What a saved deal is saved as is decided on the server
 connected), a result on real sold prices (put through the gate again first:
 `gatedToStore`, above), or one with no sold prices behind it, which is never
 a bare GO. Nothing else, so nothing saved is ever shown as a verdict without
-saying what it rests on. The sold homes in it still rest on the browser's
-word for a result computed earlier (what can be recomputed from them is), and
-only that person ever sees it.
+saying what it rests on. What the browser sends back is held to the
+analysis' seal and worked out again (above), and only that person ever sees
+the deal.
 
 **What the engine does with real records** (`comps.ts`, `ceiling.ts`,
 `defaults.ts`). They differ from the demo's in four ways. *They do not say

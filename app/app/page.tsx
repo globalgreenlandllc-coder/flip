@@ -8,7 +8,7 @@ import { limitsFor, limitsFromEnv, usageSummary, type UsageSummary } from "@/lib
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { LOOK_WORDS, NOTHING_DONE, bestDeals, monthWords, needsALook, pathSteps } from "@/lib/usage/progress";
 import { readDone, scenarioFacts, type ScenarioFacts } from "@/lib/usage/progress-store";
-import { verdictsToday } from "@/lib/deal-scenarios";
+import { scenarioVerdictsToday, verdictsToday } from "@/lib/deal-scenarios";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
@@ -103,15 +103,21 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   // The scenarios of the deals this page reads (all of them, up to 200: the ones shown and the ones "To check" looks
   // through), in one question (lib/usage/progress-store.ts), asked beside the steps': the badge, the third step and
   // the list of what to check all read from it.
-  const [scenarios, steps0] = await Promise.all([
+  const [facts, steps0] = await Promise.all([
     userId && list.length > 0 ? scenarioFacts(userId, list.map((d) => d.id)) : Promise.resolve(new Map<string, ScenarioFacts>()),
     userId ? readDone(userId, deals?.total ?? 0) : Promise.resolve(NOTHING_DONE),
   ]);
+  // A scenario that came to CHECK FIRST reads by today's rule, with why where it is known (lib/deals.ts
+  // scenarioVerdictToday): only those deals are read again.
+  const checkFirst = [...facts].filter(([, f]) => f.verdict === "CHECK FIRST").map(([id]) => id);
+  const scenarioToday = userId ? await scenarioVerdictsToday(userId, checkFirst) : new Map();
+  const scenarios = new Map([...facts].map(([id, f]) => [id, scenarioToday.has(id) ? { ...f, ...scenarioToday.get(id)! } : f] as const));
   const done = { ...steps0, scenario: [...scenarios.values()].some((f) => f.scenario) };
   const withBadge = (d: DealSummary): DealSummary => ({ ...d, scenario: scenarios.get(d.id)?.scenario === true });
   const steps = pathSteps(done, { latestDeal: latest?.id ?? null, pictures });
   const month = monthWords(usage, pictureLeft);
-  const look = needsALook(list, scenarios, 4);
+  // A CHECK FIRST whose deal could not be read again today is given no reason (`read`: the ids that were).
+  const look = needsALook(list, scenarios, 4, new Set(today.keys()));
   const returning = steps.some((s) => s.state === "done");
   // The Admin strip shows to whoever the Admin link shows to; the pages themselves check again.
   const admin = isAdmin(user, adminEmails());

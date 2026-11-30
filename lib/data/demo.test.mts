@@ -10,12 +10,15 @@ test("the action that saves a deal asks the rule what it may be saved as, and st
   // The result is worked out here: a report as sent, or (no sold prices) the one the engine works from the saved base
   // and the person's resale value, never a report a browser sent for it (lib/deals.ts dealReport).
   assert.match(source, /const sent = dealReport\(payload\?\.noSales \? \{ \.\.\.payload, provider: "none" \} : payload\);/);
-  // A result on real sold prices goes through the gate again before anything is read from it: the verdict stored is
-  // the gate's, on the report's own comparable sales, not the browser's (lib/engine/gate.ts gatedToStore).
-  assert.match(source, /const realDataOn = rentcastFromEnv\(\) !== null;\n\s+const gated = !sent\.own && realDataOn && payload\.provider === "rentcast" \? gatedToStore\(sent\.report\) : sent\.report;\n\s+const worked = \{ \.\.\.sent, report: gated \};\n\s+const \{ report \} = worked;\n\s+const deal = report\.deal;/);
+  // Before anything is read from it, a report the browser sent is put through the store rule (lib/deals.ts
+  // reportToStore): its deal worked out again (else refused), the gate again on real sold prices, and a GO only where
+  // the analysis' seal on it checks out for this person (lib/api/result-seal.ts).
+  assert.match(source, /const realDataOn = rentcastFromEnv\(\) !== null;\n\s+let storedReport = sent\.report;\n\s+if \(!sent\.own\) \{\n\s+const real = realDataOn && payload\.provider === "rentcast";\n\s+const sealed = real && sent\.report\.deal\.verdict === "GO" \? await sealedFor\(userId, sent\.report, payload\.seal\) : false;\n\s+const check = reportToStore\(sent\.report, \{ real, sealed \}\);\n\s+if \(!check\.ok\) return \{ ok: false, error: check\.error \};\n\s+storedReport = check\.report;\n\s+\}\n\s+const worked = \{ \.\.\.sent, report: storedReport \};\n\s+const \{ report \} = worked;\n\s+const deal = report\.deal;/);
   assert.match(source, /const provider = providerToSave\(worked\.own \? "none" : payload\.provider, deal\.verdict, realDataOn\);\s+if \(provider === null \|\| \(worked\.own \? provider !== "none" : provider === "none"\)\) return \{ ok: false,/);
   // Nothing after the gate reads the report as the browser sent it.
-  assert.doesNotMatch(source.slice(source.indexOf("const worked = { ...sent, report: gated };")), /sent\.report/);
+  assert.doesNotMatch(source.slice(source.indexOf("const worked = { ...sent, report: storedReport };")), /sent\.report/);
+  // The seal is checked, not kept.
+  assert.match(source, /seal: _seal, \.\.\.noPictures \} = rest;/);
   const create = source.slice(source.indexOf("db.deal.create("), source.indexOf("revalidatePath("));
   assert.match(create, /\n\s+provider,\n/);
   assert.doesNotMatch(create, /provider:/);

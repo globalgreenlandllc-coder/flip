@@ -85,7 +85,8 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
  * the report says of itself (the Medium rule of lib/engine/arv.ts confidenceFor, which High is stricter than):
  *   - the search went no wider than its third step: within a mile and a year (REAL_SALES_TIERS);
  *   - five or more comparable sales, each with the figures the engine gave it (a sale with a price, its distance and
- *     age inside that search, a time-adjusted and an adjusted price, a weight);
+ *     age inside that search, a time-adjusted and an adjusted price, a weight), and each sale once (no id, and no
+ *     address, twice);
  *   - their adjusted prices, by weight, within 18% of each other (the 20th to the 80th percentile, as a share of the
  *     weighted median), computed from those prices;
  *   - the value the report states is the one those prices give, and the deal is not worked on more than that.
@@ -105,6 +106,10 @@ export function solidByItsOwnFigures(report: Report): boolean {
     return finite(comp.sale.price) && comp.sale.price > 0 && finite(comp.adjustedPrice) && comp.adjustedPrice > 0 && finite(comp.timeAdjustedPrice) && comp.timeAdjustedPrice > 0 && finite(comp.weight) && comp.weight >= 0 && finite(comp.distanceMiles) && comp.distanceMiles >= 0 && comp.distanceMiles <= c.radiusMiles! + 1e-9 && finite(comp.monthsAgo) && comp.monthsAgo >= 0 && comp.monthsAgo <= c.months! + 1e-9;
   });
   if (!readable) return false;
+  // Each sale once: no id twice, and (where the records give one) no address twice.
+  const ids = (comps as CompResult[]).map((x) => String(x.sale.id));
+  const addresses = (comps as CompResult[]).map((x) => x.sale.address).filter((a): a is string => typeof a === "string" && a.trim() !== "").map((a) => a.trim().toLowerCase());
+  if (new Set(ids).size !== ids.length || new Set(addresses).size !== addresses.length) return false;
   const weighted = (comps as CompResult[]).map((x) => ({ value: x.adjustedPrice, weight: x.weight }));
   const middle = weightedMedian(weighted);
   const spread = (weightedPercentile(weighted, 0.8) - weightedPercentile(weighted, 0.2)) / middle;
@@ -115,6 +120,9 @@ export function solidByItsOwnFigures(report: Report): boolean {
 
 /** The reason a GO is not stored where the report's comparable sales are not solid by its own figures. */
 const NOT_SHOWN_SOLID: GateReason = { code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." };
+
+/** A GO that may not be stored as one (lib/deals.ts reportToStore: its seal does not check out): CHECK THE COMPS. */
+export const notStoredAsGo = (report: Report): Report => withReasons(report, [NOT_SHOWN_SOLID]);
 
 /**
  * A result on real sold prices as it may be STORED (app/app/deals/actions.ts): through the gate again, on the copy the

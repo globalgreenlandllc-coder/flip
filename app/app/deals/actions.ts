@@ -6,9 +6,11 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { NEEDS_RESALE, isDemoProvider, isNoSalesProvider, providerToSave } from "@/lib/data/demo";
 import { rentcastFromEnv } from "@/lib/data/house-data";
-import { MAX_SAVED_DEALS, dealColumns, dealReport, dealTitle, type DealPayload } from "@/lib/deals";
+import { MAX_SAVED_DEALS, dealColumns, dealReport, dealTitle, reportToStore, type DealPayload } from "@/lib/deals";
 import { validOwnResale } from "@/lib/engine/own-resale";
-import { gatedToStore } from "@/lib/engine/gate";
+import { resultSealed } from "@/lib/api/result-seal";
+import { resultSealKey } from "@/lib/api/result-seal-store";
+import type { Report } from "@/lib/engine/types";
 import { scenarioFor } from "@/lib/api/scenario";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
@@ -21,6 +23,20 @@ const MAX_PAYLOAD_CHARS = 900_000;
  * The photo sources a deal keeps (verifiedPhotoSources): checked with the key this server holds and, should any address
  * not check out with it, with the database's own as well (the key may have been made again since).
  */
+/**
+ * Whether the analysis' seal on a result checks out for this person (lib/api/result-seal.ts): with the key this copy
+ * of the server holds, and again with the key read fresh where it does not. No key to be had: not sealed.
+ */
+async function sealedFor(userId: string, report: Report, seal: unknown): Promise<boolean> {
+  try {
+    if (resultSealed([await resultSealKey()], userId, report, seal)) return true;
+    return resultSealed([await resultSealKey({ fresh: true })], userId, report, seal);
+  } catch (err) {
+    console.error("[deals] the result seal key could not be had; no GO is stored", err instanceof Error ? err.name : err);
+    return false;
+  }
+}
+
 async function keptPhotoSources(userId: string, sent: unknown): Promise<PhotoSource[] | undefined> {
   const keys: string[] = [];
   const addressed = (list: PhotoSource[] | undefined) => (list ?? []).filter((s) => s.from !== "upload" && s.url).length;
@@ -53,13 +69,21 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // entered (lib/deals.ts dealReport), so its figures are the engine's whatever the browser showed.
   const sent = dealReport(payload?.noSales ? { ...payload, provider: "none" } : payload);
   if (!sent) return { ok: false, error: "That result could not be saved. Run the analysis again." };
-  // A result on real sold prices may be a GO, where its comparable sales are solid. Whether this one may is decided
-  // here again, by the gate, on the report's own comparable sales: weak ones, and ones that cannot be read, are never
-  // stored as a GO, whatever the browser's copy of the verdict said (lib/engine/gate.ts gatedToStore). A demo's
-  // verdict is its own, and marked DEMO.
+  // What is stored is decided here, not by the browser (lib/deals.ts reportToStore). The deal must be the engine's own
+  // for its resale, price and terms, worked out again here (else the save is refused). A result on real sold prices may
+  // be a GO where its comparable sales are solid by their own figures (the gate runs again on them), and only where the
+  // analysis' seal on it checks out for this person: a GO cannot be made in a browser. A demo's verdict is its own,
+  // and marked DEMO. A result with no sold prices behind it is worked out here from its base (dealReport), never sent.
   const realDataOn = rentcastFromEnv() !== null;
-  const gated = !sent.own && realDataOn && payload.provider === "rentcast" ? gatedToStore(sent.report) : sent.report;
-  const worked = { ...sent, report: gated };
+  let storedReport = sent.report;
+  if (!sent.own) {
+    const real = realDataOn && payload.provider === "rentcast";
+    const sealed = real && sent.report.deal.verdict === "GO" ? await sealedFor(userId, sent.report, payload.seal) : false;
+    const check = reportToStore(sent.report, { real, sealed });
+    if (!check.ok) return { ok: false, error: check.error };
+    storedReport = check.report;
+  }
+  const worked = { ...sent, report: storedReport };
   const { report } = worked;
   const deal = report.deal;
   // No resale value yet: the deal is kept with its price and its renovation, and no offer, profit or verdict.
@@ -82,7 +106,8 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // Where the photos came from: addresses only, and only those an analysis of this person's read (the signature the
   // server gave them checks out), the signatures dropped. Anything else the browser put there keeps its place, empty.
   const photoSources = await keptPhotoSources(userId, rest.photoSources);
-  const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, ...noPictures } = rest;
+  const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, seal: _seal, ...noPictures } = rest;
+  void _seal;
   void _sent;
   void _sources;
   void _report;

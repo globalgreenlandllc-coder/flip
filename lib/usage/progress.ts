@@ -219,13 +219,15 @@ export function bestDeals<T extends DealFigures>(deals: T[], most = 3): T[] {
 }
 
 /** Why a saved deal is on Home's "To check" list. */
-export type LookReason = "check-the-comps" | "check-first" | "needs-resale" | "scenario-check-the-comps" | "scenario-check-first" | "review-resale";
+export type LookReason = "check-the-comps" | "check-first" | "check-first-open" | "needs-resale" | "scenario-check-the-comps" | "scenario-resale-above-full" | "scenario-check-first" | "review-resale";
 
 /** What Home knows of a saved deal's scenario (lib/usage/progress-store.ts scenarioFacts). */
 export interface ScenarioMarks {
   reviewOpen: boolean;
-  /** The verdict the scenario's own numbers came to, when it says one. */
+  /** The verdict the scenario's own numbers came to, when it says one (as it reads today: lib/deals.ts scenarioVerdictToday). */
   verdict: string | null;
+  /** Why it came to CHECK FIRST, where that is known. */
+  why?: "resale-above-full" | "saved-before" | null;
 }
 
 /**
@@ -234,24 +236,27 @@ export interface ScenarioMarks {
  *   check-the-comps            the verdict is CHECK THE COMPS: the numbers work, on weak comparable sales;
  *   check-first                the verdict is CHECK FIRST: a deal saved before 28 November, worked on the fully
  *                              renovated value (lib/engine/gate.ts regated keeps it so);
+ *   check-first-open           the verdict is CHECK FIRST and it could not be read again today: no reason is given;
  *   needs-resale               no sold prices were found, and the person has not entered their resale value yet;
  *   scenario-check-the-comps   the analysis says something else, and the person's own scenario comes to CHECK THE COMPS;
- *   scenario-check-first       … or to CHECK FIRST (a resale typed above the fully renovated value);
+ *   scenario-resale-above-full … or to CHECK FIRST for a resale they typed above the fully renovated value;
+ *   scenario-check-first       … or to CHECK FIRST for a reason not known here: no reason is given;
  *   review-resale              the scenario changed the work and the resale it is worked on has not been confirmed.
  *
- * Pass the deals with their verdicts as they read today (lib/deal-scenarios.ts verdictsToday). In the order given,
- * never more than `most`.
+ * Pass the deals with their verdicts as they read today (lib/deal-scenarios.ts verdictsToday), and the scenarios with
+ * theirs (scenarioVerdictsToday). `read`: the ids whose verdict was read again today; a CHECK FIRST not among them
+ * (the read failed) is given no reason. Absent: every one was. In the order given, never more than `most`.
  */
-export function needsALook<T extends { id: string; verdict: string }>(deals: T[], scenarios: ReadonlyMap<string, ScenarioMarks>, most = 4): { deal: T; why: LookReason[] }[] {
+export function needsALook<T extends { id: string; verdict: string }>(deals: T[], scenarios: ReadonlyMap<string, ScenarioMarks>, most = 4, read?: ReadonlySet<string>): { deal: T; why: LookReason[] }[] {
   const out: { deal: T; why: LookReason[] }[] = [];
   for (const deal of deals) {
     const why: LookReason[] = [];
     const scenario = scenarios.get(deal.id);
     if (deal.verdict === "CHECK THE COMPS") why.push("check-the-comps");
-    else if (deal.verdict === "CHECK FIRST") why.push("check-first");
+    else if (deal.verdict === "CHECK FIRST") why.push(!read || read.has(deal.id) ? "check-first" : "check-first-open");
     else if (deal.verdict === NEEDS_RESALE) why.push("needs-resale");
     else if (scenario?.verdict === "CHECK THE COMPS") why.push("scenario-check-the-comps");
-    else if (scenario?.verdict === "CHECK FIRST") why.push("scenario-check-first");
+    else if (scenario?.verdict === "CHECK FIRST") why.push(scenario.why === "resale-above-full" ? "scenario-resale-above-full" : "scenario-check-first");
     if (scenario?.reviewOpen) why.push("review-resale");
     if (why.length) out.push({ deal, why });
     if (out.length === most) break;
@@ -264,6 +269,8 @@ export const LOOK_WORDS: Record<LookReason, string> = {
   "check-first": "Check first: worked out before 28 November, on the fully renovated value. Analyse the house again for today's rule.",
   "needs-resale": "Needs your resale value: no sold prices were found, so the offer and the profit wait for the one you expect.",
   "scenario-check-the-comps": "Your scenario says check the comps: its comparable sales are weak.",
-  "scenario-check-first": "Your scenario says check first: its resale is above the house's fully renovated value.",
+  "scenario-resale-above-full": "Your scenario says check first: its resale is above the house's fully renovated value.",
+  "scenario-check-first": "Your scenario says check first: open it to see why.",
+  "check-first-open": "Check first: open it to see why.",
   "review-resale": "Your scenario changed the work: confirm the resale it is worked on.",
 };

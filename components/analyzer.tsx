@@ -39,6 +39,8 @@ interface AnalyzeResponse {
   photosUsed?: { uploaded: number; fromListing: number; failed: number; leftOut?: number };
   /** Where each photo read came from, in the reading's numbering (lib/pictures/listing-photo.ts). */
   photoSources?: PhotoSource[];
+  /** The analysis' seal on a result worked out from real sold prices, sent back when it is saved (lib/api/result-seal.ts). */
+  seal?: string;
   assessment: PhotoAssessment;
   plan: RenovationPlan;
   /** Absent when no sold prices could be had for the house: then `noSales` and `base` come in its place. */
@@ -518,7 +520,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources } }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}) } }}
         />
       )}
     </div>

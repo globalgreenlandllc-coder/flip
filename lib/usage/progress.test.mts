@@ -227,3 +227,22 @@ test("the link box says its press is an analysis; when it would be turned away i
   assert.match(linkBoxNote(0, true), /^Full analyses are switched off just now, so this one will be turned away\./);
   assert.doesNotMatch(linkBoxNote(0, true), /You have used/);
 });
+
+test("a scenario that says check first is said with its reason where it is known, and neutrally where it is not", () => {
+  const list = [deal("typed"), deal("unknown"), deal("old", { verdict: "CHECK FIRST" }), deal("unread", { verdict: "CHECK FIRST" })];
+  const marks = new Map([
+    ["typed", { reviewOpen: false, verdict: "CHECK FIRST", why: "resale-above-full" as const }],
+    ["unknown", { reviewOpen: false, verdict: "CHECK FIRST", why: null }],
+  ]);
+  // "old" was read again today (it stays CHECK FIRST: saved before 28 November); "unread" could not be read.
+  const look = needsALook(list, marks, 9, new Set(["old"]));
+  assert.deepEqual(look.map((l) => [l.deal.id, l.why]), [
+    ["typed", ["scenario-resale-above-full"]],
+    ["unknown", ["scenario-check-first"]],
+    ["old", ["check-first"]],
+    ["unread", ["check-first-open"]],
+  ]);
+  assert.equal(LOOK_WORDS["scenario-check-first"], "Your scenario says check first: open it to see why.");
+  assert.equal(LOOK_WORDS["check-first-open"], "Check first: open it to see why.");
+  assert.match(LOOK_WORDS["scenario-resale-above-full"], /its resale is above the house's fully renovated value/);
+});

@@ -1003,6 +1003,35 @@ test("analyze with real sold prices: a thin comp set is CHECK THE COMPS; a house
   assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["ok"]);
 });
 
+test("analyze with real sold prices: where the record says land or a multi-family property and the listing says a single home, the listing is gone by and the difference said", async () => {
+  // The record of a lot (a house built since, the record not yet updated), and forty sold homes around it.
+  const lot = { ...subjectRecord(), propertyType: "Land", squareFootage: undefined, bedrooms: undefined, bathrooms: undefined };
+  const listed = { ...PASTED, facts: { propertyType: { value: "Single Family Residence", source: "data" } } };
+  const r = withRentcast([lot, ...soldHomes(40)]);
+  const res = await r.analyze({ listing: listed, photos: HOUSE.photos });
+  assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 400));
+  assert.deepEqual([res.body.provider, res.body.noSales, res.body.fallback?.message], ["rentcast", undefined, undefined]);
+  const flag = res.body.report.riskFlags.find((f: { code: string }) => f.code === "RECORD_TYPE_DIFFERS");
+  assert.equal(flag?.message, "Public records list this address as land; the listing says single family residence. This analysis goes by the listing.");
+  assert.equal(r.seen.ai.length, 1);
+  // A listing that says it is a duplex: not a single home. It ends before the photos, free.
+  const duplex = withRentcast([{ ...subjectRecord(), propertyType: "Multi-Family" }, ...soldHomes(40)]);
+  const two = await duplex.analyze({ listing: { ...PASTED, facts: { propertyType: { value: "Duplex", source: "data" } } }, photos: HOUSE.photos });
+  assert.equal(two.status, 422);
+  assert.match(two.body.error, /as a multi-family property, and RenoFlip values single homes only\. The photos were not read/);
+  // An apartment building on record: say to include the unit number.
+  const building = withRentcast([{ ...subjectRecord(), propertyType: "Apartment" }, ...soldHomes(40)]);
+  const flat = await building.analyze({ listing: PASTED, photos: HOUSE.photos });
+  assert.equal(flat.status, 422);
+  assert.match(flat.body.error, /as an apartment building, and RenoFlip values single homes only\. If the home is one unit in it, include the unit number in the address\. The photos were not read/);
+  const unit = withRentcast([{ ...subjectRecord(), propertyType: "Apartment" }, ...soldHomes(40)]);
+  const condo = await unit.analyze({ listing: { ...PASTED, facts: { propertyType: { value: "Condo", source: "data" } } }, photos: HOUSE.photos });
+  // (The sold homes around are single homes, not condos: none to compare with, so it is a result with no sold prices,
+  // and the line is said there too.)
+  assert.deepEqual([condo.status, condo.body.noSales], [200, true]);
+  assert.match(condo.body.base.riskFlags.find((f: { code: string }) => f.code === "RECORD_TYPE_DIFFERS")?.message ?? "", /as an apartment building; the listing says condo\. This analysis goes by the listing\. If the home is one unit in it, include the unit number in the address so the unit's own record is read\.$/);
+});
+
 test("analyze with real sold prices: land or a multi-family property ends before the photos, free, and says why", async () => {
   const r = withRentcast([{ ...subjectRecord(), propertyType: "Land", squareFootage: undefined, bedrooms: undefined, bathrooms: undefined }]);
   const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });

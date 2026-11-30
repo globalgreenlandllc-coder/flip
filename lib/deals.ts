@@ -1,4 +1,5 @@
-import { regated } from "@/lib/engine/gate";
+import { gatedToStore, notStoredAsGo, regated } from "@/lib/engine/gate";
+import { evaluateDeal } from "@/lib/engine/deal";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { isOwnNumbers, ownPlan, ownResaleReport, readNoSalesBase, validOwnResale, type NoSalesBase } from "@/lib/engine/own-resale";
@@ -51,6 +52,11 @@ export interface DealPayload {
    * page signs them again for its owner). Absent on deals saved before it: their rooms show no listing photo.
    */
   photoSources?: PhotoSource[];
+  /**
+   * The analysis' seal on a result worked out from real sold prices (lib/api/result-seal.ts): sent back with the
+   * result when it is saved, checked there for this person, and not kept.
+   */
+  seal?: string;
 }
 
 /**
@@ -120,4 +126,73 @@ export function dealTitle(payload: DealPayload): string {
   // Quick numbers on the person's own figures is about no house.
   if (payload.noSales && isOwnNumbers(payload.noSales.base)) return payload.listing?.address ?? "Your own numbers";
   return payload.listing?.address ?? payload.data?.record.address ?? [`${s.sqft.toLocaleString()} sqft`, [s.beds === null ? "" : `${s.beds} bd`, s.baths === null ? "" : `${s.baths} ba`].filter(Boolean).join(" / "), s.submarket].filter(Boolean).join(" · ");
+}
+
+/** The plain message a save is refused with when a result does not hold together. */
+export const NOT_SAVED = "That result could not be saved: its numbers do not add up as sent. Run the analysis again.";
+
+const GATED_GO = new Set(["CHECK THE COMPS", "WORKS", "CHECK FIRST"]);
+const finiteNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+/**
+ * Whether a deal's figures are the engine's own for its resale, price and terms, worked out again here
+ * (lib/engine/deal.ts evaluateDeal, the function every deal is made with): the verdict the numbers give (a verdict
+ * that stands where the numbers say GO, such as CHECK THE COMPS, counts as GO), the profit and the most to offer within
+ * a dollar. A deal that keeps no terms, or terms that do not read, does not hold.
+ */
+export function dealHoldsTogether(deal: Report["deal"] | null | undefined): boolean {
+  if (!deal || typeof deal !== "object") return false;
+  const t = deal.terms;
+  if (!t || typeof t !== "object" || !t.financing || typeof t.financing !== "object") return false;
+  const numbers = [deal.arv, deal.purchasePrice, deal.profit, deal.maxAllowableOffer, t.rehab, t.hiddenRiskReserve, t.holdingMonths, t.monthlyHolding, t.financing.rate, t.financing.ltc, t.financing.points, t.closingBuyPct, t.closingSellPct, t.targetProfit];
+  if (!numbers.every(finiteNumber) || !(deal.arv > 0)) return false;
+  const again = evaluateDeal(deal.arv, { ...t, financing: { ...t.financing }, askingPrice: deal.purchasePrice });
+  const said = GATED_GO.has(deal.verdict) ? "GO" : deal.verdict;
+  return again.verdict === said && Math.abs(again.profit - deal.profit) <= 1 && Math.abs(again.maxAllowableOffer - deal.maxAllowableOffer) <= 1;
+}
+
+/**
+ * A result as it may be stored (app/app/deals/actions.ts saveDeal), decided on the server from the copy the browser
+ * sent back:
+ *   - its deal must hold together (dealHoldsTogether): otherwise the save is refused with a plain message;
+ *   - on real sold prices (`real`) the gate runs again on the report's own comparable sales (lib/engine/gate.ts
+ *     gatedToStore), and a GO is kept only where the analysis' seal on it checks out for this person (`sealed`,
+ *     lib/api/result-seal.ts): otherwise it is stored as CHECK THE COMPS.
+ * A demo, or a result the person's own resale value is worked on (made here, never sent), is stored as it is.
+ */
+export function reportToStore(report: Report, opts: { real: boolean; sealed: boolean }): { ok: true; report: Report } | { ok: false; error: string } {
+  if (!dealHoldsTogether(report?.deal)) return { ok: false, error: NOT_SAVED };
+  if (!opts.real) return { ok: true, report };
+  const gated = gatedToStore(report);
+  return { ok: true, report: gated.deal.verdict === "GO" && !opts.sealed ? notStoredAsGo(gated) : gated };
+}
+
+/** Why a scenario's own numbers came to CHECK FIRST, where that is known. */
+export type ScenarioCheckWhy = "resale-above-full" | "saved-before" | null;
+
+/**
+ * The verdict a saved deal's scenario comes to today, from the payload: the one its snapshot keeps, except a CHECK
+ * FIRST, whose reason the snapshot does not keep. Today a scenario's numbers come to CHECK FIRST for two reasons only:
+ * a resale the person typed above the house's fully renovated value, or a deal saved before 28 November (lib/engine/
+ * gate.ts regated). A CHECK FIRST with neither was the old rule's (until 2026-11-30 no result on real sold prices was
+ * a GO): it reads by today's rule, GO where the deal's comparable sales are solid and CHECK THE COMPS where they are
+ * weak. Where the payload does not read, it stays CHECK FIRST with no reason known.
+ */
+export function scenarioVerdictToday(payload: DealPayload | null | undefined): { verdict: string | null; why: ScenarioCheckWhy } {
+  const snap = (payload?.scenario as { snapshot?: { verdict?: unknown } } | undefined)?.snapshot?.verdict;
+  const verdict = typeof snap === "string" ? snap : null;
+  if (verdict !== "CHECK FIRST") return { verdict, why: null };
+  const worked = (() => {
+    try {
+      return dealReport(payload);
+    } catch {
+      return null;
+    }
+  })();
+  if (!worked || worked.own) return { verdict, why: null };
+  const resale = (payload?.scenario as { advisor?: { resale?: { basis?: unknown; value?: unknown } } } | undefined)?.advisor?.resale;
+  const full = worked.report.deal.fullyRenovated;
+  if (resale?.basis === "mine" && typeof resale.value === "number" && typeof full === "number" && resale.value > full + 0.5) return { verdict, why: "resale-above-full" };
+  if ((worked.report.deal.withheld ?? []).some((r) => r?.code === "SAVED_BEFORE")) return { verdict, why: "saved-before" };
+  return { verdict: worked.report.arv?.confidence === "LOW" ? "CHECK THE COMPS" : "GO", why: null };
 }

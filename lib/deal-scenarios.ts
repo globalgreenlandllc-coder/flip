@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { verdictToday } from "@/lib/deals";
+import { scenarioVerdictToday, verdictToday, type DealPayload, type ScenarioCheckWhy } from "@/lib/deals";
 
 /**
  * Which of a person's saved deals hold a Deal Studio scenario (payload.scenario, lib/deals.ts), for the "Scenario
@@ -35,6 +35,29 @@ export async function verdictsToday(userId: string, rows: { id: string; verdict:
     }
   } catch (err) {
     console.error("[deals] could not read the deals saved under the old rule", err);
+  }
+  return out;
+}
+
+/**
+ * What the scenarios that came to CHECK FIRST come to today, with why where it is known (lib/deals.ts
+ * scenarioVerdictToday), by id. Only those deals are read with their payload (Home asks for the latest few). A read
+ * that fails gives nothing: Home then says the scenario says check first, with no reason.
+ */
+export async function scenarioVerdictsToday(userId: string, ids: string[]): Promise<Map<string, { verdict: string | null; why: ScenarioCheckWhy }>> {
+  const out = new Map<string, { verdict: string | null; why: ScenarioCheckWhy }>();
+  if (ids.length === 0) return out;
+  try {
+    const found = await db.deal.findMany({ where: { userId, id: { in: ids } }, select: { id: true, payload: true } });
+    for (const r of found) {
+      try {
+        out.set(r.id, scenarioVerdictToday(JSON.parse(r.payload) as DealPayload));
+      } catch {
+        // A payload that does not read: nothing is said of it here.
+      }
+    }
+  } catch (err) {
+    console.error("[deals] could not read the scenarios that say check first", err);
   }
   return out;
 }

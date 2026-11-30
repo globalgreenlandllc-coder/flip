@@ -7,7 +7,7 @@ import { costOnlyPlan, planRenovation } from "@/lib/engine/renovation";
 import { AREA_TIME_ZONE } from "@/lib/area";
 import { NO_SALES_PROVIDER, type Fallback } from "@/lib/data/house-data";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
-import type { HouseAsk, HouseData, RecordedFacts } from "@/lib/data/house-data";
+import type { HouseAsk, HouseData, RecordedFacts, TypeDiffers } from "@/lib/data/house-data";
 import { addressFromUrl, type ListingInfo } from "@/lib/listing/fetch-listing";
 import { streetDetails } from "@/lib/listing/address";
 import { pageAddress, sameAddress, sameLink } from "@/lib/listing/house";
@@ -18,6 +18,8 @@ import { admit, type Admission, type RunOutcome, type UsageLimits, type UsageSto
 import { MAX_PHOTOS, isPhotoReadError, type PhotoContext, type PhotoInput, type PhotoReading } from "@/lib/vision/analyze-photos";
 import type { PhotoSource } from "@/lib/pictures/listing-photo";
 import { withSignatures } from "@/lib/pictures/listing-photo-sign";
+import { sealResult } from "./result-seal";
+import type { Report as EngineReport } from "@/lib/engine/types";
 import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListing, readPhotos, readText, type DealOverrides, type PhotoIn } from "./inputs";
 
 /**
@@ -70,6 +72,8 @@ export interface AnalyzeDeps {
    * rough numbers every deal had before (DEFAULT_DEAL_TERMS), as a caller without them always got.
    */
   numbers?: (userId: string) => Promise<PersonNumbers>;
+  /** The key results on real sold prices are sealed with (lib/api/result-seal-store.ts). Absent: no seal is made. */
+  sealKey?: () => Promise<string>;
 }
 
 interface AnalyzeInput {
@@ -119,6 +123,14 @@ function readInput(body: Record<string, unknown>, now: Date): AnalyzeInput {
  * tenth apart, a bedroom or a whole bathroom apart (sites count half baths
  * differently), years more than two apart.
  */
+/** The record says the place is not a single home and the listing says it is one: one line, and the listing is gone by. */
+export function typeFlags(differs: TypeDiffers | undefined): RiskFlag[] {
+  if (!differs) return [];
+  const kind = differs.record === "Land" ? "land" : differs.record === "Apartment" ? "an apartment building" : "a multi-family property";
+  const unit = differs.record === "Apartment" ? " If the home is one unit in it, include the unit number in the address so the unit's own record is read." : "";
+  return [{ code: "RECORD_TYPE_DIFFERS", message: `Public records list this address as ${kind}; the listing says ${differs.listing.toLowerCase()}. This analysis goes by the listing.${unit}`, basis: "record" }];
+}
+
 export function recordDiffers(recorded: RecordedFacts, listing: Partial<Record<"sqft" | "beds" | "baths" | "yearBuilt", number | null>>): RiskFlag[] {
   const n = (v: number) => v.toLocaleString("en-US");
   const apart: string[] = [];
@@ -196,6 +208,17 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     } catch (err) {
       console.error("[analyze] the listing photos were not signed", err instanceof Error ? err.name : err);
       return sources;
+    }
+  }
+
+  /** The seal on a result worked out from real sold prices, for this person; none without the key. */
+  async function sealed(report: EngineReport, userId: string): Promise<string | undefined> {
+    if (!deps.sealKey) return undefined;
+    try {
+      return sealResult(await deps.sealKey(), userId, report) ?? undefined;
+    } catch (err) {
+      console.error("[analyze] the result was not sealed", err instanceof Error ? err.name : err);
+      return undefined;
     }
   }
 
@@ -306,7 +329,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // what the caller sent. Where each one came from is kept and sent back with the result.
     const fromListing = subjectFromListing(listing);
     const address = listing?.address ?? addressFromUrl(listing?.url || input.listingUrl || "");
-    let data = await deps.houseData({ address, overrides: { ...fromListing, ...input.facts }, userId, asOf });
+    // What kind of home the listing says it is, in its own words (lib/listing/listing-facts.ts), where it says.
+    const said = listing?.facts?.propertyType;
+    const listingType = said && typeof said.value === "string" && !said.loose ? said.value : null;
+    let data = await deps.houseData({ address, overrides: { ...fromListing, ...input.facts }, userId, asOf, listingType });
     const { facts, demo } = data;
     const subjectSources = sourcesOf(input.facts, fromListing);
 
@@ -426,7 +452,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
         rehab: rehabFromCondition(subject.condition, subject.sqft, data.config),
         askingPrice,
         terms: { ...ownTerms, rehab: ownRehab, ...(crew !== 0 ? { crew } : {}) },
-        riskFlags: [...photoFlags, ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
+        riskFlags: [...photoFlags, ...typeFlags(data.typeDiffers), ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
         narrative: [
           `Photos: ${assessment.summary}`,
           `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs at placeholder contractor rates. ${plan.finishAdvice}`,
@@ -470,7 +496,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // COMPS where they are weak (lib/engine/gate.ts, 2026-11-30: "confidence per house"). A demo keeps its verdict.
     const report = demo ? worked : withGate(worked);
 
-    const differs = demo ? [] : recordDiffers(data.recorded, fromListing);
+    const differs = demo ? [] : [...typeFlags(data.typeDiffers), ...recordDiffers(data.recorded, fromListing)];
     report.riskFlags = [
       ...photoFlags,
       ...differs,
@@ -485,7 +511,11 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // A demo (no data provider on this deployment) says it is one; a real result says what it is not yet.
     const warning = demo ? DEMO_WARNING.analysis : UNTESTED_WARNING.analysis;
     const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
-    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage });
+    // A result on real sold prices is sealed for this person (lib/api/result-seal.ts): a GO is stored only where the
+    // seal checks out when it is saved. Without the key the result goes unsealed, and is stored no higher than CHECK
+    // THE COMPS: the analysis is not failed for it.
+    const seal = demo ? undefined : await sealed(report, userId);
+    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}) });
   }
 
   return async function POST(req: Request): Promise<Response> {
