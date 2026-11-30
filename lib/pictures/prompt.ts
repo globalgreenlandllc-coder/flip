@@ -114,6 +114,7 @@ const STAGE: Record<RoomKind, string> = {
   yard: "Staging, no construction: tidy the yard: clear loose debris and fallen branches, mow and edge the lawn where there is lawn, fresh dark bark mulch in the beds. Nothing is built, paved or removed.",
   deck: "Staging, no construction: sweep the deck or patio; a simple outdoor table with chairs that fit its size and two potted plants. Nothing is built or removed.",
   path: "Staging, no construction: sweep the driveway and walks, pull the weeds along them, fresh dark bark mulch in the beds beside them. Nothing is built, paved or removed.",
+  outbuilding: "Staging, no construction: tidy around it: clear loose debris and leaves, sweep its doorway, trim the plants beside it. Nothing is built, repaired or removed.",
   other: "Staging, no construction: tidy and clear what is loose in the photo; nothing else changes.",
 };
 
@@ -165,6 +166,32 @@ export function buildPicturePrompt(input: { kind: RoomKind; mode: PictureMode; l
   const untouched = roomLines(input.kind).filter((k) => !lines.some((l) => l.key === k));
   const untouchedLine = untouched.length ? ` Not in the work list, so left exactly as they are: ${untouched.map((k) => NAMES[k]).join(", ")}.` : "";
   return `WORK: ${work}${untouchedLine} ${RULES}${outdoors}`;
+}
+
+/** A renovation picture's lines, read back from its signature (pictureSignature). */
+export function signatureLines(signature: string): PictureLine[] {
+  if (!signature.startsWith("renovate|")) return [];
+  return signature
+    .slice("renovate|".length)
+    .split(",")
+    .filter(Boolean)
+    .map((p) => {
+      const [key, work] = p.split(":");
+      return { key: key as CategoryKey, work: work as LineWork };
+    });
+}
+
+/**
+ * Two kinds of area whose renovation picture for this work is asked for in the very same words (2026-11-30, review):
+ * then one picture of one photo is both areas' (a living room open to the dining room), drawn and counted once. The
+ * same lines are not enough: a yard and a path both take the landscaping, but a path is drawn in its own words.
+ */
+export function sameInstruction(a: RoomKind, b: RoomKind, signature: string): boolean {
+  if (a === b) return true;
+  const lines = signatureLines(signature);
+  if (lines.length === 0) return false;
+  const pa = buildPicturePrompt({ kind: a, mode: "renovate", lines });
+  return pa !== null && pa === buildPicturePrompt({ kind: b, mode: "renovate", lines });
 }
 
 const NAMES: Record<CategoryKey, string> = {

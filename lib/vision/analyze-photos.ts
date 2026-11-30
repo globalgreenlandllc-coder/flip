@@ -87,7 +87,7 @@ Rules:
 - "refresh" means paint, hardware, fixtures, refinishing: cosmetic work brings it to par. "replace" means a full redo is what buyers will price against.
 - Flag anything that changes the budget: water stains, cracked foundation, sagging floors, mold, knob-and-tube, fuse boxes, old furnaces.
 - List what should be kept. Flippers lose money redoing things that were already fine.
-- Name each area by what it is, inside or outside. Outside, the house's own walls are "exterior"; a yard, garden, lawn or the lot is "yard"; a deck, patio, porch or balcony is "deck"; a driveway, walkway, path, steps or boardwalk is "path". Inside, an entry, foyer, hall or stairs is "entry"; an office, den, bonus room or loft is "office". Never give an outside area an inside kind. Use "other" only for an area that is none of the kinds (a view, a shed).
+- Name each area by what it is, inside or outside. Outside, the house's own walls are "exterior"; a yard, garden, lawn or the lot is "yard"; a deck, patio, porch or balcony is "deck"; a driveway, walkway, path, steps or boardwalk is "path"; a shed, gazebo, carport, barn or other building apart from the house is "outbuilding". Inside, an entry, foyer, hall or stairs is "entry"; an office, den, bonus room or loft is "office". Never give an outside area an inside kind. Use "other" only for an area that is none of the kinds (a view, the water, the woods).
 - Use the 1-based photo numbers given before each image.`;
 
 /**

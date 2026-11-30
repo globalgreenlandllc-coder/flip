@@ -19,7 +19,7 @@ import type { Studio } from "./studio";
 import { needsResale, onOwnResale } from "@/lib/engine/own-resale";
 import { resaleIsEstimate } from "./resale";
 import type { PhotosUsed } from "./result-view";
-import { picturesLeft, roomPics, tilePicture, type RoomPics } from "@/lib/pictures/room-pics";
+import { housePictureKey, picturesLeft, roomPics, tilePicture, type RoomPics } from "@/lib/pictures/room-pics";
 import { RoomPicture, attachToDeal, pictureFile, pictureKept, recentPictures, requestPicture, type BusyPhase, type LookTab, type PictureKit, type PictureNote } from "./room-pictures";
 
 type Room = PhotoAssessment["rooms"][number];
@@ -39,6 +39,7 @@ const KIND_WORD: Record<RoomKind, string> = {
   yard: "Yard and garden",
   deck: "Deck, patio or porch",
   path: "Driveway and walks",
+  outbuilding: "Shed or outbuilding",
   other: "Area",
 };
 
@@ -691,8 +692,9 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
       drawing: !!m.planLook && drawing[m.id] === m.planLook.id,
       blocked: blockedHere(m)?.why ?? null,
       lost: !!m.planLook && notes[m.id]?.lost === true && notes[m.id]?.tab === m.planLook.id,
-      // One photo with the same work in the same words is one picture (lib/pictures/room-pics.ts shares it between the rooms).
-      picture: m.planLook && m.photoKey ? `${m.photoKey}|${m.planLook.signature}|${roomLines(m.room.room).join()}` : null,
+      // One photo with the same work in the same words is one picture (lib/pictures/room-pics.ts shares it between the
+      // rooms): a yard and a path (the same line, in words of their own) are two.
+      picture: housePictureKey(m.photoKey, m.room.room, m.planLook),
     })),
     leftForRun,
   );

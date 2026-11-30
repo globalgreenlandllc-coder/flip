@@ -30,7 +30,8 @@ export type RoomKind = (typeof ROOM_KINDS)[number];
  * (the house's walls, trim and doors seen from it, and the deck washed with them: the exterior line's own power-wash and
  * paint) and the landscaping around it; nothing prices a new deck, so none is drawn. A yard, a driveway or a path takes
  * the landscaping line only. Inside, a room takes its own line, then the whole house's floors and paint (roomLines).
- * A garage, and an area of no known kind ("other"), take none: no work is drawn there, only staging.
+ * A garage, a shed or other outbuilding, and an area of no known kind ("other"), take none: no work is drawn there,
+ * only staging.
  */
 const OWN: Record<RoomKind, CategoryKey[]> = {
   exterior: ["exterior", "landscaping", "windows", "roof"],
@@ -47,6 +48,7 @@ const OWN: Record<RoomKind, CategoryKey[]> = {
   office: [],
   garage: [],
   laundry: [],
+  outbuilding: [],
   other: [],
 };
 
@@ -65,7 +67,7 @@ export const SHARED_LINE: Partial<Record<CategoryKey, string>> = {
 const INSIDE: RoomKind[] = ["kitchen", "bathroom", "living", "dining", "bedroom", "basement", "laundry", "entry", "office"];
 
 /** The areas outside the house: a picture of one is drawn by the outside's rules (lib/pictures/prompt.ts). */
-const OUTSIDE: RoomKind[] = ["exterior", "yard", "deck", "path"];
+const OUTSIDE: RoomKind[] = ["exterior", "yard", "deck", "path", "outbuilding"];
 
 export function isOutside(kind: RoomKind): boolean {
   return OUTSIDE.includes(kind);
@@ -84,44 +86,84 @@ export function roomLines(kind: RoomKind): CategoryKey[] {
 const KNOWN = new Set<string>(ROOM_KINDS);
 
 /**
- * The words in an area's name that say what it is, by kind. Tried in three tiers, so that the name's strongest word
- * wins: an outside word first ("Front/garage elevation" is the house's outside, not the garage; "Entry walk, boardwalk"
- * is a path, not the entry; "Deck off the kitchen" is the deck), then a room's own name, then the weak outside words
- * ("view", "lot") that a room's name may also carry ("Kitchen with a view").
+ * The nouns an area's name can have at its head, and the kind each says (2026-11-30, after review). An unclear noun says
+ * "other" (staged only, never drawn with work): an entry with no foyer, hall or stair in its name may be the door
+ * outside or the foyer inside; a view, a lot, the woods or the water is no part of the house.
  */
-const OUTSIDE_WORDS: [RoomKind, RegExp][] = [
-  ["exterior", /\b(exterior|elevation|facade|façade|front of (the )?(house|home)|rear of (the )?(house|home)|aerial|curb|street view|outside|siding|roof(line)?)\b/],
-  ["deck", /\b(deck|patio|porch|balcony|veranda|terrace|pergola|gazebo)\b/],
-  ["path", /\b(driveway|walkway|boardwalk|sidewalk|pathway|path|walk(?!-in)|steps)\b/],
-  ["yard", /\b(yard|backyard|garden|lawn|landscap\w*|grounds|greenbelt)\b/],
+const NOUNS: [string, RoomKind][] = [
+  // Inside.
+  ["kitchen", "kitchen"], ["kitchenette", "kitchen"], ["pantry", "kitchen"],
+  ["bathroom", "bathroom"], ["bath", "bathroom"], ["half bath", "bathroom"], ["powder room", "bathroom"], ["ensuite", "bathroom"], ["en suite", "bathroom"], ["en-suite", "bathroom"], ["shower", "bathroom"], ["washroom", "bathroom"], ["restroom", "bathroom"], ["lavatory", "bathroom"],
+  ["bedroom", "bedroom"], ["nursery", "bedroom"], ["primary suite", "bedroom"], ["master suite", "bedroom"], ["guest room", "bedroom"], ["bunk room", "bedroom"],
+  ["dining", "dining"], ["dining room", "dining"], ["dining area", "dining"], ["breakfast nook", "dining"], ["dinette", "dining"],
+  ["basement", "basement"], ["cellar", "basement"], ["wine cellar", "basement"],
+  ["garage", "garage"],
+  ["laundry", "laundry"], ["laundry room", "laundry"], ["utility room", "laundry"], ["mudroom", "laundry"], ["mud room", "laundry"],
+  ["office", "office"], ["home office", "office"], ["study", "office"], ["den", "office"], ["library", "office"], ["bonus", "office"], ["bonus room", "office"], ["loft", "office"], ["flex room", "office"],
+  ["foyer", "entry"], ["entry hall", "entry"], ["hall", "entry"], ["hallway", "entry"], ["stair", "entry"], ["stairs", "entry"], ["staircase", "entry"], ["stairway", "entry"], ["landing", "entry"], ["vestibule", "entry"],
+  ["living", "living"], ["living room", "living"], ["family room", "living"], ["family", "living"], ["great room", "living"], ["front room", "living"], ["media room", "living"], ["media", "living"], ["theater", "living"], ["theatre", "living"], ["gym", "living"], ["rec room", "living"], ["recreation room", "living"], ["game room", "living"], ["playroom", "living"], ["play room", "living"], ["sitting room", "living"], ["parlor", "living"], ["parlour", "living"], ["attic", "living"], ["sunroom", "living"], ["sun room", "living"], ["garden room", "living"], ["closet", "living"],
+  // Outside.
+  ["exterior", "exterior"], ["elevation", "exterior"], ["facade", "exterior"], ["façade", "exterior"], ["siding", "exterior"], ["roof", "exterior"], ["roofline", "exterior"], ["outside", "exterior"], ["aerial", "exterior"],
+  ["deck", "deck"], ["patio", "deck"], ["porch", "deck"], ["balcony", "deck"], ["veranda", "deck"], ["terrace", "deck"], ["lanai", "deck"],
+  ["driveway", "path"], ["walkway", "path"], ["walk", "path"], ["boardwalk", "path"], ["sidewalk", "path"], ["pathway", "path"], ["path", "path"], ["steps", "path"],
+  ["yard", "yard"], ["backyard", "yard"], ["garden", "yard"], ["lawn", "yard"], ["landscaping", "yard"], ["grounds", "yard"], ["greenbelt", "yard"],
+  ["shed", "outbuilding"], ["gazebo", "outbuilding"], ["pergola", "outbuilding"], ["carport", "outbuilding"], ["barn", "outbuilding"], ["greenhouse", "outbuilding"], ["outbuilding", "outbuilding"], ["cabana", "outbuilding"],
+  // Unclear: staged only.
+  ["entry", "other"], ["entryway", "other"], ["entrance", "other"], ["stoop", "other"], ["view", "other"], ["views", "other"], ["lot", "other"], ["woods", "other"], ["trees", "other"], ["scenery", "other"], ["water", "other"], ["waterfront", "other"], ["mountain", "other"], ["mountains", "other"], ["territorial", "other"], ["pool", "other"],
 ];
-const ROOM_WORDS: [RoomKind, RegExp][] = [
-  ["kitchen", /\b(kitchen|pantry)\b/],
-  ["bathroom", /\b(bath|bathroom|powder|ensuite|en-suite|shower)\b/],
-  ["bedroom", /\b(bedroom|nursery|primary suite)\b/],
-  ["dining", /\b(dining|breakfast nook)\b/],
-  ["basement", /\b(basement|rec room|recreation room)\b/],
-  ["garage", /\b(garage|carport)\b/],
-  ["laundry", /\b(laundry|utility|mud ?room)\b/],
-  ["office", /\b(office|study|den|bonus|loft|flex)\b/],
-  ["entry", /\b(foyer|entry|entryway|hall|hallway|stair|stairs|staircase|stairway|landing)\b/],
-  ["living", /\b(living|family room|great room|sunroom|sitting room)\b/],
-];
-const WEAK_OUTSIDE: [RoomKind, RegExp][] = [["yard", /\b(view|lot|woods|trees)\b/]];
+const NOUN_RES: [RegExp, RoomKind][] = NOUNS.map(([n, k]) => [new RegExp(`(?<![a-z0-9ç'-])${n.replace(/[-]/g, "\\-").replace(/ /g, "\\s+")}(?![a-z0-9ç-])`, "g"), k]);
+
+/** What describes an area without naming it, taken out before its head noun is looked for. */
+function described(part: string): string {
+  return part
+    // "Walk-in closet", "Walk-out basement": the walk is the room's, not a path.
+    .replace(/\bwalk[- ]?(in|out|through|thru)\b/g, " ")
+    // "Garden-level bedroom", "South-facing bedroom", "Lake-view bedroom".
+    .replace(/\b[a-z]+[- ](level|facing)\b/g, " ")
+    .replace(/\b[a-z]+-(view|side|front)\b/g, " ")
+    // "Bedroom with deck access".
+    .replace(/\b[a-z]+\s+access\b|\baccess\b/g, " ")
+    // "Kitchen with garden view", "Deck off the kitchen", "View from the deck": the tail describes, the head names.
+    .replace(/\s(with|facing|overlooking|off|onto|from|toward|towards|of|to|into|beside|near|by|next to|leading to|opening to|looking)\b.*$/, " ");
+}
+
+/** The kind an area's name says by its head noun: the last noun of the first part of the name that has one; null: none. */
+function nameKind(label: string): RoomKind | null {
+  const name = label
+    .toLowerCase()
+    .slice(0, 120)
+    .replace(/&/g, " and ")
+    // "Front of the house" names the house's outside before "of" is read as a tail.
+    .replace(/\b(front|rear|back|side) of (the )?(house|home)\b/g, " facade ")
+    .replace(/[/,;+|]/g, " , ")
+    .replace(/[^a-z0-9ç\s,'-]/g, " ")
+    .replace(/\s+/g, " ");
+  for (const raw of name.split(/,|\band\b/)) {
+    const part = ` ${described(raw.trim())} `;
+    let head: { end: number; len: number; kind: RoomKind } | null = null;
+    for (const [re, kind] of NOUN_RES) {
+      re.lastIndex = 0;
+      for (let m = re.exec(part); m; m = re.exec(part)) {
+        const end = m.index + m[0].length;
+        if (!head || end > head.end || (end === head.end && m[0].length > head.len)) head = { end, len: m[0].length, kind };
+      }
+    }
+    if (head) return head.kind;
+  }
+  return null;
+}
 
 /**
  * The kind of an area as RoomKind: the reading's own kind, except "other" (or a kind this build does not know), which
- * is told from the area's name by the fixed word lists above, and stays "other" when no word fits. The name is the
- * photo reading's (AI) text: it only chooses among the fixed kinds and is never quoted into a picture's instruction
+ * is told from the area's name: what describes it taken out ("with a garden view", "garden-level", "walk-in"), its head
+ * noun decides ("Front/garage elevation" is the outside; "Entry walk, boardwalk" a path; "Garden-level bedroom" a
+ * bedroom), and a name whose head is unclear, or that has none, stays "other" (staged only). The name is the photo
+ * reading's (AI) text: it only chooses among the fixed kinds and is never quoted into a picture's instruction
  * (lib/pictures/prompt.ts), so nothing written into it can instruct the picture service.
  */
 export function areaKind(kind: string | null | undefined, label: string | null | undefined): RoomKind {
   if (kind && kind !== "other" && KNOWN.has(kind)) return kind as RoomKind;
-  const name = (label ?? "").toLowerCase().replace(/[^a-z0-9ç\s'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-  for (const tier of [OUTSIDE_WORDS, ROOM_WORDS, WEAK_OUTSIDE]) {
-    for (const [k, words] of tier) if (words.test(name)) return k;
-  }
-  return "other";
+  return nameKind(label ?? "") ?? "other";
 }
 
 /** "2 of 5 · heavily dated": the photo reading's scale (lib/vision/schema.ts). */
@@ -133,7 +175,7 @@ export function conditionWords(condition: number): string {
 }
 
 /** The outside first (in the reading's own order among them), then the kitchen and the baths, then the rest. */
-const RANK: Partial<Record<RoomKind, number>> = { exterior: 0, deck: 0, yard: 0, path: 0, kitchen: 1, bathroom: 2 };
+const RANK: Partial<Record<RoomKind, number>> = { exterior: 0, deck: 0, yard: 0, path: 0, outbuilding: 0, kitchen: 1, bathroom: 2 };
 
 /** The rooms in the order shown: outside, kitchen, baths, then the rest as the photo reading listed them. */
 export function orderRooms<T extends { room: RoomKind }>(rooms: T[]): T[] {

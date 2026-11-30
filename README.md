@@ -1200,9 +1200,14 @@ inside or outside (`lib/vision/schema.ts ROOM_KINDS`, `lib/engine/rooms.ts`): ou
 siding, landscaping, windows, roof), a yard and a path (driveway, walk, steps, boardwalk: the landscaping only) and a
 deck, patio or porch (the outside and the landscaping; washed, never rebuilt, since no line prices a new deck); inside,
 each room its own line and the whole house's floors and paint, with entry (foyer, hall, stairs) and office (den, bonus
-room) added; a garage, and an area of no known kind, no line (staging only). An older reading's "other" areas are told
-from their names by fixed word lists (`areaKind`: an outside word first, then a room's name, then weak words like
-"view"); the name only chooses among the kinds and is never part of a picture's instruction. A picture of an outside
+room) added; a garage, a shed or other outbuilding (outside), and an area of no known kind, no line (staging only). An
+older reading's "other" areas are told from their names (`areaKind`): what describes an area is taken out first ("with a
+garden view", "garden-level", "walk-in", "off the kitchen"), its head noun decides ("Front/garage elevation" is the
+outside, "Entry walk, boardwalk" a path, "Garden-level bedroom" a bedroom), and an unclear head ("Front entry", "Lot
+view", "Stoop") stays "other"; the name only chooses among the kinds and is never part of a picture's instruction. A
+picture keeps the kind its screen sent (an older screen's "other" finds its own picture and never pays twice), and is
+drawn and shown by the area's kind as told; one photo's picture is two areas' only when it is asked for in the very
+same words (a yard and a path are two). A picture of an outside
 area is drawn by the OUTDOORS rule (`lib/pictures/prompt.ts`: no floor, deck, rug or indoor furniture outside; every
 ground surface keeps its kind; paths keep their route; trees, fences and sheds stay), the yard in a landscaper's words.
 A kept picture drawn with work its area cannot have is not shown as that area's (`lib/pictures/room-pics.ts

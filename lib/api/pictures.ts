@@ -185,12 +185,15 @@ export function createPictureHandler(deps: PictureDeps) {
     }
     const parsed = RequestSchema.safeParse(raw);
     if (!parsed.success) return json({ error: "That request could not be read." }, 400);
-    // The area's kind as the screen says it, or, for an area of no known kind ("other", from a screen opened before
-    // 2026-11-30), told from its name by fixed word lists (lib/engine/rooms.ts areaKind): a yard is drawn as a yard. The
-    // name only chooses among the fixed kinds; it is never part of the instruction.
-    const input = { ...parsed.data, roomKind: areaKind(parsed.data.roomKind, parsed.data.roomLabel) };
-    const lines = drawableLines(input.roomKind, input.lines as PictureLine[]);
-    const prompt = buildPicturePrompt({ kind: input.roomKind, mode: input.mode, lines });
+    const input = parsed.data;
+    // Drawn by the area's kind as the screen says it, or, for an area of no known kind ("other", from a screen opened
+    // before 2026-11-30), as told from its name by fixed word lists (lib/engine/rooms.ts areaKind): a yard is drawn as a
+    // yard. The name only chooses among the fixed kinds; it is never part of the instruction. The picture keeps the kind
+    // the screen sent (`input.roomKind`), so that screen finds it by that kind and never draws, and pays for, it again;
+    // a screen of this build tells the area from the kind and the name whenever it reads one.
+    const drawnAs = areaKind(input.roomKind, input.roomLabel);
+    const lines = drawableLines(drawnAs, input.lines as PictureLine[]);
+    const prompt = buildPicturePrompt({ kind: drawnAs, mode: input.mode, lines });
     if (!prompt) return json({ error: "Your plan does no work this picture could show in this room. Choose Refresh or Replace for one of its lines first." }, 400);
 
     // The photo: sent now, or the one kept with an earlier picture of this person's.
