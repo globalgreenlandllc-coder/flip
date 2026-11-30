@@ -1,14 +1,14 @@
 /**
  * RenoFlip's policy pages (2026-11-30, the owner: "prepair polycy that needed for this app and place it", then
  * "pryvice policy as well"): the Terms of Service, the Privacy Policy and the Refund Policy, at /terms, /privacy and
- * /refunds. What every page shares lives here: their addresses, the day they were last changed, and the two things the
- * owner sets in Vercel rather than in this public code:
+ * /refunds. What every page shares lives here: their addresses, the day they were last changed, where to write, and who
+ * runs RenoFlip:
  *
- *   FLIP_CONTACT_EMAIL  the address for questions, refunds and privacy requests. The owner's answer (2026-11-30):
- *                       "still working on domain email will add later". Until it is set the pages say the address is
- *                       being set up and will appear on the page; no address is guessed and none is written here.
- *   FLIP_LEGAL_NAME     the business behind RenoFlip, once there is one. The owner's answer: "Just 'RenoFlip' for
- *                       now". When it is set, each page says "RenoFlip is operated by <name>".
+ *   the contact address  RenoFlip's public business address, info@renoflip.app (the owner, 2026-11-30, once the
+ *                        domain's email existed): every page shows it, as a mailto link. FLIP_CONTACT_EMAIL (optional,
+ *                        Vercel), when it is a plain address, takes its place.
+ *   FLIP_LEGAL_NAME      the business behind RenoFlip, once there is one. The owner's answer: "Just 'RenoFlip' for
+ *                        now". When it is set, each page says "RenoFlip is operated by <name>".
  *
  * Pure: reads only the settings it is given.
  */
@@ -22,7 +22,7 @@ export const LEGAL_TITLES: Record<LegalPage, string> = {
   refunds: "Refund Policy",
 };
 
-/** How long after buying an unused single analysis credit is refunded on request (the owner's "Standard" refund rules, 2026-11-30). */
+/** How long after buying an unused single report is refunded on request (the owner's "Standard" refund rules, 2026-11-30). */
 export const CREDIT_REFUND_DAYS = 14;
 
 /** The day the three pages were last changed, as each page says it at its top. */
@@ -31,10 +31,13 @@ export const LEGAL_UPDATED = "November 30, 2026";
 /** A plain email address: one @, a dot in the domain, no spaces or angle brackets, at most 254 characters. */
 const EMAIL = /^[^\s@<>"'(),;:]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
-/** The contact address the owner set (FLIP_CONTACT_EMAIL), or null while there is none (or it is not an address). */
-export function legalContact(env: Record<string, string | undefined> = process.env): string | null {
+/** RenoFlip's public business contact address, the one the policy pages give unless FLIP_CONTACT_EMAIL says another. */
+export const CONTACT_EMAIL = "info@renoflip.app";
+
+/** Where to write: FLIP_CONTACT_EMAIL when it is a plain address, otherwise RenoFlip's own (CONTACT_EMAIL). */
+export function legalContact(env: Record<string, string | undefined> = process.env): string {
   const v = env.FLIP_CONTACT_EMAIL?.trim();
-  if (!v || v.length > 254 || !EMAIL.test(v)) return null;
+  if (!v || v.length > 254 || !EMAIL.test(v)) return CONTACT_EMAIL;
   return v;
 }
 

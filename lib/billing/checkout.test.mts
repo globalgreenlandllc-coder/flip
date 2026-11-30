@@ -147,7 +147,7 @@ test("S4: a person with a disputed payment may not buy again, and is told to get
   await store.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_1", stripePaymentIntentId: "pi_1", createdAt: T, expiresAt: new Date(T.getTime() + 365 * DAY) });
   await store.endPurchase(store.purchases[0].id, "disputed", T);
   await store.addDispute({ userId: "ann", mode: "test", stripeDisputeId: "dp_1", paymentIntent: "pi_1", what: "report", at: T });
-  for (const kind of ["report", "plan"] as const) assert.deepEqual(await startCheckout(deps(store, gateway), ask(kind)), { ok: false, status: 403, error: "A payment on your account was disputed, so buying is paused for now. Please contact RenoFlip to sort it out." });
+  for (const kind of ["report", "plan"] as const) assert.deepEqual(await startCheckout(deps(store, gateway), ask(kind)), { ok: false, status: 403, error: "A payment on your account was disputed, so buying is paused until we have reviewed it. Please write to info@renoflip.app to sort it out." });
   assert.equal(made.sessions.length, 0);
   // Only an admin clears it; then buying is open again, and the dispute stays on record.
   assert.equal(await store.clearDisputes("ann", "test", "Owner", T), 1);

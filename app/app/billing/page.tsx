@@ -12,6 +12,7 @@ import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import { REPORT_CREDIT_MONTHS, analysesWords, money } from "@/lib/plans/settings";
 import { planSettings } from "@/lib/plans/store";
 import { CREDIT_REFUND_DAYS, LEGAL } from "@/lib/legal";
+import { ContactLine } from "@/components/legal/legal-page";
 
 export const metadata = { title: "Plan & billing" };
 export const dynamic = "force-dynamic";
@@ -199,12 +200,14 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           <Link href={LEGAL.refunds} className="font-semibold text-ink-700 underline underline-offset-2">
             Refund Policy
           </Link>
-          : cancel the monthly plan any time and it runs to the end of the paid month; an unused credit is refunded if you ask within {CREDIT_REFUND_DAYS} days; billing mistakes are always refunded. The{" "}
+          : cancel the monthly plan any time and it runs to the end of the paid month; an unused single report is refunded if you ask within {CREDIT_REFUND_DAYS} days; billing mistakes are always refunded. The{" "}
           <Link href={LEGAL.privacy} className="font-semibold text-ink-700 underline underline-offset-2">
             Privacy Policy
           </Link>{" "}
           says what is kept about you.
         </p>
+        {/* Where to write about money (lib/legal.ts legalContact): the address shown, and a mailto link. */}
+        <ContactLine className="text-xs text-ink-700" label="Questions about a charge or a refund" />
       </section>
 
       {(purchases ?? []).length > 0 && (

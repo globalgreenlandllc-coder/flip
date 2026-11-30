@@ -5,8 +5,8 @@ import { LEGAL, LEGAL_TITLES, LEGAL_UPDATED, legalContact, legalName, type Legal
 /**
  * The frame of a policy page (/terms, /privacy, /refunds; lib/legal.ts): the landing page's look (its ink, greys,
  * rules and type), a reading column, the day it was last changed, who runs RenoFlip, where to write, a list of its
- * sections, and the links to the other two. Reachable signed out. Server-rendered on every request, so the contact
- * address and the business name are what Vercel's settings say now.
+ * sections, and the links to the other two. Reachable signed out. Server-rendered on every request, so an override of
+ * the contact address and the business name are what Vercel's settings say now.
  */
 
 export interface LegalSection {
@@ -15,20 +15,13 @@ export interface LegalSection {
   body: React.ReactNode;
 }
 
-/** The address to write to, or a plain line saying it is being set up (no address is ever guessed). */
-export function ContactAddress({ inline = false }: { inline?: boolean }) {
+/** The address to write to (lib/legal.ts legalContact: info@renoflip.app, or FLIP_CONTACT_EMAIL's), as a mailto link. */
+export function ContactAddress() {
   const email = legalContact();
-  if (email) {
-    return (
-      <a href={`mailto:${email}`} className="font-semibold text-[#b9411d] underline underline-offset-2" data-legal-contact>
-        {email}
-      </a>
-    );
-  }
-  return inline ? (
-    <span data-legal-contact-pending>the contact address shown at the top of this page (it is being set up and will appear there)</span>
-  ) : (
-    <span data-legal-contact-pending>Our contact address is being set up and will appear here.</span>
+  return (
+    <a href={`mailto:${email}`} className="font-semibold text-[#b9411d] underline underline-offset-2" data-legal-contact>
+      {email}
+    </a>
   );
 }
 
@@ -51,6 +44,23 @@ export function LegalLinks({ className = "", current }: { className?: string; cu
         </span>
       ))}
     </nav>
+  );
+}
+
+/**
+ * "Contact: info@renoflip.app" (or FLIP_CONTACT_EMAIL's): RenoFlip's general address (the owner, 2026-11-30: "use this
+ * email to contact us as well"), the address shown as text and as a mailto link, since a mailto link can do nothing on a
+ * computer with no mail app.
+ */
+export function ContactLine({ className = "", label = "Contact" }: { className?: string; label?: string }) {
+  const email = legalContact();
+  return (
+    <p className={className} data-contact>
+      {label}:{" "}
+      <a href={`mailto:${email}`} className="underline underline-offset-2 hover:text-[#141820]" data-contact-link>
+        {email}
+      </a>
+    </p>
   );
 }
 

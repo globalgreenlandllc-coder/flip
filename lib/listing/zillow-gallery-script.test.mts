@@ -42,7 +42,12 @@ test("the extension's zillow-gallery.js is exactly the shared source the bookmar
   const manifest = JSON.parse(read("manifest.json"));
   const listing = manifest.content_scripts.find((c: { js: string[] }) => c.js.includes("content-listing.js"));
   assert.deepEqual(listing.js, ["zillow-gallery.js", "content-listing.js"]);
-  assert.equal(manifest.version, "0.4.0");
+  assert.equal(manifest.version, "0.4.1");
+  // Version 0.4.1 (2026-11-30, the owner's "ok"): no "tabs" permission, which Chrome words as "Read your browsing
+  // history". background.js only opens, reads (by "scripting" and the host permission) and closes its own tab, by id.
+  assert.deepEqual(manifest.permissions, ["scripting"]);
+  assert.doesNotMatch(read("manifest.json"), /"tabs"/);
+  assert.doesNotMatch(read("background.js"), /tabs\.query|tab\.url|tab\.title|\.pendingUrl/);
   // Called RenoFlip, opening and working on www.renoflip.app (the old vercel.app address still works).
   assert.equal(manifest.name, "RenoFlip");
   const app = manifest.content_scripts.find((c: { js: string[] }) => c.js.includes("content-app.js"));

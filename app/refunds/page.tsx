@@ -7,16 +7,20 @@ import { CREDIT_REFUND_DAYS } from "@/lib/legal";
 
 /*
  * The Refund Policy (2026-11-30; lib/legal.ts), the owner's "Standard" choice: the monthly plan can be cancelled any time
- * and runs to the end of the paid month, with no refund for a month started; an unused single analysis credit is
- * refunded on request within 14 days of buying it; double charges and billing mistakes are always refunded. What a
- * refund does is what lib/billing/webhook.ts does: a full refund of a credit's payment takes back its unused credit; a
- * full refund of the plan's current month ends that month and stops the plan; a dispute does the same and stops buying
- * until it is cleared; a second plan bought by mistake is cancelled and its first payment refunded by itself.
+ * and runs to the end of the paid month, with no refund for a month started; an unused single report is refunded on
+ * request within 14 days of buying it (a refund we make in Stripe); double charges and billing mistakes are always
+ * refunded. What a refund does is what lib/billing/webhook.ts does, and only for a refund IN FULL (a part refund is
+ * ignored): a single report's payment refunded takes back its unused report credits; the plan's current month refunded
+ * ends that month and stops the plan; an earlier month refunded changes nothing. A dispute takes back what it paid for
+ * for good and pauses buying until an admin clears it by hand (checkout.ts). A second plan bought by mistake is
+ * cancelled and its first payment refunded by itself. A single report gives 1 to 20 report credits (settings.ts), so a
+ * partly used one is not refunded: the code has no part refund that takes back some of its credits. Checked line by
+ * line against the code by an independent fact-check (2026-11-30).
  */
 
 export const metadata: Metadata = {
   title: "Refund Policy",
-  description: "How cancelling and refunds work for RenoFlip's monthly plan and single analysis credits.",
+  description: "How cancelling and refunds work for RenoFlip's monthly plan and single reports.",
   alternates: { canonical: "/refunds" },
 };
 
@@ -38,14 +42,14 @@ const sections: LegalSection[] = [
     ),
   },
   {
-    id: "credits",
-    title: "Single analysis credits",
+    id: "reports",
+    title: "Single reports",
     body: (
       <Points
         items={[
-          `An unused credit is refunded in full if you ask within ${CREDIT_REFUND_DAYS} days of buying it.`,
-          "A credit that has been used for an analysis is not refunded.",
-          `An unused credit expires ${REPORT_CREDIT_MONTHS} months after you bought it, and is not refunded after it expires.`,
+          `A single report none of whose report credits has been used is refunded in full if you ask within ${CREDIT_REFUND_DAYS} days of buying it.`,
+          "A single report whose credits have been used, in part or in full, is not refunded.",
+          `Unused report credits expire ${REPORT_CREDIT_MONTHS} months after you bought them, and are not refunded after they expire.`,
         ]}
       />
     ),
@@ -68,11 +72,9 @@ const sections: LegalSection[] = [
     body: (
       <>
         <p>
-          Write to <ContactAddress inline /> from the email of your RenoFlip account, with the date and amount of the charge. We answer within a few business days.
+          Write to <ContactAddress /> from the email of your RenoFlip account, with the date and amount of the charge. We answer within a few business days.
         </p>
-        <p>
-          Refunds go back to the card you paid with, through Stripe. Your bank decides when it shows on your statement; it usually takes 5 to 10 business days.
-        </p>
+        <p>We make refunds through Stripe, back to the card you paid with. Your bank decides when a refund shows on your statement; it usually takes 5 to 10 business days.</p>
       </>
     ),
   },
@@ -82,9 +84,10 @@ const sections: LegalSection[] = [
     body: (
       <Points
         items={[
-          "A refunded credit is taken back from your account, so it can no longer be used.",
+          "A refund of a single report in full takes back its unused report credits, so they can no longer be used.",
           "A full refund of the plan's current month ends that month at once and stops the plan.",
-          "If you dispute a charge with your bank instead of asking us, what it paid for is taken back while the dispute is open, and you cannot buy again until it is settled. Please write to us first: it is quicker.",
+          "A refund of an earlier month changes nothing in RenoFlip.",
+          "If you dispute a charge with your bank instead of asking us, what that payment bought is taken back for good (for the plan's current month, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: it is quicker.",
         ]}
       />
     ),
@@ -94,22 +97,22 @@ const sections: LegalSection[] = [
     title: "Your rights under the law",
     body: (
       <p>
-        Nothing in this policy takes away a right to a refund that the law gives you. The <PolicyLink page="terms" /> say more about plans, credits and payments.
+        Nothing in this policy takes away a right to a refund that the law gives you. The <PolicyLink page="terms" /> say more about plans, report credits and payments.
       </p>
     ),
   },
 ];
 
 export default async function RefundsPage() {
-  // The contact address and the business name are read from the settings as they are now, on each request.
+  // An override of the contact address and the business name are read from the settings as they are now, on each request.
   await connection();
   return (
     <LegalPageFrame
       page="refunds"
       intro={
         <p>
-          RenoFlip&apos;s free plan needs no card. This page is about what you pay for: the monthly plan and single analysis credits. In short: cancel any time, a started month is not refunded, an
-          unused credit is refunded within {CREDIT_REFUND_DAYS} days, and mistakes are always put right.
+          RenoFlip&apos;s free plan needs no card. This page is about what you pay for: the monthly plan and single reports. In short: cancel any time, a started month is not refunded, an unused single
+          report is refunded within {CREDIT_REFUND_DAYS} days, and mistakes are always put right.
         </p>
       }
       sections={sections}

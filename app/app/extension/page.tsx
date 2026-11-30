@@ -51,7 +51,8 @@ export default function ExtensionPage() {
         </ol>
         <p className="text-xs text-ink-500">Until the extension is on the Chrome Web Store, Chrome installs it this way and may remind you about developer-mode extensions when it starts.</p>
         <p className="text-xs text-ink-500" data-extension-update>
-          Installed it before 29 November 2026 (its card says &ldquo;flip&rdquo;)? Download the zip again, unzip it over the old folder, then press the reload arrow on its card in chrome://extensions. Since then it is called RenoFlip, works on www.renoflip.app, and its button on a Zillow page hands over the home&apos;s whole photo gallery, not just the photos shown at the top.
+          Installed an earlier version (its card in chrome://extensions says 0.4.0 or less, or &ldquo;flip&rdquo;)? Version 0.4.1 is out: download the zip again, unzip it over the old folder, then press the
+          reload arrow on its card. It no longer asks to read your browsing history.
         </p>
       </div>
 

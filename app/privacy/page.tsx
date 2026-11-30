@@ -12,23 +12,33 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
  *     and given to Stripe as the customer's email in lib/billing/stripe.ts createCustomer);
  *   - photos and the house's facts (address, size, rooms, year) read by Anthropic (lib/vision/analyze-photos.ts);
  *   - a room's photo sent to OpenAI to draw a picture (lib/pictures/openai.ts); pictures and that photo kept in Vercel
- *     Blob, private (lib/pictures/storage.ts); unsaved ones deleted after KEEP_UNSAVED_DAYS (lib/pictures/cleanup.ts);
+ *     Blob, private (lib/pictures/storage.ts); unsaved ones older than KEEP_UNSAVED_DAYS deleted only when that person
+ *     next makes a picture (lib/api/pictures.ts, lib/pictures/cleanup.ts: no scheduled job);
  *   - RentCast asked by address and by area (lib/data/rentcast.ts, house-data.ts, deal-finder.ts): its answers kept
  *     1 to 30 days, shared, with no person on them; the owner's name in a record is never read or kept; each request
  *     counted against the person who caused it (model DataRequest: no address);
  *   - listing pages fetched by RenoFlip's server from the link given (lib/listing, lib/net/safe-fetch.ts), Estately by
- *     address (lib/listing/resolve.ts), listing photos fetched through RenoFlip (lib/api/listing-photo.ts);
+ *     address (lib/listing/resolve.ts), listing photos fetched through RenoFlip (lib/api/listing-photo.ts) and loaded
+ *     by the browser straight from the listing sites (components/analyzer.tsx, report/result-view.tsx, room-views.tsx);
  *   - the browser button (extension/): content scripts only on Zillow, Redfin, Realtor.com and Trulia listing pages,
- *     host permissions for those four, and it talks only to RenoFlip's own pages (content-app.js);
- *   - visits (lib/visits/visit.ts): no internet address, no cookie, a fingerprint with a key of the day, the account
- *     when signed in, kept VISIT_KEEP_DAYS;
+ *     host permissions for those four, the person's own session, a background tab when a plain read is refused
+ *     (background.js: its own tab only, by id), no "tabs" permission since version 0.4.1 (manifest.json), and it talks
+ *     only to RenoFlip's own pages (content-app.js);
+ *   - visits (lib/visits/visit.ts, prisma/schema.prisma Visit): no internet address stored, no cookie, two codes of the
+ *     day (address and browser; address alone), the city centre to about a kilometre, which network's click id (never
+ *     the id), the account when signed in, kept VISIT_KEEP_DAYS; the route reads the address to make the codes
+ *     (app/api/visit/route.ts);
  *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time;
  *   - Stripe: the card stays at Stripe; RenoFlip keeps the Stripe customer id, plans and purchases (lib/billing,
  *     prisma/schema.prisma Billing*);
  *   - browser storage: two notes (lib/finder/hand-off.ts, components/numbers/nudge.tsx); no RenoFlip cookie;
- *   - map pictures from OpenStreetMap or CARTO (lib/map-tiles.ts); no advertising or analytics code (package.json).
+ *   - map pictures from OpenStreetMap or CARTO (lib/map-tiles.ts); no third-party advertising or analytics code
+ *     (package.json);
+ *   - no handler for a deleted Clerk account: deleting the sign-in leaves RenoFlip's records and a plan, so the page
+ *     says to write in.
  * Not confirmed from code, so said in general terms: the region of the database and of Vercel's servers ("the United
- * States"), and the providers' own retention (we point to their policies).
+ * States"), and the providers' own retention (we point to their policies). Checked line by line against the code by an
+ * independent fact-check (2026-11-30).
  */
 
 export const metadata: Metadata = {
@@ -48,7 +58,7 @@ const sections: LegalSection[] = [
         items={[
           "We collect what RenoFlip needs to work: your account, the houses you analyze, the photos and details you give it, and what you save.",
           "To read photos and draw pictures we send them to AI providers; to find sold prices we look up addresses with a data provider. They process it for us, not for themselves.",
-          "We do not sell your personal information, and we do not use it for advertising. RenoFlip has no advertising or tracking code.",
+          "We do not sell your personal information, and we do not use it for advertising. RenoFlip has no third-party advertising or analytics code; it counts visits itself (below).",
           "You can ask us to see, correct or delete what we keep about you.",
         ]}
       />
@@ -75,13 +85,24 @@ const sections: LegalSection[] = [
           was made and by whom (not the address). These count your allowance and what the service costs.
         </p>
         <p>
-          <strong>Visits.</strong> For each page opened: the page (with any id in it hidden), the time, the city, region and country our host reads from your internet address, the kind of device, a short
-          name of the browser, the site that sent you, and the campaign tags of an ad link. When you are signed in, your account is kept with it; when you are not, a code that changes every day is kept
-          instead. We never keep your internet address, and counting visits sets no cookie.
+          <strong>Visits.</strong> RenoFlip counts visits itself. For each page opened it keeps:
+        </p>
+        <Points
+          items={[
+            "the page (with any id in it hidden) and the time;",
+            "the city, region and country our host reads from your internet address, and the coordinates of that city's centre, rounded to about a kilometre;",
+            "the kind of device and a short name of the browser or app (not the browser's full name);",
+            "the site that sent you, the campaign tags of the link you came by, and which ad network's click id the link carried (never the id itself);",
+            "two codes that change every day: one made from your internet address and browser, one from your internet address alone, so that a visitor is counted once a day; once the day is over they cannot be worked back to an address;",
+            "when you are signed in, your account too.",
+          ]}
+        />
+        <p>
+          Counting visits never stores your internet address and sets no cookie. Our host and our sign-in provider see your internet address in their own logs, as on any site.
         </p>
         <p>
-          <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, what you bought, the credits you
-          have used, and refunds or disputes.
+          <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single reports you bought,
+          the report credits you have used, and refunds or disputes.
         </p>
         <p>
           <strong>Messages.</strong> What you write to us, and our answers.
@@ -96,7 +117,7 @@ const sections: LegalSection[] = [
       <Points
         items={[
           "to run RenoFlip for you: to analyze houses, draw pictures, keep your deals and settings, and show them back to you;",
-          "to count allowances and credits, take payments and handle refunds;",
+          "to count allowances and report credits, take payments and handle refunds;",
           "to answer you and support you;",
           "to keep RenoFlip working, secure and fair: to find and fix errors, see how the service is used, stop abuse, and check that its numbers make sense;",
           "to do what the law requires.",
@@ -132,20 +153,23 @@ const sections: LegalSection[] = [
               <strong>RentCast</strong>: public records of properties and sales. RenoFlip sends it the address of a house you analyze, the area around it, and the ZIP codes you search, never who you are.
             </>,
             <>
-              <strong>Listing sites.</strong> To read a listing, RenoFlip&apos;s server opens the link you give it and fetches its photos from the listing&apos;s own site. When a site blocks that, or for a
-              home from Find deals, it looks for the same listing on Estately by its address.
-            </>,
-            <>
               <strong>Stripe</strong>: payments. It gets your email and an account number from us, and takes your card itself.
-            </>,
-            <>
-              <strong>Map pictures</strong>: the maps in Find deals are drawn from OpenStreetMap or CARTO, which your browser loads directly from them, as with any map on the web.
             </>,
           ]}
         />
         <p>
-          Their own privacy policies apply to what they do. We may also share information when the law requires it, to protect people&apos;s safety or our rights, or with a buyer of RenoFlip if it is ever
-          sold, who would keep this policy&apos;s promises.
+          <strong>Other sites RenoFlip contacts.</strong> These do not process anything for us, but they see that a request came, as any site does:
+        </p>
+        <Points
+          items={[
+            "Listing sites: to read a listing, RenoFlip's server opens the link you give it and fetches its photos from the listing's own site. When a site blocks that, or for a home from Find deals, it looks for the same listing on Estately by its address.",
+            "Listing photos: when RenoFlip shows you a listing's photos, your browser loads them straight from the listing site's servers.",
+            "Map pictures: the maps in Find deals are drawn from OpenStreetMap or CARTO, which your browser loads straight from them, as with any map on the web.",
+          ]}
+        />
+        <p>
+          The providers&apos; own privacy policies apply to what they do. We may also share information when the law requires it, to protect people&apos;s safety or our rights, or with a buyer of RenoFlip if
+          it is ever sold, who would keep this policy&apos;s promises.
         </p>
       </>
     ),
@@ -162,7 +186,8 @@ const sections: LegalSection[] = [
         <Points
           items={[
             "The button works only on Zillow, Redfin, Realtor.com and Trulia. It adds an Analyze in RenoFlip button to a listing page there, and reads a page only when you press it, when you give RenoFlip a listing link, or when you ask RenoFlip for a full analysis of a home from Find deals.",
-            "It talks only to RenoFlip's own pages. It reads nothing else you browse, and keeps no history.",
+            "It reads the listing with your own session on that site, as you would see it, and when the site will not answer a plain read it may open the listing in a background tab for a few seconds, then close it.",
+            "It talks only to RenoFlip's own pages. It cannot see your other tabs or your browsing history, and keeps no history of its own.",
             "The bookmark reads the page you are on only when you click it.",
           ]}
         />
@@ -192,11 +217,11 @@ const sections: LegalSection[] = [
       <Points
         items={[
           "Your account, your settings and your saved deals: until you delete them or close your account.",
-          `AI pictures, and the photo each was drawn from: with the deal they are saved with, and deleted with it. Pictures on a result you do not save are deleted once they are over ${KEEP_UNSAVED_DAYS} days old.`,
+          `AI pictures, and the photo each was drawn from: with the deal they are saved with, and deleted with it. Pictures on a result you do not save are deleted once they are over ${KEEP_UNSAVED_DAYS} days old, the next time you make a picture; if you do not make another, they stay until you ask us to delete them.`,
           "Other photos you upload are read and not kept. A saved deal keeps the addresses of a listing's photos, not the photos.",
           "Public-record answers from our data provider: from one day to 30 days, shared by everyone and kept with no account on them.",
-          `Visits: ${VISIT_KEEP_DAYS} days (about ${months(VISIT_KEEP_DAYS)} months), then deleted. The daily code of a visitor who is not signed in can no longer be worked back once its day is over.`,
-          `Records of use and of payments: as long as we need them to count allowances and credits (a credit lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
+          `Visits: ${VISIT_KEEP_DAYS} days (about ${months(VISIT_KEEP_DAYS)} months), then deleted.`,
+          `Records of use and of payments: as long as we need them to count allowances and report credits (a report credit lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
           "Backups made by our providers can keep a copy for a short time after something is deleted.",
         ]}
       />
@@ -221,12 +246,12 @@ const sections: LegalSection[] = [
           items={[
             "In your workspace you can see and delete your saved deals, export a result, and see and change your own numbers.",
             <>
-              You can ask us for a copy of what we keep about you, to correct it, or to delete it and close your account, by writing to <ContactAddress inline />. We answer within 30 days, and we may ask
+              You can ask us for a copy of what we keep about you, to correct it, or to delete it and close your account, by writing to <ContactAddress />. We answer within 30 days, and we may ask
               you to confirm it is your account.
             </>,
             <>
-              Cancel a monthly plan in <Link href="/app/billing" className="font-semibold text-[#b9411d] underline underline-offset-2">Plan &amp; billing</Link> before closing your account: closing an account
-              does not cancel a plan by itself.
+              Deleting your sign-in under Manage account does not delete what RenoFlip keeps or cancel a plan. To have everything deleted, write to <ContactAddress /> from your account&apos;s email; cancel a
+              plan in <Link href="/app/billing" className="font-semibold text-[#b9411d] underline underline-offset-2">Plan &amp; billing</Link> first.
             </>,
             "Some records we must keep for a time after an account is closed, for example records of payments, and we keep those only for that.",
           ]}
@@ -273,7 +298,7 @@ const sections: LegalSection[] = [
     title: "Contact",
     body: (
       <p>
-        Questions or requests about your information: <ContactAddress inline />.
+        Questions or requests about your information: <ContactAddress />.
       </p>
     ),
   },

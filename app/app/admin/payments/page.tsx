@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { LEGAL, legalContact } from "@/lib/legal";
+import { CONTACT_EMAIL, LEGAL, legalContact } from "@/lib/legal";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { CheckButton, ClearDisputeButton, SellingSwitch } from "@/components/admin/payments-controls";
 import { adminUser } from "@/lib/admin/me";
@@ -73,8 +73,9 @@ export default async function PaymentsAdminPage() {
   // setting (Vercel's production name, the request's own host) may be the bare domain that redirects.
   const webhook = webhookAddress();
   const siteSet = Boolean(process.env.FLIP_SITE_ORIGIN?.trim());
-  // The policy pages' contact address (lib/legal.ts): whether it is set, never what it is.
-  const contactSet = legalContact() !== null;
+  // The policy pages' contact address (lib/legal.ts): RenoFlip's info@renoflip.app, or FLIP_CONTACT_EMAIL's in its place.
+  const contact = legalContact();
+  const contactOverride = contact !== CONTACT_EMAIL;
   const who = !stripe
     ? "Nothing can be bought: no Stripe key is connected."
     : stripe.mode === "test"
@@ -101,7 +102,7 @@ export default async function PaymentsAdminPage() {
         <p className="max-w-3xl text-sm leading-relaxed text-ink-700" data-selling-who>
           {who}
         </p>
-        <p className="max-w-3xl text-sm leading-relaxed text-ink-700" data-policies={contactSet ? "contact-set" : "contact-missing"}>
+        <p className="max-w-3xl text-sm leading-relaxed text-ink-700" data-policies={contactOverride ? "contact-override" : "contact-built-in"}>
           The policy pages are published:{" "}
           <Link href={LEGAL.terms} className="font-semibold underline underline-offset-2">
             Terms of Service
@@ -115,15 +116,12 @@ export default async function PaymentsAdminPage() {
             Refund Policy
           </Link>
           .{" "}
-          {contactSet ? (
-            <span className="font-semibold text-good">Their contact address is set.</span>
-          ) : (
-            <span className="font-semibold text-thin">
-              Their contact address is not set yet: add <code>FLIP_CONTACT_EMAIL</code> in Vercel (Production) and Redeploy before selling for real.
-            </span>
-          )}
+          <span data-policies-contact>
+            Contact address on the policy pages: <strong>{contact}</strong>
+            {contactOverride ? " (from FLIP_CONTACT_EMAIL)" : ""}.
+          </span>
         </p>
-        <SellingSwitch on={settings.selling} set={setSellingAction} turnOn={`${effectWords("selling", false, true)} Before you do, with a live key: the policy pages need their contact address (FLIP_CONTACT_EMAIL)${contactSet ? ", which is set" : ", which is NOT set yet"}, and the landing page must still say the resale estimate has not been measured against completed flips.`} turnOff={effectWords("selling", true, false)} />
+        <SellingSwitch on={settings.selling} set={setSellingAction} turnOn={`${effectWords("selling", false, true)} Before you do, with a live key: have a lawyer read the policy pages, and the landing page must still say the resale estimate has not been measured against completed flips.`} turnOff={effectWords("selling", true, false)} />
       </section>
 
       {attention && (attention.disputed.length > 0 || attention.cleared.length > 0 || attention.duplicates.length > 0 || attention.failing.length > 0 || attention.gaveUp.length > 0 || attention.otherMode.length > 0 || attention.strayReversals.length > 0) && (
@@ -289,9 +287,9 @@ export default async function PaymentsAdminPage() {
             <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed">
               <li>Finish Stripe&apos;s own account set-up (business details, bank account) until Check connection says charges are enabled.</li>
               <li>
-                The Terms, Privacy and Refund pages are published (/terms, /privacy, /refunds). In Vercel add <code>FLIP_CONTACT_EMAIL</code> with the address people write to, Production only, and Redeploy: the pages show it.
-                {contactSet ? " (It is set.)" : " (Not set yet.)"} Optionally add <code>FLIP_LEGAL_NAME</code> with your company&apos;s legal name once you have one. Have a lawyer read the pages before you sell for real. Decide
-                about sales tax (Stripe Tax is not switched on by RenoFlip).
+                The Terms, Privacy and Refund pages are published (/terms, /privacy, /refunds), with {contact} as the address to write to. Optionally add <code>FLIP_LEGAL_NAME</code> in
+                Vercel with your company&apos;s legal name once you have one. Have a lawyer read the pages before you sell for real. Decide about sales tax (Stripe Tax is not switched on by
+                RenoFlip).
               </li>
               <li>In Stripe, leave Test mode. Copy the live Secret key (sk_live_), add a webhook endpoint with the same URL and events in live mode, and copy its signing secret.</li>
               <li>In Vercel, replace the values of <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> with the live ones, both together (a live key with a test secret, or the other way round, takes payments that are never recorded), and Redeploy. Press Send test event on the live endpoint: 200.</li>

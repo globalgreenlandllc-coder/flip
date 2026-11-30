@@ -22,10 +22,14 @@ just the few photos the page shows at the top.
 old folder, then open `chrome://extensions` and press the reload arrow on its
 card (called RenoFlip from version 0.4.0; "flip" before). Chrome keeps
 running the old scripts until you do. Version 0.4.0 opens www.renoflip.app
-and works on it; earlier versions open flip-nu-five.vercel.app.
+and works on it; earlier versions open flip-nu-five.vercel.app. Version 0.4.1
+no longer asks for the "tabs" permission, so Chrome no longer says it can
+"read your browsing history".
 
-Permissions: it can read Zillow, Redfin, Realtor and Trulia pages (to fetch
-the listing you asked for, and to open it in a background tab when the site
-challenges a plain fetch), and it talks to the RenoFlip app pages
-(www.renoflip.app; the old flip-nu-five.vercel.app address still works).
-Nothing else.
+Permissions (version 0.4.1): it can read Zillow, Redfin, Realtor and Trulia
+pages, with your own session there (to fetch the listing you asked for, and to
+open it in a background tab for a few seconds when the site challenges a plain
+fetch: "scripting" reads that one tab, which it opens and closes itself), and
+it talks to the RenoFlip app pages (www.renoflip.app; the old
+flip-nu-five.vercel.app address still works). Nothing else: no "tabs"
+permission, so it cannot see your other tabs or your browsing history.
