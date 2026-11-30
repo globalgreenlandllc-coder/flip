@@ -597,4 +597,6 @@ test("no sold prices (#25): the cost-only plan is priced from the list, says not
   // The work the photos show, at the list's prices: the kitchen replaced at $40,000, the bathrooms refreshed.
   assert.deepEqual([plan.items.find((i) => i.key === "kitchen")!.costLikely, plan.items.find((i) => i.key === "baths")!.costLikely], [40_000, 13_000]);
   assert.deepEqual(plan.leftBelowPar, []);
+  // A line with no cost nets 0, never −0 (the review of the rebase).
+  assert.ok(plan.items.filter((i) => i.costLikely === 0).every((i) => Object.is(i.net, 0)), "no −0 on a line with no cost");
 });

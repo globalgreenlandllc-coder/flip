@@ -7,7 +7,8 @@ import { dealSentences, dealStanding, meetsTarget, offerGap, toneOf, toneWords, 
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
 import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, termsFromMoney } from "@/lib/engine/money";
 import { liveNumbers, type StudioInputs } from "@/lib/engine/studio";
-import type { DealResult } from "@/lib/engine/types";
+import type { Condition, DealResult } from "@/lib/engine/types";
+import { RESEARCHED_LIST, rehabLaborFor } from "@/lib/engine/prices";
 import { Icon } from "@/components/ui/icon";
 import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
 import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
@@ -56,7 +57,17 @@ const STRATEGIES: Strategy[] = [
 const ASKING = 410_000;
 const MIN = 350_000;
 const MAX = 500_000;
-const CREW = 0.85;
+/**
+ * The sample's crew: 15% off the LABOR share of its work, never the materials, as on a real result (2026-11-30). The
+ * share is the price list's for that kind of repair on a typical 1,800 sq ft, 2-bathroom house (lib/engine/prices.ts
+ * rehabLaborFor): Cosmetic a light repair, Market-ready a medium one, Premium a heavy one.
+ */
+const CREW_OFF = 0.15;
+const LABOR = rehabLaborFor(RESEARCHED_LIST, { sqft: 1_800, baths: 2 });
+const LEVEL: Record<Strategy["id"], Condition> = { cosmetic: "average", ready: "dated", premium: "distressed" };
+const laborOf = (id: Strategy["id"]) => LABOR[LEVEL[id]];
+/** The sample's work, with the crew's labor 15% cheaper when the toggle is on. */
+const workOf = (st: Strategy, crew: boolean) => Math.round(st.rehab * (crew ? 1 - CREW_OFF * laborOf(st.id) : 1));
 
 const money = (n: number) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
 /**
@@ -99,7 +110,7 @@ const toneInput = (deal: DealResult): ToneInput => ({ profit: deal.profit, targe
 
 /** The sample at a price, a renovation level and a crew: every figure from the result screen's own function (liveNumbers). */
 function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
-  const rehab = Math.round(strategy.rehab * (crew ? CREW : 1));
+  const rehab = workOf(strategy, crew);
   // What a person with no numbers of their own gets (lib/numbers/terms.ts): the typical ones, itemised, or the six
   // rough numbers when that switch is off. The hold is the sample's own for its level of work.
   // Analysed today: the excise table is the one a sale closing so many months from now would meet.
@@ -351,7 +362,7 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
               return (
                 <button key={st.id} type="button" aria-pressed={on} onClick={() => setPlan(st.id)} className={`min-w-0 rounded-[9px] border px-1 py-2 text-center motion-safe:transition-colors sm:px-2 ${on ? "border-[#141820] bg-[#141820] text-white" : "border-[#d5dae1] bg-white text-[#2a303b] hover:border-[#141820]"}`} data-sample-level={st.id}>
                   <span className="block text-[12px] font-bold leading-tight sm:text-[13px]">{st.name}</span>
-                  <span className={`tabular block text-xs ${on ? "text-[#cfd5dd]" : "text-[#626a77]"}`}>{short(Math.round(st.rehab * (crew ? CREW : 1)))}</span>
+                  <span className={`tabular block text-xs ${on ? "text-[#cfd5dd]" : "text-[#626a77]"}`}>{short(workOf(st, crew))}</span>
                 </button>
               );
             })}
@@ -403,13 +414,13 @@ export function StrategyChooser() {
           <span className="text-[#7a818d]">Or more return?</span>
         </h2>
         <p className="mt-5 max-w-md leading-relaxed text-[#596170]">The best-looking plan is not always the one that leaves the most. RenoFlip prices each level of work, estimates what it adds to the sale, and shows which one that estimate says leaves you more.</p>
-        <button type="button" aria-pressed={crew} onClick={() => setCrew(!crew)} className="mt-6 inline-flex items-center gap-3 text-sm font-semibold text-[#141820]" data-sample-crew>
+        <button type="button" aria-pressed={crew} onClick={() => setCrew(!crew)} className="mt-6 inline-flex items-center gap-3 text-sm font-semibold text-[#141820]" data-sample-crew data-sample-crew-labor={laborOf(plan)}>
           <span className={`relative h-5 w-9 rounded-full motion-safe:transition-colors ${crew ? "bg-orange" : "bg-[#7f8794]"}`} aria-hidden>
             <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow motion-safe:transition-all ${crew ? "left-[18px]" : "left-0.5"}`} />
           </span>
-          Try sample crew costs −15%
+          Try the sample crew&apos;s labor −15%
         </button>
-        <p className="mt-2 text-xs text-[#626a77]">Same scope, lower cost. The resale value stays the same.</p>
+        <p className="mt-2 text-xs text-[#626a77]">Same scope: 15% off the labor part of the work, not the materials. The resale value stays the same.</p>
       </div>
       <div>
         <div className="flex justify-between gap-4 border-b border-[#dfe3e8] pb-3 text-[11px] font-bold uppercase tracking-[0.12em] text-[#626a77]">

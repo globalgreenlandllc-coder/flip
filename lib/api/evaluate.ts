@@ -1,6 +1,7 @@
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, ownNumbersBase, ownResaleReport, validOwnResale, withGate } from "@/lib/engine";
+import { DEFAULT_DEAL_TERMS, evaluate, ownNumbersBase, ownResaleReport, validOwnResale, withGate } from "@/lib/engine";
 import type { DealTerms, PropertyFacts } from "@/lib/engine";
-import { RESEARCHED_LIST, priceHouse, rehabLaborFor, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
+import { RESEARCHED_LIST, type PriceList } from "@/lib/engine/prices";
+import { quickPricing } from "@/lib/pricing/quick";
 import { DEMO_WARNING, NO_SALES_NOTE, isDemoProvider, type Providers } from "@/lib/data";
 import { admit, type Admission, type UsageLimits, type UsageStore } from "@/lib/usage/limits";
 import { json } from "./analyze";
@@ -129,8 +130,7 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       // A renovation nobody typed is the price list's repair for a house in this condition (prices.ts REPAIR_RECIPES). A
       // condo's outside, and a townhouse's that pays an association, is the association's: left out, as in the analysis.
       const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
-      const shared = sharedOutside({ types: [input.propertyType], hoaMonthly: input.hoaMonthly, address: input.address });
-      const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }), rehabLabor: rehabLaborFor(list, subject, { shared }) };
+      const { config, stamp } = quickPricing(list, subject, { propertyType: input.propertyType, hoaMonthly: input.hoaMonthly, address: input.address });
       // The person's own numbers when the route has them. A renovation they typed is theirs as typed; one priced from
       // the house's condition is at typical prices, or at their crew's (on the labor share of the list's jobs).
       const person = deps.numbers ? await deps.numbers(userId) : null;
@@ -147,7 +147,7 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       const worked = evaluate({ subject, sales, asOf, config, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) }, careful: !demo });
       const report = demo ? worked : withGate(worked);
       // Which list the renovation was priced from, kept with the result (a saved Quick deal says it too).
-      if (typed === undefined) report.rehabPrices = { ...priceHouse(list, subject, /^\d{5}$/.test(subject.submarket) ? subject.submarket : null).list, ...(shared ? { shared: true as const } : {}) };
+      if (typed === undefined) report.rehabPrices = stamp;
       ok = true;
       return json({ provider: ours ? providers.name : "caller", demo, warning: demo ? DEMO_WARNING.quick : undefined, report });
     } catch (err) {

@@ -635,14 +635,14 @@ export function costOnly(plan: RenovationPlan): RenovationPlan {
     // A condo's or townhome's outside left out keeps saying why; no line says what it adds, nor whether it pays.
     const { estimateNote: _none, ...item } = i;
     void _none;
-    if (i.reason === SHARED_REASON) return { ...item, valueAdded: 0, net: -i.costLikely, roi: Number.NaN };
+    if (i.reason === SHARED_REASON) return { ...item, valueAdded: 0, net: i.costLikely > 0 ? -i.costLikely : 0, roi: Number.NaN };
     if (i.action === "skip") reason = i.need === "refresh" || i.need === "replace" ? "Left as it is." : "The photos show nothing to do here.";
     else if (i.action === "refresh") reason = i.need === "refresh" ? "The photos show it needs a refresh." : i.need === "replace" ? "A refresh where the photos show a full replace is needed." : "A refresh of a part the photos show at par.";
     else if (i.action === "replace") reason = i.need === "replace" ? "The photos show it needs replacing." : i.need === "refresh" ? "A full replace where the photos show a refresh would do." : "A replace of a part the photos show at par.";
     else if (i.action === "required") reason = i.need === "replace" ? "A failing system: a condition of sale, whatever the house sells for." : "Service it and make it presentable, so it does not become an inspection negotiation.";
     // A cost that rests on an assumed number of bathrooms keeps saying so.
     if (i.reason.includes("The number of bathrooms is not known") && !reason.includes("not known")) reason = `${reason} The number of bathrooms is not known: priced as ${BATHS_WHEN_UNKNOWN}.`;
-    return { ...item, valueAdded: 0, net: -i.costLikely, roi: Number.NaN, reason };
+    return { ...item, valueAdded: 0, net: i.costLikely > 0 ? -i.costLikely : 0, roi: Number.NaN, reason };
   });
-  return { ...plan, items, leftBelowPar: [], ceilingBinds: false, totals: { ...plan.totals, valueAdded: 0, net: -plan.totals.costLikely } };
+  return { ...plan, items, leftBelowPar: [], ceilingBinds: false, totals: { ...plan.totals, valueAdded: 0, net: plan.totals.costLikely > 0 ? -plan.totals.costLikely : 0 } };
 }
