@@ -1081,8 +1081,10 @@ six rough numbers opens on them, with its old editor, and can be taken over the 
 
 **Shown in dollars that add up** (`lib/engine/shown.ts`). The deal table and its lines are rounded so that each list
 adds up to the total it shows (largest remainder): the lines of a group to the group, the price, the renovation and
-the groups to the total project cost, and resale less total less a partner's share to the profit; the resale and the
-profit are shown as everywhere else, and every figure is within a dollar of the exact one. The narrative's sum of an
+the groups to the total project cost, and resale less total less a partner's share to the profit. The price, the
+renovation, the resale and the profit are the dollars every other screen shows; the figures the table alone shows (the
+groups, their lines, the total, a partner's share) take up the rounding, within $2 of the exact one and nearly always
+within $1. The narrative's sum of an
 itemised deal is rounded the same way. Display only: the deal's figures, the export's and the stored ones, are exact.
 The export's flat fields carry the partner's share too (`partnerCut`).
 
