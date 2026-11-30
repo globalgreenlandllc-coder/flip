@@ -49,6 +49,46 @@ test("no work this room shows: no picture to make; the instruction is only fixed
   assert.equal(p, buildPicturePrompt({ kind: "kitchen", mode: "renovate", lines: [{ key: "kitchen", work: "replace" }] }));
 });
 
+test("areas outside (2026-11-30): never the floors or the paint, the OUTDOORS rule, and the yard's work in a landscaper's words", () => {
+  // The owner's yard: the plan replaces the floors and the paint and redoes the landscaping. Drawn as a yard, only the
+  // landscaping is drawn there, by the outside's rules; the house's floors are never laid over the soil.
+  const plan = [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }, { key: "landscaping", work: "replace" }] as const;
+  const yard = buildPicturePrompt({ kind: "yard", mode: "renovate", lines: [...plan] })!;
+  assert.match(yard, /^WORK: Yard, new planting: new beds of low evergreen shrubs/);
+  assert.match(yard, /lawn only where the ground is open and sunny, and shade plants with mulch under the trees/);
+  assert.match(yard, /OUTDOORS: this photo is outside\. Never add flooring, decking, rugs, interior finishes or indoor furniture\./);
+  assert.match(yard, /bare soil becomes planting beds, bark mulch or lawn, never a floor or a deck; gravel stays gravel/);
+  assert.match(yard, /Keep the trees and the big shrubs/);
+  assert.doesNotMatch(yard, /Floors:|Walls and ceiling:|luxury vinyl|the floors, the wall/);
+  assert.deepEqual(drawableLines("yard", [...plan]).map((l) => l.key), ["landscaping"]);
+  // A path keeps its route, size and material; a deck is washed, never rebuilt (no line prices a new deck).
+  const path = buildPicturePrompt({ kind: "path", mode: "renovate", lines: [{ key: "landscaping", work: "refresh" }] })!;
+  assert.match(path, /^WORK: Driveway, walks and paths: the same route, size and material/);
+  assert.match(path, /OUTDOORS:/);
+  const deck = buildPicturePrompt({ kind: "deck", mode: "renovate", lines: [{ key: "exterior", work: "refresh" }, { key: "flooring", work: "replace" }] })!;
+  assert.match(deck, /^WORK: Deck, patio or porch: power-wash the deck boards, steps and railings .*the same boards in the same colour/);
+  assert.doesNotMatch(deck, /Floors:|new boards|rebuil/);
+  // The house's own outside: its lines as before, now with the OUTDOORS rule and the landscaper's clean-up.
+  const front = buildPicturePrompt({ kind: "exterior", mode: "renovate", lines: [{ key: "exterior", work: "refresh" }, { key: "landscaping", work: "refresh" }] })!;
+  assert.match(front, /^WORK: Outside: power-wash and repaint the siding/);
+  assert.match(front, /Yard, clean-up: clear fallen branches, leaves and debris; prune and shape the overgrown shrubs/);
+  assert.match(front, /OUTDOORS:/);
+  // Inside, nothing changes: no OUTDOORS rule, the floors and the paint as before.
+  for (const kind of ["kitchen", "bathroom", "living", "dining", "bedroom", "basement", "laundry", "entry", "office"] as const) {
+    const p = buildPicturePrompt({ kind, mode: "renovate", lines: [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }] })!;
+    assert.match(p, /Floors: new light oak luxury vinyl plank/, kind);
+    assert.doesNotMatch(p, /OUTDOORS/, kind);
+  }
+  // An area of no known kind, and a garage: nothing to draw; staged, they change nothing of the building.
+  for (const kind of ["other", "garage"] as const) assert.equal(buildPicturePrompt({ kind, mode: "renovate", lines: [...plan] }), null, kind);
+  assert.match(buildPicturePrompt({ kind: "other", mode: "stage", lines: [] })!, /^Staging, no construction: tidy and clear what is loose in the photo; nothing else changes\./);
+  // Staging outside: tidying only, with the OUTDOORS rule.
+  const staged = buildPicturePrompt({ kind: "yard", mode: "stage", lines: [] })!;
+  assert.match(staged, /^Staging, no construction: tidy the yard/);
+  assert.match(staged, /Nothing is built, paved or removed\./);
+  assert.match(staged, /OUTDOORS:/);
+});
+
 test("the same picture is recognised whatever the order of its lines; staging is one picture per room", () => {
   const a = pictureSignature("renovate", [{ key: "paint", work: "refresh" }, { key: "kitchen", work: "replace" }]);
   const b = pictureSignature("renovate", [{ key: "kitchen", work: "replace" }, { key: "paint", work: "refresh" }]);

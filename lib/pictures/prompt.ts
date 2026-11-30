@@ -10,7 +10,7 @@
  *
  * Pure: no network.
  */
-import { roomLines, type RoomKind } from "../engine/rooms";
+import { isOutside, roomLines, type RoomKind } from "../engine/rooms";
 import type { CategoryKey } from "../engine/renovation";
 
 export type PictureMode = "renovate" | "stage";
@@ -49,9 +49,13 @@ const WORK: Partial<Record<CategoryKey, Partial<Record<LineWork, string>>>> = {
     replace:
       "Outside: new lap siding and trim in a modern neutral; the fascia, soffit, gutters and downspouts in a dark contrast colour, in the same places; a new front door of the same size; a new porch light in the same spot.",
   },
+  // What a flipper's landscaper does (2026-11-30): a clean-up for a refresh; new beds for a redo, with lawn only where a
+  // lawn grows (open, sunny ground) and shade planting under trees. The ground keeps its kind (the OUTDOORS rule).
   landscaping: {
-    refresh: "Yard: mow and edge the lawn, trim the shrubs, fresh mulch in the beds, clean the walkway.",
-    replace: "Yard: new simple planting beds with low shrubs and mulch, a tidy lawn, and a clean walkway on the same path.",
+    refresh:
+      "Yard, clean-up: clear fallen branches, leaves and debris; prune and shape the overgrown shrubs and cut them back from the house; edge the beds; fresh dark bark mulch over the bare soil and in the beds; mow and edge the lawn where there is lawn.",
+    replace:
+      "Yard, new planting: new beds of low evergreen shrubs and perennials in dark bark mulch; lawn only where the ground is open and sunny, and shade plants with mulch under the trees; overgrown shrubs and volunteer growth cleared from the house; paths and steps cleaned, on the same route and in the same material.",
   },
   windows: {
     refresh: "Windows: clean the glass and repaint the window trim; the same windows, panes and grids.",
@@ -68,6 +72,32 @@ const WORK: Partial<Record<CategoryKey, Partial<Record<LineWork, string>>>> = {
   },
 };
 
+/**
+ * A line's work as an area of one kind shows it, where that differs from the line's own words: a deck or porch shows
+ * the outside's work on the house's walls seen from it, with its own boards washed, never rebuilt (no line prices a new
+ * deck); a driveway or path shows the yard's work along it, the path itself kept.
+ */
+const KIND_WORK: Partial<Record<RoomKind, Partial<Record<CategoryKey, Partial<Record<LineWork, string>>>>>> = {
+  deck: {
+    exterior: {
+      refresh: "Deck, patio or porch: power-wash the deck boards, steps and railings (or the patio's concrete or pavers), the same boards in the same colour; power-wash and repaint the house's siding and trim seen from it in their current colours; a new porch light in the same spot.",
+      replace:
+        "Deck, patio or porch: power-wash the deck boards, steps and railings (or the patio's concrete or pavers), the same boards in the same colour; the house's walls seen from it in new lap siding and trim in a modern neutral, with the gutters and downspouts in a dark contrast colour in the same places; a new door of the same size where there is one.",
+    },
+  },
+  path: {
+    landscaping: {
+      refresh: "Driveway, walks and paths: the same route, size and material, power-washed or swept, weeds pulled from the joints and gravel; the edges trimmed, and the beds beside them weeded with fresh dark bark mulch.",
+      replace: "Driveway, walks and paths: the same route, size and material, cleaned; new low planting in dark bark mulch along the edges where there is soil; overgrown shrubs cut back from the path.",
+    },
+  },
+};
+
+/** The words for a line's work in an area of this kind. */
+function workWords(kind: RoomKind, key: CategoryKey, work: LineWork): string | undefined {
+  return KIND_WORK[kind]?.[key]?.[work] ?? WORK[key]?.[work];
+}
+
 /** What "staging" is for each kind of room: no construction, only clearing, tidying and decor. */
 const STAGE: Record<RoomKind, string> = {
   kitchen: "Staging, no construction: clear the counters, leaving only a bowl of lemons, a small plant and a cutting board; take papers and magnets off the fridge; tidy the curtains.",
@@ -79,8 +109,20 @@ const STAGE: Record<RoomKind, string> = {
   exterior: "Staging, no construction: two potted plants by the door, a new doormat, the porch light on, the lawn mowed and edged, the beds weeded with fresh mulch, nothing left lying in the yard.",
   garage: "Staging, no construction: clear boxes and loose items, sweep the floor.",
   laundry: "Staging, no construction: clear the clutter, fold a stack of towels, sweep the floor.",
-  other: "Staging, no construction: clear the clutter and add a few simple decor pieces that fit the room.",
+  entry: "Staging, no construction: clear the shoes, coats and clutter; a simple runner rug and, where there is room, a small console table with a lamp.",
+  office: "Staging, no construction: clear the clutter and stage it as a simple home office: a desk, a chair and a lamp that fit its size.",
+  yard: "Staging, no construction: tidy the yard: clear loose debris and fallen branches, mow and edge the lawn where there is lawn, fresh dark bark mulch in the beds. Nothing is built, paved or removed.",
+  deck: "Staging, no construction: sweep the deck or patio; a simple outdoor table with chairs that fit its size and two potted plants. Nothing is built or removed.",
+  path: "Staging, no construction: sweep the driveway and walks, pull the weeds along them, fresh dark bark mulch in the beds beside them. Nothing is built, paved or removed.",
+  other: "Staging, no construction: tidy and clear what is loose in the photo; nothing else changes.",
 };
+
+/**
+ * The rules for a photo taken outside (2026-11-30, a yard's picture had laid a wood floor over the soil): nothing of
+ * the inside is ever drawn there, every ground surface keeps its kind, and what is growing stays.
+ */
+const OUTDOORS =
+  "OUTDOORS: this photo is outside. Never add flooring, decking, rugs, interior finishes or indoor furniture. Every ground surface keeps its kind: bare soil becomes planting beds, bark mulch or lawn, never a floor or a deck; gravel stays gravel; concrete, pavers and wood stay as they are, cleaned; paths, steps and boardwalks keep their route, size and material. Keep the trees and the big shrubs, and the fences, walls, sheds and outbuildings where and as they are, unless the work names them.";
 
 const RULES =
   "Edit this exact photo of a real property. It is a before-and-after concept for a renovation estimate, so everything not in the work list must stay exactly as it is in the photo. " +
@@ -97,7 +139,7 @@ export function drawableLines(kind: RoomKind, lines: PictureLine[]): PictureLine
   const allowed = new Set(roomLines(kind));
   const seen = new Set<CategoryKey>();
   return lines.filter((l) => {
-    if (!allowed.has(l.key) || seen.has(l.key) || !WORK[l.key]?.[l.work]) return false;
+    if (!allowed.has(l.key) || seen.has(l.key) || !workWords(kind, l.key, l.work)) return false;
     seen.add(l.key);
     return true;
   });
@@ -115,13 +157,14 @@ export function pictureSignature(mode: PictureMode, lines: PictureLine[]): strin
  * renovating and the plan does no work this room shows.
  */
 export function buildPicturePrompt(input: { kind: RoomKind; mode: PictureMode; lines: PictureLine[] }): string | null {
-  if (input.mode === "stage") return `${STAGE[input.kind]} ${STAGE_RULES}`;
+  const outdoors = isOutside(input.kind) ? ` ${OUTDOORS}` : "";
+  if (input.mode === "stage") return `${STAGE[input.kind] ?? STAGE.other} ${STAGE_RULES}${outdoors}`;
   const lines = drawableLines(input.kind, input.lines);
   if (lines.length === 0) return null;
-  const work = lines.map((l) => WORK[l.key]![l.work]!).join(" ");
+  const work = lines.map((l) => workWords(input.kind, l.key, l.work)!).join(" ");
   const untouched = roomLines(input.kind).filter((k) => !lines.some((l) => l.key === k));
   const untouchedLine = untouched.length ? ` Not in the work list, so left exactly as they are: ${untouched.map((k) => NAMES[k]).join(", ")}.` : "";
-  return `WORK: ${work}${untouchedLine} ${RULES}`;
+  return `WORK: ${work}${untouchedLine} ${RULES}${outdoors}`;
 }
 
 const NAMES: Record<CategoryKey, string> = {

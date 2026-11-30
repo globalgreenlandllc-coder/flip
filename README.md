@@ -1194,6 +1194,20 @@ and the baths): its condition (1–5), what needs work, what to keep, its photos
 a line's scope in a room is the same as under "Make the plan yours"; flooring, paint, the outside and the baths are one
 line each for the whole house, and the views say so.
 
+**Areas, not only rooms (2026-11-30).** A yard read as "other" had been taken for a room inside: the house's floors and
+paint were its work, and its picture laid a floor over the soil. Each area the reading names now has a kind that says
+inside or outside (`lib/vision/schema.ts ROOM_KINDS`, `lib/engine/rooms.ts`): outside, the house's walls (exterior:
+siding, landscaping, windows, roof), a yard and a path (driveway, walk, steps, boardwalk: the landscaping only) and a
+deck, patio or porch (the outside and the landscaping; washed, never rebuilt, since no line prices a new deck); inside,
+each room its own line and the whole house's floors and paint, with entry (foyer, hall, stairs) and office (den, bonus
+room) added; a garage, and an area of no known kind, no line (staging only). An older reading's "other" areas are told
+from their names by fixed word lists (`areaKind`: an outside word first, then a room's name, then weak words like
+"view"); the name only chooses among the kinds and is never part of a picture's instruction. A picture of an outside
+area is drawn by the OUTDOORS rule (`lib/pictures/prompt.ts`: no floor, deck, rug or indoor furniture outside; every
+ground surface keeps its kind; paths keep their route; trees, fences and sheds stay), the yard in a landscaper's words.
+A kept picture drawn with work its area cannot have is not shown as that area's (`lib/pictures/room-pics.ts
+pictureFits`). No dollar moves: the plan is priced from the reading's categories, never from its areas' kinds.
+
 **A room's photos, and its pictures (2026-11-29).** The analysis says where each photo it read came from, in the
 reading's own numbering (`photoSources`, `lib/pictures/listing-photo.ts`): the person's upload, or a photo at a web
 address (the listing page's own, or a photo link). A room view shows the room's photos either way

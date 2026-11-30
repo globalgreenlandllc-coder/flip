@@ -45,6 +45,8 @@ import { admitPicture, allowanceOf, pictureAllowance, type PictureAllowance, typ
 import type { PayloadChange } from "./deal-payload";
 import { KEEP_UNSAVED_DAYS, STILL_DRAWING_SECONDS } from "../pictures/keep";
 import { RESULT_ID, isResultId } from "../pictures/result-id";
+import { ROOM_KINDS } from "../vision/schema";
+import { areaKind } from "../engine/rooms";
 
 /** What a deal keeps about each of its pictures (in its payload JSON: no schema change). */
 export interface PictureRef {
@@ -72,7 +74,6 @@ export interface PictureRef {
 /** A photo's key as a picture keeps it (see PictureRef.photoKey). */
 const PHOTO_KEY = /^(?:upload:\d{1,2}|added:[a-z0-9]{1,40}|https?:\/\/\S{1,2000})$/;
 
-const ROOM_KINDS = ["kitchen", "bathroom", "living", "dining", "bedroom", "basement", "exterior", "garage", "laundry", "other"] as const;
 type RoomKindName = (typeof ROOM_KINDS)[number];
 const LINE_KEYS = ["kitchen", "baths", "flooring", "paint", "exterior", "landscaping", "windows", "roof", "electrical", "plumbing", "hvac", "basement"] as const;
 /** About 2.6 MB of JPEG: a phone photo resized in the browser is far below. */
@@ -184,7 +185,10 @@ export function createPictureHandler(deps: PictureDeps) {
     }
     const parsed = RequestSchema.safeParse(raw);
     if (!parsed.success) return json({ error: "That request could not be read." }, 400);
-    const input = parsed.data;
+    // The area's kind as the screen says it, or, for an area of no known kind ("other", from a screen opened before
+    // 2026-11-30), told from its name by fixed word lists (lib/engine/rooms.ts areaKind): a yard is drawn as a yard. The
+    // name only chooses among the fixed kinds; it is never part of the instruction.
+    const input = { ...parsed.data, roomKind: areaKind(parsed.data.roomKind, parsed.data.roomLabel) };
     const lines = drawableLines(input.roomKind, input.lines as PictureLine[]);
     const prompt = buildPicturePrompt({ kind: input.roomKind, mode: input.mode, lines });
     if (!prompt) return json({ error: "Your plan does no work this picture could show in this room. Choose Refresh or Replace for one of its lines first." }, 400);

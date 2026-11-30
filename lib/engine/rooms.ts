@@ -6,22 +6,45 @@
  * A line can belong to more than one view (the whole exterior is one line; flooring and paint are one line for the
  * whole house): it is the same line, and changing it in one view changes it everywhere, which the views say.
  *
+ * Areas, not only rooms (2026-11-30, the owner: "it puts the hardwood on dirt, so it needs to recognize what area is it
+ * and what's the common to replace it"). A yard read as "other" was taken for a room inside, so the house's floors and
+ * paint were its work, and its picture laid a floor on the soil. Now each area has a kind that says inside or outside
+ * (lib/vision/schema.ts ROOM_KINDS), the outside areas have only the outside's lines, an area of no known kind has
+ * none, and an older reading's "other" areas are told apart by their names (areaKind).
+ *
+ * Only which lines an area shows and draws changes here: the plan's lines and their prices are the whole house's, read
+ * from the photos as a whole (lib/engine/renovation.ts), and no area kind moves a dollar.
+ *
  * Pure: no React, no network.
  */
 import type { CategoryKey } from "./renovation";
 import { listingPhotoPath, type PhotoFrom, type PhotoSource } from "../pictures/listing-photo";
+import { ROOM_KINDS } from "../vision/schema";
 
-export type RoomKind = "kitchen" | "bathroom" | "living" | "dining" | "bedroom" | "basement" | "exterior" | "garage" | "laundry" | "other";
+export type RoomKind = (typeof ROOM_KINDS)[number];
 
-/** The plan's lines a room of this kind is about, its own first. */
+/**
+ * The plan's lines an area of this kind is about, its own first.
+ *
+ * Outside: the house's walls (exterior) take the outside's four lines. A deck, patio or porch takes the exterior line
+ * (the house's walls, trim and doors seen from it, and the deck washed with them: the exterior line's own power-wash and
+ * paint) and the landscaping around it; nothing prices a new deck, so none is drawn. A yard, a driveway or a path takes
+ * the landscaping line only. Inside, a room takes its own line, then the whole house's floors and paint (roomLines).
+ * A garage, and an area of no known kind ("other"), take none: no work is drawn there, only staging.
+ */
 const OWN: Record<RoomKind, CategoryKey[]> = {
   exterior: ["exterior", "landscaping", "windows", "roof"],
+  deck: ["exterior", "landscaping"],
+  yard: ["landscaping"],
+  path: ["landscaping"],
   kitchen: ["kitchen"],
   bathroom: ["baths"],
   basement: ["basement"],
   living: [],
   dining: [],
   bedroom: [],
+  entry: [],
+  office: [],
   garage: [],
   laundry: [],
   other: [],
@@ -38,16 +61,67 @@ export const SHARED_LINE: Partial<Record<CategoryKey, string>> = {
   baths: "One line for every bathroom",
 };
 
-const INSIDE: RoomKind[] = ["kitchen", "bathroom", "living", "dining", "bedroom", "basement", "laundry", "other"];
+/** The rooms inside the house: the whole house's floors and paint are theirs too. */
+const INSIDE: RoomKind[] = ["kitchen", "bathroom", "living", "dining", "bedroom", "basement", "laundry", "entry", "office"];
+
+/** The areas outside the house: a picture of one is drawn by the outside's rules (lib/pictures/prompt.ts). */
+const OUTSIDE: RoomKind[] = ["exterior", "yard", "deck", "path"];
+
+export function isOutside(kind: RoomKind): boolean {
+  return OUTSIDE.includes(kind);
+}
 
 /** The lines that are this kind of room's own (not the whole-house flooring and paint). */
 export function ownLines(kind: RoomKind): CategoryKey[] {
-  return OWN[kind];
+  return OWN[kind] ?? [];
 }
 
 /** The plan lines a view of this room shows: its own, then (inside the house) flooring and paint. */
 export function roomLines(kind: RoomKind): CategoryKey[] {
-  return [...OWN[kind], ...(INSIDE.includes(kind) ? (["flooring", "paint"] as CategoryKey[]) : [])];
+  return [...ownLines(kind), ...(INSIDE.includes(kind) ? (["flooring", "paint"] as CategoryKey[]) : [])];
+}
+
+const KNOWN = new Set<string>(ROOM_KINDS);
+
+/**
+ * The words in an area's name that say what it is, by kind. Tried in three tiers, so that the name's strongest word
+ * wins: an outside word first ("Front/garage elevation" is the house's outside, not the garage; "Entry walk, boardwalk"
+ * is a path, not the entry; "Deck off the kitchen" is the deck), then a room's own name, then the weak outside words
+ * ("view", "lot") that a room's name may also carry ("Kitchen with a view").
+ */
+const OUTSIDE_WORDS: [RoomKind, RegExp][] = [
+  ["exterior", /\b(exterior|elevation|facade|façade|front of (the )?(house|home)|rear of (the )?(house|home)|aerial|curb|street view|outside|siding|roof(line)?)\b/],
+  ["deck", /\b(deck|patio|porch|balcony|veranda|terrace|pergola|gazebo)\b/],
+  ["path", /\b(driveway|walkway|boardwalk|sidewalk|pathway|path|walk(?!-in)|steps)\b/],
+  ["yard", /\b(yard|backyard|garden|lawn|landscap\w*|grounds|greenbelt)\b/],
+];
+const ROOM_WORDS: [RoomKind, RegExp][] = [
+  ["kitchen", /\b(kitchen|pantry)\b/],
+  ["bathroom", /\b(bath|bathroom|powder|ensuite|en-suite|shower)\b/],
+  ["bedroom", /\b(bedroom|nursery|primary suite)\b/],
+  ["dining", /\b(dining|breakfast nook)\b/],
+  ["basement", /\b(basement|rec room|recreation room)\b/],
+  ["garage", /\b(garage|carport)\b/],
+  ["laundry", /\b(laundry|utility|mud ?room)\b/],
+  ["office", /\b(office|study|den|bonus|loft|flex)\b/],
+  ["entry", /\b(foyer|entry|entryway|hall|hallway|stair|stairs|staircase|stairway|landing)\b/],
+  ["living", /\b(living|family room|great room|sunroom|sitting room)\b/],
+];
+const WEAK_OUTSIDE: [RoomKind, RegExp][] = [["yard", /\b(view|lot|woods|trees)\b/]];
+
+/**
+ * The kind of an area as RoomKind: the reading's own kind, except "other" (or a kind this build does not know), which
+ * is told from the area's name by the fixed word lists above, and stays "other" when no word fits. The name is the
+ * photo reading's (AI) text: it only chooses among the fixed kinds and is never quoted into a picture's instruction
+ * (lib/pictures/prompt.ts), so nothing written into it can instruct the picture service.
+ */
+export function areaKind(kind: string | null | undefined, label: string | null | undefined): RoomKind {
+  if (kind && kind !== "other" && KNOWN.has(kind)) return kind as RoomKind;
+  const name = (label ?? "").toLowerCase().replace(/[^a-z0-9ç\s'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  for (const tier of [OUTSIDE_WORDS, ROOM_WORDS, WEAK_OUTSIDE]) {
+    for (const [k, words] of tier) if (words.test(name)) return k;
+  }
+  return "other";
 }
 
 /** "2 of 5 · heavily dated": the photo reading's scale (lib/vision/schema.ts). */
@@ -58,7 +132,8 @@ export function conditionWords(condition: number): string {
   return `${c} of 5 · ${CONDITION_WORDS[c]}`;
 }
 
-const RANK: Partial<Record<RoomKind, number>> = { exterior: 0, kitchen: 1, bathroom: 2 };
+/** The outside first (in the reading's own order among them), then the kitchen and the baths, then the rest. */
+const RANK: Partial<Record<RoomKind, number>> = { exterior: 0, deck: 0, yard: 0, path: 0, kitchen: 1, bathroom: 2 };
 
 /** The rooms in the order shown: outside, kitchen, baths, then the rest as the photo reading listed them. */
 export function orderRooms<T extends { room: RoomKind }>(rooms: T[]): T[] {

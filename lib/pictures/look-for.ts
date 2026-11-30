@@ -4,6 +4,7 @@
  * (GET /api/v1/pictures) and this decides, each time, what comes next. Pure: the screen does the asking and the waiting.
  */
 import type { PictureRef } from "../api/pictures";
+import { areaKind } from "../engine/rooms";
 import { STILL_DRAWING_SECONDS } from "./keep";
 
 /** The picture that was asked for: its room, what it shows, the photo it was drawn from, and the result it is of. */
@@ -26,7 +27,9 @@ export interface LostPicture {
 export function findLost(pictures: PictureRef[], want: LostPicture): PictureRef | null {
   return (
     pictures.find(
-      (r) => r.room === want.room && r.kind === want.kind && r.mode === want.mode && r.signature === want.signature && (r.photoKey ?? null) === want.photoKey && (r.result ? r.result === want.result : true),
+      // The kinds as an area's are told: the server keeps the kind it drew by (an "other" sent by an older screen is told
+      // from its name there too, lib/api/pictures.ts).
+      (r) => r.room === want.room && areaKind(r.kind, r.room) === areaKind(want.kind, want.room) && r.mode === want.mode && r.signature === want.signature && (r.photoKey ?? null) === want.photoKey && (r.result ? r.result === want.result : true),
     ) ?? null
   );
 }

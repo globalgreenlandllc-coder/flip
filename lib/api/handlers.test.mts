@@ -1565,3 +1565,21 @@ test("quick numbers: a condo's outside, and a townhouse's that pays an associati
   assert.equal(fee.body.report.rehab.likely, condo.body.report.rehab.likely);
   for (const bad of [{ hoaMonthly: -1 }, { hoaMonthly: "310" }, { hoaMonthly: 1e9 }, { propertyType: 5 }]) assert.equal((await run(bad)).status, 400, JSON.stringify(bad));
 });
+
+test("areas (2026-11-30): the kinds the reading gives its areas move no dollar: the same reading, its yard read as 'other' or as 'yard', the same plan and deal", async () => {
+  const needs = { ...ASSESSMENT.categoryNeeds, flooring: "replace", paint: "replace", landscaping: "replace", exterior: "refresh" } as PhotoAssessment["categoryNeeds"];
+  const rooms = (yardKind: "other" | "yard"): PhotoAssessment["rooms"] => [
+    { room: "exterior", label: "Front/garage elevation", condition: 2, finishLevel: "dated", issues: ["faded siding"], keep: ["roofline"], photoIndexes: [1] },
+    { room: yardKind, label: "Rear/side yard and garden", condition: 3, finishLevel: "dated", issues: ["bare dirt where lawn would be"], keep: ["mature firs"], photoIndexes: [1] },
+    { room: "dining", label: "Dining room", condition: 2, finishLevel: "dated", issues: ["worn carpet"], keep: ["windows"], photoIndexes: [1] },
+  ];
+  const read = (yardKind: "other" | "yard") => async (): Promise<PhotoReading> => ({ assessment: { ...ASSESSMENT, categoryNeeds: needs, rooms: rooms(yardKind) }, model: "claude-test", inputTokens: 21_000, outputTokens: 1_800 });
+  const asOther = await rig({ readPhotos: read("other") }).analyze(HOUSE);
+  const asYard = await rig({ readPhotos: read("yard") }).analyze(HOUSE);
+  assert.equal(asOther.status, 200);
+  assert.equal(asYard.status, 200);
+  assert.deepEqual(asYard.body.plan, asOther.body.plan, "the same plan, line for line and dollar for dollar");
+  assert.deepEqual(asYard.body.report.deal, asOther.body.report.deal, "the same deal");
+  assert.equal(asYard.body.assessment?.rooms[1].room, "yard", "the reading's kinds are kept as read");
+  assert.equal(asOther.body.assessment?.rooms[1].room, "other");
+});

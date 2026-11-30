@@ -6,7 +6,7 @@
  */
 import type { PictureRef } from "../api/pictures";
 import type { PictureAllowance } from "../usage/pictures";
-import { roomLines, type RoomKind } from "../engine/rooms";
+import { areaKind, roomLines, type RoomKind } from "../engine/rooms";
 import type { LookId, RoomLook } from "./looks";
 
 export interface RoomPics {
@@ -22,6 +22,21 @@ export interface RoomPics {
 /** Two kinds of room whose pictures are asked for in the same words: the same lines of the plan (prompt.ts buildPicturePrompt). */
 const sameLines = (a: RoomKind, b: RoomKind) => roomLines(a).join() === roomLines(b).join();
 
+/** A kept picture's area kind, as an area's is told (an "other" picture from before 2026-11-30, by its room's name). */
+const refKind = (r: PictureRef): RoomKind => areaKind(r.kind, r.room);
+
+/**
+ * A renovation picture drawn with work this kind of area cannot have is not this area's (2026-11-30: a yard read as a
+ * room had been drawn with the house's floors and paint, a wood floor over the soil). Its signature lists its lines
+ * (prompt.ts pictureSignature): each must be one of the area's. A staged picture always fits.
+ */
+export function pictureFits(kind: RoomKind, signature: string): boolean {
+  if (!signature.startsWith("renovate|")) return true;
+  const allowed = new Set<string>(roomLines(kind));
+  const keys = signature.slice("renovate|".length).split(",").filter(Boolean).map((p) => p.split(":")[0]);
+  return keys.length > 0 && keys.every((k) => allowed.has(k));
+}
+
 /**
  * The room's pictures for the photo on show. The same work drawn on another photo of the room (the listing's, then the
  * person's own) is another picture; a picture from before photos were named matches any photo. With no photo on this
@@ -33,11 +48,11 @@ const sameLines = (a: RoomKind, b: RoomKind) => roomLines(a).join() === roomLine
  * is not drawn (and counted) twice. A staged picture is a room's own: staging is told by the kind of room.
  */
 export function roomPics(list: PictureRef[], room: string, kind: RoomKind, looks: RoomLook[], photoKey: string | null, gone: string[] = []): RoomPics {
-  const kept = list.filter((r) => !gone.includes(r.id));
-  const mine = kept.filter((r) => r.room === room && r.kind === kind);
+  const kept = list.filter((r) => !gone.includes(r.id) && pictureFits(kind, r.signature));
+  const mine = kept.filter((r) => r.room === room && refKind(r) === kind);
   const stored = mine[mine.length - 1] ?? null;
   const key = photoKey ?? stored?.photoKey ?? null;
-  const shared = key ? kept.filter((r) => !(r.room === room && r.kind === kind) && r.mode === "renovate" && r.photoKey === key && sameLines(r.kind, kind)) : [];
+  const shared = key ? kept.filter((r) => !(r.room === room && refKind(r) === kind) && r.mode === "renovate" && r.photoKey === key && sameLines(refKind(r), kind)) : [];
   const here = [...shared, ...mine.filter((r) => !key || !r.photoKey || r.photoKey === key)];
   const latest = (ok: (r: PictureRef) => boolean) => [...here].reverse().find(ok) ?? null;
   const byLook: Partial<Record<LookId, PictureRef>> = {};
