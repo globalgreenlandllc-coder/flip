@@ -162,14 +162,17 @@ what to offer, what to renovate, how much you put in and what you would make. Th
 
 - **The picture** (2026-11-30, `hero-house.tsx`): a made-up house in the first screen, beside the words from 1,024
   pixels up; on a narrower screen a band of it stands over the form (`hero-band.tsx`) and the picture follows the
-  form. It is `public/brand/concept-exterior.jpg`, an AI-generated illustration, and says so on the picture. Five
-  spots on it are buttons: each opens a card with what the photos show there (the sample's made-up reading), the work
-  a plan does, the planner's reason and the cost. No cost is typed: `lib/engine/sample-house.ts` runs the planner a
-  result runs on (`scopePlan` on its advised options) for the sample deal's house, and a spot whose part has no line
-  of its own (the front door) shows the line it is counted in. The line between before and after moves by its handle
-  or a slider; once the "after" shows, the strip under it gives the sample deal's own line as it stands now
-  (`useSampleNow`). The set is marked SAMPLE DATA, a screen reader gets every spot as text, and nothing moves under
-  `prefers-reduced-motion`. A rule for whoever adds a picture: it is in `public/brand/CREDITS.md` with where it came
+  form. It is `public/brand/concept-exterior.jpg`, an AI-generated illustration, and says so on the picture; it is
+  headed "A sample of what RenoFlip points out". Five spots on it are buttons: each opens a card (placed so it is
+  always wholly inside the picture) with a sample reading (made up: RenoFlip did not read it), the work a plan does,
+  the planner's reason and the cost. No cost is typed: `lib/engine/sample-house.ts` runs the planner a result runs on
+  (`scopePlan` on its advised options) for the sample deal's house at the market-ready level, and a spot whose part
+  has no line of its own (the front door) shows the line it is counted in. The costs are the planner's placeholder
+  rates, and the caption says so (`SAMPLE_COST_WORDS`, one constant for the price list to replace). As in the kitchen
+  comparison, "before" is on the left and "after" comes in from the right; the line moves by its handle or a slider,
+  and once the "after" shows, the strip under it gives the sample deal's own line as it stands now (`useSampleNow`).
+  The set is marked SAMPLE DATA, a screen reader gets every spot as text, a finger scrolling over the picture leaves
+  an open card alone, and nothing moves under `prefers-reduced-motion`. A rule for whoever adds a picture: it is in `public/brand/CREDITS.md` with where it came
   from, it is labelled where it shows, and no number beside it is typed.
 - **Two ways in** (`start-box.tsx`): a listing's link (`/app/analyze?link=`) or zip codes (`/app/find?zips=`,
   `lib/finder/start.ts`). Both only fill in a form; nothing is read or searched until the person presses the button
@@ -187,7 +190,8 @@ what to offer, what to renovate, how much you put in and what you would make. Th
 - **How it works** (a drawing on each step) and the two ways in again in full (a drawn map on the one, an illustrated
   listing photo on the other): the drawings are `art.tsx`, SVG drawn here, with no map tiles and no numbers. Then a
   before-and-after of the AI-made kitchen concept (labelled as an illustration; the line can be dragged on the
-  picture), which level of work pays, what each verdict means.
+  picture), with what the same planner prices that kitchen at on the sample house, a refresh and a full replace in
+  the same layout, and which one it picks (`kitchenOptions`); then which level of work pays, what each verdict means.
 - **Pricing**: the Free plan first, with the number of full analyses the server enforces (`limitsFromEnv`), then the
   two paid plans, marked coming soon: nothing can be bought.
 

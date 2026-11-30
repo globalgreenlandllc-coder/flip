@@ -70,3 +70,27 @@ test("where the block would not pay for a line, the spot shows what the planner 
   // The roof is a system: required whatever the resale, so it keeps its cost.
   assert.ok(found.find((f) => f.id === "roof")!.cost);
 });
+
+test("the kitchen comparison: both ways priced by the planner, and its pick the one that nets more", async () => {
+  const { kitchenOptions } = await import("./sample-house.ts");
+  const { DEFAULT_RENOVATION_COSTS } = await import("./renovation.ts");
+  const mid = ([lo, hi]: [number, number]) => (lo + hi) / 2;
+  for (const arv of [450_000, 595_000, 635_000, 655_000, 900_000]) {
+    const k = kitchenOptions(arv);
+    const c = DEFAULT_RENOVATION_COSTS.kitchen;
+    assert.deepEqual(k.refresh, { option: "refresh", likely: mid(c.refresh), low: c.refresh[0], high: c.refresh[1] });
+    assert.deepEqual(k.replace, { option: "replace", likely: mid(c.replace), low: c.replace[0], high: c.replace[1] });
+    // The planner's own rule for a kitchen that needs a full replace, worked here apart.
+    const basis = renovationBasis({ subject: { id: "t", lat: 0, lng: 0, submarket: "t", sqft: 1_480, lotSqft: null, beds: 3, baths: 1, yearBuilt: 1962, garage: null, condition: "dated" }, currentCondition: "dated", needs: { ...HERO_NEEDS, kitchen: "replace" }, arvPoint: arv, ceiling: null, config: DEFAULT_MARKET_CONFIG });
+    const full = c.share * basis.uplift;
+    assert.equal(k.advised, full - mid(c.replace) >= full * c.refreshCapture - mid(c.refresh) ? "replace" : "refresh", `at ${arv}`);
+  }
+  // At the sample deal's resale values the plan picks the refresh: it leaves more than a full replace there.
+  for (const arv of [595_000, 635_000, 655_000]) assert.equal(kitchenOptions(arv).advised, "refresh");
+});
+
+test("one place says what the costs are: the planner's placeholder rates, not quotes", async () => {
+  const { SAMPLE_COST_WORDS } = await import("./sample-house.ts");
+  assert.match(SAMPLE_COST_WORDS, /^placeholder contractor rates/);
+  assert.match(SAMPLE_COST_WORDS, /not quotes$/);
+});

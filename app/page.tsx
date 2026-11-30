@@ -267,7 +267,7 @@ export default async function Landing() {
               </p>
             </div>
 
-            {/* The picture: what RenoFlip sees in a listing's photos, on a made-up house */}
+            {/* The picture: a sample of what RenoFlip points out, on a made-up house */}
             <HeroHouse />
 
             {/* What a result tells you: the sample, to play with */}
@@ -351,7 +351,7 @@ export default async function Landing() {
                 {/* The kitchen concept's "before" half (the file holds before | after): an illustration of a listing photo. */}
                 <div className="relative -mx-7 -mt-7 mb-6 h-[150px] overflow-hidden bg-[#e9ecf0] sm:-mx-8 sm:-mt-8 sm:mb-7 sm:h-[170px]" data-way-picture>
                   <div className="absolute inset-y-0 left-0 w-[200%]">
-                    <Image src={kitchenConcept} alt="Illustration of a dated kitchen, as a listing photo might show it" fill placeholder="blur" sizes="(min-width: 1024px) 1280px, 200vw" className="object-cover object-[0%_58%]" />
+                    <Image src={kitchenConcept} alt="Illustration of a dated kitchen, as a listing photo might show it" fill placeholder="blur" sizes="(min-width: 1280px) 1210px, (min-width: 1024px) calc(100vw - 76px), calc(200vw - 64px)" className="object-cover object-[0%_58%]" />
                   </div>
                   <span className="absolute left-3 top-3 rounded-[4px] bg-black/65 px-2 py-1 text-[11px] font-semibold leading-tight text-white">AI-generated illustration: not a real house</span>
                 </div>
@@ -395,7 +395,7 @@ export default async function Landing() {
                   : "Explore a kitchen concept, tied to a sample budget. Like the house at the top of the page, it is an illustration of the idea."}
               </p>
             </div>
-            <BeforeAfter picturesOn={pictures !== null} only="kitchen" />
+            <BeforeAfter picturesOn={pictures !== null} />
           </Section>
 
           {/* Which work pays: more renovation or more return, on the sample */}

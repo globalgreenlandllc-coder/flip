@@ -3,15 +3,21 @@ import { advisedChoices, renovationBasis, scopePlan, type CategoryKey, type Cate
 import type { PropertyFacts } from "./types";
 
 /*
- * The landing page's first-screen picture ("what RenoFlip sees", components/landing/hero-house.tsx): a made-up rambler
- * (public/brand/concept-exterior.jpg, an AI-generated illustration) with five spots on it. What is said at each spot:
+ * The landing page's first-screen picture ("a sample of what RenoFlip points out", components/landing/hero-house.tsx):
+ * a made-up rambler (public/brand/concept-exterior.jpg, an AI-generated illustration) with five spots on it. What is
+ * said at each spot:
  *
- *   - what the photos show: a sample reading of the illustration, written here. It is the sample's input, the way the
- *     sample deal's prices are (components/landing/sample-deal.tsx): made up, and marked SAMPLE DATA on the page.
+ *   - the sample reading: what a reading of the illustration might say, written here. It is the sample's input, the
+ *     way the sample deal's prices are (components/landing/sample-deal.tsx): made up, and marked SAMPLE DATA on the
+ *     page. RenoFlip did not read it.
  *   - the work the plan does there, why, and what it costs: NOT written here. They are a plan's own lines, worked out
  *     by the planner a result runs on (lib/engine/renovation.ts scopePlan, on its advised options), from the sample's
- *     needs below and the sample deal's resale value. No cost on the picture is typed: a spot whose part has no line
- *     of its own in a plan (the front door: it is counted in the exterior line) shows no number.
+ *     needs below and the sample deal's resale value at the market-ready level, at the planner's placeholder rates. No
+ *     cost on the picture is typed. A spot whose part has no line of its own in a plan (the front door: it is counted
+ *     in the exterior line) shows the line it is counted in, and its whole cost, and says so.
+ *
+ * And the landing's kitchen comparison (components/landing/before-after.tsx): what the same planner prices that kitchen
+ * at, both ways (kitchenOptions).
  */
 
 /** A spot on the picture. `x`, `y`: where it stands on the "before" half, in per cent of the box. */
@@ -59,6 +65,12 @@ export const HERO_NEEDS: CategoryNeeds = {
 /** The made-up house in the picture: a one-storey rambler. None of these is shown; the lines at the spots are flat-priced. */
 const HERO_HOUSE: PropertyFacts = { id: "landing-sample", lat: 0, lng: 0, submarket: "sample", sqft: 1_480, lotSqft: null, beds: 3, baths: 1, yearBuilt: 1962, garage: null, condition: "dated" };
 
+/**
+ * What the planner's prices are, in words, wherever a cost from this file is shown. One place, so the price list (which
+ * replaces the placeholder rates) changes it once.
+ */
+export const SAMPLE_COST_WORDS = "placeholder contractor rates for the Seattle area, not quotes";
+
 /** What a plan's line does, in a word or two. */
 const ACTION: Record<PlanAction, string> = { refresh: "Refresh", replace: "Replace", required: "Required work", inspect: "Check on the walkthrough", skip: "Leave as it is" };
 
@@ -96,4 +108,31 @@ export function heroFindings(arv: number): HeroFinding[] {
     const spends = item.costLikely > 0;
     return { ...spot, lineLabel: item.label, action: ACTION[item.action], does: does(item.action, item.label), reason: item.reason, cost: spends ? { likely: item.costLikely, low: item.costLow, high: item.costHigh } : null };
   });
+}
+
+/** A line's priced option for the sample house. */
+export interface KitchenOption {
+  option: "refresh" | "replace";
+  likely: number;
+  low: number;
+  high: number;
+}
+
+/**
+ * The landing's kitchen comparison: what the planner prices a dated kitchen at on the sample house, both ways (a refresh,
+ * a full replace in the same layout), and which of the two it advises, for a house whose renovated resale value is `arv`.
+ * The kitchen is read as needing a full replace (the "before" picture: worn oak cabinets, old laminate, old appliances);
+ * the planner weighs both options for such a kitchen and advises the one that nets more.
+ */
+export function kitchenOptions(arv: number): { refresh: KitchenOption; replace: KitchenOption; advised: "refresh" | "replace" } {
+  const needs: CategoryNeeds = { ...HERO_NEEDS, kitchen: "replace" };
+  const basis = renovationBasis({ subject: HERO_HOUSE, currentCondition: HERO_HOUSE.condition, needs, arvPoint: arv, ceiling: null, config: DEFAULT_MARKET_CONFIG });
+  const priced = (option: "refresh" | "replace"): KitchenOption => {
+    const item = scopePlan(basis, { kitchen: option }, { mode: "chosen" }).items.find((i) => i.key === "kitchen");
+    if (!item || item.costLikely <= 0) throw new Error(`the plan has no ${option} for the kitchen`);
+    return { option, likely: item.costLikely, low: item.costLow, high: item.costHigh };
+  };
+  const advised = advisedChoices(basis).kitchen;
+  if (advised !== "refresh" && advised !== "replace") throw new Error("the planner advises no work on the kitchen");
+  return { refresh: priced("refresh"), replace: priced("replace"), advised };
 }
