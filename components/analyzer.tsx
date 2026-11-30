@@ -61,7 +61,7 @@ async function toJpeg(file: File, maxEdge = 1280): Promise<{ base64: string; med
 }
 
 /**
- * `startLink`: a listing link handed over by the Overview's box (link=), put in the link field. Like a home from
+ * `startLink`: a listing link handed over by Home's box (link=), put in the link field. Like a home from
  * the deal finder, it starts by itself only when this browser holds the note of the click that sent it.
  */
 export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefill?: Prefill | null; startLink?: string; initialUsage?: UsageSummary | null; pictures?: { enabled: boolean; allowance: PictureAllowance | null } }) {
@@ -90,9 +90,9 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     return () => { alive = false; };
   }, []);
 
-  // Opened by the deal finder's "Full analysis" or the Overview's "Analyze property": the analysis starts by itself,
+  // Opened by the deal finder's "Full analysis" or Home's "Analyze this house": the analysis starts by itself,
   // once, when this browser holds the note of that click, which it takes (lib/finder/hand-off.ts): the finder's note
-  // is the home's address (its photos are looked for on the server by it), the Overview's the link. A reload, Back,
+  // is the home's address (its photos are looked for on the server by it), Home's the link. A reload, Back,
   // a second tab, or a link from anywhere else finds no note: the form is filled and waits for the button.
   const autoRan = useRef(false);
   useEffect(() => {

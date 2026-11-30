@@ -8,7 +8,7 @@ const STEPS = [
   { t: "Download the extension", d: "It is a small folder of three scripts. Unzip it somewhere you will keep it." },
   { t: "Open chrome://extensions", d: "Paste that address into Chrome. Turn on Developer mode with the switch in the top-right corner." },
   { t: "Load unpacked", d: "Click Load unpacked and choose the unzipped folder. The extension shows up in the list." },
-  { t: "Done", d: "Paste a listing link into New analysis and press Analyze. You will also see an Analyze in RenoFlip button on Zillow and Redfin pages." },
+  { t: "Done", d: "Paste a listing link into Check a house and press Analyze. You will also see an Analyze in RenoFlip button on Zillow and Redfin pages." },
 ];
 
 export default function ExtensionPage() {
@@ -62,7 +62,7 @@ export default function ExtensionPage() {
       </div>
 
       <Link href="/app/analyze" className="inline-flex items-center gap-1.5 text-sm font-bold text-ink-950">
-        Go to New analysis <Icon name="chevron-right" className="h-4 w-4" />
+        Go to Check a house <Icon name="chevron-right" className="h-4 w-4" />
       </Link>
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MapTiles } from "@/lib/map-tiles";
 import type { ListRow, TrafficData, TrafficQuery } from "@/lib/admin/traffic-server";
 import { AD_RING, RAIL_SPANS, SPANS, STAGES, STAGE_COLOR, STAGE_LABEL, signupStep, type Stage } from "@/lib/admin/traffic-shared";
@@ -142,7 +142,8 @@ function Row({ row, at, picked, onPick }: { row: ListRow; at: string; picked: bo
 /**
  * The live Traffic view: refreshed every 15 seconds while the tab is in front (45 with Live off; also in the
  * background while Sound is on), straight away when the tab comes back. A refresh that fails keeps the last numbers
- * and says so.
+ * and says so. Top to bottom (2026-11-30, the owner: "with map and pins on the map updating it every 15 sec"): the
+ * live numbers, the map with its pins right under them, where the visitors came from, then who they are.
  */
 export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; tiles: MapTiles | null }) {
   const [query, setQuery] = useState<TrafficQuery>(initial?.query ?? { span: "1d", audience: "everyone", source: null, mine: false, rail: "today" });
@@ -242,6 +243,13 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
   };
 
   const set = (patch: Partial<TrafficQuery>) => setQuery((q) => ({ ...q, ...patch }));
+  // The map's pins, and who the signed-in ones are (the list under the map has their names; nobody else has one).
+  const pins = useMemo(() => data?.map.pins ?? [], [data]);
+  const names = useMemo(() => new Map((data?.list ?? []).flatMap((r) => (r.name || r.email ? [[r.visitor, (r.name || r.email)!] as const] : []))), [data]);
+  // The time and the filter the pins on the map are for (the data's own, not the buttons': the map fits again when
+  // the answer for a new choice arrives, not when the button is pressed).
+  const shownFor = data?.query;
+  const fitKey = shownFor ? [shownFor.span, shownFor.audience, shownFor.source ?? "", shownFor.mine ? "mine" : ""].join("|") : "";
   const t = data?.tiles ?? null;
   const vsYesterday = t
     ? t.sameTimeYesterday > 0
@@ -258,12 +266,15 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
       <section className="min-w-0 overflow-hidden rounded-[14px] border border-ink-200 bg-white" aria-labelledby="traffic-live">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ink-200 px-5 py-4 sm:px-6">
           <div className="min-w-0">
-            <h2 id="traffic-live" className="flex items-center gap-2.5 text-[20px] font-bold tracking-[-0.04em] text-ink-950">
+            <h2 id="traffic-live" className="flex flex-wrap items-center gap-2.5 text-[20px] font-bold tracking-[-0.04em] text-ink-950">
               <span className={`h-2.5 w-2.5 rounded-full ${live ? "rf-live-dot bg-orange" : "bg-ink-300"}`} aria-hidden />
               Live now
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold tracking-normal ${live ? "bg-[#fff1ea] text-[#b9411d]" : "bg-[#eceee9] text-ink-700"}`} data-traffic-every>
+                Updates every {live ? "15" : "45"} seconds
+              </span>
             </h2>
             <p className="mt-1 text-xs text-ink-500" data-traffic-status>
-              On the site = a page in the last 5 minutes · refreshes every {live ? "15" : "45"} s{sound ? ", in the background too" : ""}
+              On the site = a page in the last 5 minutes{sound ? " · updates in the background too" : ""}
               {data ? ` · updated ${clock(data.at)}` : ""}
               {busy ? " · refreshing…" : ""}
             </p>
@@ -310,11 +321,58 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
         </div>
       </section>
 
+      {/* The map */}
+      <section className="flex min-w-0 flex-col gap-3" aria-labelledby="traffic-map">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="traffic-map" className="text-[22px] font-bold tracking-[-0.04em] text-ink-950">On the map</h2>
+          <p className="text-xs text-ink-500" data-traffic-map-note>
+            A pin for each visitor. Point at one to see who it is; press it for more.
+          </p>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Segmented
+            label="Who is shown"
+            hook="audience"
+            value={query.audience}
+            options={[
+              { key: "everyone", label: "Everyone" },
+              { key: "prospects", label: "Prospects" },
+            ]}
+            onChange={(v) => set({ audience: v })}
+          />
+          <div className="min-w-0 max-w-full overflow-x-auto">
+            <Segmented label="How far back" hook="span" value={query.span} options={SPANS.map((s) => ({ key: s.key, label: s.label }))} onChange={(v) => set({ span: v })} />
+          </div>
+        </div>
+        <p className="text-xs text-ink-700" data-traffic-map-count>
+          {data ? `${plural(data.map.count, "visitor", "visitors")} in this time${data.map.cut ? `; the newest ${data.map.pins.length} are on the map` : ""}. Prospects are everyone who is not a member using the app.` : ""}
+        </p>
+        {data?.rowsCut && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-traffic-rows-cut>
+            So many pages in this time that only the newest 100,000 were read: older visits are not on the map. A shorter time shows them all.
+          </p>
+        )}
+        <TrafficMap pins={pins} names={names} tiles={tiles} selected={selected} onSelect={setSelected} fitKey={fitKey} every={live ? 15 : 45} />
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-700" data-traffic-legend>
+          {STAGES.map((s) => (
+            <span key={s} className="inline-flex items-center gap-1.5">
+              <Dot stage={s} /> {STAGE_LABEL[s]}
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-3 w-3 rounded-full border-[3px] bg-white" style={{ borderColor: AD_RING }} aria-hidden /> Ring: from an ad
+          </span>
+          <span>Soft halo: on the site now</span>
+          <span>A number: that many visitors in one city; press it to see each</span>
+        </p>
+        <p className="text-xs text-ink-500">The place is the city of the visitor&apos;s internet address, as Vercel reads it: close, not exact.</p>
+      </section>
+
       {/* Where they came from */}
       <section className="flex min-w-0 flex-col gap-3" aria-labelledby="traffic-sources">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="traffic-sources" className="text-[22px] font-bold tracking-[-0.04em] text-ink-950">Where they came from</h2>
-          <p className="text-xs text-ink-500">The last 30 minutes. Press a card to see only its visitors on the map and in the list.</p>
+          <p className="text-xs text-ink-500">The last 30 minutes. Press a card to see only its visitors on the map above and in the list below.</p>
         </div>
         {data && data.cards.length === 0 && <p className="text-sm text-ink-500">Nobody in the last 30 minutes.</p>}
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -360,47 +418,6 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
             Show every source again
           </button>
         )}
-      </section>
-
-      {/* The map */}
-      <section className="flex min-w-0 flex-col gap-3" aria-labelledby="traffic-map">
-        <h2 id="traffic-map" className="text-[22px] font-bold tracking-[-0.04em] text-ink-950">On the map</h2>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Segmented
-            label="Who is shown"
-            hook="audience"
-            value={query.audience}
-            options={[
-              { key: "everyone", label: "Everyone" },
-              { key: "prospects", label: "Prospects" },
-            ]}
-            onChange={(v) => set({ audience: v })}
-          />
-          <div className="min-w-0 max-w-full overflow-x-auto">
-            <Segmented label="How far back" hook="span" value={query.span} options={SPANS.map((s) => ({ key: s.key, label: s.label }))} onChange={(v) => set({ span: v })} />
-          </div>
-        </div>
-        <p className="text-xs text-ink-700" data-traffic-map-count>
-          {data ? `${plural(data.map.count, "visitor", "visitors")} in this time${data.map.cut ? `; the newest ${data.map.pins.length} are on the map` : ""}. Prospects are everyone who is not a member using the app.` : ""}
-        </p>
-        {data?.rowsCut && (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-traffic-rows-cut>
-            So many pages in this time that only the newest 100,000 were read: older visits are not on the map. A shorter time shows them all.
-          </p>
-        )}
-        <TrafficMap pins={data?.map.pins ?? []} tiles={tiles} selected={selected} onSelect={setSelected} />
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-700" data-traffic-legend>
-          {STAGES.map((s) => (
-            <span key={s} className="inline-flex items-center gap-1.5">
-              <Dot stage={s} /> {STAGE_LABEL[s]}
-            </span>
-          ))}
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-full border-[3px] bg-white" style={{ borderColor: AD_RING }} aria-hidden /> Ring: from an ad
-          </span>
-          <span>Soft halo: on the site now</span>
-        </p>
-        <p className="text-xs text-ink-500">The place is the city of the visitor&apos;s internet address, as Vercel reads it: close, not exact.</p>
       </section>
 
       {/* Who is on the site, and the sign-ups */}

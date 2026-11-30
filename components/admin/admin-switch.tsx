@@ -1,8 +1,12 @@
 import Link from "next/link";
 
+/**
+ * Traffic comes first (2026-11-30, the owner asked for it and had not found it behind the statistics): the sidebar's
+ * Admin opens it. The addresses are as before: /app/admin/traffic is the live Traffic view, /app/admin the statistics.
+ */
 const VIEWS = [
-  { key: "overview", label: "Overview", href: "/app/admin" },
   { key: "traffic", label: "Traffic", href: "/app/admin/traffic" },
+  { key: "statistics", label: "Statistics", href: "/app/admin" },
 ] as const;
 
 /** The admin's two views, as the design's segmented control. Both keep the rail's one Admin item lit. */

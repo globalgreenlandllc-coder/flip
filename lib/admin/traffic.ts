@@ -256,14 +256,15 @@ const PAGE_NAMES: Record<string, string> = {
   "/": "Home page",
   "/sign-in": "Sign-in",
   "/sign-up": "Sign-up form",
-  "/app": "Overview",
-  "/app/analyze": "New analysis",
+  // The workspace's start page is called Home in the workspace; here it stands beside the public "Home page".
+  "/app": "Workspace home",
+  "/app/analyze": "Check a house",
   "/app/deals": "My deals",
   "/app/deals/[id]": "A saved deal",
   "/app/find": "Find deals",
   "/app/quick": "Quick numbers",
   "/app/extension": "Browser button",
-  "/app/admin": "Admin",
+  "/app/admin": "Admin · Statistics",
   "/app/admin/traffic": "Admin · Traffic",
 };
 

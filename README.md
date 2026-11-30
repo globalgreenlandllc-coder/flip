@@ -59,17 +59,69 @@ returns a JSON 401.
 |---|---|
 | `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the free plan (see "The landing page") |
 | `/sign-in`, `/sign-up` | Clerk, inside flip's own panel |
-| `/app` | Overview: a listing box ("Analyze property"), this month's numbers, the latest saved deals, what to check |
-| `/app/analyze` | New analysis: listing link + photos → verdict, remodel plan, report |
+| `/app` | Home: the two ways to bring a house in, the four steps with the person's own progress, their deals, their month (see "Home") |
+| `/app/analyze` | Check a house: listing link + photos → verdict, remodel plan, report |
 | `/app/deals`, `/app/deals/[id]` | Saved deals per user: cards with search and verdict filters; one deal's result |
 | `/app/find` | Deal finder; `?zips=98103,98117` fills in the zip codes (the landing page's box) and searches nothing |
 | `/app/quick` | Deal math without photos |
 | `/app/extension` | The Chrome extension and the bookmark |
+| `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
+| `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
 | `POST /api/v1/evaluate` | Facts + deal terms → report |
 
 Links made before the analysis had its own address (the extension's button, the bookmark, the deal finder) carry
 their listing in the query string to `/app`; `/app` forwards any such link to `/app/analyze` with the same query.
+
+### Home
+
+The workspace's start page (`app/app/page.tsx`, 2026-11-30: the owner found the old Overview's flow hard to follow).
+Top to bottom:
+
+1. One line of what RenoFlip is. A site without sold prices connected says "check", not "find".
+2. For someone with a saved deal, that deal first: "Continue where you left off" (`components/app/mini-deal.tsx`),
+   with three of the deal line's numbers (for sale at, offer up to, you make about), where it stands in words, and
+   its DEMO or UNTESTED mark. They are the analysis' numbers, as the Deal table keeps them.
+3. "Start here": the two ways in, side by side (`components/app/home-start.tsx`). ZIP codes open Find deals with them
+   filled in (`?zips=`), and nothing is searched until its own button is pressed. A listing link opens Check a house
+   and starts the analysis, once: that press is the run (`lib/finder/hand-off.ts`), and the button says so.
+4. The four steps a deal goes through (`lib/usage/progress.ts` `pathSteps`): find or bring a house, read the deal
+   line, tune the plan (and see it renovated, where AI pictures are set up), save and compare. Each is marked from
+   rows the app already keeps (`lib/usage/progress-store.ts`): a deal-finder search that reached the sold-price
+   service, a finished analysis or Quick numbers run, a deal that holds a scenario or a picture made, a saved deal.
+   The first step not done is the next one. Someone who has done all four gets them as one short row.
+5. Their other deals, best first, up to three (`bestDeals`): real sold prices before demo, on target before thin
+   before a loss, then by profit. A demo's made-up profit never outranks a deal on real sold prices.
+6. Their month in plain words with a bar (`monthWords`): the numbers the limits enforce, an admin's own included.
+7. "Needs a look", only when there is something: a saved deal with a verdict of CHECK FIRST, or one whose scenario
+   changed the work and has not had its resale confirmed.
+
+Opening Home runs nothing: no analysis, no lookup, no call to the app's API. What could not be read is said as
+that, never as a zero. The sidebar follows the same order (`components/app/nav.tsx`): Home, Find deals, Check a
+house, My deals, then Quick numbers and the Browser button, and Admin for an admin.
+
+### The admin's maps
+
+Both admin maps (`components/admin/traffic-map.tsx`, `visit-map.tsx`) share `components/admin/map-kit.ts`:
+
+- **They stay where they are put.** The Traffic map fits to its pins when it opens and when the time or the filter
+  changes, and follows new visitors only until the owner drags or zooms it. After that a refresh adds and removes
+  pins and never moves the map; "Show everyone" fits it again, and the line over the map says how many visitors are
+  outside the view. Choosing a person in the list takes the map to their pin; choosing a pin marks the person in the
+  list and moves nothing.
+- **A refresh touches only what changed.** A pin that arrives eases in; the others, an open popup and a tooltip are
+  left as they are.
+- **The wheel zooms only with ⌘ or Ctrl held** (a trackpad pinch arrives that way by itself); without it the page
+  scrolls and the map says how to zoom. On a phone one finger scrolls the page and two move the map.
+- **Smooth zooming is on.** It was off since PR #9 because leaving the page while a zoom was easing threw; `removeMap`
+  marks the zoom as finished before the map is removed, and a drag has no glide.
+- **A city's visitors are laid out by the map**: up to six in a ring around the city's middle, seven or more behind
+  one badge with their number, which opens when pressed (`lib/admin/map-spread.ts`).
+- A pin says who it is when pointed at or reached with the keyboard: a name only for someone signed in (the names
+  come from the list the page already has), the stage, the city, and whether they are on the site now.
+
+The Find deals map (`components/finder/deal-map.tsx`) is not on these rules yet: it still fits to the homes whenever
+they change, so "Check the hot ones" takes back a map that was dragged.
 
 ### The look
 
