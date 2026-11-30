@@ -4,6 +4,8 @@
  * real sold prices are connected, AI pictures only where they are set up, and the free plan's number is the number
  * that is enforced (the plan settings in force, lib/plans).
  */
+import { LEGAL } from "../legal";
+
 export interface Deployment {
   /** Real sold prices are connected (lib/data/house-data.ts rentcastFromEnv), so the deal finder exists. */
   finder: boolean;
@@ -70,8 +72,8 @@ export function realResultLine(d: Pick<Deployment, "finder">): string {
 export const ESTIMATES_LINE = "Estimates, not appraisals. Free to start, no card.";
 
 /**
- * Where the line "By creating an account you agree to the Terms and the Privacy policy" goes, on the sign-up page.
- * RenoFlip has no Terms or Privacy page yet (they come with going live), so nothing is shown and nothing is linked:
- * a page that does not exist is not agreed to. When both pages exist, give their paths here and the line appears.
+ * The policy pages the sign pages link to (lib/legal.ts, published 2026-11-30): on the sign-up page the line "By
+ * creating an account you agree to RenoFlip's Terms of Service and Privacy Policy", on the sign-in page the three links.
+ * Null would show nothing: a page that does not exist is not agreed to.
  */
-export const LEGAL_PAGES: { terms: string; privacy: string } | null = null;
+export const LEGAL_PAGES: { terms: string; privacy: string; refunds: string } | null = LEGAL;

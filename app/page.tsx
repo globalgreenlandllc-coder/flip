@@ -24,6 +24,7 @@ import { HeroHouse } from "@/components/landing/hero-house";
 import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
 import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
+import { LegalLinks } from "@/components/legal/legal-page";
 
 /*
  * The landing page, in the light edition of the owner's design (2026-11-27). Since 2026-11-29 it says in its first
@@ -643,6 +644,7 @@ export default async function Landing() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe3e8] py-6 text-xs text-[#626a77]">
           <span>© {new Date().getUTCFullYear()} RenoFlip</span>
+          <LegalLinks />
           <span>Pictures marked as concepts are AI-made illustrations, not real houses. The sample deal is made up.</span>
         </div>
       </footer>
