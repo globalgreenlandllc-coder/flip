@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, evaluateDeal, gateReasons, rehabFromCondition, withGate } from "./index.ts";
 import { confidenceSaid } from "./confidence.ts";
+import { TYPICAL_MONEY, termsFromMoney } from "./money.ts";
 import { generateMarketData } from "./synthetic.ts";
 import { costOnly, costOnlyPlan, planRenovation, scopePlan, type CategoryNeeds } from "./renovation.ts";
 import { liveReport, studioBase } from "./studio.ts";
@@ -227,4 +228,19 @@ test("the export of a result with no sold prices: no figure that rests on a sale
   assert.deepEqual([worked.flags.needsResaleValue, worked.analysis.resale, worked.analysis.resaleBasis, worked.analysis.needsResaleValue], [false, 620_000, "own", false]);
   assert.notEqual(worked.analysis.verdict, "GO");
   assert.ok(worked.marks.some((m) => /The resale value is the one the person entered/.test(m)));
+});
+
+test("a base worked out with My numbers is read back with its itemised terms, so the saved deal is the one that was shown", () => {
+  const { base: b } = base(300_000);
+  const itemisedTerms = { ...termsFromMoney(TYPICAL_MONEY, { months: 6, house: { washington: true, asOf: "2026-11-30", taxAnnual: 4_800, taxSource: "record" }, from: "typical", monthsRule: { weight: "ready", perSqft: 40 } }), rehab: b.terms.rehab, crew: 0.1 };
+  const withMoney = { ...b, terms: itemisedTerms };
+  const shown = ownResaleReport(withMoney, 560_000);
+  assert.ok(shown.deal.lines, "worked line by line");
+  const read = readNoSalesBase(JSON.parse(JSON.stringify(withMoney)));
+  assert.ok(read);
+  const again = ownResaleReport(read!, 560_000);
+  assert.deepEqual([again.deal.profit, again.deal.maxAllowableOffer, again.deal.verdict], [shown.deal.profit, shown.deal.maxAllowableOffer, shown.deal.verdict]);
+  assert.deepEqual([read!.terms.moneyFrom, read!.terms.crew, read!.terms.monthsRule, read!.terms.house?.taxAnnual], ["typical", 0.1, { weight: "ready", perSqft: 40 }, 4_800]);
+  // A base with the six rough numbers reads back as it was.
+  assert.equal(readNoSalesBase(JSON.parse(JSON.stringify(b)))!.terms.money, undefined);
 });

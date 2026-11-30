@@ -17,6 +17,7 @@ import type { ArvEstimate, DealResult, DealTerms, GateReason, PropertyFacts, Reh
 import { evaluateDeal, fmt, wholeOffer } from "./deal";
 import { OWN_RESALE_REASON, worksByOwnResale } from "./gate";
 import type { RenovationPlan } from "./renovation";
+import { clampMoney, type HouseMoney, type MonthsRule } from "./money";
 
 /** What a no-sold-prices result is worked from: everything a report holds that needs no sale. */
 export interface NoSalesBase {
@@ -148,6 +149,40 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 const numOrNull = (v: unknown): v is number | null => v === null || num(v);
 
 /**
+ * The itemised terms of a base worked out with the person's numbers (My numbers, lib/engine/money.ts), held to their
+ * shape: the lines through clampMoney (as Deal Studio reads them), the house's own facts, the crew's share and the
+ * months rule only as their known kinds. A base without them is worked with the six rough numbers, as before.
+ */
+function itemised(t: Record<string, unknown>): Partial<DealTerms> {
+  if (!t.money || typeof t.money !== "object") return {};
+  const h = t.house as Record<string, unknown> | null | undefined;
+  const house: HouseMoney | undefined =
+    h && typeof h === "object"
+      ? {
+          ...(typeof h.washington === "boolean" ? { washington: h.washington } : {}),
+          ...(typeof h.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h.asOf) ? { asOf: h.asOf } : {}),
+          ...(numOrNull(h.taxAnnual) && h.taxAnnual !== undefined ? { taxAnnual: h.taxAnnual } : {}),
+          ...(h.taxSource === "record" || h.taxSource === "listing" ? { taxSource: h.taxSource } : {}),
+          ...(numOrNull(h.taxYear) && h.taxYear !== undefined ? { taxYear: h.taxYear } : {}),
+          ...(numOrNull(h.hoaMonthly) && h.hoaMonthly !== undefined ? { hoaMonthly: h.hoaMonthly } : {}),
+        }
+      : undefined;
+  const crew = num(t.crew) && t.crew > -1 && t.crew < 1 ? t.crew : undefined;
+  const r = t.monthsRule as Record<string, unknown> | null | undefined;
+  const monthsRule: MonthsRule | undefined =
+    r && typeof r === "object" && (r.weight === "cosmetic" || r.weight === "ready" || r.weight === "heavy") && numOrNull(r.perSqft)
+      ? { weight: r.weight, perSqft: r.perSqft ?? null, ...(r.typed === true ? { typed: true as const } : {}) }
+      : undefined;
+  return {
+    money: clampMoney(t.money),
+    ...(house ? { house } : {}),
+    ...(t.moneyFrom === "mine" || t.moneyFrom === "typical" ? { moneyFrom: t.moneyFrom } : {}),
+    ...(monthsRule ? { monthsRule } : {}),
+    ...(crew !== undefined && crew !== 0 ? { crew } : {}),
+  };
+}
+
+/**
  * A base as a browser sends it back to be saved, held to its shape: numbers where numbers belong, text of sane length.
  * Null when it is not one. (The numbers themselves are the browser's word, as a saved result's always are.)
  */
@@ -182,7 +217,7 @@ export function readNoSalesBase(raw: unknown): NoSalesBase | null {
     asOf: b.asOf,
     rehab: { low: r.low, likely: r.likely, high: r.high },
     askingPrice: b.askingPrice,
-    terms: { rehab: t.rehab, hiddenRiskReserve: t.hiddenRiskReserve, holdingMonths: t.holdingMonths, monthlyHolding: t.monthlyHolding, financing: { rate: f.rate, ltc: f.ltc, points: f.points }, closingBuyPct: t.closingBuyPct, closingSellPct: t.closingSellPct, targetProfit: t.targetProfit },
+    terms: { rehab: t.rehab, hiddenRiskReserve: t.hiddenRiskReserve, holdingMonths: t.holdingMonths, monthlyHolding: t.monthlyHolding, financing: { rate: f.rate, ltc: f.ltc, points: f.points }, closingBuyPct: t.closingBuyPct, closingSellPct: t.closingSellPct, targetProfit: t.targetProfit , ...itemised(t) },
     riskFlags,
     narrative,
   };
