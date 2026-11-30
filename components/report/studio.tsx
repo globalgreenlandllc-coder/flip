@@ -421,7 +421,7 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat }: 
         <div className="min-w-0 space-y-5">
           <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
             <Figure label={resale.label} value={money(studio.resale)} sub={studio.shown.deal.resaleBasis === "own" ? "The value you entered; these numbers do not move it" : studio.advisor?.changed && studio.advisor.state.resale.basis !== "analysis" ? "Set under Renovation budget; these numbers do not move it" : "What the analysis found; these numbers do not move it"} tag={demo} est={labEst} data="resale" />
-            <Figure label="Cash needed" value={money(live.cashNeeded)} sub={x.money?.pay === "partner" ? "Every cost before the sale: your partner's money" : "Every cost before the sale, less the loan"} tag={demo} data="cash" />
+            <Figure label="Cash needed" value={money(live.cashNeeded)} sub={x.money?.pay === "partner" ? "Every cost before the sale: your partner's money" : "Every cost before the sale, less the loan"} tag={demo} est={labEst && live.deal.lines?.loan.binding === "resale"} data="cash" />
             <Figure label="Return on project cost" value={pctText(live.roiOnCost)} sub="Profit ÷ total project cost" tag={demo} est={labEst} data="roi-cost" />
             <Figure label="Return on cash" value={pctText(live.roiOnCash, 0)} sub={x.money?.pay === "partner" ? "Your profit ÷ your partner's cash" : "Profit ÷ the cash you put in"} tag={demo} est={labEst} data="roi-cash" />
           </div>

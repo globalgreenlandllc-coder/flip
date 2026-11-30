@@ -189,7 +189,10 @@ export function DealLine({
   // How solid the resale is, from its own comparable sales (real sold prices and the demo alike; none on the person's
   // own resale value). Said on the line while the resale is the analysis' own or a scope's estimate of it.
   const said = arv && !own && deal.resaleChoice !== "mine" && deal.resaleChoice !== "kept" ? confidenceSaid(arv) : null;
-  const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}` : "For the profit target";
+  // A target set as a share of the resale (My numbers), where that share is more than the dollars: it rests on the
+  // resale estimate too, and says so.
+  const shareSets = est && typeof target === "number" && typeof deal.terms?.targetProfit === "number" && target > deal.terms.targetProfit + 0.5;
+  const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}${shareSets ? " (a share of the resale, est.)" : ""}` : "For the profit target";
   const sentences = dealSentences({
     price: deal.purchasePrice,
     analysedPrice: analysed.purchasePrice,
@@ -265,6 +268,8 @@ export function DealLine({
               {studio.live && (
                 <span className={`${small} text-ink-700`} data-line-cash>
                   Cash needed: <span className="tabular font-bold text-ink-950">{money(studio.live.cashNeeded)}</span>
+                  {/* The loan held by its limit against the resale value: the cash rests on the resale estimate. */}
+                  {est && studio.live.deal.lines?.loan.binding === "resale" && <EstMark className="ml-1" />}
                 </span>
               )}
             </>

@@ -1182,7 +1182,9 @@ scenario's (the same `liveNumbers()` the screen draws with), the plan line by li
 marks (DEMO; on real sold prices what "est." means, once, with `flags.untested` kept for a program, the resale's
 confidence in `resaleConfidence` and, on weak comparable sales, `workedFromLowEndOfRange`; no sold prices,
 with `flags.noSoldPrices` and `flags.needsResaleValue`, and null for every figure that rests on a sale until the person
-has entered theirs; costs below the typical range). It never holds photos or the account. **Print** uses
+has entered theirs, in the itemised `lines` too: the loan (each part of it) and the down payment, the lender's interest
+and points, the selling costs, what a partner's share is taken from, the total of the costs, the cash needed and the
+profit; costs below the typical range). It never holds photos or the account. **Print** uses
 the print styles in `app/globals.css`: every part of the analysis and every room, one after another, without the app's
 frame.
 

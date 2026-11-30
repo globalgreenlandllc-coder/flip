@@ -371,7 +371,7 @@ export function DealTable({ report, demo = false, untested = false }: { report: 
         <p className="mt-3 text-xs text-ink-500">Estimates before income tax. The reserve covers what photos cannot show.</p>
         {deal.lines && (
           <div className="mt-4 rounded-[12px] border border-ink-200 px-4 py-2" data-deal-table-paid>
-            <MoneyPaidFor lines={deal.lines} />
+            <MoneyPaidFor lines={deal.lines} est={est} />
           </div>
         )}
       </div>

@@ -120,10 +120,13 @@ export function PartnerLine({ lines, shown, est = false }: { lines: MoneyLines; 
 /**
  * How the deal is paid for, apart from what it costs: the loan and which of its limits decided it, the down payment,
  * the reserve (never lent), and the cash the deal needs before the sale. Its own block, so no list of costs holds it.
+ * `est`: real sold prices. Where the loan is held by its limit against the resale value, the loan, the down payment and
+ * the cash rest on the resale estimate, and carry "est." (no other line here does).
  */
-export function MoneyPaidFor({ lines }: { lines: MoneyLines }) {
+export function MoneyPaidFor({ lines, est = false }: { lines: MoneyLines; /** Real sold prices: see above. */ est?: boolean }) {
   const { loan } = lines;
   const partnerMoney = lines.pay === "partner";
+  const byResale = est && loan.binding === "resale";
   return (
     <div data-money-lines data-money-paid>
       <div className="pb-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">How it is paid for</div>
@@ -133,13 +136,14 @@ export function MoneyPaidFor({ lines }: { lines: MoneyLines }) {
             k="Loan"
             v={usd(loan.amount)}
             data="loan"
+            est={byResale}
             sub={
               loan.binding === "resale"
                 ? `Held by the limit against the resale value (${usd(loan.byResale)}); by the shares of the price and the work it would be ${usd(loan.byCost)}.`
                 : `Decided by the shares of the price and the work (${usd(loan.byCost)}); the limit against the resale value is ${usd(loan.byResale)}.`
             }
           />
-          <Line k="Your down payment on the house" v={usd(loan.downPayment)} data="down" />
+          <Line k="Your down payment on the house" v={usd(loan.downPayment)} data="down" est={byResale} />
         </>
       ) : (
         <Line k={partnerMoney ? "Paid with your partner's cash" : "Paid in cash"} v={usd(loan.downPayment)} data="down" sub="No loan: no interest, no points." />
@@ -150,6 +154,7 @@ export function MoneyPaidFor({ lines }: { lines: MoneyLines }) {
         v={usd(lines.cashNeeded)}
         strong
         data="cash"
+        est={byResale}
         sub={`Every cost paid before the sale, less the loan${partnerMoney ? ": your partner's money, and the return on cash is on theirs" : ""}.`}
       />
     </div>

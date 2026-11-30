@@ -123,12 +123,17 @@ function readInput(body: Record<string, unknown>, now: Date): AnalyzeInput {
  * tenth apart, a bedroom or a whole bathroom apart (sites count half baths
  * differently), years more than two apart.
  */
-/** The record says the place is not a single home and the listing says it is one: one line, and the listing is gone by. */
-export function typeFlags(differs: TypeDiffers | undefined): RiskFlag[] {
+/**
+ * The record says the place is not a single home and the listing says it is one: one line, and the listing is gone by.
+ * `taxSetAside`: the record gave a property tax, and the person's numbers would have used it; it is not this home's, so
+ * it was not used, and the line says so.
+ */
+export function typeFlags(differs: TypeDiffers | undefined, taxSetAside = false): RiskFlag[] {
   if (!differs) return [];
   const kind = differs.record === "Land" ? "land" : differs.record === "Apartment" ? "an apartment building" : "a multi-family property";
   const unit = differs.record === "Apartment" ? " If the home is one unit in it, include the unit number in the address so the unit's own record is read." : "";
-  return [{ code: "RECORD_TYPE_DIFFERS", message: `Public records list this address as ${kind}; the listing says ${differs.listing.toLowerCase()}. This analysis goes by the listing.${unit}`, basis: "record" }];
+  const tax = taxSetAside ? " The record's property tax is not used for this home." : "";
+  return [{ code: "RECORD_TYPE_DIFFERS", message: `Public records list this address as ${kind}; the listing says ${differs.listing.toLowerCase()}. This analysis goes by the listing.${tax}${unit}`, basis: "record" }];
 }
 
 export function recordDiffers(recorded: RecordedFacts, listing: Partial<Record<"sqft" | "beds" | "baths" | "yearBuilt", number | null>>): RiskFlag[] {
@@ -425,7 +430,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // renovation is the plan's at typical prices, or at the person's crew's.
     const person = deps.numbers ? await deps.numbers(userId) : null;
     const crew = person ? crewOf(person, input.deal) : 0;
-    const taxOnRecord = data.source?.record.propertyTax ?? null;
+    // A record of something else at the address (land, a multi-family property: data.typeDiffers) does not give this
+    // home's tax: the listing's is used where it states one (typeFlags says the record's was set aside).
+    const taxOnRecord = data.typeDiffers ? null : (data.source?.record.propertyTax ?? null);
+    const taxSetAside = !!(person && data.typeDiffers && data.source?.record.propertyTax);
     const taxListed = listing?.facts?.taxAnnual;
     const hoaListed = listing?.facts?.hoaMonthly;
     const house: HouseFacts = {
@@ -452,7 +460,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
         rehab: rehabFromCondition(subject.condition, subject.sqft, data.config),
         askingPrice,
         terms: { ...ownTerms, rehab: ownRehab, ...(crew !== 0 ? { crew } : {}) },
-        riskFlags: [...photoFlags, ...typeFlags(data.typeDiffers), ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
+        riskFlags: [...photoFlags, ...typeFlags(data.typeDiffers, taxSetAside), ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
         narrative: [
           `Photos: ${assessment.summary}`,
           `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs at placeholder contractor rates. ${plan.finishAdvice}`,
@@ -496,7 +504,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // COMPS where they are weak (lib/engine/gate.ts, 2026-11-30: "confidence per house"). A demo keeps its verdict.
     const report = demo ? worked : withGate(worked);
 
-    const differs = demo ? [] : [...typeFlags(data.typeDiffers), ...recordDiffers(data.recorded, fromListing)];
+    const differs = demo ? [] : [...typeFlags(data.typeDiffers, taxSetAside), ...recordDiffers(data.recorded, fromListing)];
     report.riskFlags = [
       ...photoFlags,
       ...differs,
