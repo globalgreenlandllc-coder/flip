@@ -14,7 +14,7 @@ const rough = process.argv[3] === "rough";
 const asOf = "2026-09-01";
 const { subject, sales } = generateMarketData({ seed: 42, count: 600, asOf });
 const typicalRehab = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
-const terms = rough ? DEFAULT_DEAL_TERMS : dealTermsFor(TYPICAL_NUMBERS, { rehab: typicalRehab, sqft: subject.sqft, house: { zip: subject.submarket, asOf } });
+const terms = rough ? DEFAULT_DEAL_TERMS : dealTermsFor(TYPICAL_NUMBERS, { rehab: typicalRehab, sqft: subject.sqft, house: { places: [subject.submarket], asOf } });
 
 const report = evaluate({
   subject,

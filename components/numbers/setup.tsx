@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { TYPICAL_MONEY, hasLoan, moneySummary, monthsFor, sameMoney, scopeWeight, termsFromMoney, type MoneyTerms } from "@/lib/engine/money";
+import { TYPICAL_MONEY, hasLoan, moneySummary, monthsFor, sameMoney, scopeWeight, termsFromMoney, withPay, type MoneyTerms } from "@/lib/engine/money";
 import { evaluateDeal, wholeOffer } from "@/lib/engine/deal";
 import { MONEY_GROUPS, moneyAt, withMoneyAt, type MoneyGroup, type MoneyGroupId } from "@/lib/numbers/fields";
 import { Icon } from "@/components/ui/icon";
@@ -20,7 +20,8 @@ function useExample(money: MoneyTerms) {
   return useMemo(() => {
     const rehab = EXAMPLE.rehab * (1 - money.crew);
     const months = monthsFor(money, scopeWeight(EXAMPLE.rehab, EXAMPLE.sqft));
-    return evaluateDeal(EXAMPLE.resale, { askingPrice: EXAMPLE.price, rehab, ...termsFromMoney(money, { months, house: { washington: money.sell.washington }, from: "mine" }) });
+    // Today's date, so the excise table is the one a sale closing in so many months would meet.
+    return evaluateDeal(EXAMPLE.resale, { askingPrice: EXAMPLE.price, rehab, ...termsFromMoney(money, { months, house: { washington: money.sell.washington, asOf: new Date().toISOString().slice(0, 10) }, from: "mine" }) });
   }, [money]);
 }
 
@@ -43,7 +44,7 @@ function problemWith(m: MoneyTerms): string | null {
 function GroupBody({ group, money, set, idPrefix }: { group: MoneyGroup; money: MoneyTerms; set: (next: MoneyTerms) => void; idPrefix: string }) {
   return (
     <div className="space-y-5">
-      {group.id === "pay" && <PayChoice name={`${idPrefix}-pay`} value={money.pay} onChange={(pay) => set({ ...money, pay })} />}
+      {group.id === "pay" && <PayChoice name={`${idPrefix}-pay`} value={money.pay} onChange={(pay) => set(withPay(money, pay))} />}
       {group.id === "lender" && !hasLoan(money) ? (
         <p className="rounded-[12px] bg-[#f4f7f3] px-4 py-3 text-sm text-ink-700" data-no-lender>
           You pay {money.pay === "partner" ? "with a partner's cash" : "all cash"}, so a deal carries no interest, points or lender&apos;s fees. These terms are kept in case you use a lender later.
@@ -81,7 +82,7 @@ function Example({ money }: { money: MoneyTerms }) {
       </dl>
       {deal.lines && (
         <div className="mt-4">
-          <MoneyLinesTable lines={deal.lines} compact />
+          <MoneyLinesTable lines={deal.lines} />
         </div>
       )}
     </aside>

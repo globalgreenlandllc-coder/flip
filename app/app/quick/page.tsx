@@ -25,7 +25,7 @@ export default async function QuickNumbersPage() {
     const sales = await providers.sales.salesNear(subject, 2.5, 18, asOf);
     const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
     const crew = crewOf(person);
-    const terms = dealTermsFor(person, { rehab: typical, sqft: subject.sqft, house: { zip: subject.submarket, asOf } });
+    const terms = dealTermsFor(person, { rehab: typical, sqft: subject.sqft, house: { places: [subject.submarket], asOf } });
     initial = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice: DEMO_ASKING_PRICE, ...(crew !== 0 ? { crew } : {}) } });
   }
 

@@ -85,7 +85,7 @@ export function MoneyInput({ field, value, onChange, idPrefix, mark, compact = f
           <>
             {" "}
             <button type="button" className="font-semibold text-ink-700 underline underline-offset-2" onClick={() => (setDraft(null), onChange(typical))} data-money-typical>
-              Typical: {moneyWords(field, typical)}
+              {field.guess ? "Starting guess" : "Typical"}: {moneyWords(field, typical)}
             </button>
           </>
         ) : null}
@@ -204,7 +204,7 @@ export function MoneyGroupFields({
         const v = moneyAt(value, field.path);
         const b = moneyAt(against, field.path);
         const equal = v === b || (v !== null && b !== null && Math.abs(v - b) < 1e-9);
-        const mark = base ? (equal ? same : changed) : equal ? "typical" : undefined;
+        const mark = base ? (equal ? (same === "typical" && field.guess ? "starting guess" : same) : changed) : equal ? (field.guess ? "starting guess" : "typical") : undefined;
         return <MoneyInput key={field.path} field={field} value={v} onChange={(n) => onChange(withMoneyAt(value, field.path, n))} idPrefix={idPrefix} mark={mark} compact={compact} id={ids?.[field.path]} />;
       })}
     </div>

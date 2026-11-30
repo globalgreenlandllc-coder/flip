@@ -8,7 +8,7 @@
  */
 import type { DealInputs } from "@/lib/engine/types";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
-import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, clampMoney, isWashingtonZip, monthsFor, scopeWeight, termsFromMoney, type HouseMoney, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
+import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, clampMoney, monthsFor, monthsRuleFor, termsFromMoney, washingtonOf, type HouseMoney, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
 import type { DealOverrides } from "@/lib/api/inputs";
 import { mergeDeal } from "@/lib/api/inputs";
 
@@ -26,6 +26,13 @@ export function personFromStored(data: string | null | undefined): PersonNumbers
   try {
     const raw = JSON.parse(data) as unknown;
     if (!raw || typeof raw !== "object") return TYPICAL_NUMBERS;
+    // Version 1 is the only one there is. A document of another version is not read as if it were one: it is left
+    // alone (and said in the log), and the typical numbers stand in until it can be read.
+    const v = (raw as { v?: unknown }).v;
+    if (v !== 1) {
+      console.error("[numbers] a stored document of an unknown version was not read", typeof v === "number" ? v : typeof v);
+      return TYPICAL_NUMBERS;
+    }
     return { money: clampMoney(raw), saved: true };
   } catch {
     return TYPICAL_NUMBERS;
@@ -43,8 +50,12 @@ export function sentRoughTerms(o: DealOverrides): boolean {
 export const usesMoney = (person: PersonNumbers): boolean => person.saved || TYPICAL_FOR_EVERYONE;
 
 export interface HouseFacts {
-  /** The house's zip code or an address that ends in one. */
-  zip?: string | null;
+  /**
+   * Where the house is, as each source writes it, best first: its address, its record's address, its zip code. The
+   * first that says for certain whether it is in Washington decides (money.ts washingtonOf); none that does, and the
+   * person's own setting decides.
+   */
+  places?: (string | null | undefined)[];
   /** The day of the analysis (YYYY-MM-DD). */
   asOf?: string;
   /** The year's property tax and its year: from the county record, or as the listing states it (taxSource). */
@@ -57,7 +68,7 @@ export interface HouseFacts {
 
 /** What a house says about its costs, in the shape a deal keeps. */
 export function houseMoney(facts: HouseFacts): HouseMoney {
-  const washington = isWashingtonZip(facts.zip);
+  const washington = washingtonOf(...(facts.places ?? []));
   return {
     ...(washington === undefined ? {} : { washington }),
     ...(facts.asOf ? { asOf: facts.asOf } : {}),
@@ -79,8 +90,11 @@ export function dealTermsFor(person: PersonNumbers, opts: { rehab: number; sqft:
     void _r;
     return rest;
   }
-  const weight = opts.weight ?? scopeWeight(opts.rehab, opts.sqft);
-  const base = termsFromMoney(person.money, { months: o.holdingMonths ?? monthsFor(person.money, weight), house: houseMoney(opts.house), from: person.saved ? "mine" : "typical" });
+  // The months: the caller's, else the person's for the kind of work (the deal finder's repair level, else the
+  // renovation's typical cost a square foot, which the result then says).
+  const rule = o.holdingMonths === undefined && !opts.weight ? monthsRuleFor(person.money, opts.rehab, opts.sqft) : null;
+  const months = o.holdingMonths ?? (opts.weight ? monthsFor(person.money, opts.weight) : rule!.months);
+  const base = termsFromMoney(person.money, { months, house: houseMoney(opts.house), from: person.saved ? "mine" : "typical", ...(rule ? { monthsRule: rule.rule } : {}) });
   return {
     ...base,
     ...(o.hiddenRiskReserve !== undefined ? { hiddenRiskReserve: o.hiddenRiskReserve } : {}),

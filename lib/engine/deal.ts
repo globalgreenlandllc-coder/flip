@@ -10,7 +10,10 @@ interface Costs {
   financing: number;
   closingBuy: number;
   closingSell: number;
+  /** Every cost of the deal: what the resale must pay back. A partner's share is not a cost (`cut`). */
   total: number;
+  /** A partner's share of the profit, taken after the costs (0 without one). */
+  cut: number;
   profit: number;
   /** Every line, when the deal carries itemised terms (DealInputs.money). */
   lines?: MoneyLines;
@@ -32,9 +35,10 @@ function financingFactor(d: DealInputs): number {
  */
 export function costsAt(purchase: number, arv: number, rehab: number, d: DealInputs, sizedOn?: { resale: number; rehab: number }): Costs {
   if (d.money) {
-    const lines = moneyCosts(purchase, arv, rehab, d.holdingMonths, d.money, d.house, sizedOn);
-    // The partner's share is counted with the costs, so profit is always the resale less the total.
-    return { rehab, holding: lines.hold.total, financing: lines.lender.total, closingBuy: lines.buy.total, closingSell: lines.sell.total, total: lines.costs + lines.partner.cut, profit: lines.profit, lines };
+    // The reserve is the flipper's own cash: the loan funds the renovation budget without it.
+    const lines = moneyCosts(purchase, arv, rehab, d.holdingMonths, d.money, d.house, { reserve: d.hiddenRiskReserve, sizedOn });
+    // The partner's share is not a cost: it comes off what the costs leave (profit = resale - total - cut).
+    return { rehab, holding: lines.hold.total, financing: lines.lender.total, closingBuy: lines.buy.total, closingSell: lines.sell.total, total: lines.costs, cut: lines.partner.cut, profit: lines.profit, lines };
   }
   const f = financingFactor(d);
   const holding = d.monthlyHolding * d.holdingMonths;
@@ -42,7 +46,7 @@ export function costsAt(purchase: number, arv: number, rehab: number, d: DealInp
   const closingBuy = d.closingBuyPct * purchase;
   const closingSell = d.closingSellPct * arv;
   const total = purchase + rehab + holding + financing + closingBuy + closingSell;
-  return { rehab, holding, financing, closingBuy, closingSell, total, profit: arv - total };
+  return { rehab, holding, financing, closingBuy, closingSell, total, cut: 0, profit: arv - total };
 }
 
 /** The profit the deal must clear: its dollars, or with itemised terms the greater of them and the share of the resale. */
@@ -59,7 +63,7 @@ export function dealTarget(arv: number, d: DealInputs): number {
  * With itemised terms there is no such formula (money.ts solveOffer): it is found by halving.
  */
 export function maxAllowableOffer(arv: number, rehab: number, d: DealInputs): number {
-  if (d.money) return solveOffer(arv, rehab, d.holdingMonths, d.money, d.house ?? {}, dealTarget(arv, d));
+  if (d.money) return solveOffer(arv, rehab, d.holdingMonths, d.money, d.house ?? {}, dealTarget(arv, d), d.hiddenRiskReserve);
   const f = financingFactor(d);
   const holding = d.monthlyHolding * d.holdingMonths;
   const numerator =
@@ -111,6 +115,10 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
   // prices shown. The verdict itself is decided on the exact figures, as before.
   const offer = wholeOffer(mao);
   const over = Math.round(d.askingPrice) - offer;
+  // No price works when even a price of nothing misses the target: said as how far $0 misses it by, never as a
+  // negative offer.
+  const shortAtZero = mao < 0 ? target - costsAt(0, arv, rehab, d).profit : null;
+  const noPrice = shortAtZero !== null ? `no price works: even at $0 the deal is $${fmt(shortAtZero)} short of the $${fmt(target)} target` : null;
   if (base.profit >= target && worstCaseProfit > 0) {
     verdict = "GO";
     decidingFactor = `${Price} is $${fmt(offer - Math.round(d.askingPrice))} under your max offer and the deal survives resale -10% with rehab +20%.`;
@@ -119,11 +127,15 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
     decidingFactor = `Hits target at base case but loses $${fmt(-worstCaseProfit)} if the resale drops 10% and rehab runs 20% over.`;
   } else if (base.profit > 0) {
     verdict = "TIGHT";
-    decidingFactor = `Profitable but $${fmt(target - base.profit)} short of the $${fmt(target)} target. Offer $${fmt(offer)} or walk.`;
+    decidingFactor = noPrice
+      ? `Profitable but $${fmt(target - base.profit)} short of the $${fmt(target)} target, and ${noPrice}.`
+      : `Profitable but $${fmt(target - base.profit)} short of the $${fmt(target)} target. Offer $${fmt(offer)} or walk.`;
   } else {
     verdict = "PASS";
     // No profit means the price is above the offer: by a dollar at least, as the dollars are shown.
-    decidingFactor = `${Price} is $${fmt(Math.max(1, over))} ABOVE your max offer of $${fmt(offer)}. Projected loss $${fmt(-base.profit)}.`;
+    decidingFactor = noPrice
+      ? `${noPrice[0].toUpperCase()}${noPrice.slice(1)}. Projected loss $${fmt(-base.profit)}.`
+      : `${Price} is $${fmt(Math.max(1, over))} ABOVE your max offer of $${fmt(offer)}. Projected loss $${fmt(-base.profit)}.`;
   }
 
   return {
@@ -137,9 +149,11 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
     closingBuy: base.closingBuy,
     closingSell: base.closingSell,
     totalCost: base.total,
+    ...(base.lines && base.cut > 0 ? { partnerCut: base.cut } : {}),
     profit: base.profit,
     roi,
     maxAllowableOffer: mao,
+    ...(shortAtZero !== null ? { shortAtZero } : {}),
     // The profit the deal must clear (with itemised terms, the greater of the dollars and the share of the resale).
     targetProfit: target,
     askingVsMao: gap,
@@ -155,7 +169,7 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
       closingSellPct: d.closingSellPct,
       // The dollars asked for; `targetProfit` above is what they come to with the share of the resale.
       targetProfit: d.targetProfit,
-      ...(d.money ? { money: d.money, ...(d.house ? { house: d.house } : {}), ...(d.moneyFrom ? { moneyFrom: d.moneyFrom } : {}) } : {}),
+      ...(d.money ? { money: d.money, ...(d.house ? { house: d.house } : {}), ...(d.moneyFrom ? { moneyFrom: d.moneyFrom } : {}), ...(d.monthsRule ? { monthsRule: d.monthsRule } : {}) } : {}),
       ...(d.crew ? { crew: d.crew } : {}),
     },
     ...(base.lines ? { lines: base.lines } : {}),

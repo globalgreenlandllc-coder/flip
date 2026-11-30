@@ -151,9 +151,15 @@ export function evaluate(opts: EvaluateOptions): Report {
   }
 
   narrative.push(
-    `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against ${resaleName} $${fmt(deal.arv)}.`,
+    `Deal: purchase $${fmt(deal.purchasePrice)} + rehab $${fmt(deal.rehabWithReserve)} + holding $${fmt(deal.holdingCost)} + financing $${fmt(deal.financingCost)} + closing $${fmt(deal.closingBuy + deal.closingSell)} = $${fmt(deal.totalCost)} all-in against ${resaleName} $${fmt(deal.arv)}.` +
+      (deal.partnerCut ? ` The partner's ${Math.round((dealInputs.money?.partnerShare ?? 0) * 100)}% of what is left, $${fmt(deal.partnerCut)}, comes off after the costs.` : ""),
   );
-  narrative.push(`Max allowable offer at $${fmt(deal.targetProfit ?? dealInputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`);
+  const target = deal.targetProfit ?? dealInputs.targetProfit;
+  narrative.push(
+    typeof deal.shortAtZero === "number"
+      ? `No price makes the $${fmt(target)} target: even at $0 the deal is $${fmt(deal.shortAtZero)} short of it.`
+      : `Max allowable offer at $${fmt(target)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`,
+  );
 
   return { subject, asOf, arv, rehab, deal, riskFlags, narrative };
 }

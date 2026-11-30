@@ -90,7 +90,7 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       const typed = input.deal.rehab;
       const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
       const crew = person && typed === undefined ? crewOf(person, input.deal) : 0;
-      const terms = person ? dealTermsFor(person, { rehab: typed ?? typical, sqft: subject.sqft, house: { zip: input.address ?? subject.submarket, asOf }, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
+      const terms = person ? dealTermsFor(person, { rehab: typed ?? typical, sqft: subject.sqft, house: { places: [input.address, subject.submarket], asOf }, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
       // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
       const report = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) } });
 

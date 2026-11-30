@@ -101,7 +101,8 @@ function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const rehab = Math.round(strategy.rehab * (crew ? CREW : 1));
   // What a person with no numbers of their own gets (lib/numbers/terms.ts): the typical ones, itemised, or the six
   // rough numbers when that switch is off. The hold is the sample's own for its level of work.
-  const typical = TYPICAL_FOR_EVERYONE ? termsFromMoney(TYPICAL_MONEY, { months: strategy.months, house: { washington: true }, from: "typical" }) : null;
+  // Analysed today: the excise table is the one a sale closing so many months from now would meet.
+  const typical = TYPICAL_FOR_EVERYONE ? termsFromMoney(TYPICAL_MONEY, { months: strategy.months, house: { washington: true, asOf: new Date().toISOString().slice(0, 10) }, from: "typical" }) : null;
   const terms = typical ?? T;
   const inputs: StudioInputs = {
     purchase: price,

@@ -23,6 +23,8 @@ export interface MoneyField {
   auto?: string;
   /** Decimals shown for a percentage. */
   digits?: number;
+  /** RenoFlip's own starting guess, with no source behind it (the months by kind of work): never called "typical". */
+  guess?: true;
 }
 
 export type MoneyGroupId = "pay" | "lender" | "buy" | "sell" | "hold" | "crew";
@@ -95,17 +97,17 @@ export const MONEY_GROUPS: MoneyGroup[] = [
     id: "hold",
     question: "What does a house cost you while you hold it?",
     heading: "While I hold",
-    about: "Paid every month from the purchase to the sale, on top of the loan's interest. The months follow how heavy the work is.",
+    about: "Paid every month from the purchase to the sale, on top of the loan's interest. The months follow how heavy the work is, read off what it costs a square foot; the months below are your own or RenoFlip's starting guess.",
     fields: [
       f("hold.tax", "Property tax, a month", "usdMonth", B.hold.tax, "Leave empty and RenoFlip uses a twelfth of the house's own tax from the county record when it has it.", { auto: "From the county record, else the typical share below" }),
       f("hold.taxShare", "Property tax where there is no record, a year", "pct", B.hold.taxShare, "A typical year's property tax as a share of the price, used only when the record gives no tax for the house.", { digits: 2 }),
       f("hold.insurance", "Insurance, a month", "usdMonth", B.hold.insurance, "Vacant-house or builder's-risk insurance. Typical: $80 to $200."),
       f("hold.utilities", "Utilities, a month", "usdMonth", B.hold.utilities, "Power, water, heat, yard care. Typical: $125 to $440."),
       f("hold.hoa", "HOA dues, a month", "usdMonth", B.hold.hoa, "Used when the listing states none. When it states them, the listing's own dues are used."),
-      f("months.cosmetic", "Months for cosmetic work", "months", B.months.cosmetic, "From buying to the sale closing, for paint, floors and fixtures."),
-      f("months.ready", "Months for a market-ready remodel", "months", B.months.ready, "From buying to the sale closing, for a kitchen, baths and the like."),
-      f("months.heavy", "Months for a heavy remodel", "months", B.months.heavy, "From buying to the sale closing, for a house that needs most things."),
-      f("months.sell", "Of those, months on the market", "months", B.months.sell, "The part of the months above the finished house is for sale and closing."),
+      f("months.cosmetic", "Months for cosmetic work", "months", B.months.cosmetic, "From buying to the sale closing, for paint, floors and fixtures. RenoFlip's starting guess, not a measured figure: put your own.", { guess: true }),
+      f("months.ready", "Months for a market-ready remodel", "months", B.months.ready, "From buying to the sale closing, for a kitchen, baths and the like. A starting guess: put your own.", { guess: true }),
+      f("months.heavy", "Months for a heavy remodel", "months", B.months.heavy, "From buying to the sale closing, for a house that needs most things. A starting guess: put your own.", { guess: true }),
+      f("months.sell", "Of those, months on the market", "months", B.months.sell, "The part of the months above the finished house is for sale and closing. A starting guess: put your own.", { guess: true }),
     ],
   },
   {

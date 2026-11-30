@@ -115,6 +115,17 @@ test("a stored document opens as the person's numbers; a broken one as the typic
   assert.equal(older.money.lender.rate, 0.4);
   assert.equal(older.money.sell.commission, TYPICAL_MONEY.sell.commission);
   assert.equal("hobby" in older.money, false);
+  // A document of a version this one does not know is not read as version 1: the typical numbers stand in, and it is said in the log.
+  const quiet = console.error;
+  const said: unknown[] = [];
+  console.error = (...a: unknown[]) => void said.push(a);
+  try {
+    assert.equal(personFromStored(JSON.stringify({ ...TYPICAL_MONEY, v: 2, lender: { ...TYPICAL_MONEY.lender, rate: 0.05 } })), TYPICAL_NUMBERS);
+    assert.equal(personFromStored(JSON.stringify({ pay: "cash" })), TYPICAL_NUMBERS);
+  } finally {
+    console.error = quiet;
+  }
+  assert.equal(said.length, 2);
 });
 
 test("a person's numbers are read and written under their own id, and no other", async () => {
@@ -178,19 +189,25 @@ test("the API: signed out is turned away; a person reads, saves and resets their
 });
 
 test("what a house says about its costs is kept in the shape a deal keeps", () => {
-  assert.deepEqual(houseMoney({ zip: "4803 College Ave, Everett, WA 98203", asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 }), { washington: true, asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 });
-  assert.deepEqual(houseMoney({ zip: "97201", taxAnnual: 0, hoaMonthly: null }), { washington: false });
-  assert.deepEqual(houseMoney({ zip: "zip not on record" }), {});
-  assert.deepEqual(houseMoney({ zip: "98101", taxAnnual: 5_000, taxSource: "listing" }), { washington: true, taxAnnual: 5_000, taxSource: "listing" });
+  assert.deepEqual(houseMoney({ places: ["4803 College Ave, Everett, WA 98203"], asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 }), { washington: true, asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 });
+  assert.deepEqual(houseMoney({ places: ["97201"], taxAnnual: 0, hoaMonthly: null }), { washington: false });
+  assert.deepEqual(houseMoney({ places: ["zip not on record"] }), {});
+  // The first place that says for certain decides; an address with no zip code says by its state.
+  assert.deepEqual(houseMoney({ places: ["12345 NE 85th St, Kirkland, WA", "98033"] }), { washington: true });
+  assert.deepEqual(houseMoney({ places: ["16404 SE 260th St, Covington WA", undefined, "zip not on record"] }), { washington: true });
+  assert.deepEqual(houseMoney({ places: ["12345 NE 85th St, Kirkland", null, "98033"] }), { washington: true });
+  assert.deepEqual(houseMoney({ places: ["98765 Some Rd, Somewhere", null, "zip not on record"] }), {}, "nothing certain: the person's own setting decides");
+  assert.deepEqual(houseMoney({ places: ["98101"], taxAnnual: 5_000, taxSource: "listing" }), { washington: true, taxAnnual: 5_000, taxSource: "listing" });
 });
 
 test("a new deal gets the person's own numbers, itemised, with the months that fit the work", () => {
   const person = saved((m) => ((m.lender.rate = 0.09), (m.target.dollars = 45_000), (m.reserve = 0.1), (m.months.heavy = 9)));
-  const house = { zip: "98203", asOf: "2026-11-30" };
+  const house = { places: ["98203"], asOf: "2026-11-30" };
   const light = dealTermsFor(person, { rehab: 25 * 1_800, sqft: 1_800, house });
   assert.equal(light.money?.lender.rate, 0.09);
   assert.equal(light.moneyFrom, "mine");
   assert.equal(light.holdingMonths, 3);
+  assert.deepEqual(light.monthsRule, { weight: "cosmetic", perSqft: 25 }, "the months from the rule are said with it");
   assert.equal(light.targetProfit, 45_000);
   assert.equal(light.hiddenRiskReserve, 0.1);
   assert.deepEqual(light.house, { washington: true, asOf: "2026-11-30" });
@@ -201,6 +218,8 @@ test("a new deal gets the person's own numbers, itemised, with the months that f
   // What a caller sends for this one deal stands over the person's.
   const over = dealTermsFor(person, { rehab: 25 * 1_800, sqft: 1_800, house, overrides: { holdingMonths: 8, targetProfit: 70_000, hiddenRiskReserve: 0.2 } });
   assert.equal(over.holdingMonths, 8);
+  assert.equal(over.monthsRule, undefined, "months the caller gave are not the rule's");
+  assert.equal(dealTermsFor(person, { rehab: 0, sqft: 1_800, house, weight: "heavy" }).monthsRule, undefined, "the deal finder's months come from its repair level, not the rule");
   assert.equal(over.targetProfit, 70_000);
   assert.equal(over.hiddenRiskReserve, 0.2);
   assert.ok(over.money);
@@ -210,7 +229,7 @@ test("a caller who sends the old rough terms is answered with the old model, exa
   const person = saved();
   for (const overrides of [{ financing: { rate: 0.12 } }, { closingBuyPct: 0.02 }, { closingSellPct: 0.06 }, { monthlyHolding: 900 }]) {
     assert.equal(sentRoughTerms(overrides), true);
-    const t = dealTermsFor(person, { rehab: 50_000, sqft: 1_800, house: { zip: "98203" }, overrides });
+    const t = dealTermsFor(person, { rehab: 50_000, sqft: 1_800, house: { places: ["98203"] }, overrides });
     assert.equal(t.money, undefined);
     assert.equal(t.holdingMonths, DEFAULT_DEAL_TERMS.holdingMonths);
     assert.equal(crewOf(saved((m) => (m.crew = 0.15)), overrides), 0);
@@ -221,7 +240,7 @@ test("a caller who sends the old rough terms is answered with the old model, exa
 });
 
 test("a person who has saved nothing gets the typical numbers or the rough ones, by the one switch", () => {
-  const t = dealTermsFor(TYPICAL_NUMBERS, { rehab: 45 * 1_800, sqft: 1_800, house: { zip: "98203" } });
+  const t = dealTermsFor(TYPICAL_NUMBERS, { rehab: 45 * 1_800, sqft: 1_800, house: { places: ["98203"] } });
   assert.equal(usesMoney(TYPICAL_NUMBERS), TYPICAL_FOR_EVERYONE);
   if (TYPICAL_FOR_EVERYONE) {
     assert.deepEqual(t.money, TYPICAL_MONEY);

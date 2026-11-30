@@ -1,5 +1,5 @@
 import type { GateReason, PropertyFacts, Report, RiskFlag } from "@/lib/engine/types";
-import { MoneyLinesTable } from "@/components/numbers/lines-table";
+import { MoneyCostLines, MoneyPaidFor, PartnerLine } from "@/components/numbers/lines-table";
 import { resaleWords } from "./resale";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectKey, SubjectSources } from "@/lib/listing/subject";
@@ -336,9 +336,10 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
         <Row k="Purchase price" v={money(deal.purchasePrice)} />
         <Row k="Renovation, with a reserve" v={money(deal.rehabWithReserve)} />
         {deal.lines ? (
-          // Worked out line by line from the person's numbers (lib/engine/money.ts): every line is shown.
+          // Worked out line by line from the person's numbers (lib/engine/money.ts): every cost is shown, and the
+          // groups with the price and the renovation add up to the total project cost below.
           <div className="my-2 rounded-[12px] border border-ink-200 px-4 py-1" data-deal-table-lines>
-            <MoneyLinesTable lines={deal.lines} />
+            <MoneyCostLines lines={deal.lines} />
           </div>
         ) : (
           <>
@@ -350,6 +351,8 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
         <div className="my-2 border-t border-ink-200" />
         <Row k="Total project cost" v={money(deal.totalCost)} bold />
         <Row k={resaleWords(deal).label} v={money(deal.arv)} />
+        {/* A partner's share is not a cost: it comes off what the costs leave, on a line of its own. */}
+        {deal.lines && <PartnerLine lines={deal.lines} />}
         <div className={`mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 ${TONE[toneOf(dealStanding(deal))].soft}`} data-deal-table-profit data-tone={toneOf(dealStanding(deal))}>
           <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink-900">
             Profit at this price
@@ -371,6 +374,11 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
           ))}
         </div>
         <p className="mt-3 text-xs text-ink-500">Estimates before income tax. The reserve covers what photos cannot show.</p>
+        {deal.lines && (
+          <div className="mt-4 rounded-[12px] border border-ink-200 px-4 py-2" data-deal-table-paid>
+            <MoneyPaidFor lines={deal.lines} />
+          </div>
+        )}
       </div>
     </Block>
   );

@@ -145,7 +145,8 @@ export function cleanAdvisor(base: AdvisorBase, s: AdvisorState): AdvisorState {
     .map((c) => ({ ...c, cost: clamp(c.cost, ADVISOR_BOUNDS.cost) }))
     .filter((c) => (seen.has(`${c.key}:${c.action}`) ? false : (seen.add(`${c.key}:${c.action}`), true)));
   const resale = s.resale.basis === "analysis" ? { basis: "analysis" as const, value: base.resale } : { basis: s.resale.basis, value: clamp(s.resale.value, ADVISOR_BOUNDS.resale) };
-  return { choices, costs, crewPct: clamp(s.crewPct, ADVISOR_BOUNDS.crewPct), resale, reviewOpen: !!s.reviewOpen };
+  // A crew share that is not a number is typical prices (0), never the bottom of the range (50% dearer).
+  return { choices, costs, crewPct: Number.isFinite(s.crewPct) ? clamp(s.crewPct, ADVISOR_BOUNDS.crewPct) : 0, resale, reviewOpen: !!s.reviewOpen };
 }
 
 /** Two states that work out the same deal. */

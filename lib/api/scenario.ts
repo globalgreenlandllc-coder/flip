@@ -60,8 +60,10 @@ const field = (k: StudioNumber) =>
 
 /**
  * The plain numbers, and with them the itemised money of a deal worked out that way (lib/engine/money.ts), held to
- * the same bounds as My numbers. What the house says about its costs is never taken from the browser: whatever is
- * sent as `house` is dropped and the deal's own put in its place (heldInputs).
+ * the same bounds as My numbers, and whose numbers they are (a label). What is sent as `house` is dropped: the house's
+ * facts are the ones in the deal's own terms, or for a deal that kept none, what its report says (heldInputs). For a
+ * deal saved for the first time, that report came from the browser with the rest of the result (saveDeal), and is
+ * held to the shape of a report there; for a saved deal it is the one stored.
  */
 export const scenarioInputs = z.strictObject({
   ...(Object.fromEntries(STUDIO_KEYS.map((k) => [k, field(k)])) as Record<StudioNumber, z.ZodNumber>),
@@ -69,6 +71,8 @@ export const scenarioInputs = z.strictObject({
   house: z.unknown().optional(),
   // The screen's rule for the months (they follow the scope): never used here, the months sent are taken as they are.
   follow: z.unknown().optional(),
+  // Whose the itemised numbers are: a label of the person's own scenario on their own deal; it changes no number.
+  moneyFrom: z.enum(["mine", "typical"]).optional(),
 });
 
 /**

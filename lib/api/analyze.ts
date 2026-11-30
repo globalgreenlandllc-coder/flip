@@ -387,7 +387,8 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const taxListed = listing?.facts?.taxAnnual;
     const hoaListed = listing?.facts?.hoaMonthly;
     const house: HouseFacts = {
-      zip: address ?? subject.submarket,
+      // Where it is, best first: the listing's address, the record's, the zip code (money.ts washingtonOf).
+      places: [address, data.source?.record.address, subject.submarket],
       asOf,
       ...(taxOnRecord
         ? { taxAnnual: taxOnRecord.total, taxYear: taxOnRecord.year, taxSource: "record" as const }

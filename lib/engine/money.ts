@@ -94,7 +94,7 @@ export interface MoneyTerms {
 
 /** What a house itself says about its costs. Kept with the deal's terms (DealInputs.house) so it works out the same again. */
 export interface HouseMoney {
-  /** The house is in Washington (its zip code says so). Absent: not known, the person's own setting decides. */
+  /** The house is in Washington (its address's state, or its zip code, says so). Absent: not known, the person's own setting decides. */
   washington?: boolean;
   /** The day the deal was analysed (YYYY-MM-DD). The resale is taken to close that day plus the months held, and the excise tax table of the closing day applies. */
   asOf?: string;
@@ -244,6 +244,14 @@ export function sameMoney(a: MoneyTerms | undefined, b: MoneyTerms | undefined):
   return x.every((v, i) => (typeof v === "number" && typeof y[i] === "number" ? Math.abs(v - (y[i] as number)) < (Math.abs(v) >= 1 ? 0.005 : 0.000_05) : v === y[i]));
 }
 
+/**
+ * The numbers with a new way of paying. A partner's cash with no share of the profit would be all cash under another
+ * name, so choosing it starts the share at half, the split most often talked of (the person changes it).
+ */
+export function withPay(m: MoneyTerms, pay: PayKind): MoneyTerms {
+  return { ...m, pay, ...(pay === "partner" && m.partnerShare === 0 ? { partnerShare: 0.5 } : {}) };
+}
+
 /** True when the way the flip is paid for has a loan. */
 export const hasLoan = (m: MoneyTerms): boolean => m.pay === "lender" || m.pay === "private";
 
@@ -253,8 +261,8 @@ export const hasLoan = (m: MoneyTerms): boolean => m.pay === "lender" || m.pay =
  * up to $500,000; the rise above that is an extrapolation. A ballpark to confirm with an escrow company.
  */
 export function typicalEscrowHalf(price: number): number {
-  if (!(price > 0)) return 0;
-  return 1_200 + Math.max(0, price - 500_000) * 0.000_75;
+  // A closing has a fee whatever the price: the same $1,200 from a price of nothing, so the profit has no jump at $0.
+  return 1_200 + Math.max(0, (Number.isFinite(price) ? price : 0) - 500_000) * 0.000_75;
 }
 
 /**
@@ -267,11 +275,17 @@ export const WA_EXCISE_TABLES: { from: string; label: string; bands: { upTo: num
   { from: "2027-01-01", label: "the table in force from January 1, 2027", bands: [{ upTo: 551_000, rate: 0.011 }, { upTo: 1_551_000, rate: 0.0128 }, { upTo: 3_051_000, rate: 0.0275 }, { upTo: Infinity, rate: 0.03 }] },
 ];
 
-/** The day a resale closes: the day of the analysis plus the months held (YYYY-MM-DD). */
-export function closingDay(asOf: string, months: number): string {
-  const d = new Date(asOf.slice(0, 10) + "T00:00:00Z");
-  if (Number.isNaN(d.getTime())) return asOf.slice(0, 10);
-  d.setUTCMonth(d.getUTCMonth() + Math.round(months));
+/** A day as YYYY-MM-DD, when the text is one; today's (UTC) when it is not. */
+export function dayOr(today: Date, text: string | null | undefined): string {
+  const iso = typeof text === "string" && /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
+  const d = new Date(`${iso}T00:00:00Z`);
+  return iso && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : today.toISOString().slice(0, 10);
+}
+
+/** The day a resale closes: the day of the analysis plus the months held (YYYY-MM-DD). A day that cannot be read is today. */
+export function closingDay(asOf: string, months: number, today: Date = new Date()): string {
+  const d = new Date(`${dayOr(today, asOf)}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + Math.round(Number.isFinite(months) ? months : 0));
   return d.toISOString().slice(0, 10);
 }
 
@@ -295,19 +309,50 @@ export function washingtonExcise(price: number, closing?: string): number {
   return tax;
 }
 
+/** The fifty states, the District and the territories, by their two-letter codes: the codes an address can end in. */
+const STATE_CODES = new Set(
+  "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR VI GU AS MP".split(" "),
+);
+/** The states' names, for an address that writes its state out. Only whether it is Washington matters. */
+const STATE_NAMES = /\b(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)\s*$/i;
+
 /**
- * Whether a place is in Washington: an address that ends in a state and a zip code says so by its state ("…, WA
- * 98203"); a zip code alone by its range (Washington's run from 98001 to 99403). Undefined when it says neither.
+ * Whether one place is in Washington, when it says so for certain; undefined when it does not.
+ *  - Its state, where the text ends in one: a two-letter code or a state's name, with or without a zip code after it
+ *    ("…, Kirkland, WA", "…, Covington WA 98042", "…, Kirkland, Washington"). Any other state: not Washington.
+ *  - Else a zip code, only when it is the text's last word ("98203", "… 98402-1234"): Washington's run from 98001 to
+ *    99403. A five-digit number anywhere else (a house number such as 12345, a street such as 16404 SE…) is not one.
  */
 export function isWashingtonZip(place: string | null | undefined): boolean | undefined {
   if (typeof place !== "string") return undefined;
-  const state = place.match(/\b([A-Za-z]{2})\.?,?\s+\d{5}(?:-\d{4})?\s*$/);
-  if (state) return state[1].toUpperCase() === "WA";
-  // The last five-digit number: in an address the zip code comes after the house number, which may have five digits too.
-  const all = place.match(/\b\d{5}\b/g);
-  if (!all) return undefined;
-  const n = Number(all[all.length - 1]);
-  return n >= 98_001 && n <= 99_403;
+  const text = place.trim().replace(/[.,;]+$/, "");
+  if (!text) return undefined;
+  const zipAtEnd = /(?:^|[\s,])(\d{5})(?:-\d{4})?$/.exec(text);
+  const beforeZip = zipAtEnd ? text.slice(0, zipAtEnd.index).trim().replace(/[.,]+$/, "") : text;
+  // The word before the zip code (or the last word), when it is a state's code.
+  const code = /(?:^|[\s,])([A-Za-z]{2})\.?$/.exec(beforeZip);
+  if (code && STATE_CODES.has(code[1].toUpperCase())) return code[1].toUpperCase() === "WA";
+  const name = STATE_NAMES.exec(beforeZip);
+  // A state's name is the state only after a comma or as the text's own end ("…, Kirkland, Washington"); "Washington"
+  // alone is also a street's or a city's name, so a bare one with nothing before it is not read as the state.
+  if (name && /,\s*$/.test(beforeZip.slice(0, name.index)) && !/^washington$/i.test(text)) return name[1].toLowerCase() === "washington";
+  if (zipAtEnd) {
+    const n = Number(zipAtEnd[1]);
+    return n >= 98_001 && n <= 99_403;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a house is in Washington, from the first of its places that says so for certain (its address, then its
+ * record's, then its zip code). Undefined when none does: then the person's own "where I flip" decides, never a guess.
+ */
+export function washingtonOf(...places: (string | null | undefined)[]): boolean | undefined {
+  for (const p of places) {
+    const w = isWashingtonZip(p);
+    if (w !== undefined) return w;
+  }
+  return undefined;
 }
 
 /** How heavy a renovation is, for the months it takes. */
@@ -330,6 +375,24 @@ export function scopeWeight(rehab: number, sqft: number | null | undefined): Sco
 
 export const monthsFor = (m: MoneyTerms, weight: ScopeWeight): number => m.months[weight];
 
+/**
+ * Where a deal's months came from, when they came from the rule rather than from the person: how heavy the work is,
+ * read off its typical cost a square foot, and the person's months for that kind of work. Kept with the deal's terms
+ * so the result can say so ("3 months: cosmetic work by its cost a square foot").
+ */
+export interface MonthsRule {
+  weight: ScopeWeight;
+  /** The renovation's typical cost a square foot the weight was read from; null when the house's size is not known. */
+  perSqft: number | null;
+}
+
+/** The rule's months and how they were found, for a renovation and a house's size. */
+export function monthsRuleFor(m: MoneyTerms, rehab: number, sqft: number | null | undefined): { months: number; rule: MonthsRule } {
+  const weight = scopeWeight(rehab, sqft);
+  const perSqft = typeof sqft === "number" && sqft > 0 && Number.isFinite(rehab) ? rehab / sqft : null;
+  return { months: monthsFor(m, weight), rule: { weight, perSqft } };
+}
+
 /** The profit a deal must clear: the greater of the dollars and the share of the resale. */
 export function targetFor(dollars: number, m: MoneyTerms | undefined, resale: number): number {
   const share = m && m.target.share > 0 && Number.isFinite(resale) ? m.target.share * resale : 0;
@@ -338,6 +401,8 @@ export function targetFor(dollars: number, m: MoneyTerms | undefined, resale: nu
 
 /** Every line of a deal's money, as worked out. */
 export interface MoneyLines {
+  /** How the flip is paid for (MoneyTerms.pay). */
+  pay: PayKind;
   loan: {
     amount: number;
     /** The part of the loan that pays for the house, and the part that pays for the work. */
@@ -350,6 +415,9 @@ export interface MoneyLines {
     binding: "cost" | "resale" | "none";
     /** The price less the loan's purchase part: the cash down on the house. */
     downPayment: number;
+    /** The renovation budget the loan was sized on (the reserve left out), and the reserve: never lent, the flipper's own cash. */
+    budget: number;
+    reserve: number;
   };
   lender: { interest: number; points: number; flatFees: number; drawFees: number; total: number };
   buy: { escrow: number; escrowTypical: boolean; title: number; other: number; total: number };
@@ -377,10 +445,11 @@ export interface MoneyLines {
     total: number;
   };
   partner: { share: number; cut: number; before: number };
-  /** Every cost paid before the sale, less the loan. */
+  /** Every cost paid before the sale, less the loan: the person's own cash, or with a partner's cash, the partner's. */
   cashNeeded: number;
-  /** The total of every cost but the partner's share, and the profit after it. */
+  /** Every cost of the deal (the price, the work and its reserve, the lender, buying, holding, selling): what the resale must pay back. */
   costs: number;
+  /** What is left after the costs and the partner's share. */
   profit: number;
 }
 
@@ -396,13 +465,18 @@ export function drawnInterest(purchasePart: number, rehabPart: number, rate: num
 }
 
 /**
- * A deal's money at a price. `sizedOn`: the resale and the renovation the loan was sized on, when the sale or the work
- * is being stressed (a house that sells for 10% less was still lent against the value expected, and a renovation that
+ * A deal's money at a price. `rehab` is the renovation with its reserve, as a deal carries it. `opts.reserve`: the
+ * reserve's share (0.12): a lender funds the renovation budget, never the reserve, which is the flipper's own cushion.
+ * `opts.sizedOn`: the resale and the renovation (with its reserve) the loan was sized on, when the sale or the work is
+ * being stressed (a house that sells for 10% less was still lent against the value expected, and a renovation that
  * runs 20% over is not lent more for).
  */
-export function moneyCosts(purchase: number, resale: number, rehab: number, months: number, m: MoneyTerms, house: HouseMoney = {}, sizedOn?: { resale: number; rehab: number }): MoneyLines {
+export function moneyCosts(purchase: number, resale: number, rehab: number, months: number, m: MoneyTerms, house: HouseMoney = {}, opts: { reserve?: number; sizedOn?: { resale: number; rehab: number } } = {}): MoneyLines {
+  const sizedOn = opts.sizedOn;
+  const reserveShare = typeof opts.reserve === "number" && Number.isFinite(opts.reserve) && opts.reserve > -1 ? opts.reserve : 0;
   const lentResale = sizedOn ? sizedOn.resale : resale;
-  const lentRehab = sizedOn ? sizedOn.rehab : rehab;
+  // The budget the loan funds: the renovation the deal expected, its reserve left out.
+  const lentRehab = (sizedOn ? sizedOn.rehab : rehab) / (1 + reserveShare);
   const byCost = m.lender.purchaseShare * purchase + m.lender.rehabShare * lentRehab;
   const byResale = m.lender.resaleCap * lentResale;
   const amount = hasLoan(m) ? Math.max(0, Math.min(byCost, byResale)) : 0;
@@ -456,8 +530,10 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
   const costs = purchase + rehab + buy.total + lender.total + holding.total + sell.total;
   const before = resale - costs;
   const cut = before > 0 ? before * m.partnerShare : 0;
+  const budget = rehab / (1 + reserveShare);
   return {
-    loan: { amount, purchasePart, rehabPart, byCost, byResale, binding: amount <= 0 ? "none" : byResale < byCost ? "resale" : "cost", downPayment: purchase - purchasePart },
+    pay: m.pay,
+    loan: { amount, purchasePart, rehabPart, byCost, byResale, binding: amount <= 0 ? "none" : byResale < byCost ? "resale" : "cost", downPayment: purchase - purchasePart, budget, reserve: rehab - budget },
     lender,
     buy,
     sell,
@@ -475,8 +551,8 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
  * (the profit only falls as the price rises), to well under a cent. When even a price of nothing misses the target,
  * the answer is how far it misses by, below zero (the screens say "None").
  */
-export function solveOffer(resale: number, rehab: number, months: number, m: MoneyTerms, house: HouseMoney, target: number): number {
-  const profitAt = (p: number) => moneyCosts(p, resale, rehab, months, m, house).profit;
+export function solveOffer(resale: number, rehab: number, months: number, m: MoneyTerms, house: HouseMoney, target: number, reserve = 0): number {
+  const profitAt = (p: number) => moneyCosts(p, resale, rehab, months, m, house, { reserve }).profit;
   const atNothing = profitAt(0) - target;
   if (!Number.isFinite(atNothing)) return NaN;
   if (atNothing < 0) return atNothing;
@@ -512,7 +588,7 @@ export function moneySummary(m: MoneyTerms): string[] {
  * terms themselves, and what the house says. The six rough numbers of the old model are filled in as mirrors (they
  * are part of the terms' shape and of a saved scenario), and count for nothing while `money` is there.
  */
-export function termsFromMoney(m: MoneyTerms, opts: { months: number; house?: HouseMoney; from: "mine" | "typical" }): {
+export function termsFromMoney(m: MoneyTerms, opts: { months: number; house?: HouseMoney; from: "mine" | "typical"; monthsRule?: MonthsRule }): {
   hiddenRiskReserve: number;
   holdingMonths: number;
   monthlyHolding: number;
@@ -523,6 +599,7 @@ export function termsFromMoney(m: MoneyTerms, opts: { months: number; house?: Ho
   money: MoneyTerms;
   house?: HouseMoney;
   moneyFrom: "mine" | "typical";
+  monthsRule?: MonthsRule;
 } {
   const loan = hasLoan(m);
   return {
@@ -536,5 +613,6 @@ export function termsFromMoney(m: MoneyTerms, opts: { months: number; house?: Ho
     money: m,
     ...(opts.house ? { house: opts.house } : {}),
     moneyFrom: opts.from,
+    ...(opts.monthsRule ? { monthsRule: opts.monthsRule } : {}),
   };
 }

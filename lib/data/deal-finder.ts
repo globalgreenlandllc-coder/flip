@@ -163,10 +163,10 @@ const REPAIR_WEIGHT: Record<DealSearch["repair"], ScopeWeight> = { light: "cosme
  * repair level, the house's state by its zip code, its tax from the record when a closer look read it), or the rough
  * ones. `crew`: the person's crew against typical prices.
  */
-function screenTerms(person: PersonNumbers | null, search: DealSearch, home: { zip: string | null; sqft: number | null; propertyTax?: { year: number; total: number } | null }, asOf: string): { terms: Omit<DealInputs, "askingPrice" | "rehab">; crew: number } {
+function screenTerms(person: PersonNumbers | null, search: DealSearch, home: { address: string | null; zip: string | null; sqft: number | null; propertyTax?: { year: number; total: number } | null }, asOf: string): { terms: Omit<DealInputs, "askingPrice" | "rehab">; crew: number } {
   if (!person) return { terms: { ...DEFAULT_DEAL_TERMS, targetProfit: search.targetProfit }, crew: 0 };
   const tax = home.propertyTax;
-  const terms = dealTermsFor(person, { rehab: 0, sqft: home.sqft, weight: REPAIR_WEIGHT[search.repair], house: { zip: home.zip, asOf, ...(tax ? { taxAnnual: tax.total, taxYear: tax.year } : {}) }, overrides: { targetProfit: search.targetProfit } });
+  const terms = dealTermsFor(person, { rehab: 0, sqft: home.sqft, weight: REPAIR_WEIGHT[search.repair], house: { places: [home.address, home.zip], asOf, ...(tax ? { taxAnnual: tax.total, taxYear: tax.year } : {}) }, overrides: { targetProfit: search.targetProfit } });
   return { terms, crew: crewOf(person) };
 }
 
@@ -359,7 +359,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const own = addressKey(listing.address);
       const comps = near(listing.lat, listing.lng).filter((s) => s.id !== listing.id && keyOf(s) !== own);
       const subject: PropertyFacts = { id: listing.id, lat: listing.lat, lng: listing.lng, submarket: listing.zip ?? "zip not on record", sqft: listing.sqft, lotSqft: listing.lotSqft, beds: listing.beds, baths: listing.baths, yearBuilt: listing.yearBuilt, garage: null, condition };
-      const { terms, crew } = screenTerms(person, search, { zip: listing.zip, sqft: listing.sqft }, asOf);
+      const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: listing.sqft }, asOf);
       const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: REAL_SALES_CONFIG, tiers, terms, crew });
       let why: string | undefined;
       if (screen.heat === "unknown") {
@@ -465,7 +465,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
         home.checked = { status: "demo", message: data.fallback?.message ?? "Real sold prices could not be had for this home." };
         continue;
       }
-      const { terms, crew } = screenTerms(person, search, { zip: listing.zip, sqft: data.facts.sqft, propertyTax: data.source.record.propertyTax }, found.asOf);
+      const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: data.facts.sqft, propertyTax: data.source.record.propertyTax }, found.asOf);
       const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: data.config, tiers: data.tiers, terms, crew, withComps: true });
       home.checked = { status: "ok", screen, source: data.source };
     }

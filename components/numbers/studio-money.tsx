@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { hasLoan, moneySummary, sameMoney, type HouseMoney, type MoneyTerms } from "@/lib/engine/money";
+import { hasLoan, moneySummary, sameMoney, withPay, type HouseMoney, type MoneyTerms } from "@/lib/engine/money";
 import { MONEY_GROUPS, fieldOf } from "@/lib/numbers/fields";
 import { InterestChoice, MoneyGroupFields, MoneyInput, PayChoice } from "./money-fields";
 import { useMyNumbers } from "./use-my-numbers";
@@ -10,13 +10,13 @@ const group = (id: string) => MONEY_GROUPS.find((g) => g.id === id)!;
 /** The person's own settings that are not one deal's to change here: the months by kind of work, the crew (it is in the renovation budget), and the two the editor shows on top. */
 const NOT_HERE = ["months.cosmetic", "months.ready", "months.heavy", "months.sell", "crew", "target.dollars", "reserve"];
 
-/** In one line, whose numbers a deal was worked out with, and where to change them for good. */
-export function NumbersLine({ money, from, changed }: { money: MoneyTerms; from: "mine" | "typical" | null; changed: boolean }) {
+/** In one line, whose numbers a deal is worked out with (lib/engine/studio.ts moneyWhose), and where to change them for good. */
+export function NumbersLine({ money, whose }: { money: MoneyTerms; whose: "mine" | "typical" | "deal" }) {
   return (
-    <p className="text-xs leading-relaxed text-ink-500" data-lab-numbers data-numbers-from={changed ? "deal" : (from ?? "typical")}>
-      <span className="font-semibold text-ink-700">{changed ? "Changed for this deal" : from === "mine" ? "Worked out with your numbers" : "Worked out with typical numbers"}:</span> {moneySummary(money).join(" · ")}.{" "}
+    <p className="text-xs leading-relaxed text-ink-500" data-lab-numbers data-numbers-from={whose}>
+      <span className="font-semibold text-ink-700">{whose === "deal" ? "Changed for this deal" : whose === "mine" ? "Worked out with your numbers" : "Worked out with typical numbers"}:</span> {moneySummary(money).join(" · ")}.{" "}
       <Link href="/app/numbers" className="font-semibold text-ink-700 underline underline-offset-2">
-        {from === "mine" ? "My numbers" : "Set your own in My numbers"}
+        {whose === "typical" ? "Set your own in My numbers" : "My numbers"}
       </Link>
     </p>
   );
@@ -29,7 +29,7 @@ export function NumbersLine({ money, from, changed }: { money: MoneyTerms; from:
  * changes the screen only; the deal is saved again when the person saves it.
  * `showing`: the numbers on the screen. `dealt`: the numbers the deal itself was worked out with.
  */
-export function TakeMine({ showing, dealt, onTake, rough }: { showing: MoneyTerms | undefined; dealt: MoneyTerms | undefined; onTake: (mine: MoneyTerms) => void; rough: boolean }) {
+export function TakeMine({ showing, dealt, onTake, rough }: { showing: MoneyTerms | undefined; dealt: MoneyTerms | undefined; onTake: (mine: MoneyTerms, from: "mine" | "typical") => void; rough: boolean }) {
   const mine = useMyNumbers();
   if (!mine) return null;
   if (showing && sameMoney(showing, mine.money)) return null;
@@ -44,7 +44,7 @@ export function TakeMine({ showing, dealt, onTake, rough }: { showing: MoneyTerm
           : "Your numbers in My numbers are not the ones this deal is showing."}{" "}
         Working it again changes this screen only; a saved deal changes when you save it.
       </p>
-      <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => onTake(mine.money)} data-take-mine-button>
+      <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => onTake(mine.money, mine.saved ? "mine" : "typical")} data-take-mine-button>
         Work it again with {mine.saved ? "my current numbers" : "the typical numbers, line by line"}
       </button>
     </div>
@@ -90,7 +90,7 @@ export function StudioMoney({
 
       <div data-studio-money-part="pay">
         <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">How this deal is paid for</p>
-        <PayChoice name="studio-pay" value={money.pay} onChange={(pay) => onMoney({ ...money, pay })} />
+        <PayChoice name="studio-pay" value={money.pay} onChange={(pay) => onMoney(withPay(money, pay))} />
         <div className="mt-4">
           <MoneyGroupFields group={group("pay")} value={money} onChange={onMoney} idPrefix="studio" compact {...marks} />
         </div>

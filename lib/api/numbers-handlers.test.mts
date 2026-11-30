@@ -16,7 +16,8 @@ import { SUBJECT_ADDRESS, TODAY, fakeRentcast, listing, record, soldHomes, subje
 import { DEFAULT_DEAL_TERMS } from "../engine/index.ts";
 import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, moneyCosts, type MoneyTerms } from "../engine/money.ts";
 import { advisorBase, advisorLive, applyWholeScope, approachChoices, approaches, defaultAdvisor, followedWeight, highestProfit, scopeCost, scopeInputs } from "../engine/advisor.ts";
-import { liveNumbers, studioBase } from "../engine/studio.ts";
+import { liveNumbers, liveReport, moneyWhose, studioBase, withMoney } from "../engine/studio.ts";
+import { buildDealExport } from "./deal-export.ts";
 import type { RenovationPlan } from "../engine/renovation.ts";
 import type { Report } from "../engine/types.ts";
 import { DEFAULT_LIMITS, MemoryUsageStore } from "../usage/limits.ts";
@@ -104,7 +105,7 @@ test("analyze: with a person's numbers the deal is worked out from them, line by
   assert.equal(deal.lines!.sell.excise.washington, true);
   assert.equal(deal.terms?.house?.asOf, "2026-11-10");
   // The lines are the engine's own for those terms.
-  const again = moneyCosts(deal.purchasePrice, deal.arv, deal.rehabWithReserve, deal.terms!.holdingMonths, person.money, deal.terms!.house);
+  const again = moneyCosts(deal.purchasePrice, deal.arv, deal.rehabWithReserve, deal.terms!.holdingMonths, person.money, deal.terms!.house, { reserve: deal.terms!.hiddenRiskReserve });
   near(again.profit, deal.profit);
   // And Deal Studio opens on them and gets the same deal back.
   const base = studioBase(res.body.report);
@@ -337,5 +338,74 @@ test("the months follow the renovation scope, the same on a card, in the search 
     const ra = advisorBase(rough.body.report, rough.body.plan, rb);
     assert.ok(ra.ok);
     if (ra.ok) for (const card of approaches(ra.base, { ...rb.inputs, follow: { months: rb.inputs.months } }, 0)) assert.equal(card.live.deal.terms?.holdingMonths, rb.inputs.months);
+  }
+});
+
+test("whose numbers a deal shows is carried through: taken over, changed here, in the deal and in the export", async () => {
+  // A deal worked out with the six rough numbers, then taken over to the person's own.
+  const rough = await rig({ numbers: null }).analyze(HOUSE);
+  const report = rough.body.report;
+  const base = studioBase(report);
+  assert.ok(base.editable);
+  if (!base.editable) return;
+  assert.equal(moneyWhose(base.inputs), null, "the rough numbers have no itemised lines");
+  const person = mine((m) => (m.lender.rate = 0.09));
+  const taken = withMoney(base.inputs, person.money, undefined, "mine");
+  assert.equal(moneyWhose(taken), "mine");
+  const live = liveNumbers(base.rehab, base.resale, taken, report.deal.purchasePrice);
+  assert.equal(live.deal.terms?.moneyFrom, "mine", "the live deal's terms say whose numbers they are");
+  const exportOf = (inputs: typeof taken, l: typeof live) =>
+    buildDealExport({ title: "t", source: null, report, demo: true, demoKind: "analysis", untested: false, analysisEstimate: false, scenario: { inputs, live: l, shown: liveReport(report, l.deal, { demo: true }).deal, advisor: null }, exportedAt: new Date("2026-11-30T00:00:00Z") });
+  const out = exportOf(taken, live);
+  assert.equal(out.scenario?.numbers.numbers, "mine");
+  assert.equal(out.analysis.numbers, null);
+  assert.ok(out.marks.some((m) => /are the person's own \(My numbers\)/.test(m)), out.marks.join(" | "));
+  // A line changed for this one deal: no longer the person's as a whole.
+  const takenMoney = taken.money!;
+  const { moneyFrom: _f, ...changedBare } = { ...taken, money: { ...takenMoney, lender: { ...takenMoney.lender, rate: 0.12 } } };
+  void _f;
+  const changedLive = liveNumbers(base.rehab, base.resale, changedBare, report.deal.purchasePrice);
+  assert.equal(moneyWhose(changedBare), "deal");
+  const changedOut = exportOf(changedBare, changedLive);
+  assert.equal(changedOut.scenario?.numbers.numbers, "deal");
+  assert.ok(changedOut.marks.some((m) => /as changed for this deal/.test(m)));
+  // A deal worked out with the person's numbers says so in the analysis part too.
+  const own = await rig({ numbers: person }).analyze(HOUSE);
+  const ownOut = buildDealExport({ title: "t", source: null, report: own.body.report, demo: true, demoKind: "analysis", untested: false, analysisEstimate: false, scenario: null, exportedAt: new Date() });
+  assert.equal(ownOut.analysis.numbers, "mine");
+  // A saved scenario keeps the label it was sent with, and nothing else of it.
+  const saved = scenarioFor(report, { inputs: taken }, { demo: true, now: new Date(), plan: rough.body.plan });
+  assert.ok(saved.ok && saved.scenario);
+  if (saved.ok && saved.scenario) assert.equal(saved.scenario.inputs.moneyFrom, "mine");
+});
+
+test("a Washington house is read as one when its address has no zip code, whatever the person's own setting", async () => {
+  const listing = (address: string) => ({ listing: { url: "", fetched: true, address, price: 640_000, beds: 3, baths: 2, sqft: 1_840, photos: [] as string[] }, photos: HOUSE.photos });
+  const outside = mine((m) => ((m.sell.washington = false), (m.sell.transferTax = 0)));
+  for (const address of ["12345 NE 85th St, Kirkland, WA", "16404 SE 260th St, Covington WA", "12345 NE 85th St, Kirkland, Washington"]) {
+    const res = await rig({ numbers: outside }).analyze(listing(address));
+    assert.equal(res.status, 200, address);
+    const lines = res.body.report.deal.lines!;
+    assert.equal(lines.sell.excise.washington, true, address);
+    assert.ok(lines.sell.excise.state > 0, `${address}: the state's excise tax is counted`);
+  }
+  // A house in another state, though its house number looks like a Washington zip code, and the person flips in Washington.
+  const oregon = await rig({ numbers: mine() }).analyze(listing("98101 Main St, Portland, OR"));
+  assert.equal(oregon.body.report.deal.lines!.sell.excise.washington, false);
+});
+
+test("the months a result says came from the rule, and a partner's share after the costs, in the analysis", async () => {
+  const res = await rig({ numbers: mine((m) => ((m.pay = "partner"), (m.partnerShare = 0.5))) }).analyze(HOUSE);
+  const { deal, narrative } = res.body.report;
+  assert.ok(deal.terms?.monthsRule, "the months came from the rule and the terms say so");
+  assert.equal(deal.terms!.holdingMonths, (mine().money.months as Record<string, number>)[deal.terms!.monthsRule!.weight]);
+  if (deal.profit > 0) {
+    assert.ok(deal.partnerCut! > 0);
+    near(deal.profit, deal.arv - deal.totalCost - deal.partnerCut!);
+    const sum = narrative.find((l) => l.startsWith("Deal: "))!;
+    const parts = [...sum.split(" = ")[0].matchAll(/\$([\d,]+)/g)].map((m) => Number(m[1].replace(/,/g, "")));
+    const total = Number(/= \$([\d,]+) all-in/.exec(sum)![1].replace(/,/g, ""));
+    assert.ok(Math.abs(parts.reduce((a, b) => a + b, 0) - total) <= parts.length, `the parts add up to the total: ${sum}`);
+    assert.match(sum, /The partner's 50% of what is left, \$[\d,]+, comes off after the costs\./);
   }
 });

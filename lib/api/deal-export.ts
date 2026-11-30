@@ -9,7 +9,7 @@
  * Pure: built in the browser from what the result already holds; nothing is sent anywhere.
  */
 import type { Report } from "@/lib/engine/types";
-import type { StudioInputs, LiveNumbers } from "@/lib/engine/studio";
+import { moneyWhose, type StudioInputs, type LiveNumbers } from "@/lib/engine/studio";
 import type { ApproachId, CostEdit, CostLine, ResaleBasis, ScopeMap } from "@/lib/engine/advisor";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -85,7 +85,8 @@ function dealPart(deal: Report["deal"]) {
     withheld: (deal.withheld ?? []).map((r) => r.message),
     // A deal worked out from itemised numbers (My numbers, 2026-11-30): every line, as the screen's full deal math
     // shows it, and whose numbers they are. Null for a deal worked out with the six rough numbers.
-    numbers: deal.terms?.money ? (deal.terms.moneyFrom ?? "typical") : null,
+    // Whose the itemised numbers are: "mine", "typical", "deal" (changed for this deal), or null (the six rough numbers).
+    numbers: moneyWhose(deal.terms),
     lines: deal.lines ?? null,
   };
 }
@@ -102,7 +103,8 @@ function marks(x: ExportInput): string[] {
   // What the lender's terms and the buying, holding and selling costs are: the person's own, or typical starting points.
   const shown = x.scenario?.shown ?? x.report.deal;
   if (shown.lines) {
-    const whose = x.scenario?.inputs.money && x.report.deal.terms?.money && JSON.stringify(x.scenario.inputs.money) !== JSON.stringify(x.report.deal.terms.money) ? "as changed for this deal" : (shown.terms?.moneyFrom ?? x.report.deal.terms?.moneyFrom) === "mine" ? "the person's own (My numbers)" : "typical starting points, not quotes or a fee schedule";
+    const who = moneyWhose(x.scenario ? x.scenario.inputs : x.report.deal.terms);
+    const whose = who === "deal" ? "as changed for this deal" : who === "mine" ? "the person's own (My numbers)" : "typical starting points, not quotes or a fee schedule";
     out.push(`The lender's terms and the buying, holding and selling costs are ${whose}; each line is under "lines".${shown.lines.sell.excise.washington ? " Washington's state excise tax is worked out from the sale price by the Department of Revenue's graduated table." : ""}`);
   }
   out.push("Every figure is before income tax. A GO is a modelled result on these inputs, not an appraisal, an inspection or a lender's approval.");

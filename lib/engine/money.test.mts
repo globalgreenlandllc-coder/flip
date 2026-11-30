@@ -5,7 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TYPICAL_MONEY, clampMoney, closingDay, drawnInterest, exciseTableFor, isWashingtonZip, moneyCosts, monthsFor, sameMoney, scopeWeight, solveOffer, targetFor, termsFromMoney, typicalEscrowHalf, washingtonExcise, type MoneyTerms } from "./money";
+import { TYPICAL_MONEY, clampMoney, closingDay, dayOr, drawnInterest, exciseTableFor, isWashingtonZip, moneyCosts, monthsRuleFor, washingtonOf, withPay, monthsFor, sameMoney, scopeWeight, solveOffer, targetFor, termsFromMoney, typicalEscrowHalf, washingtonExcise, type MoneyTerms } from "./money";
 import { costsAt, evaluateDeal, maxAllowableOffer, wholeOffer } from "./deal";
 import { DEFAULT_DEAL_TERMS } from "./defaults";
 import { dealInputs, liveNumbers, studioBase, withMoney, type StudioInputs } from "./studio";
@@ -42,6 +42,13 @@ test("the bands move on January 1, 2027, and the closing day decides which table
   near(washingtonExcise(1_551_000, "2027-03-01"), 6_061 + 12_800);
   // A deal analysed in November 2026 and held five months closes in April 2027: the new table.
   assert.equal(closingDay("2026-11-30", 5), "2027-04-30");
+  // A day that cannot be read is today, never an "Invalid Date".
+  const now = new Date("2026-12-03T15:00:00Z");
+  assert.equal(closingDay("tomorrow", 2, now), "2027-02-03");
+  assert.equal(closingDay("2026-13-45", 0, now), "2026-12-03");
+  assert.equal(dayOr(now, undefined), "2026-12-03");
+  assert.equal(dayOr(now, "2026-02-30"), "2026-12-03");
+  assert.equal(dayOr(now, "2026-02-28T10:00:00Z"), "2026-02-28");
   const lines = moneyCosts(400_000, 540_000, 50_000, 5, T, { washington: true, asOf: "2026-11-30" });
   near(lines.sell.excise.state, 540_000 * 0.011);
   assert.equal(lines.sell.excise.closing, "2027-04-30");
@@ -72,6 +79,24 @@ test("a zip code says whether the house is in Washington, the last five digits o
   assert.equal(isWashingtonZip("1 Main St, Spokane, wa 99201"), true);
   assert.equal(isWashingtonZip("zip not on record"), undefined);
   assert.equal(isWashingtonZip(null), undefined);
+  // The review of 2026-11-30: an address with no zip code is read by its state, and a house number is not a zip code.
+  assert.equal(isWashingtonZip("12345 NE 85th St, Kirkland, WA"), true);
+  assert.equal(isWashingtonZip("16404 SE 260th St, Covington WA"), true);
+  assert.equal(isWashingtonZip("12345 NE 85th St, Kirkland, Washington"), true);
+  assert.equal(isWashingtonZip("12345 NE 85th St, Kirkland, Washington 98033"), true);
+  assert.equal(isWashingtonZip("98101 Main St, Portland, OR"), false);
+  assert.equal(isWashingtonZip("12345 Main St, Portland, Oregon"), false);
+  assert.equal(isWashingtonZip("1600 Pennsylvania Ave NW, Washington, DC 20500"), false);
+  assert.equal(isWashingtonZip("98765 Some Rd, Somewhere"), undefined, "a five-digit house number with no state and no zip code says nothing");
+  assert.equal(isWashingtonZip("12345 Washington St"), undefined, "a street named Washington is not the state");
+  assert.equal(isWashingtonZip("Washington"), undefined);
+  // From the first place that says: the address, the record's, the zip code; none, and nothing is guessed.
+  assert.equal(washingtonOf("12345 NE 85th St, Kirkland", "12345 NE 85th St, Kirkland, WA 98033", "98033"), true);
+  assert.equal(washingtonOf("98765 Some Rd, Somewhere", undefined, "97201"), false);
+  assert.equal(washingtonOf("98765 Some Rd, Somewhere", null, "zip not on record"), undefined);
+  // And an uncertain house leaves the person's own setting in force.
+  assert.equal(moneyCosts(400_000, 600_000, 50_000, 5, T, { washington: washingtonOf("98765 Some Rd, Somewhere") }).sell.excise.washington, true);
+  assert.equal(moneyCosts(400_000, 600_000, 50_000, 5, money((x) => (x.sell.washington = false)), { washington: washingtonOf("98765 Some Rd, Somewhere") }).sell.excise.washington, false);
 });
 
 test("the loan is the lower of its two limits, and the lines say which one decided", () => {
@@ -176,8 +201,9 @@ test("buying, selling and holding, each line as the person's numbers say", () =>
   assert.equal(moneyCosts(1, 1, 0, 1, T, { taxAnnual: 500, taxSource: "listing" }).hold.taxFrom, "listing");
 });
 
-test("the typical escrow fee rises with the price and never jumps", () => {
-  assert.equal(typicalEscrowHalf(0), 0);
+test("the typical escrow fee rises with the price and never jumps, from a price of nothing", () => {
+  assert.equal(typicalEscrowHalf(0), 1_200);
+  assert.equal(typicalEscrowHalf(Number.NaN), 1_200);
   assert.equal(typicalEscrowHalf(200_000), 1_200);
   assert.equal(typicalEscrowHalf(500_000), 1_200);
   near(typicalEscrowHalf(900_000), 1_500);
@@ -187,7 +213,7 @@ test("the typical escrow fee rises with the price and never jumps", () => {
 test("a sale for less, or work that runs over, does not change the loan it was sized on", () => {
   const base = moneyCosts(400_000, 520_000, 50_000, 6, T, {});
   assert.equal(base.loan.binding, "resale");
-  const worse = moneyCosts(400_000, 520_000 * 0.9, 50_000 * 1.2, 6, T, {}, { resale: 520_000, rehab: 50_000 });
+  const worse = moneyCosts(400_000, 520_000 * 0.9, 50_000 * 1.2, 6, T, {}, { sizedOn: { resale: 520_000, rehab: 50_000 } });
   near(worse.loan.amount, base.loan.amount);
   near(worse.lender.total, base.lender.total);
   // The extra work is the person's own cash.
@@ -195,14 +221,16 @@ test("a sale for less, or work that runs over, does not change the loan it was s
 });
 
 /** The profit written out the long way, sharing nothing with moneyCosts but the tax table and the typical escrow fee. */
-function slowProfit(p: number, resale: number, rehab: number, months: number, m: MoneyTerms, wa: boolean): number {
+function slowProfit(p: number, resale: number, rehab: number, months: number, m: MoneyTerms, wa: boolean, reserve = 0): number {
+  // The renovation `rehab` carries its reserve; the lender funds only the budget without it.
+  const budget = rehab / (1 + reserve);
   let loan = 0;
   if (m.pay === "lender" || m.pay === "private") {
-    const a = m.lender.purchaseShare * p + m.lender.rehabShare * rehab;
+    const a = m.lender.purchaseShare * p + m.lender.rehabShare * budget;
     const b = m.lender.resaleCap * resale;
     loan = Math.max(0, a < b ? a : b);
   }
-  const workLoan = Math.min(m.lender.rehabShare * rehab, loan);
+  const workLoan = Math.min(m.lender.rehabShare * budget, loan);
   const houseLoan = loan - workLoan;
   let interest = 0;
   if (loan > 0) {
@@ -258,8 +286,9 @@ test("every line adds up to the same profit as a slow calculation, over 20,000 r
     const rehab = r() * 200_000;
     const months = 1 + Math.floor(r() * 14);
     const wa = r() < 0.7;
-    const got = moneyCosts(p, resale, rehab, months, m, { washington: wa }).profit;
-    const want = slowProfit(p, resale, rehab, months, m, wa);
+    const reserve = r() < 0.3 ? 0 : r() * 0.25;
+    const got = moneyCosts(p, resale, rehab, months, m, { washington: wa }, { reserve }).profit;
+    const want = slowProfit(p, resale, rehab, months, m, wa, reserve);
     assert.ok(Math.abs(got - want) < 0.01, `deal ${i}: ${got} against ${want}`);
   }
 });
@@ -340,7 +369,7 @@ test("the downside holds the loan at what it was sized on", () => {
   const d = itemised();
   const deal = evaluateDeal(650_000, d);
   const worst = deal.sensitivity.find((s) => s.arvDeltaPct === -0.1 && s.rehabDeltaPct === 0.2)!;
-  const by = moneyCosts(420_000, 650_000 * 0.9, deal.rehabWithReserve * 1.2, 5, T, d.house, { resale: 650_000, rehab: deal.rehabWithReserve });
+  const by = moneyCosts(420_000, 650_000 * 0.9, deal.rehabWithReserve * 1.2, 5, T, d.house, { reserve: d.hiddenRiskReserve, sizedOn: { resale: 650_000, rehab: deal.rehabWithReserve } });
   near(worst.profit, by.profit);
   near(deal.worstCaseProfit, by.profit);
 });
@@ -425,4 +454,71 @@ test("anything read as a person's numbers is held to its bounds, and what is mis
   assert.ok(sameMoney(T, structuredClone(T)));
   assert.ok(!sameMoney(T, money((x) => (x.lender.rate = 0.1051))));
   assert.ok(!sameMoney(T, money((x) => (x.buy.escrow = 1_200))));
+});
+
+test("the reserve is never lent: the loan funds the renovation budget, and the reserve is the flipper's own cash", () => {
+  // 90% of 400,000 + 100% of 50,000 (the budget, its 12% reserve of 6,000 left out) = 410,000.
+  const lines = moneyCosts(400_000, 900_000, 56_000, 6, T, {}, { reserve: 0.12 });
+  near(lines.loan.amount, 410_000);
+  near(lines.loan.rehabPart, 50_000);
+  near(lines.loan.budget, 50_000);
+  near(lines.loan.reserve, 6_000);
+  // The reserve is in the cash the deal needs: every cost before the sale, less the loan.
+  near(lines.cashNeeded, 400_000 + 56_000 + lines.buy.total + lines.lender.total + lines.hold.total - 410_000);
+  // Against lending it: the loan is 6,000 smaller, so the cash needed is that much more, less the interest and points saved.
+  const lent = moneyCosts(400_000, 900_000, 56_000, 6, T, {});
+  near(lent.loan.amount - lines.loan.amount, 6_000);
+  near(lines.cashNeeded - lent.cashNeeded, 6_000 - (lent.lender.total - lines.lender.total));
+  assert.ok(lines.profit > lent.profit, "less is borrowed, so less interest and fewer points are paid");
+  // A deal's own: evaluateDeal passes its reserve.
+  const d: DealInputs = { askingPrice: 400_000, rehab: 50_000, ...termsFromMoney(T, { months: 6, house: {}, from: "typical" }) };
+  const deal = evaluateDeal(900_000, d);
+  near(deal.lines!.loan.rehabPart, 50_000);
+  near(deal.lines!.loan.reserve, 6_000);
+});
+
+test("a partner's share is not a cost: the totals add up without it, and it comes off after them", () => {
+  const m = money((x) => ((x.pay = "partner"), (x.partnerShare = 0.5)));
+  const d: DealInputs = { askingPrice: 400_000, rehab: 50_000, ...termsFromMoney(m, { months: 6, house: { washington: true }, from: "mine" }) };
+  const deal = evaluateDeal(700_000, d);
+  const L = deal.lines!;
+  near(deal.totalCost, deal.purchasePrice + deal.rehabWithReserve + deal.financingCost + deal.closingBuy + deal.holdingCost + deal.closingSell);
+  near(deal.totalCost, L.costs);
+  near(deal.partnerCut!, (700_000 - deal.totalCost) * 0.5);
+  near(deal.profit, 700_000 - deal.totalCost - deal.partnerCut!);
+  // The narrative's sum is the total it names.
+  const plain = evaluateDeal(700_000, { ...d, money: money((x) => (x.pay = "cash")) });
+  assert.equal(plain.partnerCut, undefined);
+  near(plain.profit, 700_000 - plain.totalCost);
+});
+
+test("choosing a partner's cash starts the partner's share at half; a share already set stays", () => {
+  assert.equal(withPay(T, "partner").partnerShare, 0.5);
+  assert.equal(withPay(money((x) => (x.partnerShare = 0.3)), "partner").partnerShare, 0.3);
+  assert.equal(withPay(T, "cash").partnerShare, 0);
+  assert.equal(withPay(T, "partner").pay, "partner");
+});
+
+test("the months the rule gives, and the rule said with them", () => {
+  assert.deepEqual(monthsRuleFor(T, 24 * 1_800, 1_800), { months: 3, rule: { weight: "cosmetic", perSqft: 24 } });
+  assert.deepEqual(monthsRuleFor(T, 45 * 1_800, 1_800), { months: 5, rule: { weight: "ready", perSqft: 45 } });
+  assert.deepEqual(monthsRuleFor(T, 90_000, null), { months: 5, rule: { weight: "ready", perSqft: null } });
+});
+
+test("no price works: the sentences say how far $0 misses, never a negative offer", () => {
+  // A resale that pays back nothing like the work: even a house for nothing misses the target.
+  const d: DealInputs = { askingPrice: 150_000, rehab: 300_000, ...termsFromMoney(T, { months: 6, house: {}, from: "typical" }) };
+  const deal = evaluateDeal(420_000, d);
+  assert.ok(deal.maxAllowableOffer < 0);
+  assert.ok(typeof deal.shortAtZero === "number" && deal.shortAtZero > 0);
+  near(deal.shortAtZero!, deal.targetProfit! - costsAt(0, 420_000, deal.rehabWithReserve, d).profit);
+  assert.doesNotMatch(deal.decidingFactor, /\$-|-\$|Offer \$/);
+  assert.match(deal.decidingFactor, /^No price works: even at \$0 the deal is \$[\d,]+ short of the \$60,000 target\. Projected loss \$[\d,]+\.$/);
+  // Profitable at the price, still no price makes the target.
+  const thin = evaluateDeal(560_000, { ...d, askingPrice: 0, targetProfit: 200_000 });
+  if (thin.verdict === "TIGHT" && thin.maxAllowableOffer < 0) assert.match(thin.decidingFactor, /no price works: even at \$0 the deal is \$[\d,]+ short of the \$200,000 target\.$/);
+  // The old model says it the same way.
+  const rough = evaluateDeal(420_000, { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000, rehab: 300_000 });
+  assert.ok(rough.maxAllowableOffer < 0);
+  assert.match(rough.decidingFactor, /^No price works: even at \$0 the deal is \$[\d,]+ short/);
 });
