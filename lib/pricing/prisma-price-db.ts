@@ -15,6 +15,10 @@ export const prismaPriceDb: PriceDb = {
   rows: () => db.renovationPrice.findMany({ select: { rowId: true, price: true, low: true, high: true, labor: true } }),
   newestChange: () => db.renovationPriceChange.findFirst({ orderBy: { id: "desc" }, select: { id: true, createdAt: true } }),
   historyCount: () => db.renovationPriceChange.count(),
+  async changesUpTo(version) {
+    const rows = await db.renovationPriceChange.findMany({ where: { id: { lte: version } }, orderBy: { id: "asc" } });
+    return rows.map((r): StoredChange => ({ id: r.id, createdAt: r.createdAt, rowId: r.rowId, kind: r.kind === "reset" ? "reset" : "edit", userId: r.userId, userName: r.userName, before: parse(r.before), after: parse(r.after) }));
+  },
   async history(limit) {
     const rows = await db.renovationPriceChange.findMany({ orderBy: { id: "desc" }, take: limit });
     return rows.map((r): StoredChange => ({ id: r.id, createdAt: r.createdAt, rowId: r.rowId, kind: r.kind === "reset" ? "reset" : "edit", userId: r.userId, userName: r.userName, before: parse(r.before), after: parse(r.after) }));

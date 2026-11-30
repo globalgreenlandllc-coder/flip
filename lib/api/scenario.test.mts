@@ -336,3 +336,123 @@ test("scenario v2: an outside line put back (a townhome that keeps up its own) i
   const kitchen = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(ab.base.advised as Record<string, string>, { putBack: ["kitchen"] }) }, { demo: true, now: NOW, plan });
   assert.ok(kitchen.ok && kitchen.scenario === null, "nothing to put back: the analysis' own scope");
 });
+
+// ---- The review of the rebase (2026-11-30): a saved scenario is priced from the server's own numbers ----
+
+/** An analysis priced from `list` (the researched one unless given), as the analyze route works it. */
+async function listed(listArg?: import("../engine/prices.ts").PriceList) {
+  const { RESEARCHED_LIST, priceHouse } = await import("../engine/prices.ts");
+  const { dealCostsOf } = await import("../engine/renovation.ts");
+  const list = listArg ?? RESEARCHED_LIST;
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  const plan = planRenovation({
+    subject, currentCondition: subject.condition, arvPoint: first.arv.compBased, ceiling: first.arv.ceiling, config: DEFAULT_MARKET_CONFIG,
+    needs: { kitchen: "replace", baths: "refresh", flooring: "replace", paint: "refresh", exterior: "none", landscaping: "refresh", windows: "replace", roof: "none", electrical: "none", plumbing: "none", hvac: "none", basement: "none" },
+    priced: priceHouse(list, { sqft: subject.sqft, baths: subject.baths, yearBuilt: subject.yearBuilt }, null),
+    dealCosts: dealCostsOf(DEFAULT_DEAL_TERMS),
+  });
+  const r = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000, rehab: plan.rehab.likely }, resale: { afterPlan: plan.afterPlanValue!, leftBelowPar: plan.leftBelowPar ?? [] } });
+  const base = inputsOf(r);
+  const ab = advisorBase(r, plan, base);
+  assert.ok(ab.ok, 'ab.ok');
+  return { r, plan, base, advised: (ab.ok ? ab.base.advised : {}) as Record<string, string> };
+}
+const tampered = (plan: RenovationPlan, change: (p: RenovationPlan) => void): RenovationPlan => {
+  const copy = JSON.parse(JSON.stringify(plan)) as RenovationPlan;
+  change(copy);
+  return copy;
+};
+
+test("scenario: an optional job's cost sent back as −$900,000 (review case A) is priced from the list: $400, so its numbers are the honest ones", async () => {
+  const { r, plan, base, advised } = await listed();
+  const sent = { inputs: base.inputs, advisor: advisorSent(advised, { addons: ["addon.sewer-scope"] }) };
+  const honest = scenarioFor(r, sent, { demo: false, now: NOW, plan });
+  const bad = tampered(plan, (p) => (p.basis!.addons!.find((a) => a.id === "addon.sewer-scope")!.cost = -900_000));
+  const kept = scenarioFor(r, sent, { demo: false, now: NOW, plan: bad });
+  assert.ok(honest.ok && honest.scenario && kept.ok && kept.scenario, kept.ok ? "" : kept.error);
+  if (!honest.ok || !honest.scenario || !kept.ok || !kept.scenario) return;
+  assert.deepEqual(kept.scenario.snapshot, honest.scenario.snapshot, "the server's own price for the job, whatever was sent");
+  assert.ok(Math.abs(kept.scenario.snapshot.rehab! - plan.rehab.likely - 400) < 0.01, 'Math.abs(kept.scenario.snapshot.rehab! - plan.rehab.likely - 400) < 0.');
+  // Its range and labor share too, and a job the list does not have cannot be added at all.
+  const odd = tampered(plan, (p) => p.basis!.addons!.push({ ...p.basis!.addons![0], id: "addon.free-money", cost: -1e6 }));
+  const none = scenarioFor(r, { inputs: base.inputs, advisor: advisorSent(advised, { addons: ["addon.free-money"] }) }, { demo: false, now: NOW, plan: odd });
+  assert.ok(none.ok && none.scenario === null, "a job the list does not have is not in the budget: the analysis' own scope");
+});
+
+test("scenario: a new window's price sent back as −$50,000 with a count (review case B) is priced from the list", async () => {
+  const { r, plan, base, advised } = await listed();
+  const sent = { inputs: base.inputs, advisor: advisorSent(advised, { counts: [{ key: "windows", unit: "window", qty: 10 }] }) };
+  const honest = scenarioFor(r, sent, { demo: false, now: NOW, plan });
+  const bad = tampered(plan, (p) => {
+    const w = p.basis!.prices!.windows.replace;
+    w.price = -50_000;
+    w.unitLow = -60_000;
+    w.unitHigh = -40_000;
+  });
+  const kept = scenarioFor(r, sent, { demo: false, now: NOW, plan: bad });
+  assert.ok(honest.ok && honest.scenario && kept.ok && kept.scenario, kept.ok ? "" : kept.error);
+  if (!honest.ok || !honest.scenario || !kept.ok || !kept.scenario) return;
+  assert.deepEqual(kept.scenario.snapshot, honest.scenario.snapshot);
+  assert.ok(Math.abs(plan.rehab.likely - kept.scenario.snapshot.rehab! - 3 * 750) < 0.01, "ten windows at the list's $750, where the estimate was 13");
+  // A price inside every bound but not the list's (the kitchen at $1) is the list's too.
+  const cheap = tampered(plan, (p) => (p.basis!.prices!.kitchen.refresh = { ...p.basis!.prices!.kitchen.refresh, price: 1, likely: 1, low: 1, high: 1 }));
+  const refresh = { inputs: base.inputs, advisor: advisorSent({ ...advised, kitchen: "refresh" }) };
+  const a = scenarioFor(r, refresh, { demo: false, now: NOW, plan });
+  const b = scenarioFor(r, refresh, { demo: false, now: NOW, plan: cheap });
+  assert.ok(a.ok && a.scenario && b.ok && b.scenario, 'a.ok && a.scenario && b.ok && b.scenario');
+  if (a.ok && a.scenario && b.ok && b.scenario) assert.deepEqual(b.scenario.snapshot, a.scenario.snapshot);
+});
+
+test("scenario: a plan sent back out of bounds or with its own lines changed is refused in words (the review's sqft case among them)", async () => {
+  const { PLAN_REFUSED } = await import("./scenario.ts");
+  const { r, plan, base, advised } = await listed();
+  const sent = { inputs: base.inputs, advisor: advisorSent({ ...advised, kitchen: "refresh" }) };
+  const cases: [string, (p: RenovationPlan) => void][] = [
+    ["a size of −200,000 sq ft", (p) => (p.basis!.sqft = -200_000)],
+    ["no size", (p) => (p.basis!.sqft = NaN)],
+    ["bathrooms −3", (p) => (p.basis!.baths = -3)],
+    ["a resale of −1", (p) => (p.basis!.arvPoint = -1)],
+    ["a reserve of 900%", (p) => (p.basis!.dealCosts!.reserve = 9)],
+    ["a need nobody reads", (p) => ((p.basis!.needs as unknown as Record<string, string>).kitchen = "free")],
+    ["a region factor of 0", (p) => (p.basis!.priceList!.factor = 0)],
+    ["a line's cost lowered in the plan itself", (p) => (p.items.find((i) => i.key === "kitchen")!.costLikely = -40_000)],
+    ["a line's labor share changed", (p) => (p.items.find((i) => i.key === "kitchen")!.labor = 0)],
+    ["the plan's resale raised", (p) => (p.afterPlanValue = p.afterPlanValue! + 50_000)],
+  ];
+  for (const [what, change] of cases) {
+    const res = scenarioFor(r, sent, { demo: false, now: NOW, plan: tampered(plan, change) });
+    assert.deepEqual(res, { ok: false, error: PLAN_REFUSED }, what);
+  }
+  // The untouched plan is kept.
+  assert.ok(scenarioFor(r, sent, { demo: false, now: NOW, plan }).ok, 'scenarioFor(r, sent, { demo: false, now: NOW, plan }).ok');
+});
+
+test("scenario: a plan priced from a later list is priced from that list as it stood, read from its history; unreadable, it is refused, never priced from the browser", async () => {
+  const { PLAN_UNCHECKED } = await import("./scenario.ts");
+  const { memoryPriceDb, priceListAt, readPriceList, saveEdit } = await import("../pricing/store.ts");
+  const db = memoryPriceDb();
+  const owner = { userId: "user_admin", userName: "Owner" };
+  await saveEdit(db, owner, "kitchen.replace", { price: 28_000, low: 22_000, high: 45_000, labor: 0.3 });
+  await saveEdit(db, owner, "windows.replace", { price: 700, low: 575, high: 1_300, labor: 0.35 });
+  const v2 = await readPriceList(db);
+  assert.equal(v2.version, 2);
+  // The list at each version, replayed from the history, is the list as it was.
+  assert.deepEqual(await priceListAt(db, 2), v2);
+  assert.equal((await priceListAt(db, 1))!.rows.find((x) => x.id === "windows.replace")!.price, 750);
+  assert.equal((await priceListAt(db, 1))!.rows.find((x) => x.id === "kitchen.replace")!.price, 28_000);
+  assert.equal(await priceListAt(db, 3), null);
+  await saveEdit(db, owner, "kitchen.replace", { price: 31_000, low: 22_000, high: 45_000, labor: 0.3 });
+  const { r, plan, base, advised } = await listed(v2);
+  assert.equal(plan.basis!.priceList!.version, 2);
+  const sent = { inputs: base.inputs, advisor: advisorSent({ ...advised, windows: "refresh" }) };
+  const kept = scenarioFor(r, sent, { demo: false, now: NOW, plan, list: await priceListAt(db, 2) });
+  assert.ok(kept.ok && kept.scenario, kept.ok ? "" : kept.error);
+  // Without its list, or with another version's, nothing is priced: refused in words.
+  assert.deepEqual(scenarioFor(r, sent, { demo: false, now: NOW, plan }), { ok: false, error: PLAN_UNCHECKED });
+  assert.deepEqual(scenarioFor(r, sent, { demo: false, now: NOW, plan, list: await priceListAt(db, 3) }), { ok: false, error: PLAN_UNCHECKED });
+  // The version itself changed to 0 (the researched list): priced from that, the analysis' own scope no longer gives
+  // back the deal's renovation, so it is refused.
+  const zero = tampered(plan, (p) => (p.basis!.priceList!.version = 0));
+  assert.equal(scenarioFor(r, sent, { demo: false, now: NOW, plan: zero }).ok, false);
+});

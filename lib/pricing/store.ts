@@ -39,6 +39,8 @@ export interface PriceDb {
   history(limit: number): Promise<StoredChange[]>;
   /** How many changes there are in all (the admin page shows the newest few of them). */
   historyCount(): Promise<number>;
+  /** Every change up to and including number `version`, oldest first: the list as it stood then is them in order. */
+  changesUpTo(version: number): Promise<StoredChange[]>;
   /**
    * One change and its record, together or not at all: the row is set to `after` (an edit) or removed (a reset).
    * `before` is worked out inside, from the row as it stands at that moment. Returns the change's number.
@@ -55,6 +57,25 @@ export async function readPriceList(dbx: PriceDb): Promise<PriceList> {
   const edits: PriceEdit[] = rows.filter((r) => r.rowId !== FACTOR_ROW).map((r) => ({ id: r.rowId, ...valuesOf(r) }));
   const factor = rows.find((r) => r.rowId === FACTOR_ROW)?.price;
   return priceList(edits, { factor, version: newest?.id ?? 0, ...(newest ? { updatedAt: newest.createdAt.toISOString() } : {}) });
+}
+
+/**
+ * The list as it stood at a version (the number of the change that made it, as a plan keeps it in
+ * RenovationBasis.priceList.version): the researched list for version 0, else every change up to it, in order. Null when
+ * there is no such version. A saved deal's plan is priced again from it on the server (lib/pricing/plan-check.ts), never
+ * from the prices a browser sent back with it (2026-11-30).
+ */
+export async function priceListAt(dbx: PriceDb, version: number): Promise<PriceList | null> {
+  if (!Number.isInteger(version) || version < 0) return null;
+  if (version === 0) return RESEARCHED_LIST;
+  const changes = await dbx.changesUpTo(version);
+  const last = changes[changes.length - 1];
+  if (!last || last.id !== version) return null;
+  const now = new Map<string, PriceValues | null>();
+  for (const c of changes) now.set(c.rowId, c.kind === "reset" ? null : valuesOf(c.after));
+  const edits: PriceEdit[] = [...now].filter(([id, v]) => v !== null && id !== FACTOR_ROW).map(([id, v]) => ({ id, ...v! }));
+  const factor = now.get(FACTOR_ROW)?.price;
+  return priceList(edits, { factor, version, updatedAt: last.createdAt.toISOString() });
 }
 
 /** How long one copy of the server keeps the list before reading it again. */
@@ -158,6 +179,9 @@ export function memoryPriceDb(): PriceDb & { failing: boolean } {
     },
     async historyCount() {
       return changes.length;
+    },
+    async changesUpTo(version: number) {
+      return changes.filter((c) => c.id <= version);
     },
     async change(c: Parameters<PriceDb["change"]>[0]) {
       const before = rows.get(c.rowId) ?? c.researched;

@@ -15,6 +15,8 @@
 import { z } from "zod";
 import type { CostBelowTypical, Report, Verdict } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
+import type { PriceList } from "@/lib/engine/prices";
+import { planForPricing } from "@/lib/pricing/plan-check";
 import { DEFAULT_RENOVATION_COSTS, type CategoryKey } from "@/lib/engine/renovation";
 import { STUDIO_BOUNDS, STUDIO_KEYS, clampInputs, houseOfReport, liveNumbers, liveReport, sameInputs, studioBase, type StudioBase, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
 import { moneySchema } from "@/lib/numbers/schema";
@@ -145,7 +147,16 @@ function toStored(base: AdvisorBase, s: AdvisorState): StoredAdvisor {
  * are the analysis' own (nothing to keep). An error, in words, when the inputs are not numbers in range or the deal
  * cannot be worked again (saved before Deal Studio kept its terms, or a plan saved before the advisor).
  */
-export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean; now: Date; plan?: RenovationPlan | null }): ScenarioResult {
+/** What the server says when a plan sent back with a deal does not hold together, or its prices cannot be checked. */
+export const PLAN_REFUSED = "This deal's renovation plan does not hold together, so the scenario was not kept. Run the analysis again.";
+export const PLAN_UNCHECKED = "This deal's renovation prices could not be checked just now, so the scenario was not kept. Try again in a minute.";
+
+/**
+ * `list`: the price list at the version the plan names (lib/pricing/store.ts priceListAt), so the plan is priced again
+ * from it here and never from the prices the browser sent with it (lib/pricing/plan-check.ts). For a plan priced from
+ * the researched list (version 0) it may be left out.
+ */
+export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean; now: Date; plan?: RenovationPlan | null; list?: PriceList | null }): ScenarioResult {
   // Version 1 sends the inputs alone; version 2 sends { inputs, advisor }.
   const isV2 = !!raw && typeof raw === "object" && "inputs" in (raw as object);
   const parsed = isV2 ? scenarioV2.safeParse(raw) : scenarioInputs.safeParse(raw);
@@ -157,7 +168,11 @@ export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean;
   const inputs = heldInputs(report, base, rawInputs);
 
   if (rawAdvisor) {
-    const ab = advisorBase(report, opts.plan, base);
+    // The plan came back from the browser: held to bounds, and priced again from the list it names.
+    const checked = planForPricing(opts.plan, { list: opts.list, yearBuilt: report.subject?.yearBuilt ?? null });
+    if (!checked.ok) return { ok: false, error: checked.why === "list" ? PLAN_UNCHECKED : PLAN_REFUSED };
+    const ab = advisorBase(report, checked.plan, base);
+    if (!ab.ok && ab.why === "numbers-differ") return { ok: false, error: PLAN_REFUSED };
     if (!ab.ok) return { ok: false, error: "This deal's renovation plan was saved before it could be changed, so only the price, the timeline and the assumptions can be kept." };
     const state = cleanAdvisor(ab.base, advisorFromStored(rawAdvisor));
     // The outside lines the person put back are ordinary lines of the scope (as the browser works it out).

@@ -104,6 +104,9 @@ export function advisorBase(report: Report, plan: RenovationPlan | null | undefi
   const advised = finalOptions(plan, keys);
   const fullValue = own ? studio.resale : typeof report.deal.fullyRenovated === "number" ? report.deal.fullyRenovated : report.arv.point;
   const again = scopePlan(basis, advised, { mode: "chosen" });
+  // The plan's own lines price the analysis' scope, and its resale is the analysis' scope's estimate: they must be what
+  // its basis prices and reaches (a plan sent back changed, a cost or the resale, does not open: 2026-11-30).
+  if (!itemsAgree(plan, again)) return { ok: false, why: "numbers-differ" };
   // Weak comparable sales: the analysis' resale is the low end of the range, and so is every scope's at most.
   const cap = own ? undefined : typeof report.deal.lowEnd === "number" ? report.deal.lowEnd : report.deal.careful ? report.deal.careful.low : undefined;
   const reached = Math.min(again.afterPlanValue ?? NaN, fullValue);
@@ -116,6 +119,26 @@ export function advisorBase(report: Report, plan: RenovationPlan | null | undefi
   const sqft = typeof report.subject?.sqft === "number" && report.subject.sqft > 0 ? report.subject.sqft : null;
   // "Estimated" is about the placeholder shares: the plan leaves part of the house below par (not about the careful end).
   return { ok: true, base: { basis, advised, analysisPlan: plan, fullValue, resale: studio.resale, rehab: studio.rehab, crew, sqft, analysisEstimated: !own && reached < fullValue - 0.5, ...(own ? { own: true } : {}), ...(cap !== undefined ? { cap } : {}) } };
+}
+
+/**
+ * Whether a plan's own lines and resale are what its basis gives for the same options (within a dollar; the labor share
+ * and what a line is sized by, exactly): the costs, the labor shares and the counts the advisor prices the analysis'
+ * scope by, and the resale its estimate starts from.
+ */
+function itemsAgree(plan: RenovationPlan, again: RenovationPlan): boolean {
+  const near = (a: unknown, b: unknown, tol: number) => typeof a === "number" && typeof b === "number" && Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
+  if (!Array.isArray(plan.items) || !near(plan.afterPlanValue, again.afterPlanValue, 1)) return false;
+  for (const i of plan.items) {
+    const g = again.items.find((x) => x.key === i.key);
+    if (!g || !near(i.costLikely, g.costLikely, 1) || !near(i.costLow, g.costLow, 1) || !near(i.costHigh, g.costHigh, 1)) return false;
+    if ((i.labor !== undefined || g.labor !== undefined) && !near(i.labor, g.labor, 1e-9)) return false;
+    if (i.sized || g.sized) {
+      const a = i.sized, b = g.sized;
+      if (!a || !b || a.unit !== b.unit || !near(a.qty, b.qty, 1e-9) || !near(a.price, b.price, 0.005) || !near(a.low, b.low, 0.005) || !near(a.high, b.high, 0.005)) return false;
+    }
+  }
+  return true;
 }
 
 /** A cost the person typed for one line, for the option it was typed for. */
