@@ -15,6 +15,8 @@ import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import type { DealSummary } from "@/components/app/deal-card";
 import { HomeStart } from "@/components/app/home-start";
 import { HomePath } from "@/components/app/home-path";
+import { NumbersNudge } from "@/components/numbers/nudge";
+import { numbersOf } from "@/lib/numbers/store";
 import { MiniDeal } from "@/components/app/mini-deal";
 import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
@@ -77,6 +79,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const finder = rentcastFromEnv() !== null;
   // The month's limits are an admin's own where the limits say so (lib/admin/who.ts, as the analysis asks it).
   const adminMonth = await isAdminId(userId);
+  // Whether the person has saved numbers of their own (My numbers): the offer to set them shows only when not.
+  const numbersSaved = userId ? (await numbersOf(userId)).saved : true;
   const [deals, usage, pictureLeft, user] = await Promise.all([
     savedDeals(userId),
     monthSoFar(userId, adminMonth),
@@ -159,6 +163,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       )}
 
       <HomeStart finder={finder} left={usage ? Math.max(0, usage.limit - usage.used) : null} off={usage?.limit === 0} returning={returning} />
+
+      {/* "Set my numbers", offered once to a person who has saved none (the analysis page offers it too; one skip hides both). */}
+      <NumbersNudge saved={numbersSaved} className="mt-6" />
 
       <HomePath steps={steps} />
 

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { Icon } from "@/components/ui/icon";
-import { useMyNumbers } from "./use-my-numbers";
 
 const KEY = "renoflip:numbers-nudge";
 
@@ -35,17 +34,17 @@ function skip() {
 }
 
 /**
- * Offered once, before a person's first analyses: "set your numbers". Shown only to someone who has saved none, and
- * gone for good once they skip it (a note in this browser) or save their numbers. It never stands in the way: the
- * analysis runs on the typical numbers either way.
+ * Offered once, before a person's first analyses: "set your numbers". Shown only to someone who has saved none
+ * (`saved`, which the page reads on the server: the offer asks nothing of the app's API), and gone for good once they
+ * skip it (a note in this browser) or save their numbers. It never stands in the way: the analysis runs on the
+ * typical numbers either way.
  */
-export function NumbersNudge() {
-  const mine = useMyNumbers();
+export function NumbersNudge({ saved, className = "mb-6" }: { saved: boolean; className?: string }) {
   // On the server, and until the browser has been asked, it is taken as skipped: nothing is drawn that might be taken back.
   const skipped = useSyncExternalStore(subscribe, wasSkipped, () => true);
-  if (!mine || mine.saved || skipped) return null;
+  if (saved || skipped) return null;
   return (
-    <div className="card mb-6 flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4 print:hidden" data-numbers-nudge>
+    <div className={`card ${className} flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4 print:hidden`} data-numbers-nudge>
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#f4f7f3] text-ink-900">
         <Icon name="sliders" className="h-5 w-5" />
       </span>
