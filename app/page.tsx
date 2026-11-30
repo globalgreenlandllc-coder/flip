@@ -75,7 +75,7 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
     ? [
         {
           q: "How do the AI pictures work?",
-          a: `In Deal Studio you can have RenoFlip draw a room after the work your plan chose, or staged for listing photos, from a photo of it: the listing's own photo the analysis read, or one of your own. The photo is sent to OpenAI to draw the picture. By default OpenAI does not train its models on what is sent through its API, and it may keep it for up to 30 days to check for abuse. Every picture is an AI concept: it shows a possible look, not the house's condition, hidden problems or what it will sell for, and it says so on the picture itself. A staged picture says “virtually staged”, as many listing rules require. Today each person can make ${pictures.monthlyPictures} renovation picture${pictures.monthlyPictures === 1 ? "" : "s"} and ${pictures.monthlyStaging} staged one${pictures.monthlyStaging === 1 ? "" : "s"} a month, free.`,
+          a: `In Deal Studio you can have RenoFlip draw a room refreshed (a cosmetic refresh), remodeled (a full remodel), as your plan has it, or staged for listing photos, from a photo of it: the listing's own photo the analysis read, or one of your own. A picture is drawn only when you ask for it; “Picture the whole house” draws one for each room that needs work, after telling you how many of your month's pictures it uses, and stops if you leave the page. The photo is sent to OpenAI to draw the picture. By default OpenAI does not train its models on what is sent through its API, and it may keep it for up to 30 days to check for abuse. Every picture is an AI concept: it shows a possible look, not the house's condition, hidden problems or what it will sell for, and it says so on the picture itself. A staged picture says “virtually staged”, as many listing rules require. Today each person can make ${pictures.monthlyPictures} renovation picture${pictures.monthlyPictures === 1 ? "" : "s"} and ${pictures.monthlyStaging} staged one${pictures.monthlyStaging === 1 ? "" : "s"} a month, free.`,
         },
       ]
     : []),
@@ -392,7 +392,7 @@ export default async function Landing() {
               </div>
               <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">
                 {pictures
-                  ? `On a result you can ask RenoFlip to draw a room after the work in your plan, one room at a time, from the listing's own photo or yours: an AI concept, labelled as one, ${pictures.monthlyPictures} a month. Here is an illustration of the idea in a kitchen, tied to a sample budget; the house at the top of the page is another.`
+                  ? `On a result you can ask RenoFlip to draw a room refreshed, remodeled or as your plan has it, a room at a time or the whole house in one go, from the listing's own photo or yours: AI concepts, labelled as such, ${pictures.monthlyPictures} a month. Here is an illustration of the idea in a kitchen, tied to a sample budget; the house at the top of the page is another.`
                   : "Explore a kitchen concept, tied to a sample budget. Like the house at the top of the page, it is an illustration of the idea."}
               </p>
             </div>

@@ -57,6 +57,11 @@ export interface DealPayload {
    * result when it is saved, checked there for this person, and not kept.
    */
   seal?: string;
+  /**
+   * The analysis result this deal was saved from (lib/pictures/result-id.ts, 2026-11-30): the deal's pictures are of
+   * it, and a picture of another result is never added to it. Absent on deals saved before it.
+   */
+  resultId?: string;
 }
 
 /**

@@ -1,11 +1,12 @@
 import { after } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { createPictureHandler } from "@/lib/api/pictures";
+import { createPictureAttachHandler, createPictureHandler, createPictureRecentHandler } from "@/lib/api/pictures";
 import { cleanupOldPictures } from "@/lib/pictures/cleanup";
 import { attachPictureToDeal, picturesKeptByDeals } from "@/lib/pictures/deal-pictures";
 import { drawPicture, pictureSettings } from "@/lib/pictures/openai";
 import { pausePictures, picturesPausedUntil } from "@/lib/pictures/pause";
 import { pictureStorage } from "@/lib/pictures/storage";
+import { countPictureAsk, sweepPictureAskCounts } from "@/lib/pictures/listing-photo-store";
 import { pictureLimitsFromEnv } from "@/lib/usage/pictures";
 import { prismaPictureStore } from "@/lib/usage/pictures-store";
 
@@ -30,4 +31,27 @@ export const POST = createPictureHandler({
     const storage = pictureStorage();
     return storage ? cleanupOldPictures(storage, userId, now, (ids) => picturesKeptByDeals(userId, ids)) : [];
   },
+});
+
+/** Looking up and adding pictures, capped per person per minute (lib/api/pictures.ts PICTURE_ASKS_PER_MINUTE). */
+const cap = { count: countPictureAsk, sweep: sweepPictureAskCounts, later: (task: () => Promise<unknown>) => after(task) };
+
+/** GET /api/v1/pictures: the person's pictures of the rooms and photos named, their month, and how many are being drawn (lib/api/pictures.ts). */
+const recent = createPictureRecentHandler({
+  userId: async () => (await auth()).userId,
+  now: () => new Date(),
+  storage: () => pictureStorage(),
+  usage: prismaPictureStore,
+  limits: () => pictureLimitsFromEnv(),
+  cap,
+});
+export const GET = (req: Request) => recent(req);
+
+/** PUT /api/v1/pictures { id, dealId }: add one of the person's pictures to one of their saved deals (lib/api/pictures.ts). */
+export const PUT = createPictureAttachHandler({
+  userId: async () => (await auth()).userId,
+  now: () => new Date(),
+  storage: () => pictureStorage(),
+  attachToDeal: attachPictureToDeal,
+  cap,
 });

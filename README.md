@@ -1173,6 +1173,62 @@ signatures), and only those whose signature checks out for the person saving (an
 deal page signs them again for its owner; the person's uploads are not kept with a deal, except
 the photo a picture was made from, which is kept with that picture.
 
+**The looks of a room (2026-11-30).** A room's picture is a viewer with looks (`components/report/room-pictures.tsx`,
+`lib/pictures/looks.ts`): **Now** (its photo), **Refreshed** (a cosmetic refresh: every line of the room the photos
+show needs work, refreshed), **Remodeled** (a full remodel: each of them brought all the way to par, replaced where it
+needs a full replace and refreshed where a refresh already does it; offered only where something needs replacing),
+**Your plan** when the plan's work in the room is neither, and **Staged**. They are not called Cosmetic and Full
+remodel: the whole-house approaches are Cosmetic / Market-ready / Premium, and a room's look under the same word showed
+another profit. A look shows, from the engine and never typed, what its lines cost (the advisor's costs, priced from the
+server's price list, `lib/engine/prices.ts`: typed, or standard less the crew discount), what the lines it chooses add to the resale (a line the plan must do anyway, a roof,
+is in the cost and named apart, not in what the look adds), and the profit with the look in the plan, worked exactly
+as "Use this look in my plan" then works it (`advisor.ts applyWholeScope`: the scope's estimated resale, with the
+review notice open). Each profit says in words the resale it rests on, and a plan that is on a kept or typed resale is
+also worked on its own scope's estimate, so no two profits stand side by side on different bases unawares; costs below
+the typical range are said, as on the approach cards. With no sold prices for the house (`lib/engine/own-resale.ts`),
+every look is worked on the person's own resale value, which no scope moves, so the looks differ by what they cost;
+nothing says what a look adds; and until that value is entered a look shows no cost or profit, only that it needs it. "Use this look" sets the plan's own lines, the same state as
+Leave / Refresh / Replace; whole-house lines (flooring, paint, the outside) say they are counted once. A look is drawn
+only when asked ("Draw this look", one renovation picture of the month); one already drawn is shown, not drawn again
+(`pictureSignature`), two drawn looks can be put side by side, and a picture drawn for an earlier choice of work says
+so. One photo the reading tied to two rooms with the same lines is one picture for both (`lib/pictures/room-pics.ts`).
+
+**"Picture the whole house"** (`lib/pictures/house-run.ts`) lists each room that needs work at the plan's level, says
+what it uses of the month and what it leaves out and why, and asks once; then it draws them one after another, two at
+a time at most, never more than the month had left (less any picture being drawn in a room at that moment), stopping
+at the first picture that is not drawn and saying what was and was not drawn. It never starts by itself, a second
+click while it runs does nothing, it does not start while a picture is being drawn in a room, and **it stops when the
+room views go** (the page is left, another analysis takes the result's place): pictures are not drawn, and counted,
+for a screen nobody is looking at. A photo the picture service refused, or one that could not be read, is remembered
+for the screen and not asked for again (three refusals in a day pause a person's pictures).
+
+**Notices are in place, not in banners.** The month's count is a small counter beside the buttons (amber at two left;
+when it is used up it says when it starts again, and the draw buttons are off). A picture that was not made says why
+in one line on the look it is about, with "Try again" where trying again can help (the server says which, `again`,
+and whether it is about the photo, `why`). A request whose answer never arrived says the truth, that the picture may
+have been drawn and counted, and "Try again" first reads the person's pictures of that room and photo, as far back as
+an unsaved result's are kept (`GET /api/v1/pictures`): the picture is shown if it is there, and while any of the
+person's pictures is being drawn (a "started" run of the last 70 seconds; nothing is taken off for the screen's own
+requests, which may still be uploading or unanswered) the screen waits instead of drawing it twice. Each analysis
+result has its own id (`lib/pictures/result-id.ts`): the analysis returns it, every picture asked for on it keeps it,
+and a saved deal keeps it, so a lost picture is looked for only among that result's pictures (another house's kitchen
+from the same "upload:1" is never it; one made before pictures kept a result only if made after the lost request was
+sent), and a picture of another result is never added to a deal. With none of the month left the button stays on as
+"Look for it", and if the month has some after all it says what drawing would use before it draws. The whole-house
+run looks for such rooms' pictures first, finishes every look before it draws anything new, and never draws them. A picture whose image fails to load (in the
+viewer, the side-by-side or a tile) is asked about: gone only if its file answers 404 (a storage read error is a 503,
+never a 404); otherwise it is kept, tried again twice, then "Load it again", and never offered to be drawn again. Once
+a result is saved, every picture on the screen the save did not take is added to it (`PUT /api/v1/pictures`): one
+that landed while the save was being answered, or after. One that could not
+be added after two tries says so, with "Add it". Adding a picture to a deal, and saving a scenario, write the payload
+only if it is still what was read (compared by its md5, `lib/api/deal-payload.ts`), so two at once lose nothing.
+Looking up and adding pictures are capped at 120 a minute per person. Everything else a
+person must be able to find (drawn by AI from the room's photo and sent to OpenAI, a concept and not a promise, the
+listing's photo and the copy kept, who can see it, how long it is kept) is under one "About these pictures" button,
+shown wherever a picture can be made or is kept; the same facts are in the FAQ, and on paper each picture's caption
+says what it is. The tiles show a small copy of the photo the room view has already loaded, and a picture is drawn
+from that loaded photo, so neither asks the listing's site for it again.
+
 **What is saved.** One scenario per deal, at `payload.scenario` (`lib/api/scenario.ts`): the inputs and the scope only;
 the server works the numbers out again from them and keeps those, never numbers sent by the browser. The Deal row's
 columns (verdict, resale, maximum offer, profit) always stay the analysis'. "Reset to the analysis" brings its own

@@ -35,4 +35,7 @@ export const prismaPictureStore: PictureStore = {
   async discard(id: string) {
     await db.usageRun.deleteMany({ where: { id } });
   },
+  async drawingNow(q) {
+    return db.usageRun.count({ where: { userId: q.userId, kind: { in: KINDS }, status: "started", createdAt: { gte: q.since } } });
+  },
 };

@@ -4,10 +4,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import jpeg from "jpeg-js";
-import { cleanPictureRefs, createPictureFileHandler, createPictureHandler, type PictureDeps, type PictureRef } from "./pictures.ts";
+import { PICTURE_ASKS_PER_MINUTE, cleanPictureRefs, createPictureAttachHandler, createPictureFileHandler, createPictureHandler, createPictureRecentHandler, withPicture, type PictureDeps, type PictureRef } from "./pictures.ts";
+import { changePayload, type PayloadStore } from "./deal-payload.ts";
 import { folderStorage, pictureKey } from "../pictures/storage.ts";
 import type { DrawResult } from "../pictures/openai.ts";
 import { DEFAULT_PICTURE_LIMITS, MemoryPictureStore, admitPicture, pictureLimitsFromEnv, unreadAllowance } from "../usage/pictures.ts";
+import { KEEP_UNSAVED_DAYS, STILL_DRAWING_SECONDS } from "../pictures/keep.ts";
 
 const photo = Buffer.from(jpeg.encode({ data: new Uint8Array(320 * 240 * 4).fill(110), width: 320, height: 240 }, 90).data);
 const drawnJpeg = new Uint8Array(jpeg.encode({ data: new Uint8Array(512 * 384 * 4).fill(160), width: 512, height: 384 }, 90).data);
@@ -262,4 +264,198 @@ test("when the month cannot be read, what a page may state is the limits in forc
   // The limits a project set, not the code's defaults.
   const set = unreadAllowance(pictureLimitsFromEnv({ FLIP_MONTHLY_PICTURES: "4", FLIP_MONTHLY_STAGING: "0" }), at);
   assert.deepEqual([set.picture.limit, set.stage.limit, set.unread], [4, 0, true]);
+});
+
+test("a picture not made says whether asking again can help: yes when the service was busy, slow or sent nothing; no when it refused, the month is used or the request is wrong", async () => {
+  const again = async (over: Partial<PictureDeps>, body: unknown = kitchen()) => {
+    const t = setup(over);
+    const res = await t.handler(post(body));
+    return { status: res.status, body: (await res.json()) as { error: string; again?: boolean } };
+  };
+  const busy = await again({ draw: async () => ({ ok: false, kind: "unavailable", detail: "HTTP 500", ms: 3 }) });
+  assert.equal(busy.status, 502);
+  assert.equal(busy.body.again, true);
+  assert.match(busy.body.error, /Nothing was counted/);
+  const slow = await again({ draw: async () => ({ ok: false, kind: "unknown", detail: "TimeoutError", ms: 40_000 }) });
+  assert.equal(slow.body.again, true);
+  assert.match(slow.body.error, /this try counts toward your month/);
+  const refused = await again({ draw: async () => ({ ok: false, kind: "refused", detail: "rejected", ms: 3 }) });
+  assert.equal(refused.status, 502);
+  assert.notEqual(refused.body.again, true, "the same photo would be refused again");
+  const billing = await again({ draw: async () => ({ ok: false, kind: "billing", detail: "quota", ms: 3 }) });
+  assert.equal(billing.status, 503);
+  assert.notEqual(billing.body.again, true);
+  const nothing = await again({}, kitchen({ lines: [] }));
+  assert.equal(nothing.status, 400);
+  assert.notEqual(nothing.body.again, true);
+  // The month used up: turned away before the service is asked, and asking again changes nothing.
+  const t = setup({ limits: () => ({ ...DEFAULT_PICTURE_LIMITS, monthlyPictures: 0 }) });
+  const over = await t.handler(post(kitchen()));
+  assert.equal(over.status, 429);
+  assert.notEqual(((await over.json()) as { again?: boolean }).again, true);
+  assert.equal(t.calls.length, 0);
+});
+
+test("a photo the service refuses, and a photo that cannot be read, say that they are about the photo", async () => {
+  const refused = setup({ draw: async () => ({ ok: false, kind: "refused", detail: "rejected", ms: 3 }) });
+  const r = await refused.handler(post(kitchen()));
+  assert.equal(((await r.json()) as { why?: string }).why, "refused");
+  const unreadable = setup();
+  const u = await unreadable.handler(post(kitchen({ photo: Buffer.from("not a picture").toString("base64") })));
+  assert.equal(u.status, 400);
+  assert.equal(((await u.json()) as { why?: string }).why, "photo");
+  assert.equal(unreadable.calls.length, 0);
+  // Busy says nothing about the photo.
+  const busy = setup({ draw: async () => ({ ok: false, kind: "unavailable", detail: "HTTP 500", ms: 3 }) });
+  assert.equal(((await (await busy.handler(post(kitchen()))).json()) as { why?: string }).why, undefined);
+});
+
+test("a picture drawn but not kept counts, and the answer carries the month so the screen's count moves", async () => {
+  const t = setup();
+  const failing = { ...t.storage, put: async () => { throw new Error("store down"); } };
+  const handler = createPictureHandler({ ...t.deps, storage: () => failing });
+  const res = await handler(post(kitchen()));
+  const body = (await res.json()) as { error: string; allowance?: { picture: { used: number } }; again?: boolean };
+  assert.equal(res.status, 502);
+  assert.match(body.error, /could not be kept.*this try counts toward your month/);
+  assert.equal(body.allowance?.picture.used, 1);
+  assert.equal(body.again, true);
+});
+
+test("a picture's file: not there is 404, could not be read just now is 503 — never the one for the other", async () => {
+  const t = setup();
+  const made = ((await (await t.handler(post(kitchen()))).json()) as { picture: PictureRef }).picture;
+  const file = (storage: typeof t.storage) => createPictureFileHandler({ userId: async () => "user_a", isAdmin: async () => false, storage: () => storage });
+  const get = (h: ReturnType<typeof file>, id: string) => h(new Request(`http://x/api/v1/pictures/${id}/after`), id, "after");
+  assert.equal((await get(file(t.storage), made.id)).status, 200);
+  const missing = await get(file(t.storage), "11111111-1111-4111-8111-111111111111");
+  assert.equal(missing.status, 404);
+  const broken = await get(file({ ...t.storage, get: async () => { throw new Error("store down"); } }), made.id);
+  assert.equal(broken.status, 503);
+  assert.equal(broken.headers.get("cache-control"), "no-store");
+});
+
+const RESULT_1 = "11111111-1111-4111-8111-111111111111";
+const RESULT_2 = "22222222-2222-4222-8222-222222222222";
+
+test("the person's pictures, looked up: their own, of this result, of the rooms and photos named, as far back as unsaved ones are kept; nothing drawn or counted", async () => {
+  const t = setup();
+  const made = ((await (await t.handler(post(kitchen({ photoKey: "upload:0", result: RESULT_1 })))).json()) as { picture: PictureRef }).picture;
+  assert.equal(made.result, RESULT_1, "the picture keeps the result it was asked for on");
+  const bath = ((await (await t.handler(post({ ...kitchen({ photoKey: "upload:1", result: RESULT_1 }), roomKind: "bathroom", roomLabel: "Hall bath", lines: [{ key: "baths", work: "refresh" }] }))).json()) as { picture: PictureRef }).picture;
+  const recent = (user: string | null, query = "", now = new Date()) =>
+    createPictureRecentHandler({ userId: async () => user, now: () => now, storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS })(new Request(`http://x/api/v1/pictures${query}`));
+  const ids = async (res: Response) => ((await res.json()) as { pictures: PictureRef[] }).pictures.map((p) => p.id).sort();
+  const mine = await recent("user_a", `?result=${RESULT_1}`);
+  const body = (await mine.json()) as { pictures: (PictureRef & { model?: string; gains?: unknown })[]; allowance: { picture: { used: number; limit: number } }; drawing: number };
+  assert.equal(mine.status, 200);
+  assert.deepEqual(body.pictures.map((p) => p.id).sort(), [made.id, bath.id].sort());
+  assert.deepEqual(body.pictures.find((p) => p.id === made.id), made, "the ref as the picture's own answer gave it: no model, no light figures");
+  assert.equal(body.drawing, 0, "nothing of theirs is being drawn");
+  assert.equal(t.calls.length, 2, "asking drew nothing");
+  assert.equal(t.usage.runs.length, 2, "…and counted nothing");
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&room=Kitchen`)), [made.id], "only the rooms named");
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&room=Kitchen&room=Hall%20bath&key=upload%3A1`)), [bath.id], "…and only the photos named");
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&key=upload%3A9`)), [], "another photo of the room is not this picture");
+  assert.deepEqual(await ids(await recent("user_a")), [], "with neither a result nor a time, none");
+  assert.deepEqual(await ids(await recent("user_b", `?result=${RESULT_1}`)), [], "another person sees none of them");
+  assert.equal((await recent(null)).status, 401);
+  // A laptop that slept through the answer finds its picture the next day; after a week (by the files' own times) it is gone from the look-up, as from the store.
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&room=Kitchen`, new Date(Date.now() + 26 * 3_600_000))), [made.id]);
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}`, new Date(Date.now() + (KEEP_UNSAVED_DAYS * 24 + 1) * 3_600_000))), []);
+});
+
+test("another house: its kitchen from the same \"upload:1\" is never answered to this result, nor added to this result's deal", async () => {
+  const t = setup();
+  // House 1's kitchen, Monday; house 2 is another analysis of the person's, its photos numbered the same.
+  const house1 = ((await (await t.handler(post(kitchen({ photoKey: "upload:1", result: RESULT_1 })))).json()) as { picture: PictureRef }).picture;
+  const recent = (query: string) => createPictureRecentHandler({ userId: async () => "user_a", now: () => new Date(), storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS })(new Request(`http://x/api/v1/pictures${query}`));
+  const found = (await (await recent(`?result=${RESULT_2}&room=Kitchen&key=upload%3A1&since=${encodeURIComponent(new Date(Date.now() - 60_000).toISOString())}`)).json()) as { pictures: PictureRef[] };
+  assert.deepEqual(found.pictures, [], "house 2's lost kitchen does not find house 1's");
+  assert.deepEqual(withPicture(JSON.stringify({ report: {}, resultId: RESULT_2 }), house1), { ok: false, why: "another result" }, "nor can it be added to house 2's deal");
+  assert.equal(withPicture(JSON.stringify({ report: {}, resultId: RESULT_1 }), house1).ok, true, "to its own result's deal it can");
+  assert.equal(withPicture(JSON.stringify({ report: {} }), house1).ok, true, "a deal saved before results had an id takes it as before");
+  // A picture made before pictures kept their result: answered only when made after the lost request was sent (two minutes' allowance for the clocks).
+  const legacy = ((await (await t.handler(post(kitchen({ photoKey: "upload:1" })))).json()) as { picture: PictureRef }).picture;
+  assert.equal(legacy.result, undefined);
+  const before = (await (await recent(`?result=${RESULT_2}&since=${encodeURIComponent(new Date(Date.parse(legacy.madeAt) + 10 * 60_000).toISOString())}`)).json()) as { pictures: PictureRef[] };
+  assert.deepEqual(before.pictures, [], "made ten minutes before the lost request: not it");
+  const after = (await (await recent(`?result=${RESULT_2}&since=${encodeURIComponent(new Date(Date.parse(legacy.madeAt) - 1000).toISOString())}`)).json()) as { pictures: PictureRef[] };
+  assert.deepEqual(after.pictures.map((p) => p.id), [legacy.id]);
+  assert.equal((await t.handler(post(kitchen({ result: "not-an-id" })))).status, 400, "a result that is not an id is turned away");
+});
+
+test("a picture still being drawn is said, so a screen that lost the answer waits for it instead of drawing it again", async () => {
+  const t = setup();
+  const now = new Date("2026-11-28T18:00:00Z");
+  const recent = (at: Date) => createPictureRecentHandler({ userId: async () => "user_a", now: () => at, storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS })(new Request("http://x/api/v1/pictures?room=Kitchen"));
+  // The request reached the server and was counted; the picture service has not answered yet.
+  const gate = await admitPicture(t.usage, DEFAULT_PICTURE_LIMITS, { userId: "user_a", kind: "picture", at: now });
+  assert.ok(gate.ok);
+  const during = (await (await recent(new Date(now.getTime() + 5_000))).json()) as { pictures: unknown[]; drawing: number; allowance: { picture: { used: number } } };
+  assert.deepEqual(during.pictures, [], "not kept yet: its file is written last");
+  assert.equal(during.drawing, 1, "…but it is being drawn");
+  assert.equal(during.allowance.picture.used, 1, "…and it is already counted");
+  const stuck = (await (await recent(new Date(now.getTime() + (STILL_DRAWING_SECONDS + 1) * 1000))).json()) as { drawing: number };
+  assert.equal(stuck.drawing, 0, "past the longest a picture can take, a run never finished is not being drawn");
+  await t.usage.finish(gate.ok ? gate.runId : "", { status: "ok" });
+  assert.equal(((await (await recent(new Date(now.getTime() + 6_000))).json()) as { drawing: number }).drawing, 0, "finished: no longer being drawn");
+  const unknown = createPictureRecentHandler({ userId: async () => "user_a", now: () => now, storage: () => t.storage, usage: { ...t.usage, drawingNow: async () => { throw new Error("db down"); } } as unknown as MemoryPictureStore, limits: () => DEFAULT_PICTURE_LIMITS });
+  assert.equal(((await (await unknown(new Request("http://x/api/v1/pictures"))).json()) as { drawing: number | null }).drawing, null, "when it cannot be read it is said to be unknown, not none");
+});
+
+test("looking up and adding pictures are capped per person per minute; a count that cannot be made turns the request away", async () => {
+  const t = setup();
+  const made = ((await (await t.handler(post(kitchen()))).json()) as { picture: PictureRef }).picture;
+  let used = 0;
+  const swept: Date[] = [];
+  const later: (() => Promise<unknown>)[] = [];
+  const cap = { count: async () => ++used, sweep: async (at: Date) => swept.push(at), later: (task: () => Promise<unknown>) => later.push(task) };
+  const recent = createPictureRecentHandler({ userId: async () => "user_a", now: () => new Date(), storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS, cap });
+  const attach = createPictureAttachHandler({ userId: async () => "user_a", storage: () => t.storage, attachToDeal: async () => true, cap });
+  const put = () => new Request("http://x/api/v1/pictures", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: made.id, dealId: "deal_1" }) });
+  assert.equal((await recent(new Request("http://x/api/v1/pictures"))).status, 200);
+  for (const task of later) await task();
+  assert.equal(swept.length, 1, "the person's first ask of a minute clears the counts that are over, after the answer");
+  used = PICTURE_ASKS_PER_MINUTE - 1;
+  assert.equal((await attach(put())).status, 200, "the last one of the minute");
+  const over = await recent(new Request("http://x/api/v1/pictures"));
+  assert.equal(over.status, 429);
+  assert.equal(over.headers.get("retry-after"), "60");
+  assert.equal((await attach(put())).status, 429);
+  const down = createPictureRecentHandler({ userId: async () => "user_a", now: () => new Date(), storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS, cap: { count: async () => { throw new Error("db down"); } } });
+  assert.equal((await down(new Request("http://x/api/v1/pictures"))).status, 503, "not counted, not answered");
+});
+
+test("adding a picture to a deal afterwards: the person's own picture, read from its own file, to their own deal", async () => {
+  const t = setup();
+  const made = ((await (await t.handler(post(kitchen()))).json()) as { picture: PictureRef }).picture;
+  assert.equal(t.attached.length, 0, "the result was not saved when the picture was asked for");
+  const attach = (user: string | null, ok = true) => createPictureAttachHandler({ userId: async () => user, storage: () => t.storage, attachToDeal: async (_u, dealId, ref) => { if (ok) t.attached.push({ dealId, ref }); return ok; } });
+  const put = (body: unknown) => new Request("http://x/api/v1/pictures", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await attach("user_a")(put({ id: made.id, dealId: "deal_1" }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(t.attached, [{ dealId: "deal_1", ref: made }]);
+  assert.equal((await attach("user_b")(put({ id: made.id, dealId: "deal_1" }))).status, 404, "another person's picture is not found");
+  assert.equal((await attach("user_a", false)(put({ id: made.id, dealId: "not_mine" }))).status, 404, "a deal that is not theirs takes nothing");
+  assert.equal((await attach("user_a")(put({ id: made.id, dealId: "deal_1", room: "Orders" }))).status, 400, "nothing the browser says about the picture is taken");
+  assert.equal((await attach(null)(put({ id: made.id, dealId: "deal_1" }))).status, 401);
+  assert.equal(t.attached.length, 1);
+});
+
+test("two pictures landing on one saved deal at once are both kept; one already there is not added twice", async () => {
+  let text = JSON.stringify({ report: {}, pictures: [] });
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const store: PayloadStore = {
+    read: async () => { await tick(); return text; },
+    swap: async (was, next) => { await tick(); if (text !== was) return false; text = next; return true; },
+  };
+  const ref = (n: number): PictureRef => ({ id: `00000000-0000-4000-8000-00000000000${n}`, room: "Kitchen", kind: "kitchen", mode: "renovate", signature: "renovate|kitchen:replace", work: "Kitchen: replace", madeAt: "2026-11-30T00:00:00.000Z" });
+  const results = await Promise.all([1, 2, 3, 4].map((n) => changePayload(store, (was) => withPicture(was, ref(n)), 20)));
+  assert.ok(results.every((r) => r.result === "changed"));
+  assert.deepEqual((JSON.parse(text) as { pictures: PictureRef[] }).pictures.map((p) => p.id).sort(), [1, 2, 3, 4].map((n) => ref(n).id));
+  const before = text;
+  assert.equal((await changePayload(store, (was) => withPicture(was, ref(2)))).result, "changed");
+  assert.equal(text, before, "already there: nothing written");
+  assert.deepEqual(withPicture("not json", ref(1)), { ok: false, why: "unreadable" });
 });

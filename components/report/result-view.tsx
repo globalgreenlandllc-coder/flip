@@ -91,7 +91,15 @@ export interface ResultViewProps {
    * AI before/after pictures of the rooms (2026-11-28): whether they are set up on this site, the ones a saved deal
    * keeps, and where the person's month stands. Absent: no pictures (Quick numbers has no photos).
    */
-  pictures?: { enabled: boolean; list: PictureRef[]; allowance: PictureAllowance | null };
+  pictures?: {
+    enabled: boolean;
+    list: PictureRef[];
+    allowance: PictureAllowance | null;
+    /** Told each time the month's count moves here, so the page's next result opens on the count as it stands (not as it stood when the page loaded). */
+    onAllowance?: (a: PictureAllowance) => void;
+    /** The analysis result these pictures are of (lib/pictures/result-id.ts); null on a deal saved before results had one. */
+    resultId?: string | null;
+  };
   back?: { href: string; label: string };
   /**
    * No sold prices are behind this result (2026-11-30, lib/engine/own-resale.ts): the report is worked on the resale
@@ -486,16 +494,24 @@ export function ResultView(p: ResultViewProps) {
       exportedAt: new Date(),
     });
   // A new result once saved: the deal it became, and the scenario it holds (null: the analysis' own numbers).
-  const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null } | null>(null);
+  const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null; pictures?: string[] } | null>(null);
   const pictureKit: PictureKit | undefined = p.pictures
     ? {
         enabled: p.pictures.enabled,
         list: pictureList,
         add: (ref) => setPictureList((now) => [...now.filter((r) => r.id !== ref.id), ref]),
-        allowance: pictureAllowance,
-        setAllowance: setPictureAllowance,
+        // Where the page above holds the month's count (New analysis, across analyses), it is the one shown: a picture
+        // landing after this result replaced another brings it up to date here too.
+        allowance: p.pictures.onAllowance ? p.pictures.allowance : pictureAllowance,
+        setAllowance: (a) => {
+          setPictureAllowance(a);
+          p.pictures?.onAllowance?.(a);
+        },
         // A saved deal (or this result once saved) keeps a new picture at once; before saving, Save keeps them.
         dealId: p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null),
+        resultId: p.pictures.resultId ?? null,
+        // The pictures the save took (those on the screen when it was pressed): the deal holds them already.
+        inDeal: savedAs?.pictures,
       }
     : undefined;
   const Title = p.titleAs ?? "h2";
@@ -543,7 +559,7 @@ export function ResultView(p: ResultViewProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <ExportControls build={buildExport} fileName={() => exportFileName(exportTitle, new Date())} />
-          {p.save?.kind === "new" && <SaveDealButton payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept })} />}
+          {p.save?.kind === "new" && <SaveDealButton payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept, pictures: pictureList.map((r) => r.id) })} />}
           {p.actions}
         </div>
       </div>
@@ -583,7 +599,7 @@ export function ResultView(p: ResultViewProps) {
         <h3 className="mt-3 text-[24px] font-bold tracking-[-0.04em] text-ink-950">The numbers. And the house.</h3>
         {p.assessment && p.assessment.rooms.length > 0 ? (
           <>
-            <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, what to keep, and the work the plan does there. Choosing the work here is the same as under Renovation budget.</p>
+            <p className="mt-1 text-sm text-ink-500">Room by room: what the photos show, the looks each room could have, and what each look does to the deal.</p>
             <RoomViews assessment={p.assessment} previews={p.previews ?? []} photosUsed={p.photosUsed} photoSources={p.photoSources} studio={studio} plan={p.plan} demo={demo} untested={untested} savedDeal={p.save?.kind === "saved"} pictures={pictureKit} />
           </>
         ) : (

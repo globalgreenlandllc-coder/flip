@@ -4,6 +4,8 @@
  *
  *   pictures:listing-photo-key            the random key the signatures are made with (lib/pictures/listing-photo-sign.ts)
  *   pictures:listing-photos:<user>:<hour> how many listing photos the person had fetched that hour (the cap)
+ *   pictures:asks:<user>:<minute>          how many times the person looked up or added pictures that minute
+ *                                          (GET and PUT /api/v1/pictures; the cap is lib/api/pictures.ts')
  *
  * The key is made by the first request that needs it and shared by every copy of the server; it does not expire. Each
  * copy holds it for ten minutes at most, and reads it again at once when a signature does not check out with the one
@@ -46,15 +48,33 @@ export async function listingPhotoKey(opts: { fresh?: boolean; now?: Date } = {}
  */
 export async function countListingPhoto(userId: string, now = new Date()): Promise<number> {
   const hour = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS);
-  const key = `${COUNT_PREFIX}${userId}:${hour.toISOString().slice(0, 13)}`;
-  const expires = new Date(hour.getTime() + 2 * HOUR_MS);
+  return countUp(`${COUNT_PREFIX}${userId}:${hour.toISOString().slice(0, 13)}`, new Date(hour.getTime() + 2 * HOUR_MS), now);
+}
+
+const ASK_PREFIX = "pictures:asks:";
+const MINUTE_MS = 60_000;
+
+/** Counts one more look-up or add of pictures (GET / PUT /api/v1/pictures) for the person this minute, as above. */
+export async function countPictureAsk(userId: string, now = new Date()): Promise<number> {
+  const minute = new Date(Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS);
+  return countUp(`${ASK_PREFIX}${userId}:${minute.toISOString().slice(0, 16)}`, new Date(minute.getTime() + 2 * MINUTE_MS), now);
+}
+
+/** Deletes the per-minute counts whose time is over (each is kept two minutes). How many went. */
+export async function sweepPictureAskCounts(now = new Date()): Promise<number> {
+  const gone = await db.dataCache.deleteMany({ where: { key: { startsWith: ASK_PREFIX }, expiresAt: { lt: now } } });
+  return gone.count;
+}
+
+/** One more under `key`, made at 1 or raised by 1 and read back in one statement. */
+async function countUp(key: string, expires: Date, now: Date): Promise<number> {
   const rows = await db.$queryRaw<{ payload: string }[]>`
     INSERT INTO "DataCache" ("key", "provider", "fetchedAt", "expiresAt", "payload")
     VALUES (${key}, ${PROVIDER}, ${now.toISOString()}::timestamp(3), ${expires.toISOString()}::timestamp(3), '1')
     ON CONFLICT ("key") DO UPDATE SET "payload" = ((CASE WHEN "DataCache"."payload" ~ '^[0-9]{1,9}$' THEN "DataCache"."payload"::integer ELSE 0 END) + 1)::text
     RETURNING "payload"`;
   const count = Number.parseInt(rows[0]?.payload ?? "", 10);
-  if (!Number.isInteger(count) || count < 1) throw new Error("the listing photo count could not be read");
+  if (!Number.isInteger(count) || count < 1) throw new Error("the count could not be read");
   return count;
 }
 

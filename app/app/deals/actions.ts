@@ -34,7 +34,9 @@ async function listOfPlan(plan: RenovationPlan | null | undefined): Promise<Pric
   }
 }
 import { cleanPictureRefs } from "@/lib/api/pictures";
-import { deletePicturesOf } from "@/lib/pictures/deal-pictures";
+import { isResultId } from "@/lib/pictures/result-id";
+import { changePayload } from "@/lib/api/deal-payload";
+import { dealPayloadStore, deletePicturesOf, type DealColumnsChange } from "@/lib/pictures/deal-pictures";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
 import { verifiedPhotoSources } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
@@ -129,18 +131,23 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // Where the photos came from: addresses only, and only those an analysis of this person's read (the signature the
   // server gave them checks out), the signatures dropped. Anything else the browser put there keeps its place, empty.
   const photoSources = await keptPhotoSources(userId, rest.photoSources);
-  const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, seal: _seal, ...noPictures } = rest;
+  const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, resultId: _result, seal: _seal, ...noPictures } = rest;
   void _seal;
   void _sent;
   void _sources;
   void _report;
   void _noSales;
   void _ownResale;
+  void _result;
   // A result with no sold prices keeps its base as read here (held to its shape) and the resale value, never a report.
   const core: Pick<DealPayload, "report" | "noSales" | "ownResale"> = worked.own
     ? { noSales: { why: worked.own.why ? { code: String(payload.noSales?.why?.code ?? "").slice(0, 40), message: worked.own.why } : null, base: worked.own.base }, ...(worked.own.resale !== null ? { ownResale: worked.own.resale } : {}) }
     : { report };
-  const base: DealPayload = { ...noPictures, ...core, provider, ...(pictures.length ? { pictures } : {}), ...(photoSources ? { photoSources } : {}) };
+  // The result's id is kept only when it reads as one (lib/pictures/result-id.ts); a picture of another result is not
+  // kept with the deal.
+  const resultId = isResultId(rest.resultId) ? rest.resultId : undefined;
+  const ofResult = resultId ? pictures.filter((p) => !p.result || p.result === resultId) : pictures;
+  const base: DealPayload = { ...noPictures, ...core, provider, ...(ofResult.length ? { pictures: ofResult } : {}), ...(photoSources ? { photoSources } : {}), ...(resultId ? { resultId } : {}) };
   let toStore: DealPayload = base;
   // A scenario needs a deal to be a scenario of: one with no resale value yet has none.
   if (scenario !== undefined && scenario !== null && !waiting) {
@@ -183,29 +190,38 @@ export async function saveScenario(id: string, inputs: unknown): Promise<SaveSce
   const { userId } = await auth();
   if (!userId) return { ok: false, error: "Sign in to save a scenario." };
   if (typeof id !== "string" || id.length === 0 || id.length > 100) return { ok: false, error: "That deal could not be found." };
-  const deal = await db.deal.findFirst({ where: { id, userId }, select: { id: true, payload: true, provider: true } });
+  const deal = await db.deal.findFirst({ where: { id, userId }, select: { id: true, provider: true } });
   if (!deal) return { ok: false, error: "That deal could not be found." };
-  let payload: DealPayload;
-  try {
-    payload = JSON.parse(deal.payload) as DealPayload;
-  } catch {
-    return { ok: false, error: "That deal could not be read." };
-  }
-  // Demo or not is the column's word, not the payload's (as the deal page reads it). A deal with no sold prices
-  // behind it is worked from its base and the person's resale value; without one there is no deal to keep a scenario of.
-  const worked = dealReport(isNoSalesProvider(deal.provider) ? payload : { ...payload, noSales: undefined });
-  if (!worked) return { ok: false, error: "That deal could not be read." };
-  if (worked.own && worked.own.resale === null) return { ok: false, error: "Enter the resale value first: without it there is no deal to keep a scenario of." };
-  const kept = scenarioFor(worked.report, inputs, { demo: isDemoProvider(deal.provider), now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
-  if (!kept.ok) return kept;
-  const { scenario: _old, ...rest } = payload;
-  void _old;
-  const next: DealPayload = kept.scenario ? { ...rest, scenario: kept.scenario } : rest;
-  const stored = JSON.stringify(next);
-  if (stored.length > MAX_PAYLOAD_CHARS) return { ok: false, error: "That scenario is too large to save." };
-  await db.deal.updateMany({ where: { id: deal.id, userId }, data: { payload: stored } });
+  // The scenario is put into the payload as it stands when it is written (lib/api/deal-payload.ts): a picture added to
+  // the deal between this action's read and its write is not written over.
+  let keptScenario = false;
+  let error = "That deal could not be read.";
+  const done = await changePayload(dealPayloadStore(userId, deal.id), async (text) => {
+    let payload: DealPayload;
+    try {
+      payload = JSON.parse(text) as DealPayload;
+    } catch {
+      return { ok: false, why: (error = "That deal could not be read.") };
+    }
+    // Demo or not is the column's word, not the payload's (as the deal page reads it). A deal with no sold prices
+    // behind it is worked from its base and the person's resale value; without one there is no deal to keep a scenario of.
+    const worked = dealReport(isNoSalesProvider(deal.provider) ? payload : { ...payload, noSales: undefined });
+    if (!worked) return { ok: false, why: (error = "That deal could not be read.") };
+    if (worked.own && worked.own.resale === null) return { ok: false, why: (error = "Enter the resale value first: without it there is no deal to keep a scenario of.") };
+    const kept = scenarioFor(worked.report, inputs, { demo: isDemoProvider(deal.provider), now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
+    if (!kept.ok) return { ok: false, why: (error = kept.error) };
+    const { scenario: _old, ...rest } = payload;
+    void _old;
+    const next = JSON.stringify(kept.scenario ? { ...rest, scenario: kept.scenario } : rest);
+    if (next.length > MAX_PAYLOAD_CHARS) return { ok: false, why: (error = "That scenario is too large to save.") };
+    keptScenario = kept.scenario !== null;
+    return { ok: true, next };
+  });
+  if (done.result === "missing") return { ok: false, error: "That deal could not be found." };
+  if (done.result === "refused") return { ok: false, error };
+  if (done.result === "busy") return { ok: false, error: "The deal was being changed at the same moment. Save the scenario again." };
   revalidatePath(`/app/deals/${deal.id}`);
-  return { ok: true, kept: kept.scenario !== null };
+  return { ok: true, kept: keptScenario };
 }
 
 export type SaveOwnResaleResult = { ok: true } | { ok: false; error: string };
@@ -222,28 +238,42 @@ export async function saveOwnResale(id: string, value: unknown): Promise<SaveOwn
   if (!userId) return { ok: false, error: "Sign in to save the resale value." };
   if (typeof id !== "string" || id.length === 0 || id.length > 100) return { ok: false, error: "That deal could not be found." };
   if (!validOwnResale(value)) return { ok: false, error: "Enter the resale value as a number of dollars." };
-  const deal = await db.deal.findFirst({ where: { id, userId }, select: { id: true, payload: true, provider: true } });
+  const deal = await db.deal.findFirst({ where: { id, userId }, select: { id: true, provider: true } });
   if (!deal || !isNoSalesProvider(deal.provider)) return { ok: false, error: "That deal could not be found." };
-  let payload: DealPayload;
-  try {
-    payload = JSON.parse(deal.payload) as DealPayload;
-  } catch {
-    return { ok: false, error: "That deal could not be read." };
-  }
-  const worked = dealReport({ ...payload, ownResale: Math.round(value) });
-  const columns = worked?.own ? dealColumns(worked.report) : null;
-  if (!worked || !worked.own || !columns) return { ok: false, error: "That deal could not be read." };
-  const { scenario: old, report: _report, ...rest } = payload;
-  void _report;
-  let next: DealPayload = { ...rest, ownResale: worked.own.resale };
-  if (old) {
-    // The person's own inputs, worked again on the new value; the numbers kept with them are never carried over.
-    const again = scenarioFor(worked.report, old.advisor ? { inputs: old.inputs, advisor: old.advisor } : old.inputs, { demo: false, now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
-    if (again.ok && again.scenario) next = { ...next, scenario: again.scenario };
-  }
-  const stored = JSON.stringify(next);
-  if (stored.length > MAX_PAYLOAD_CHARS) return { ok: false, error: "That result is too large to save." };
-  await db.deal.updateMany({ where: { id: deal.id, userId }, data: { payload: stored, verdict: columns.verdict, arv: columns.arv, maxOffer: columns.maxOffer, profit: columns.profit } });
+  const resale = Math.round(value);
+  // The value is put into the payload as it stands when it is written, with the columns worked out from it, in one
+  // statement (lib/api/deal-payload.ts): a picture added to the deal between this action's read and its write is kept.
+  let columns: DealColumnsChange | null = null;
+  let error = "That deal could not be read.";
+  const done = await changePayload(
+    dealPayloadStore(userId, deal.id, () => columns),
+    async (text) => {
+      let payload: DealPayload;
+      try {
+        payload = JSON.parse(text) as DealPayload;
+      } catch {
+        return { ok: false, why: (error = "That deal could not be read.") };
+      }
+      const worked = dealReport({ ...payload, ownResale: resale });
+      const made = worked?.own ? dealColumns(worked.report) : null;
+      if (!worked || !worked.own || !made) return { ok: false, why: (error = "That deal could not be read.") };
+      const { scenario: old, report: _report, ...rest } = payload;
+      void _report;
+      let next: DealPayload = { ...rest, ownResale: worked.own.resale };
+      if (old) {
+        // The person's own inputs, worked again on the new value; the numbers kept with them are never carried over.
+        const again = scenarioFor(worked.report, old.advisor ? { inputs: old.inputs, advisor: old.advisor } : old.inputs, { demo: false, now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
+        if (again.ok && again.scenario) next = { ...next, scenario: again.scenario };
+      }
+      const stored = JSON.stringify(next);
+      if (stored.length > MAX_PAYLOAD_CHARS) return { ok: false, why: (error = "That result is too large to save.") };
+      columns = { verdict: made.verdict, arv: made.arv, maxOffer: made.maxOffer, profit: made.profit };
+      return { ok: true, next: stored };
+    },
+  );
+  if (done.result === "missing") return { ok: false, error: "That deal could not be found." };
+  if (done.result === "refused") return { ok: false, error };
+  if (done.result === "busy") return { ok: false, error: "The deal was being changed at the same moment. Save the resale value again." };
   revalidatePath(`/app/deals/${deal.id}`);
   revalidatePath("/app/deals");
   return { ok: true };
