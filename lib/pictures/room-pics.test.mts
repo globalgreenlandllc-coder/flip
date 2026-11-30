@@ -74,3 +74,22 @@ test("room pictures: what the month has left is the server's count, or not known
   assert.equal(picturesLeft(unreadAllowance(DEFAULT_PICTURE_LIMITS, at), "picture"), null, "a month that could not be read claims nothing");
   assert.equal(picturesLeft(null, "picture"), null);
 });
+
+test("room pictures: one photo tied to two rooms with the same lines is one renovation picture for both; staging and other lines stay a room's own", () => {
+  const FLOORS = look("full", [{ key: "flooring", work: "replace" }, { key: "paint", work: "refresh" }], true);
+  const living = pic({ room: "Living room", kind: "living", signature: FLOORS.signature, photoKey: "https://photos.example/open-plan.jpg", photo: "listing" });
+  const livingStaged = pic({ room: "Living room", kind: "living", mode: "stage", signature: "stage", photoKey: "https://photos.example/open-plan.jpg" });
+  const list = [living, livingStaged];
+  // The dining room is on the same photo, with the same lines of the plan (flooring and paint): the same picture.
+  const dining = roomPics(list, "Dining", "dining", [FLOORS], "https://photos.example/open-plan.jpg");
+  assert.equal(dining.byLook.full?.id, living.id, "drawn for the living room, shown for the dining room too");
+  assert.equal(dining.stage, null, "a staged picture is told by the kind of room: not shared");
+  assert.equal(dining.stored, null, "…and the dining room has no picture of its own to draw from");
+  // Another photo of the dining room: not that picture.
+  assert.equal(roomPics(list, "Dining", "dining", [FLOORS], "upload:3").byLook.full, undefined);
+  // A kitchen on the same photo has other lines (the kitchen itself): its picture is asked for in other words.
+  assert.equal(roomPics(list, "Kitchen", "kitchen", [FLOORS], "https://photos.example/open-plan.jpg").byLook.full, undefined);
+  // A room's own picture of the look wins over a shared one made earlier.
+  const own = pic({ room: "Dining", kind: "dining", signature: FLOORS.signature, photoKey: "https://photos.example/open-plan.jpg" });
+  assert.equal(roomPics([...list, own], "Dining", "dining", [FLOORS], "https://photos.example/open-plan.jpg").byLook.full?.id, own.id);
+});

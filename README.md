@@ -1174,26 +1174,47 @@ deal page signs them again for its owner; the person's uploads are not kept with
 the photo a picture was made from, which is kept with that picture.
 
 **The looks of a room (2026-11-30).** A room's picture is a viewer with looks (`components/report/room-pictures.tsx`,
-`lib/pictures/looks.ts`): **Now** (its photo), **Cosmetic** (every line of the room the photos show needs work,
-refreshed), **Full remodel** (each of them brought all the way to par: replaced where it needs a full replace,
-refreshed where a refresh already does it; offered only where something needs replacing), **Your plan** when the plan's
-work in the room is neither, and **Staged**. A look shows, from the engine and never typed, what its lines cost (the
-advisor's costs: typed, or standard less the crew discount), what the plan's arithmetic says they add to the resale,
-and the profit with the look in the plan, worked exactly as "Use this look in my plan" then works it
-(`advisor.ts applyWholeScope`: the scope's estimated resale, with the review notice open). That button sets the plan's
-own lines, the same state as Leave / Refresh / Replace; whole-house lines (flooring, paint, the outside) say they are
-counted once. A look is drawn only when asked ("Draw this look", one renovation picture of the month); one already
-drawn is shown, not drawn again (`pictureSignature`), two drawn looks can be put side by side, and a picture drawn for
-an earlier choice of work says so. **"Picture the whole house"** (`lib/pictures/house-run.ts`) lists each room that
-needs work at the plan's level, says what it uses of the month and what it leaves out and why, and asks once; then it
-draws them one after another, two at a time at most, never more than the month had left, stopping at the first picture
-that is not drawn and saying what was and was not drawn. It never starts by itself, and a second click while it runs
-does nothing. The strip above the rooms shows each room's before and after once drawn, its condition and the level
-the plan has it at. Notices are in place, not in banners: the month's count is a small counter beside the buttons
-(amber at two left; when it is used up it says when it starts again), a picture that was not made says why in one
-line with "Try again" where trying again can help (the server says which, `again`), and everything else a person must
-be able to find (drawn by AI from the room's photo, a concept and not a promise, the listing's photo and the copy
-kept, who can see it, how long it is kept) is under one "About these pictures" button; the same facts are in the FAQ.
+`lib/pictures/looks.ts`): **Now** (its photo), **Refreshed** (a cosmetic refresh: every line of the room the photos
+show needs work, refreshed), **Remodeled** (a full remodel: each of them brought all the way to par, replaced where it
+needs a full replace and refreshed where a refresh already does it; offered only where something needs replacing),
+**Your plan** when the plan's work in the room is neither, and **Staged**. They are not called Cosmetic and Full
+remodel: the whole-house approaches are Cosmetic / Market-ready / Premium, and a room's look under the same word showed
+another profit. A look shows, from the engine and never typed, what its lines cost (the advisor's costs: typed, or
+standard less the crew discount), what the lines it chooses add to the resale (a line the plan must do anyway, a roof,
+is in the cost and named apart, not in what the look adds), and the profit with the look in the plan, worked exactly
+as "Use this look in my plan" then works it (`advisor.ts applyWholeScope`: the scope's estimated resale, with the
+review notice open). Each profit says in words the resale it rests on, and a plan that is on a kept or typed resale is
+also worked on its own scope's estimate, so no two profits stand side by side on different bases unawares; costs below
+the typical range are said, as on the approach cards. "Use this look" sets the plan's own lines, the same state as
+Leave / Refresh / Replace; whole-house lines (flooring, paint, the outside) say they are counted once. A look is drawn
+only when asked ("Draw this look", one renovation picture of the month); one already drawn is shown, not drawn again
+(`pictureSignature`), two drawn looks can be put side by side, and a picture drawn for an earlier choice of work says
+so. One photo the reading tied to two rooms with the same lines is one picture for both (`lib/pictures/room-pics.ts`).
+
+**"Picture the whole house"** (`lib/pictures/house-run.ts`) lists each room that needs work at the plan's level, says
+what it uses of the month and what it leaves out and why, and asks once; then it draws them one after another, two at
+a time at most, never more than the month had left (less any picture being drawn in a room at that moment), stopping
+at the first picture that is not drawn and saying what was and was not drawn. It never starts by itself, a second
+click while it runs does nothing, it does not start while a picture is being drawn in a room, and **it stops when the
+room views go** (the page is left, another analysis takes the result's place): pictures are not drawn, and counted,
+for a screen nobody is looking at. A photo the picture service refused, or one that could not be read, is remembered
+for the screen and not asked for again (three refusals in a day pause a person's pictures).
+
+**Notices are in place, not in banners.** The month's count is a small counter beside the buttons (amber at two left;
+when it is used up it says when it starts again, and the draw buttons are off). A picture that was not made says why
+in one line on the look it is about, with "Try again" where trying again can help (the server says which, `again`,
+and whether it is about the photo, `why`). A request whose answer never arrived says the truth, that the picture may
+have been drawn and counted, and "Try again" first reads the person's pictures of the last quarter of an hour
+(`GET /api/v1/pictures`) and shows the picture if it is there instead of drawing it twice. A picture whose image fails
+to load is asked about: gone only if its file answers 404 (a storage read error is a 503, never a 404); otherwise it
+is kept, tried again, and never offered to be drawn again. A picture asked for before a result was saved and landed
+after is added to the deal then (`PUT /api/v1/pictures`); adding a picture to a deal, and saving a scenario, write the
+payload only if it is still what was read (`lib/api/deal-payload.ts`), so two at once lose nothing. Everything else a
+person must be able to find (drawn by AI from the room's photo and sent to OpenAI, a concept and not a promise, the
+listing's photo and the copy kept, who can see it, how long it is kept) is under one "About these pictures" button,
+shown wherever a picture can be made or is kept; the same facts are in the FAQ, and on paper each picture's caption
+says what it is. The tiles show a small copy of the photo the room view has already loaded, and a picture is drawn
+from that loaded photo, so neither asks the listing's site for it again.
 
 **What is saved.** One scenario per deal, at `payload.scenario` (`lib/api/scenario.ts`): the inputs and the scope only;
 the server works the numbers out again from them and keeps those, never numbers sent by the browser. The Deal row's

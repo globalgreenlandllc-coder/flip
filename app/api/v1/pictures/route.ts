@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { createPictureHandler } from "@/lib/api/pictures";
+import { createPictureAttachHandler, createPictureHandler, createPictureRecentHandler } from "@/lib/api/pictures";
 import { cleanupOldPictures } from "@/lib/pictures/cleanup";
 import { attachPictureToDeal, picturesKeptByDeals } from "@/lib/pictures/deal-pictures";
 import { drawPicture, pictureSettings } from "@/lib/pictures/openai";
@@ -30,4 +30,20 @@ export const POST = createPictureHandler({
     const storage = pictureStorage();
     return storage ? cleanupOldPictures(storage, userId, now, (ids) => picturesKeptByDeals(userId, ids)) : [];
   },
+});
+
+/** GET /api/v1/pictures: the person's pictures of the last quarter of an hour and their month's count (lib/api/pictures.ts). */
+export const GET = createPictureRecentHandler({
+  userId: async () => (await auth()).userId,
+  now: () => new Date(),
+  storage: () => pictureStorage(),
+  usage: prismaPictureStore,
+  limits: () => pictureLimitsFromEnv(),
+});
+
+/** PUT /api/v1/pictures { id, dealId }: add one of the person's pictures to one of their saved deals (lib/api/pictures.ts). */
+export const PUT = createPictureAttachHandler({
+  userId: async () => (await auth()).userId,
+  storage: () => pictureStorage(),
+  attachToDeal: attachPictureToDeal,
 });

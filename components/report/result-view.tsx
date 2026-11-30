@@ -91,7 +91,13 @@ export interface ResultViewProps {
    * AI before/after pictures of the rooms (2026-11-28): whether they are set up on this site, the ones a saved deal
    * keeps, and where the person's month stands. Absent: no pictures (Quick numbers has no photos).
    */
-  pictures?: { enabled: boolean; list: PictureRef[]; allowance: PictureAllowance | null };
+  pictures?: {
+    enabled: boolean;
+    list: PictureRef[];
+    allowance: PictureAllowance | null;
+    /** Told each time the month's count moves here, so the page's next result opens on the count as it stands (not as it stood when the page loaded). */
+    onAllowance?: (a: PictureAllowance) => void;
+  };
   back?: { href: string; label: string };
   /**
    * No sold prices are behind this result (2026-11-30, lib/engine/own-resale.ts): the report is worked on the resale
@@ -492,8 +498,13 @@ export function ResultView(p: ResultViewProps) {
         enabled: p.pictures.enabled,
         list: pictureList,
         add: (ref) => setPictureList((now) => [...now.filter((r) => r.id !== ref.id), ref]),
-        allowance: pictureAllowance,
-        setAllowance: setPictureAllowance,
+        // Where the page above holds the month's count (New analysis, across analyses), it is the one shown: a picture
+        // landing after this result replaced another brings it up to date here too.
+        allowance: p.pictures.onAllowance ? p.pictures.allowance : pictureAllowance,
+        setAllowance: (a) => {
+          setPictureAllowance(a);
+          p.pictures?.onAllowance?.(a);
+        },
         // A saved deal (or this result once saved) keeps a new picture at once; before saving, Save keeps them.
         dealId: p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null),
       }

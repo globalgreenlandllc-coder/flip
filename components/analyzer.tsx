@@ -74,6 +74,8 @@ async function toJpeg(file: File, maxEdge = 1280): Promise<{ base64: string; med
  */
 export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefill?: Prefill | null; startLink?: string; initialUsage?: UsageSummary | null; pictures?: { enabled: boolean; allowance: PictureAllowance | null } }) {
   const [usage, setUsage] = useState<UsageSummary | null>(initialUsage ?? null);
+  // The month's AI pictures as they stand now: a picture made on one result moves the count the next result opens on.
+  const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(pictures?.allowance ?? null);
   // The link, the photo links, the price and the listing as this browser read it (a pasted
   // page, the button on the listing page, the extension), held as one value because they are
   // about one house: lib/listing/form.ts keeps them that way when the person moves to another.
@@ -516,7 +518,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           previews={previews}
           photoSources={result.photoSources}
           // AI pictures of the rooms: made from the room's photo, the person's own or the listing's (none yet for a new result).
-          pictures={pictures ? { ...pictures, list: [] } : undefined}
+          pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}

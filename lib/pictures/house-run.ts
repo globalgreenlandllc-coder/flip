@@ -24,15 +24,31 @@ export interface HouseRoom {
   hasPhoto: boolean;
   /** The picture for the plan's work on this photo is already made. */
   drawn: boolean;
+  /** That picture is being drawn right now (the person asked for it in the room). */
+  drawing?: boolean;
+  /**
+   * The picture service would not draw this room's photo ("refused"), or the photo could not be read ("photo"), earlier
+   * on this screen: asking again changes nothing, and three refusals in a day pause a person's pictures.
+   */
+  blocked?: "refused" | "photo" | null;
+  /**
+   * Names the picture a run would make of it: the photo and the work. Two rooms with the same (one photo the reading
+   * tied to both, and the same work) are one picture, drawn once.
+   */
+  picture?: string | null;
 }
 
-export type SkipWhy = "no-work" | "no-photo" | "drawn" | "month";
+/**
+ * Why a room is not drawn by the run. "month": the month's pictures run out before it. "same": another room in the
+ * list is the same picture (`as` names it). "drawing": it is being drawn now. "refused" / "photo": see `blocked`.
+ */
+export type SkipWhy = "no-work" | "no-photo" | "drawn" | "drawing" | "same" | "refused" | "photo" | "month";
 
 export interface HouseList {
   /** The rooms a run would draw, in order. */
   draw: HouseRoom[];
-  /** The rooms it would not, with why. "month": the month's pictures run out before it. */
-  skip: { room: HouseRoom; why: SkipWhy }[];
+  /** The rooms it would not, with why (`as`: for "same", the room whose picture shows this one too). */
+  skip: { room: HouseRoom; why: SkipWhy; as?: string }[];
   /** How many pictures the run uses. */
   uses: number;
   /** Renovation pictures left this month before the run; null when the month's count is not known. */
@@ -40,17 +56,22 @@ export interface HouseList {
 }
 
 /**
- * What a whole-house run would do. `left`: the renovation pictures the person has left this month (null: not known —
- * then every room that can be drawn is listed, and the server turns away what does not fit).
+ * What a whole-house run would do. `left`: the renovation pictures the person has left this month, less any being
+ * drawn right now (null: not known — then every room that can be drawn is listed, and the server turns away what does
+ * not fit).
  */
 export function houseList(rooms: HouseRoom[], left: number | null): HouseList {
   const draw: HouseRoom[] = [];
-  const skip: { room: HouseRoom; why: SkipWhy }[] = [];
+  const skip: { room: HouseRoom; why: SkipWhy; as?: string }[] = [];
   const room = left === null ? Number.POSITIVE_INFINITY : Math.max(0, Math.floor(left));
   for (const r of rooms) {
+    const twin = r.picture ? draw.find((d) => d.picture === r.picture) : undefined;
     if (!r.level) skip.push({ room: r, why: "no-work" });
     else if (r.drawn) skip.push({ room: r, why: "drawn" });
+    else if (r.drawing) skip.push({ room: r, why: "drawing" });
     else if (!r.hasPhoto) skip.push({ room: r, why: "no-photo" });
+    else if (r.blocked) skip.push({ room: r, why: r.blocked });
+    else if (twin) skip.push({ room: r, why: "same", as: twin.label });
     else if (draw.length >= room) skip.push({ room: r, why: "month" });
     else draw.push(r);
   }

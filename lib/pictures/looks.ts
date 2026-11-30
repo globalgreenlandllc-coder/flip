@@ -28,14 +28,26 @@
  */
 import { isChoiceLine, type CategoryKey, type PlanAction, type PlanItem, type RenovationPlan } from "../engine/renovation";
 import { roomLines, SHARED_LINE, type RoomKind } from "../engine/rooms";
-import { advisorLive, applyWholeScope, resaleIsEstimate, type AdvisorBase, type AdvisorLive, type AdvisorState, type ScopeMap } from "../engine/advisor";
-import type { StudioInputs } from "../engine/studio";
-import type { DealResult } from "../engine/types";
+import { advisorLive, applyWholeScope, belowTypical, resaleIsEstimate, type AdvisorBase, type AdvisorLive, type AdvisorState, type ResaleBasis, type ScopeMap } from "../engine/advisor";
+import { liveNumbers, type StudioInputs } from "../engine/studio";
+import type { CostBelowTypical, DealResult } from "../engine/types";
 import { drawableLines, pictureSignature, type LineWork, type PictureLine } from "./prompt";
 
 export type LookId = "cosmetic" | "full" | "plan";
 
-export const LOOK_LABEL: Record<LookId, string> = { cosmetic: "Cosmetic", full: "Full remodel", plan: "Your plan" };
+/**
+ * What a look is called on its tab. Not "Cosmetic" and "Full remodel": Deal Studio's whole-house approaches are called
+ * Cosmetic / Market-ready / Premium, and a room's look under the same word showed another profit; and a "full remodel"
+ * that refreshes the bathroom read wrong. A room is shown Now, Refreshed, Remodeled, as Your plan has it, or Staged.
+ */
+export const LOOK_LABEL: Record<LookId, string> = { cosmetic: "Refreshed", full: "Remodeled", plan: "Your plan" };
+
+/** What each look is, in a few words under its name. */
+export const LOOK_MEANS: Record<LookId, string> = {
+  cosmetic: "a cosmetic refresh of what the photos show needs work",
+  full: "a full remodel of it: replaced where it needs replacing, refreshed where a refresh does it",
+  plan: "the work your plan does here",
+};
 
 /** One of the room's lines a look does work on, with the engine's figures for it. */
 export interface LookLine {
@@ -54,16 +66,34 @@ export interface LookFigures {
   lines: LookLine[];
   /** The sum of the lines' costs, before the reserve for what photos cannot show. */
   cost: number;
+  /**
+   * What the lines the look chooses add to the resale. A line the plan must do whatever the look (a roof) is in the
+   * cost and not here: the engine books such a line's "value" as its own cost, which is not something a look adds.
+   */
   valueAdded: number;
+  /** The lines in the cost that the plan must do whatever the look, by label ("Roof"). */
+  required: string[];
   /** The deal with this look in the plan (the deal on screen when it already is). */
   deal: DealResult;
-  /** The resale that deal is worked on rests on the plan's placeholder shares (advisor.ts resaleIsEstimate). */
+  /** The resale that deal is worked on, and where it comes from: the analysis', this scope's estimate, one kept, one typed. */
+  resale: number;
+  resaleBasis: ResaleBasis;
+  /** That resale rests on the plan's placeholder shares (advisor.ts resaleIsEstimate). */
   resaleEstimated: boolean;
+  /** Lines of the whole scope priced below the typical range for the work (a typed cost, the crew discount): the profit rests on them. */
+  belowTypical: CostBelowTypical[];
   /**
-   * Its profit against the deal on screen. Null when the look is in the plan, or when the deal on screen uses a resale
-   * that is not its scope's own (kept or typed): the look is worked on its estimate, and the two are not like for like.
+   * The plan's look only, when the deal on screen is on a resale that is not its scope's own (kept or typed): the plan
+   * on its own scope's estimate, the basis every other look is worked on. Null when the screen's deal is already that.
+   */
+  onOwnEstimate: { resale: number; profit: number } | null;
+  /**
+   * A look not in the plan: its profit against the plan's, like for like — both on their own scope's resale. Null for
+   * the plan's own look.
    */
   vsPlan: number | null;
+  /** What `vsPlan` is set against is the deal on screen (true), or the plan on its own estimate (false: see onOwnEstimate). */
+  vsPlanIsScreen: boolean;
 }
 
 export interface RoomLook {
@@ -160,16 +190,24 @@ function figuresOf(kind: RoomKind, a: LooksAdvisor, live: AdvisorLive, state: Ad
     if (!item || !cost || !works(item.action)) return [];
     return [{ key: k, label: item.label, action: item.action, cost: cost.used, valueAdded: item.valueAdded, shared: SHARED_LINE[k] ?? null }];
   });
-  // Like for like only: the look is worked on its scope's estimated resale, so it is set against the deal on screen
-  // only when that deal is on its own scope's resale too (not one kept from another scope, or typed).
-  const likeForLike = Math.abs(a.now.resale - a.now.estimate) < 1;
+  // Like for like: every look is worked on its own scope's resale (applyWholeScope). The deal on screen is too, unless
+  // its resale was kept from another scope or typed; then the plan is also worked on its own scope's estimate here, so
+  // no two profits are set side by side on different bases without saying so.
+  const screenIsOwn = Math.abs(a.now.resale - a.now.estimate) < 1;
+  const planOwn = screenIsOwn ? a.now.live.deal.profit : liveNumbers(a.now.cost.rehab, a.now.estimate, a.inputs, a.asking).deal.profit;
   return {
     lines,
     cost: lines.reduce((s, l) => s + l.cost, 0),
-    valueAdded: lines.reduce((s, l) => s + l.valueAdded, 0),
+    valueAdded: lines.filter((l) => l.action !== "required").reduce((s, l) => s + l.valueAdded, 0),
+    required: lines.filter((l) => l.action === "required").map((l) => l.label),
     deal: live.live.deal,
+    resale: live.resale,
+    resaleBasis: state.resale.basis,
     resaleEstimated: resaleIsEstimate(a.base, state),
-    vsPlan: inPlan || !likeForLike ? null : live.live.deal.profit - a.now.live.deal.profit,
+    belowTypical: belowTypical(live.cost.lines),
+    onOwnEstimate: inPlan && !screenIsOwn ? { resale: a.now.estimate, profit: planOwn } : null,
+    vsPlan: inPlan ? null : live.live.deal.profit - planOwn,
+    vsPlanIsScreen: screenIsOwn,
   };
 }
 

@@ -1,25 +1,24 @@
 import { db } from "@/lib/db";
-import { cleanPictureRefs, type PictureRef } from "@/lib/api/pictures";
-import type { DealPayload } from "@/lib/deals";
+import { withPicture, type PictureRef } from "@/lib/api/pictures";
+import { changePayload, type PayloadStore } from "@/lib/api/deal-payload";
 import { pictureKeys, pictureStorage } from "./storage";
 
-const MAX_PAYLOAD_CHARS = 900_000;
+/** A deal's payload as lib/api/deal-payload.ts changes it: read, and written only if it is still what was read. */
+export function dealPayloadStore(userId: string, dealId: string): PayloadStore {
+  return {
+    read: async () => (await db.deal.findFirst({ where: { id: dealId, userId }, select: { payload: true } }))?.payload ?? null,
+    // One statement: the row is written only where its payload is still the text that was read.
+    swap: async (was, next) => (await db.deal.updateMany({ where: { id: dealId, userId, payload: was }, data: { payload: next } })).count === 1,
+  };
+}
 
-/** Add a picture to one of the person's own saved deals (its payload's `pictures`; no schema change). */
+/**
+ * Add a picture to one of the person's own saved deals (its payload's `pictures`; no schema change). Two pictures
+ * landing at once (the whole-house run draws two at a time) are both kept: each is added to the payload as it stands
+ * when it is written (lib/api/deal-payload.ts), never to a copy read before the other's write.
+ */
 export async function attachPictureToDeal(userId: string, dealId: string, ref: PictureRef): Promise<boolean> {
-  const deal = await db.deal.findFirst({ where: { id: dealId, userId }, select: { id: true, payload: true } });
-  if (!deal) return false;
-  let payload: DealPayload;
-  try {
-    payload = JSON.parse(deal.payload) as DealPayload;
-  } catch {
-    return false;
-  }
-  const pictures = cleanPictureRefs([...(payload.pictures ?? []), ref].slice(-60));
-  const stored = JSON.stringify({ ...payload, pictures });
-  if (stored.length > MAX_PAYLOAD_CHARS) return false;
-  const res = await db.deal.updateMany({ where: { id: deal.id, userId }, data: { payload: stored } });
-  return res.count === 1;
+  return (await changePayload(dealPayloadStore(userId, dealId), (text) => withPicture(text, ref))).result === "changed";
 }
 
 /**

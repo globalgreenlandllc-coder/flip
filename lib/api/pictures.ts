@@ -21,7 +21,14 @@
  * An answer that is not a picture says, with its words, whether the same request is worth sending again (`again`:
  * the service was busy, slow or sent nothing usable): the screen offers "Try again" only then. A photo the service
  * refuses, a month used up, pictures paused and a request that cannot be read are not: sending them again changes
- * nothing.
+ * nothing. Two of those are about the photo itself and say so (`why`: "refused", the service would not draw it;
+ * "photo", it could not be read), so the screen stops offering that photo instead of walking the person into the
+ * three-refusals pause.
+ *
+ * GET /api/v1/pictures lists the person's pictures of the last quarter of an hour, with the month's count: what a
+ * screen asks after a request whose answer never arrived (the connection dropped), before it draws again a picture
+ * that may already be there. PUT /api/v1/pictures { id, dealId } adds one of the person's pictures to one of their
+ * saved deals: for a picture that was asked for before the result was saved and landed after.
  *
  * Everything outside is passed in (deps), so tests run it with a list, a folder and a stand-in.
  */
@@ -33,6 +40,7 @@ import { pictureKey, pictureKeys, validPictureId, type PictureStorage } from "..
 import type { DrawResult, PictureSettings } from "../pictures/openai";
 import type { PhotoFrom } from "../pictures/listing-photo";
 import { admitPicture, allowanceOf, pictureAllowance, type PictureAllowance, type PictureKind, type PictureLimits, type PictureStore } from "../usage/pictures";
+import type { PayloadChange } from "./deal-payload";
 
 /** What a deal keeps about each of its pictures (in its payload JSON: no schema change). */
 export interface PictureRef {
@@ -101,6 +109,27 @@ export function cleanPictureRefs(value: unknown): PictureRef[] {
   return out;
 }
 
+/** A deal's payload text may not grow past this (as app/app/deals/actions.ts holds every save to). */
+const MAX_PAYLOAD_CHARS = 900_000;
+
+/**
+ * A picture added to a deal's payload text (its `pictures`, the last 60 kept); the text itself when the picture is
+ * already there. The change lib/api/deal-payload.ts applies, so two pictures landing at once are both kept.
+ */
+export function withPicture(text: string, ref: PictureRef): PayloadChange {
+  let payload: { pictures?: unknown };
+  try {
+    payload = JSON.parse(text) as { pictures?: unknown };
+  } catch {
+    return { ok: false, why: "unreadable" };
+  }
+  if (payload === null || typeof payload !== "object") return { ok: false, why: "unreadable" };
+  const have = cleanPictureRefs(payload.pictures);
+  if (have.some((r) => r.id === ref.id)) return { ok: true, next: text };
+  const next = JSON.stringify({ ...payload, pictures: cleanPictureRefs([...have, ref].slice(-MAX_PICTURES_PER_DEAL)) });
+  return next.length > MAX_PAYLOAD_CHARS ? { ok: false, why: "too large" } : { ok: true, next };
+}
+
 const WORD: Record<string, string> = { refresh: "refresh", replace: "replace", required: "required work" };
 const LINE_NAME: Record<string, string> = { kitchen: "Kitchen", baths: "Bathrooms", flooring: "Floors", paint: "Paint", exterior: "Outside", landscaping: "Yard", windows: "Windows", roof: "Roof", basement: "Basement" };
 export const workWords = (mode: PictureMode, lines: PictureLine[]) => (mode === "stage" ? "Staged" : lines.map((l) => `${LINE_NAME[l.key] ?? l.key}: ${WORD[l.work]}`).join(" · "));
@@ -160,7 +189,7 @@ export function createPictureHandler(deps: PictureDeps) {
     }
     if (!photo || photo.length === 0) return json({ error: "Add the room's photo first." }, 400);
     const size = jpegSize(photo);
-    if (!isJpeg(photo) || !size || size.width < 64 || size.height < 64 || size.width > 6000 || size.height > 6000 || !readableJpeg(photo)) return json({ error: "That photo could not be read. Use a JPEG photo of the room." }, 400);
+    if (!isJpeg(photo) || !size || size.width < 64 || size.height < 64 || size.width > 6000 || size.height > 6000 || !readableJpeg(photo)) return json({ error: "That photo could not be read. Use a JPEG photo of the room.", why: "photo" }, 400);
 
     // The person's week-old unsaved pictures are cleared on each new request (no scheduled job), after the answer is
     // sent, so the listing and the database look take nothing from the picture's own time.
@@ -184,7 +213,7 @@ export function createPictureHandler(deps: PictureDeps) {
       }
       if (drawn.kind === "refused") {
         await deps.usage.finish(gate.runId, { status: "refused", model: settings.model, ms: drawn.ms }).catch(() => {});
-        return json({ error: "The picture service would not draw this photo. Nothing was counted toward your month; try another photo of the room." }, 502);
+        return json({ error: "The picture service would not draw this photo. Nothing was counted toward your month; try another photo of the room.", why: "refused" }, 502);
       }
       await deps.usage.finish(gate.runId, { status: "free", model: settings.model, ms: drawn.ms }).catch(() => {});
       if (drawn.kind === "billing") {
@@ -215,7 +244,8 @@ export function createPictureHandler(deps: PictureDeps) {
       await deps.usage.finish(gate.runId, { status: "failed", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
       await storage.del(pictureKeys(userId, id)).catch(() => {});
       console.error("[pictures] could not keep the picture", err instanceof Error ? err.name : err);
-      return json({ error: "The picture was drawn but could not be kept. The picture service charged for it, so this try counts toward your month.", again: true }, 502);
+      const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+      return json({ error: "The picture was drawn but could not be kept. The picture service charged for it, so this try counts toward your month.", allowance, again: true }, 502);
     }
     await deps.usage.finish(gate.runId, { status: "ok", model: settings.model, inputTokens: drawn.inputTokens, outputTokens: drawn.outputTokens, ms: drawn.ms }).catch(() => {});
 
@@ -242,15 +272,110 @@ export function createPictureFileHandler(deps: PictureFileDeps) {
     const asked = url.searchParams.get("owner");
     const owner = asked && asked !== userId ? ((await deps.isAdmin()) ? asked : null) : userId;
     if (!owner) return new Response("Not found", { status: 404 });
+    // "It is not there" (404: deleted, or never was) is told apart from "it could not be read just now" (503): a screen
+    // that takes the second for the first would call a picture gone and offer to draw, and count, it again.
     let bytes: Uint8Array | null = null;
     try {
       bytes = await storage.get(pictureKey(owner, id, file));
-    } catch {
-      bytes = null;
+    } catch (err) {
+      console.error("[pictures] could not read a picture", err instanceof Error ? err.name : err);
+      return new Response("The picture could not be read just now.", { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } });
     }
-    if (!bytes) return new Response("Not found", { status: 404 });
+    if (!bytes) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
     const headers: Record<string, string> = { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" };
     if (url.searchParams.get("download") === "1") headers["content-disposition"] = `attachment; filename="renoflip-${file === "after" ? "ai-concept" : "photo"}-${id.slice(0, 8)}.jpg"`;
     return new Response(Buffer.from(bytes), { status: 200, headers });
+  };
+}
+
+/** A picture's ref as kept in its own file (with what it was drawn with: only the ref is read back). Null when the file is not one. */
+function refFromMeta(bytes: Uint8Array | null): PictureRef | null {
+  if (!bytes) return null;
+  try {
+    const meta = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+    const ref = PictureRefSchema.safeParse(Object.fromEntries(Object.entries(meta).filter(([k]) => k !== "model" && k !== "gains")));
+    return ref.success ? ref.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface PictureRecentDeps {
+  userId(): Promise<string | null>;
+  now(): Date;
+  storage(): PictureStorage | null;
+  usage: PictureStore;
+  limits(): PictureLimits;
+}
+
+/** "Just now" for a screen whose request lost its answer: the last quarter of an hour, by the server's own clock, and a dozen pictures at most. */
+export const RECENT_PICTURE_MINUTES = 15;
+const RECENT_MAX = 12;
+
+/**
+ * GET /api/v1/pictures: the person's own pictures made in the last quarter of an hour (newest first, a dozen at most),
+ * and where their month stands. Nothing is drawn and nothing is counted. The window is the server's clock's, never the
+ * browser's.
+ */
+export function createPictureRecentHandler(deps: PictureRecentDeps) {
+  return async function GET(): Promise<Response> {
+    const userId = await deps.userId();
+    if (!userId) return json({ error: "Sign in to see pictures." }, 401);
+    const storage = deps.storage();
+    if (!storage) return json({ error: "AI pictures are not set up on this site yet." }, 503);
+    const now = deps.now();
+    const since = now.getTime() - RECENT_PICTURE_MINUTES * 60_000;
+    const pictures: PictureRef[] = [];
+    try {
+      const metas = (await storage.list(`pictures/${userId}/`)).filter((f) => f.key.endsWith("/meta.json") && f.uploadedAt.getTime() >= since);
+      metas.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
+      for (const f of metas.slice(0, RECENT_MAX)) {
+        const ref = refFromMeta(await storage.get(f.key));
+        if (ref && f.key === pictureKey(userId, ref.id, "meta")) pictures.push(ref);
+      }
+    } catch (err) {
+      console.error("[pictures] could not list pictures", err instanceof Error ? err.name : err);
+      return json({ error: "Your pictures could not be read just now." }, 503);
+    }
+    const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
+    return json({ pictures, allowance });
+  };
+}
+
+export interface PictureAttachDeps {
+  userId(): Promise<string | null>;
+  storage(): PictureStorage | null;
+  attachToDeal(userId: string, dealId: string, ref: PictureRef): Promise<boolean>;
+}
+
+const AttachSchema = z.strictObject({ id: z.string().refine(validPictureId), dealId: z.string().min(1).max(100) });
+
+/**
+ * PUT /api/v1/pictures { id, dealId }: add one of the person's own pictures to one of their own saved deals. The ref
+ * is read from the picture's own file (nothing the browser says about it is taken), and the deal must be theirs.
+ */
+export function createPictureAttachHandler(deps: PictureAttachDeps) {
+  return async function PUT(req: Request): Promise<Response> {
+    const userId = await deps.userId();
+    if (!userId) return json({ error: "Sign in to keep pictures." }, 401);
+    const storage = deps.storage();
+    if (!storage) return json({ error: "AI pictures are not set up on this site yet." }, 503);
+    let raw: unknown;
+    try {
+      raw = await req.json();
+    } catch {
+      return json({ error: "That request could not be read." }, 400);
+    }
+    const parsed = AttachSchema.safeParse(raw);
+    if (!parsed.success) return json({ error: "That request could not be read." }, 400);
+    let ref: PictureRef | null;
+    try {
+      ref = refFromMeta(await storage.get(pictureKey(userId, parsed.data.id, "meta")));
+    } catch {
+      return json({ error: "That picture could not be read just now.", again: true }, 503);
+    }
+    if (!ref || ref.id !== parsed.data.id) return json({ error: "That picture could not be found." }, 404);
+    const attached = await deps.attachToDeal(userId, parsed.data.dealId, ref).catch(() => false);
+    return attached ? json({ attached: true }) : json({ error: "The picture could not be added to that deal." }, 404);
   };
 }

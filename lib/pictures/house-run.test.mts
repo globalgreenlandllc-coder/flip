@@ -50,6 +50,27 @@ test("house list: what a run would draw and what it would not, with why, before 
   assert.equal(houseList([room(1), room(2)], 0).uses, 0);
 });
 
+test("house list: a room being drawn now, a photo the service refused, and two rooms that are one picture are not asked for (again)", () => {
+  const list = houseList(
+    [
+      room(1, { drawing: true }),
+      room(2, { blocked: "refused" }),
+      room(3, { blocked: "photo" }),
+      room(4, { picture: "upload:0|renovate|flooring:replace,paint:refresh" }),
+      room(5, { picture: "upload:0|renovate|flooring:replace,paint:refresh" }),
+      room(6, { picture: "upload:1|renovate|flooring:replace,paint:refresh" }),
+      room(7, { blocked: "refused", drawn: true }),
+    ],
+    10,
+  );
+  assert.deepEqual(list.draw.map((r) => r.id), ["room-4", "room-6"], "one picture for the two rooms on one photo; another photo is another picture");
+  assert.deepEqual(list.skip.map((s) => `${s.room.id}:${s.why}${s.as ? `:${s.as}` : ""}`), ["room-1:drawing", "room-2:refused", "room-3:photo", "room-5:same:Room 4", "room-7:drawn"]);
+  assert.equal(list.uses, 2);
+  // A twin of a room the month has no picture left for is left out for the month, like it.
+  const tight = houseList([room(1), room(2, { picture: "p" }), room(3, { picture: "p" })], 1);
+  assert.deepEqual(tight.skip.map((s) => `${s.room.id}:${s.why}`), ["room-2:month", "room-3:month"]);
+});
+
 test("house run: one after another, never more than two at a time, in the list's order", async () => {
   const d = slowDraw();
   const seen: HouseRunState[] = [];
@@ -136,6 +157,36 @@ test("house run: stopped by the person, the pictures being drawn finish and noth
   assert.equal(d.asked.length, 2);
   assert.deepEqual(run.state().jobs.map((j) => j.state), ["done", "done", "not-started", "not-started", "not-started", "not-started"]);
   run.stop(); // after the end: nothing to stop, nothing thrown
+});
+
+test("house run: the page left mid-run (stop from outside) — nothing more is asked, even after the two in the air land", async () => {
+  const landed: string[] = [];
+  let release: (() => void)[] = [];
+  const asked: string[] = [];
+  const run = createHouseRun({
+    draw: (r) => {
+      asked.push(r.id);
+      return new Promise<JobResult>((resolve) => release.push(() => { landed.push(r.id); resolve({ ok: true }); }));
+    },
+  });
+  run.start(rooms(6), 6);
+  await tick(2);
+  assert.deepEqual(asked, ["room-1", "room-2"]);
+  // The room views are gone: their unmount calls stop(). The two requests already sent still come back later.
+  run.stop();
+  run.stop();
+  const inAir = release;
+  release = [];
+  inAir[0]();
+  await tick(5);
+  assert.deepEqual(asked, ["room-1", "room-2"], "the first landing starts nothing");
+  inAir[1]();
+  await whenDone(run.state);
+  await tick(10);
+  assert.deepEqual(asked, ["room-1", "room-2"], "four rooms were never asked for");
+  assert.deepEqual(landed, ["room-1", "room-2"]);
+  assert.equal(run.state().stopped, "by-person");
+  assert.deepEqual(run.state().jobs.slice(2).map((j) => j.state), ["not-started", "not-started", "not-started", "not-started"]);
 });
 
 // The run against the real picture handler and its counting (a list in place of the table, a stand-in service): the

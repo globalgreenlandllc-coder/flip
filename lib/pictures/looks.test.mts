@@ -52,8 +52,8 @@ test("looks: a kitchen that needs work offers Cosmetic (every needing line refre
   assert.deepEqual(cosmetic.lines, [{ key: "kitchen", work: "refresh" }, { key: "flooring", work: "refresh" }, { key: "paint", work: "refresh" }]);
   // The kitchen and the floors need a full replace; a refresh brings the paint to par, so a full remodel repaints it.
   assert.deepEqual(full.lines, [{ key: "kitchen", work: "replace" }, { key: "flooring", work: "replace" }, { key: "paint", work: "refresh" }]);
-  assert.equal(cosmetic.label, "Cosmetic");
-  assert.equal(full.label, "Full remodel");
+  assert.equal(cosmetic.label, "Refreshed");
+  assert.equal(full.label, "Remodeled");
   assert.notEqual(cosmetic.signature, full.signature);
   // Each look is something the picture service can be asked for, from fixed wording.
   for (const l of looks) assert.match(buildPicturePrompt({ kind: "kitchen", mode: "renovate", lines: l.lines })!, /^WORK: Kitchen, /);
@@ -98,12 +98,17 @@ test("looks: the figures are the engine's — each line's cost, what it adds, an
         const keys = roomLines(kind);
         const doing = plan.items.filter((i) => keys.includes(i.key) && (i.action === "refresh" || i.action === "replace" || i.action === "required"));
         assert.ok(near(f.cost, sum(doing.map((i) => cost.lines.find((l) => l.key === i.key)!.used))), `${seed} ${kind} ${look.id}: cost`);
-        assert.ok(near(f.valueAdded, sum(doing.map((i) => i.valueAdded))), `${seed} ${kind} ${look.id}: value added`);
+        // What the look adds is what its chosen lines add; a line the plan must do anyway (the roof) is cost, not value.
+        assert.ok(near(f.valueAdded, sum(doing.filter((i) => i.action !== "required").map((i) => i.valueAdded))), `${seed} ${kind} ${look.id}: value added`);
+        assert.deepEqual(f.required, doing.filter((i) => i.action === "required").map((i) => i.label), `${seed} ${kind} ${look.id}: required lines named`);
+        assert.ok(near(f.resale, live.resale) && f.resaleBasis === next.resale.basis, `${seed} ${kind} ${look.id}: the resale it rests on`);
         assert.ok(near(f.deal.profit, live.live.deal.profit), `${seed} ${kind} ${look.id}: profit`);
         if (look.choices) {
           assert.ok(near(f.deal.arv, estimateFor(base, look.choices)) || near(f.deal.arv, base.resale), "worked on the scope's own resale");
           assert.ok(near(f.deal.profit, liveNumbers(cost.rehab, live.resale, inputs, 420_000).deal.profit));
           assert.ok(near(f.vsPlan!, f.deal.profit - advisorLive(base, inputs, state, 420_000).live.deal.profit), "set against the deal on screen");
+          assert.equal(f.vsPlanIsScreen, true);
+          assert.equal(f.onOwnEstimate, null);
           // Used: it is the plan's look, with the same profit to the cent, and nothing to compare it with.
           const used = roomLooks(kind, a.plan, at(base, inputs, next)).find((l) => l.id === look.id)!;
           assert.equal(used.inPlan, true);
@@ -194,11 +199,44 @@ test("looks: a look in the choices changes only the room's lines that need work"
   assert.ok(changed.length > 0);
 });
 
-test("looks: with a resale the person typed, a look is not set against the deal on screen (not like for like)", () => {
+test("looks: profits are set side by side like for like — a plan on a kept or typed resale is also worked on its own estimate", () => {
+  for (const seed of [3, 11, 21, 42]) {
+    const a = analysis({ seed });
+    const { base, inputs } = studioOf(a);
+    // A line changed by hand: the resale is kept as it was, so the deal on screen is not on its scope's own estimate.
+    const kept = changeScope(base, defaultAdvisor(base), { ...defaultAdvisor(base).choices, kitchen: "refresh" });
+    // …or the person typed their own.
+    const mine = cleanAdvisor(base, { ...defaultAdvisor(base), resale: { basis: "mine", value: base.resale - 40_000 } });
+    for (const state of [kept, mine]) {
+      const now = advisorLive(base, inputs, state, 420_000);
+      const own = liveNumbers(now.cost.rehab, now.estimate, inputs, 420_000).deal.profit;
+      assert.ok(Math.abs(now.resale - now.estimate) > 1, `${seed}: the screen's resale is not the scope's estimate`);
+      const looks = roomLooks("kitchen", a.plan, at(base, inputs, state));
+      const plan = lookInPlan(looks)!;
+      assert.ok(near(plan.figures!.deal.profit, now.live.deal.profit), "the plan's card shows the deal on screen");
+      assert.equal(plan.figures!.resaleBasis, state.resale.basis, "…and says what its resale is");
+      assert.ok(plan.figures!.onOwnEstimate && near(plan.figures!.onOwnEstimate.profit, own) && near(plan.figures!.onOwnEstimate.resale, now.estimate), "…with the plan on its own estimate beside it");
+      for (const look of looks.filter((l) => !l.inPlan)) {
+        const f = look.figures!;
+        assert.ok(near(f.vsPlan!, f.deal.profit - own), `${seed} ${look.id}: set against the plan on its own estimate, not the screen's`);
+        assert.equal(f.vsPlanIsScreen, false);
+        assert.equal(f.resaleBasis, near(f.resale, base.resale) ? "analysis" : "estimate");
+        assert.equal(f.onOwnEstimate, null);
+      }
+    }
+  }
+});
+
+test("looks: a look whose profit rests on costs below the typical range says so (a deep crew discount, a cost typed low)", () => {
   const a = analysis();
   const { base, inputs } = studioOf(a);
-  const mine = cleanAdvisor(base, { ...defaultAdvisor(base), resale: { basis: "mine", value: base.resale - 40_000 } });
-  for (const look of roomLooks("kitchen", a.plan, at(base, inputs, mine))) assert.equal(look.figures!.vsPlan, null, look.id);
+  const plain = roomLooks("kitchen", a.plan, at(base, inputs, defaultAdvisor(base)));
+  for (const l of plain) assert.deepEqual(l.figures!.belowTypical, [], `${l.id}: standard costs are inside the range`);
+  const crew = cleanAdvisor(base, { ...defaultAdvisor(base), crewPct: 0.5 });
+  for (const l of roomLooks("kitchen", a.plan, at(base, inputs, crew))) assert.ok(l.figures!.belowTypical.length > 0 && l.figures!.belowTypical.every((b) => !b.typed), `${l.id}: the crew discount`);
+  const typed = cleanAdvisor(base, { ...defaultAdvisor(base), costs: [{ key: "kitchen", action: "refresh", cost: 100 }] });
+  const cosmetic = byId(roomLooks("kitchen", a.plan, at(base, inputs, typed)), "cosmetic")!;
+  assert.deepEqual(cosmetic.figures!.belowTypical.map((b) => `${b.key}:${b.typed}`), ["kitchen:true"]);
 });
 
 test("looks: a result with no advisor still offers the looks as pictures, without figures or a way to change the plan", () => {
