@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate } from "../engine/index.ts";
 import { generateMarketData } from "../engine/synthetic.ts";
-import { planRenovation, type CategoryKey, type CategoryNeeds, type RenovationPlan } from "../engine/renovation.ts";
+import { costOnlyPlan, planRenovation, type CategoryKey, type CategoryNeeds, type RenovationPlan } from "../engine/renovation.ts";
+import { ownPlan, ownResaleReport, type NoSalesBase } from "../engine/own-resale.ts";
+import { rehabFromCondition } from "../engine/index.ts";
+import type { PropertyFacts } from "../engine/types.ts";
 import { liveNumbers, studioBase, type StudioInputs } from "../engine/studio.ts";
 import { advisorBase, advisorLive, applyWholeScope, changeScope, cleanAdvisor, defaultAdvisor, estimateFor, scopeCost, scopeOf, type AdvisorBase, type AdvisorState } from "../engine/advisor.ts";
 import { roomLines, type RoomKind } from "../engine/rooms.ts";
@@ -249,4 +252,34 @@ test("looks: a result with no advisor still offers the looks as pictures, withou
   }
   assert.equal(looks.filter((l) => l.inPlan).length, 1);
   assert.deepEqual(roomLooks("kitchen", null, null), []);
+});
+
+test("looks: no sold prices — each look's cost from the plan's prices, every profit on the person's own resale value, like for like, and nothing said to be added", () => {
+  const subject: PropertyFacts = { id: "no-record:9-nowhere-rd", lat: 0, lng: 0, submarket: "98203", sqft: 1_650, lotSqft: null, beds: 3, baths: 2, yearBuilt: 1954, garage: null, condition: "dated" };
+  const needs: CategoryNeeds = { kitchen: "replace", baths: "refresh", flooring: "replace", paint: "refresh", exterior: "none", landscaping: "refresh", windows: "none", roof: "replace", electrical: "unknown", plumbing: "unknown", hvac: "unknown", basement: "none" };
+  const plan = costOnlyPlan({ subject, needs });
+  const b: NoSalesBase = { subject, asOf: ASOF, rehab: rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG), askingPrice: 300_000, terms: { ...DEFAULT_DEAL_TERMS, rehab: plan.rehab.likely }, riskFlags: [], narrative: [] };
+  const resale = 620_000;
+  const report = ownResaleReport(b, resale);
+  const studio = studioBase(report);
+  assert.ok(studio.editable);
+  if (!studio.editable) return;
+  const ab = advisorBase(report, ownPlan(plan, resale), studio);
+  assert.ok(ab.ok);
+  if (!ab.ok) return;
+  const looks = roomLooks("kitchen", null, at(ab.base, studio.inputs, defaultAdvisor(ab.base), 300_000));
+  const refreshed = looks.find((l) => l.id === "cosmetic")!;
+  const remodeled = looks.find((l) => l.id === "full")!;
+  assert.ok(remodeled.inPlan, "the plan replaces the kitchen and the floors");
+  for (const l of [refreshed, remodeled]) {
+    const f = l.figures!;
+    assert.deepEqual([f.own, f.resale, f.valueAdded, f.onOwnEstimate, f.resaleEstimated, f.vsPlanIsScreen], [true, resale, 0, null, false, true], l.id);
+    assert.equal(f.cost, f.lines.reduce((sum, x) => sum + x.cost, 0), "the cost is the plan's priced lines, added up");
+  }
+  assert.ok(refreshed.figures!.cost < remodeled.figures!.cost);
+  // On one resale value, the looks differ by what they cost: Refreshed against the plan, like for like.
+  assert.equal(Math.round(refreshed.figures!.vsPlan!), Math.round(refreshed.figures!.deal.profit - remodeled.figures!.deal.profit));
+  assert.equal(remodeled.figures!.vsPlan, null);
+  // No resale value entered yet: Deal Studio cannot be worked, so the looks carry no figures at all (the screen says what is needed).
+  assert.deepEqual(studioBase(ownResaleReport(b, null)), { editable: false, why: "no-deal" });
 });

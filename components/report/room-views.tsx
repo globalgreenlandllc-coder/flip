@@ -843,6 +843,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
               }}
               onUse={a ? (look) => look.choices && a.applyScope(look.choices) : null}
               onPictureError={(pictureId) => pictureError(m, pictureId)}
+              noFigures={needsResale(studio.shown.deal) ? "needs-resale" : "fixed"}
               unloaded={unloaded}
               onReload={(pictureId) => setUnloaded((u) => ({ ...u, [pictureId]: 0 }))}
               demo={demo}

@@ -1179,13 +1179,15 @@ show needs work, refreshed), **Remodeled** (a full remodel: each of them brought
 needs a full replace and refreshed where a refresh already does it; offered only where something needs replacing),
 **Your plan** when the plan's work in the room is neither, and **Staged**. They are not called Cosmetic and Full
 remodel: the whole-house approaches are Cosmetic / Market-ready / Premium, and a room's look under the same word showed
-another profit. A look shows, from the engine and never typed, what its lines cost (the advisor's costs: typed, or
-standard less the crew discount), what the lines it chooses add to the resale (a line the plan must do anyway, a roof,
+another profit. A look shows, from the engine and never typed, what its lines cost (the advisor's costs, priced from the
+server's price list, `lib/engine/prices.ts`: typed, or standard less the crew discount), what the lines it chooses add to the resale (a line the plan must do anyway, a roof,
 is in the cost and named apart, not in what the look adds), and the profit with the look in the plan, worked exactly
 as "Use this look in my plan" then works it (`advisor.ts applyWholeScope`: the scope's estimated resale, with the
 review notice open). Each profit says in words the resale it rests on, and a plan that is on a kept or typed resale is
 also worked on its own scope's estimate, so no two profits stand side by side on different bases unawares; costs below
-the typical range are said, as on the approach cards. "Use this look" sets the plan's own lines, the same state as
+the typical range are said, as on the approach cards. With no sold prices for the house (`lib/engine/own-resale.ts`),
+every look is worked on the person's own resale value, which no scope moves, so the looks differ by what they cost;
+nothing says what a look adds; and until that value is entered a look shows no cost or profit, only that it needs it. "Use this look" sets the plan's own lines, the same state as
 Leave / Refresh / Replace; whole-house lines (flooring, paint, the outside) say they are counted once. A look is drawn
 only when asked ("Draw this look", one renovation picture of the month); one already drawn is shown, not drawn again
 (`pictureSignature`), two drawn looks can be put side by side, and a picture drawn for an earlier choice of work says

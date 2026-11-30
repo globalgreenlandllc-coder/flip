@@ -437,6 +437,8 @@ const workWords = (work: RoomLook["work"]) => work.map((w) => `${w.label} ${w.wo
 /** What a look's profit rests on, in words: no profit is shown beside another on a different resale without them. */
 function basisWords(f: LookFigures, inPlan: boolean): string {
   const r = money(f.resale);
+  // No sold prices: the person's own value, the same for every look.
+  if (f.own) return `On your resale value, ${r}.`;
   if (!inPlan) return f.resaleBasis === "analysis" ? `On the analysis' resale, ${r}.` : `On this look's own estimated resale, ${r}.`;
   if (f.resaleBasis === "analysis") return `On the analysis' resale, ${r}.`;
   if (f.resaleBasis === "estimate") return `On this plan's estimated resale, ${r}.`;
@@ -455,21 +457,24 @@ function LookFiguresRow({ look, demo, untested }: { look: RoomLook; demo: boolea
   const shared = f.lines.filter((l) => l.shared);
   return (
     <div className="space-y-2">
-      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      <dl className={`grid grid-cols-2 gap-3 text-sm ${f.own ? "" : "sm:grid-cols-3"}`}>
         <div className="min-w-0">
           <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">Costs</dt>
           <dd className="tabular mt-0.5 font-bold text-ink-950" data-look-cost>
             {money(f.cost)}
           </dd>
         </div>
-        <div className="min-w-0">
-          <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">Adds about</dt>
-          <dd className="tabular mt-0.5 font-bold text-ink-950" data-look-adds>
-            {money(f.valueAdded)}
-            <Marks demo={demo} untested={untested} estimate={!demo} />
-          </dd>
-        </div>
-        <div className="col-span-2 min-w-0 sm:col-span-1">
+        {/* No sold prices: nothing says what a part of the work adds to the person's own resale value. */}
+        {!f.own && (
+          <div className="min-w-0">
+            <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">Adds about</dt>
+            <dd className="tabular mt-0.5 font-bold text-ink-950" data-look-adds>
+              {money(f.valueAdded)}
+              <Marks demo={demo} untested={untested} estimate={!demo} />
+            </dd>
+          </div>
+        )}
+        <div className={`min-w-0 ${f.own ? "" : "col-span-2 sm:col-span-1"}`}>
           <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">Profit with it</dt>
           <dd className={`tabular mt-0.5 font-bold ${TONE[toneOf(standing)].text}`} data-look-profit>
             {money(f.deal.profit)}
@@ -500,7 +505,7 @@ function LookFiguresRow({ look, demo, untested }: { look: RoomLook; demo: boolea
       <p className="text-xs text-ink-500" data-look-lines>
         {f.lines.map((l) => `${l.label} ${money(l.cost)}`).join(" · ")}.
         {shared.length > 0 ? ` ${listWords(shared.map((l, i) => (i === 0 ? l.label : l.label.toLowerCase())))} ${shared.length === 1 ? "covers" : "cover"} more than this room and ${shared.length === 1 ? "is" : "are"} counted once in the plan.` : ""}
-        {f.required.length > 0 ? ` The cost includes ${listWords(f.required.map((l) => `the ${l.toLowerCase()}`))}, which the plan must redo whatever the look; ${f.required.length === 1 ? "it is" : "they are"} not in what the look adds.` : ""}
+        {f.required.length > 0 ? ` The cost includes ${listWords(f.required.map((l) => `the ${l.toLowerCase()}`))}, which the plan must redo whatever the look${f.own ? "." : `; ${f.required.length === 1 ? "it is" : "they are"} not in what the look adds.`}` : ""}
       </p>
     </div>
   );
@@ -551,6 +556,11 @@ export function RoomPicture(p: {
   onUse: ((look: RoomLook) => void) | null;
   /** A picture's image failed to load. */
   onPictureError(id: string): void;
+  /**
+   * Why the looks carry no figures, when they do not: "needs-resale", no sold prices and no resale value entered yet
+   * (nothing that rests on it is a number); "fixed", the result cannot be changed in Deal Studio.
+   */
+  noFigures: "needs-resale" | "fixed";
   /** How many times each picture's image has failed to load without being gone; `onReload` asks for it once more. */
   unloaded: Record<string, number>;
   onReload(id: string): void;
@@ -743,7 +753,15 @@ export function RoomPicture(p: {
             {workWords(look.work)}
           </p>
           <div className="mt-2.5">
-            {look.figures ? <LookFiguresRow look={look} demo={p.demo} untested={p.untested} /> : <p className="text-xs text-ink-500">This result&apos;s plan cannot be changed in Deal Studio, so this look is a picture only.</p>}
+            {look.figures ? (
+              <LookFiguresRow look={look} demo={p.demo} untested={p.untested} />
+            ) : p.noFigures === "needs-resale" ? (
+              <p className="text-xs text-ink-700" data-look-needs-resale>
+                What this look costs and leaves you shows once you enter your resale value above.
+              </p>
+            ) : (
+              <p className="text-xs text-ink-500">This result&apos;s plan cannot be changed in Deal Studio, so this look is a picture only.</p>
+            )}
           </div>
           {p.onUse && (
             <div className="mt-3 print:hidden">

@@ -94,6 +94,11 @@ export interface LookFigures {
   vsPlan: number | null;
   /** What `vsPlan` is set against is the deal on screen (true), or the plan on its own estimate (false: see onOwnEstimate). */
   vsPlanIsScreen: boolean;
+  /**
+   * No sold prices (lib/engine/own-resale.ts): every look is worked on the person's own resale value, which no scope
+   * moves, and nothing says what the work adds to it (`valueAdded` is 0 and is not shown).
+   */
+  own: boolean;
 }
 
 export interface RoomLook {
@@ -193,12 +198,14 @@ function figuresOf(kind: RoomKind, a: LooksAdvisor, live: AdvisorLive, state: Ad
   // Like for like: every look is worked on its own scope's resale (applyWholeScope). The deal on screen is too, unless
   // its resale was kept from another scope or typed; then the plan is also worked on its own scope's estimate here, so
   // no two profits are set side by side on different bases without saying so.
-  const screenIsOwn = Math.abs(a.now.resale - a.now.estimate) < 1;
+  // No sold prices: every look rests on the person's one resale value, so all are like for like as they are.
+  const own = !!a.base.own;
+  const screenIsOwn = own || Math.abs(a.now.resale - a.now.estimate) < 1;
   const planOwn = screenIsOwn ? a.now.live.deal.profit : liveNumbers(a.now.cost.rehab, a.now.estimate, a.inputs, a.asking).deal.profit;
   return {
     lines,
     cost: lines.reduce((s, l) => s + l.cost, 0),
-    valueAdded: lines.filter((l) => l.action !== "required").reduce((s, l) => s + l.valueAdded, 0),
+    valueAdded: own ? 0 : lines.filter((l) => l.action !== "required").reduce((s, l) => s + l.valueAdded, 0),
     required: lines.filter((l) => l.action === "required").map((l) => l.label),
     deal: live.live.deal,
     resale: live.resale,
@@ -208,6 +215,7 @@ function figuresOf(kind: RoomKind, a: LooksAdvisor, live: AdvisorLive, state: Ad
     onOwnEstimate: inPlan && !screenIsOwn ? { resale: a.now.estimate, profit: planOwn } : null,
     vsPlan: inPlan ? null : live.live.deal.profit - planOwn,
     vsPlanIsScreen: screenIsOwn,
+    own,
   };
 }
 
