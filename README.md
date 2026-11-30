@@ -106,7 +106,7 @@ of each payload by the database (a payload can be about 900,000 characters; none
 
 Opening Home runs nothing: no analysis, no lookup, no call to the app's API. What could not be read is said as
 that, never as a zero. The sidebar follows the same order (`components/app/nav.tsx`): Home, Find deals, Check a
-house, My deals, then Quick numbers and the Browser button, and Admin for an admin.
+house, My deals, then Quick numbers, My numbers and the Browser button, and Admin for an admin.
 
 ### The admin's maps
 
@@ -994,7 +994,8 @@ pay for a flip, the lender, when you buy, when you sell, while you hold, your cr
 "Use typical numbers for now"; "Skip for now" leaves with nothing saved. After the first save the same page is the
 editor, with a summary on top and "Reset to typical" on each group. Beside the fields an EXAMPLE (a made-up house, said
 to be) is worked out with the numbers on the screen by the same engine as a real deal, so each number shows what it
-does. A person who has saved nothing is offered the setup once on the analysis page; it never stands in the way.
+does. A person who has saved nothing is offered the setup once, on Home and on the analysis page (whether they have
+is read on the server with the page); it never stands in the way.
 
 **What it holds** (`lib/engine/money.ts` `MoneyTerms`; every field, its bounds and its words in
 `lib/numbers/fields.ts`):
@@ -1011,7 +1012,8 @@ does. A person who has saved nothing is offered the setup once on the analysis p
 **How a deal is worked out from them** (`moneyCosts`):
 
 - *The loan* is the LOWER of two limits: the shares of the price and of the work, and the cap against the resale
-  value. The lines say which one decided it, and the down payment that follows.
+  value. The lines say which one decided it, and the down payment that follows. The work's share is of the
+  renovation budget: the reserve for what photos cannot show is never lent, and is the flipper's own cash.
 - *Interest* on the whole loan from day one, or only on money drawn. For the second, the work's part of the loan is
   taken as drawn evenly across the months of work (the hold less the months on the market), so half of it is out on
   average while the work goes on and all of it while the house sells. That is an assumption, said on the screen; a
@@ -1022,16 +1024,22 @@ does. A person who has saved nothing is offered the setup once on the analysis p
   the person's local rate is added. The sale is taken to close on the day of the analysis plus the months held, and
   the line names the table and that month. A house outside Washington gets the person's own transfer tax rate (0 until
   they set it, and the line says so): RenoFlip has no other state's table. Whether a house is in Washington is read
-  from its address (its state, else its zip code's range); when that says nothing, the person's own "where I flip".
+  from the first place that says (the typed address, the record's address, the zip code searched): in each the state
+  first (a two-letter code, or a state name after a comma), then a zip code only where it ends the address (98001 to
+  99403), so a house number is never taken for a zip code (`washingtonOf`). When none says, the person's own "where I
+  flip".
 - *Property tax* a month is the person's own number when they give one; else a twelfth of the year's tax on the
   county record, when the data provider gives it (RentCast's `propertyTaxes`: the newest year); else a twelfth of the
   tax the listing states; else a typical share of the price. The line says which.
 - *The months* follow how heavy the work is: its typical cost a square foot (up to $30 cosmetic, up to $58
   market-ready, above that heavy: `SCOPE_PER_SQFT`, drawn from the engine's own condition tiers) picks the person's
-  months for that kind of work. In Deal Studio, a scope other than the analysis' takes its own kind's months on the
+  months for that kind of work. The 3 / 5 / 7 are RenoFlip's starting guess, not a measured figure, and the screens
+  say so: the result records the rule (`terms.monthsRule`) and Deal Studio says it under the months. In Deal Studio, a scope other than the analysis' takes its own kind's months on the
   approach cards, in "Find highest profit" and once it is in use alike (`advisor.ts` `scopeInputs`), until the person
   moves the timeline themselves.
-- *A partner's share* comes off the profit after every cost, as a line of its own; a loss is not shared.
+- *A partner's share* is not a cost: it comes off what every cost leaves, as a line of its own after the total
+  project cost, so the groups add up to the total and resale less total less share is the profit. A loss is not
+  shared.
 - *The most to offer* has no formula any more (the loan's two limits and the tax table make the profit a broken line
   in the price): it is found by halving, to well under a cent, on a profit that only falls as the price rises
   (`solveOffer`). What is shown is still `wholeOffer`: whole dollars, rounded down.
@@ -1041,6 +1049,9 @@ does. A person who has saved nothing is offered the setup once on the analysis p
 - *The crew.* The renovation plan keeps typical prices; the deal uses them at the crew's (`DealInputs.crew`), and
   the advisor opens on the same costs. It applies to the whole price of a job, as Deal Studio's "my crew is cheaper
   by" always has; splitting labor from materials waits for the price list.
+- *Not modelled:* a transfer tax paid when buying (some states and counties charge the buyer; the rate in My
+  numbers is applied to the sale only), a loan's extension fees past its term (the interest is counted for every
+  month held, no fee for going past the term), tax on the profit.
 
 **The typical numbers** (`TYPICAL_MONEY`) are what a person starts from: a lender at 10.5% and 2 points funding 90% of
 the price and 100% of the work up to 75% of the resale, $2,500 of flat fees, 4 draws at $200, interest on the whole
@@ -1054,18 +1065,20 @@ lender's term sheet always wins. `TYPICAL_FOR_EVERYONE` is the one switch that s
 nothing gets these (on) or the six rough numbers (off).
 
 **Where they are used.** The full analysis, Quick numbers and each home of Find deals (so "hot" means hot for this
-person), through one function (`lib/numbers/terms.ts` `dealTermsFor`). The result records the terms it used
-(`DealResult.terms.money`, with what the house said: `terms.house`) and every line it came to (`DealResult.lines`),
+person, against their own target), through one function (`lib/numbers/terms.ts` `dealTermsFor`). The result records
+the terms it used (`DealResult.terms.money`, with what the house said: `terms.house`, and whose they were:
+`terms.moneyFrom`) and every line it came to (`DealResult.lines`),
 so the full deal math, the export and print show each line, and a saved deal never changes by itself. Deal Studio's
 "Target & assumptions" shows the same lines for the one deal, each marked "from My numbers" (or "typical") until it is
 changed there. When the person's saved numbers are no longer the ones a deal shows, it offers "Work it again with my
-current numbers": a change on the screen, saved only when the person saves the scenario. A deal worked out with the
+current numbers": a change on the screen, saved only when the person saves the scenario. The page reads the person's
+numbers on the server (`MyNumbersProvider`), so the Studio asks nothing of the server for them. A deal worked out with the
 six rough numbers opens on them, with its old editor, and can be taken over the same way.
 
 **Whose they are.** One row a person (`PersonNumbers`: the document as JSON text, checked field by field on the way
 in by `lib/numbers/schema.ts`). `GET`, `PUT` and `DELETE /api/v1/numbers` read, save and reset the session's person's
-row; there is no id to send. A document that cannot be read, or a database out of reach, gives the typical numbers
-for that request, never a failed page or analysis.
+row; there is no id to send. The document carries its version (`v: 1`); one of another version, one that cannot be read, or a
+database out of reach gives the typical numbers for that request, never a failed page or analysis.
 
 ## Layout
 
