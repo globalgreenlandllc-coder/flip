@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MapTiles } from "@/lib/map-tiles";
 import type { ListRow, TrafficData, TrafficQuery } from "@/lib/admin/traffic-server";
 import { AD_RING, RAIL_SPANS, SPANS, STAGES, STAGE_COLOR, STAGE_LABEL, signupStep, type Stage } from "@/lib/admin/traffic-shared";
 import { AREA_TIME_ZONE } from "@/lib/area";
-import { TrafficMap } from "./traffic-map";
+import { WorldMap } from "./world-map";
 
 const LIVE_MS = 15_000;
 const SLOW_MS = 45_000;
@@ -145,7 +144,7 @@ function Row({ row, at, picked, onPick }: { row: ListRow; at: string; picked: bo
  * and says so. Top to bottom (2026-11-30, the owner: "with map and pins on the map updating it every 15 sec"): the
  * live numbers, the map with its pins right under them, where the visitors came from, then who they are.
  */
-export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; tiles: MapTiles | null }) {
+export function TrafficLive({ initial }: { initial: TrafficData | null }) {
   const [query, setQuery] = useState<TrafficQuery>(initial?.query ?? { span: "1d", audience: "everyone", source: null, mine: false, rail: "today" });
   const [data, setData] = useState<TrafficData | null>(initial);
   const [error, setError] = useState<string | null>(initial ? null : "The traffic could not be read just now. It will be tried again in a moment.");
@@ -245,6 +244,9 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
   const set = (patch: Partial<TrafficQuery>) => setQuery((q) => ({ ...q, ...patch }));
   // The map's pins, and who the signed-in ones are (the list under the map has their names; nobody else has one).
   const pins = useMemo(() => data?.map.pins ?? [], [data]);
+  // A chosen visitor who is no longer on the map nor in the list is let go: if they come back later, their card does
+  // not open again by itself.
+  if (selected && data && !data.map.pins.some((p) => p.visitor === selected) && !data.list.some((r) => r.visitor === selected)) setSelected(null);
   const names = useMemo(() => new Map((data?.list ?? []).flatMap((r) => (r.name || r.email ? [[r.visitor, (r.name || r.email)!] as const] : []))), [data]);
   // The time and the filter the pins on the map are for (the data's own, not the buttons': the map fits again when
   // the answer for a new choice arrives, not when the button is pressed).
@@ -326,7 +328,7 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="traffic-map" className="text-[22px] font-bold tracking-[-0.04em] text-ink-950">On the map</h2>
           <p className="text-xs text-ink-500" data-traffic-map-note>
-            A pin for each visitor. Point at one to see who it is; press it for more.
+            A pin for each visitor, coloured by how far they got. Point at one to see who it is; press it for more.
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -352,19 +354,16 @@ export function TrafficLive({ initial, tiles }: { initial: TrafficData | null; t
             So many pages in this time that only the newest 100,000 were read: older visits are not on the map. A shorter time shows them all.
           </p>
         )}
-        <TrafficMap pins={pins} names={names} tiles={tiles} selected={selected} onSelect={setSelected} fitKey={fitKey} every={live ? 15 : 45} />
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-700" data-traffic-legend>
-          {STAGES.map((s) => (
-            <span key={s} className="inline-flex items-center gap-1.5">
-              <Dot stage={s} /> {STAGE_LABEL[s]}
-            </span>
-          ))}
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-full border-[3px] bg-white" style={{ borderColor: AD_RING }} aria-hidden /> Ring: from an ad
-          </span>
-          <span>Soft halo: on the site now</span>
-          <span>A number: that many visitors in one city; press it to see each</span>
-        </p>
+        <WorldMap
+          pins={pins}
+          names={names}
+          selected={selected}
+          onSelect={setSelected}
+          fitKey={fitKey}
+          at={data?.at ?? ""}
+          prospects={shownFor?.audience === "prospects"}
+          unplaced={data && !data.map.cut ? Math.max(0, data.map.count - data.map.pins.length) : 0}
+        />
         <p className="text-xs text-ink-500">The place is the city of the visitor&apos;s internet address, as Vercel reads it: close, not exact.</p>
       </section>
 

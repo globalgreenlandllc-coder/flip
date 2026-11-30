@@ -1,6 +1,7 @@
 /**
- * What the admin's two maps share (2026-11-30, the owner: "make mape movable interactive"): a map that moves like a
- * map inside a page that scrolls, and stays where the owner put it.
+ * What the admin's street map needs (2026-11-30, the owner: "make mape movable interactive"): a map that moves like a
+ * map inside a page that scrolls, and stays where the owner put it. The Statistics view's map uses it; the Traffic
+ * view's is JobFlex's drawn world map since 2026-11-30 (components/admin/world-map.tsx).
  *
  *   mouse      drag to move, double-click to zoom, the + and − buttons. The wheel zooms only with ⌘ or Ctrl held
  *              (a trackpad pinch arrives that way by itself); without it the page scrolls as it should, and the map
@@ -97,15 +98,6 @@ export function removeMap(L: L, map: LeafletMap | null): void {
     /* already gone */
   }
 }
-
-/** A zoom is easing right now: a move asked for in the middle of it is undone when it ends. */
-export const zooming = (map: LeafletMap): boolean => Boolean((map as unknown as { _animatingZoom?: boolean })._animatingZoom);
-
-/** A popup is open on the map: someone is reading it. */
-export const reading = (map: LeafletMap): boolean => {
-  const popup = (map as unknown as { _popup?: { isOpen?: () => boolean } })._popup;
-  return Boolean(popup?.isOpen?.());
-};
 
 /**
  * Which moves are the owner's. Every move the page makes itself (fitting to the pins, going to a chosen person) is
@@ -263,5 +255,3 @@ export function pinKeyboard(map: LeafletMap, auto: () => (move: () => void) => v
   };
   return { add, refresh };
 }
-
-export { spreadOffset } from "@/lib/admin/map-spread";

@@ -1,0 +1,602 @@
+/* The Traffic map (components/admin/world-map.tsx): JobFlex's live map in RenoFlip's look — the page's white panels,
+   hairlines and ink, a pale sea and a light land, so that every pin colour of the list reads on it. */
+
+.map {
+  --wm-ink: var(--color-ink-950);
+  --wm-ink-soft: var(--color-ink-700);
+  --wm-muted: var(--color-ink-500);
+  --wm-line: var(--color-ink-200);
+  --wm-plate: #fff;
+  --wm-ocean: #e3ecf4;
+  --wm-land: #e0e3dc;
+  --wm-focus: #b9411d;
+  --wm-dem: #c4d6f2;
+  --wm-rep: #f3c9c6;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.loading {
+  display: grid;
+  aspect-ratio: 985 / 436;
+  place-items: center;
+  border: 1px solid var(--wm-line);
+  border-radius: 14px;
+  background: var(--wm-ocean);
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wm-muted);
+}
+
+.box {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--wm-line);
+  border-radius: 14px;
+  background: var(--wm-ocean);
+}
+.box[data-wide="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  background: var(--color-canvas);
+}
+.box[data-wide="true"] .svg {
+  flex: none;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.svg:active {
+  cursor: grabbing;
+}
+.svg:focus {
+  outline: none;
+}
+.svg:focus-visible {
+  outline: 3px solid var(--wm-focus);
+  outline-offset: -3px;
+}
+
+.ocean {
+  fill: var(--wm-ocean);
+}
+.grid {
+  stroke: color-mix(in oklab, var(--wm-ink) 9%, transparent);
+}
+.land {
+  fill: var(--wm-land);
+  stroke: #f7f8f5;
+  stroke-linejoin: round;
+}
+.state {
+  fill: transparent;
+  stroke: color-mix(in oklab, var(--wm-land) 55%, var(--wm-ink));
+  stroke-linejoin: round;
+}
+.stateDem,
+.stateRep {
+  stroke-linejoin: round;
+  animation: wm-state 0.7s ease-out;
+}
+.stateDem {
+  fill: var(--wm-dem);
+  stroke: color-mix(in oklab, var(--wm-dem) 55%, var(--wm-ink));
+}
+.stateRep {
+  fill: var(--wm-rep);
+  stroke: color-mix(in oklab, var(--wm-rep) 55%, var(--wm-ink));
+}
+@keyframes wm-state {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.pin {
+  cursor: pointer;
+  outline: none;
+}
+.pin:focus-visible {
+  outline: 2.5px solid var(--wm-focus);
+  outline-offset: 2px;
+}
+.label {
+  font-weight: 700;
+  fill: var(--wm-ink);
+  stroke: #f7f8f5;
+}
+.ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wm-ping 1.8s ease-out infinite;
+}
+@keyframes wm-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+
+/* The buttons in the corner */
+.controls {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--wm-line);
+  border-radius: 10px;
+  background: var(--wm-plate);
+  box-shadow: 0 2px 8px rgb(16 24 32 / 0.12);
+}
+.controls button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--wm-line);
+  background: transparent;
+  color: var(--wm-ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.controls button:last-child {
+  border-bottom: 0;
+}
+.controls button:hover {
+  background: #f1f3ee;
+}
+.controls button[aria-pressed="true"] {
+  background: var(--wm-ink);
+  color: #fff;
+}
+.controls button:focus-visible,
+.chips button:focus-visible,
+.helpToggle:focus-visible,
+.cardHead button:focus-visible,
+.others button:focus-visible {
+  outline: 3px solid var(--wm-focus);
+  outline-offset: 2px;
+}
+
+/* Hidden while a card is open: on a wide screen the card covers its corner, on a phone it would sit on the card. */
+.zoomLevel[data-card="true"] {
+  display: none;
+}
+.zoomLevel {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  border: 1px solid var(--wm-line);
+  border-radius: 6px;
+  background: var(--wm-plate);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wm-ink-soft);
+}
+
+.tip {
+  position: absolute;
+  z-index: 20;
+  max-width: min(420px, calc(100% - 40px));
+  pointer-events: none;
+  border-radius: 6px;
+  background: var(--wm-ink);
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff;
+}
+
+/* A visitor's card: under the map on a phone, over its right side on a wider screen */
+.card {
+  z-index: 10;
+  display: flex;
+  max-height: 70vh;
+  flex-direction: column;
+  margin: 10px;
+  border: 1px solid var(--wm-line);
+  border-radius: 14px;
+  background: var(--wm-plate);
+  padding: 14px 16px;
+  box-shadow: 0 8px 24px rgb(16 24 32 / 0.16);
+}
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cardHead b {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--wm-ink);
+  overflow-wrap: anywhere;
+}
+.cardHead span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--wm-muted);
+}
+.cardHead button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--wm-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wm-muted);
+  font-size: 17px;
+  cursor: pointer;
+}
+.cardHead button:hover {
+  border-color: var(--wm-ink);
+  color: var(--wm-ink);
+}
+.cardBody {
+  min-height: 0;
+  flex: 1;
+  margin-top: 12px;
+  overflow: auto;
+}
+.visitor {
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--wm-ink);
+}
+.visitorTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0;
+}
+.visitorTop em {
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+}
+.visitorTop b {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.visitorTop > span {
+  font-size: 12px;
+  color: var(--wm-ink-soft);
+  overflow-wrap: anywhere;
+}
+.visitorTop > .when {
+  margin-left: auto;
+  color: var(--wm-muted);
+}
+.visitorTop > .when[data-now="true"] {
+  font-weight: 700;
+  color: #1b6b3e;
+}
+.nowOn {
+  margin-top: 12px;
+  border-radius: 8px;
+  background: #f1f3ee;
+  padding: 10px 12px;
+}
+.nowOn span {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--wm-muted);
+}
+.nowOn b {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.nowOn small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--wm-muted);
+}
+.meta {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--wm-muted);
+}
+.others {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.others button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--wm-line);
+  border-radius: 8px;
+  background: var(--wm-plate);
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--wm-ink);
+  cursor: pointer;
+}
+.others button:hover {
+  border-color: var(--color-ink-400);
+}
+.others i {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 9999px;
+}
+.others b {
+  flex: none;
+  font-weight: 700;
+}
+.others span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wm-ink-soft);
+}
+.others small {
+  flex: none;
+  color: var(--wm-muted);
+}
+
+/* The line under the map: only what the map shows, with the guide behind the "?" at its end */
+.legend {
+  position: relative;
+  display: flex;
+  min-height: 24px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding-right: 34px;
+  font-size: 12px;
+  color: var(--wm-ink-soft);
+}
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend > .legendCount {
+  display: block;
+  flex-basis: 100%;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--wm-ink);
+}
+.legendCount b {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.legend svg,
+.helpKey svg {
+  width: 12px;
+  height: 16px;
+}
+.legend b {
+  color: var(--wm-ink);
+}
+.adRing {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid;
+  border-radius: 9999px;
+}
+.legendNote {
+  color: var(--wm-muted);
+}
+.legendParty i {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border: 1px solid color-mix(in oklab, #fff 40%, var(--wm-ink));
+}
+.legendParty i[data-party="D"] {
+  background: var(--wm-dem);
+}
+.legendParty i[data-party="R"] {
+  margin-left: 6px;
+  background: var(--wm-rep);
+}
+.chips {
+  flex-wrap: wrap;
+}
+.chips > em {
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--wm-muted);
+}
+.chips button {
+  min-height: 28px;
+  border: 1px solid var(--wm-line);
+  border-radius: 7px;
+  background: var(--wm-plate);
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wm-ink);
+  cursor: pointer;
+}
+.chips button:hover {
+  border-color: var(--color-ink-400);
+}
+.helpToggle {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid var(--wm-line);
+  border-radius: 7px;
+  background: var(--wm-plate);
+  padding: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--wm-muted);
+  cursor: pointer;
+}
+.helpToggle:hover {
+  border-color: var(--wm-ink);
+  color: var(--wm-ink);
+}
+.helpToggle[aria-expanded="true"] {
+  border-color: var(--wm-ink);
+  background: var(--wm-ink);
+  color: #fff;
+}
+.help {
+  border: 1px solid var(--wm-line);
+  border-radius: 12px;
+  background: var(--wm-plate);
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--wm-ink-soft);
+}
+.help ul {
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.helpKey {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+}
+.helpKey > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* In full screen the card stands over the map on any screen, so it and its × stay in view. */
+.box[data-wide="true"] .card {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 24rem;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  margin: 0;
+}
+
+@media (min-width: 720px) {
+  .card {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    width: 24rem;
+    max-width: calc(100% - 5rem);
+    max-height: calc(100% - 24px);
+    margin: 0;
+  }
+}
+
+/* Phones: the map is short, so the buttons stand in a row along its top; every button and chip is big enough for a
+   finger. */
+@media (max-width: 560px) {
+  /* Full screen on a phone: the map at the top, the card at the bottom under it, so neither the buttons nor the town
+     are covered. */
+  .box[data-wide="true"] {
+    align-items: flex-start;
+  }
+  .box[data-wide="true"] .card {
+    top: auto;
+    bottom: 12px;
+    max-height: 55%;
+  }
+  .box:not([data-wide="true"]) .controls {
+    flex-direction: row;
+  }
+  .box:not([data-wide="true"]) .controls button {
+    border-bottom: 0;
+    border-right: 1px solid var(--wm-line);
+  }
+  .box:not([data-wide="true"]) .controls button:last-child {
+    border-right: 0;
+  }
+  .legend {
+    min-height: 34px;
+    padding-right: 44px;
+  }
+  .chips button {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+  .helpToggle {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ping,
+  .stateDem,
+  .stateRep {
+    animation: none;
+  }
+}

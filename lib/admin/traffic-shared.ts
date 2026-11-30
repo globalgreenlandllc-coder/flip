@@ -95,6 +95,11 @@ export interface SourceCard {
   campaigns: string[];
 }
 
+/**
+ * One visitor on the Traffic map. The place is the town Vercel read from the internet address: `lat`/`lng` its middle
+ * (two places, about a kilometre), `country` its ISO code ("US"), `region` the state's code inside the US ("WA").
+ * The rest is what the visitor's card on the map says: where they came from, when, and the page they were last on.
+ */
 export interface MapPin {
   visitor: string;
   lat: number;
@@ -104,4 +109,14 @@ export interface MapPin {
   now: boolean;
   place: string;
   source: string;
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  campaign: string | null;
+  firstAt: string;
+  lastAt: string;
+  pageCount: number;
+  lastPage: string;
+  device: string | null;
+  browser: string | null;
 }

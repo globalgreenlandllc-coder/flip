@@ -127,39 +127,50 @@ house, My deals, then Quick numbers, My numbers and the Browser button, and Admi
 
 ### The admin's maps
 
-Both admin maps (`components/admin/traffic-map.tsx`, `visit-map.tsx`) share `components/admin/map-kit.ts`:
+**The Traffic map** (`components/admin/world-map.tsx`, its arithmetic in `lib/admin/world-map.ts`) is JobFlex's drawn
+world map since 2026-11-30 (the owner: "same map in admin like JobFlex has for traffic stats"), in place of a street
+map. The world is drawn in the Natural Earth projection from three files kept with the app in `public/maps`
+(countries from Natural Earth, public domain; a finer layer once zoomed in; the US states from us-atlas, Census
+outlines): no map service, no key, nothing fetched from anyone else, and only this page loads them.
 
-- **They stay where they are put.** The Traffic map fits to its pins when it opens and when the time or the filter
-  changes, and follows new visitors only until the owner drags or zooms it. After that a refresh adds and removes
-  pins and never moves the map; "Show everyone" fits it again, and the line over the map says how many visitors are
-  outside the view. Choosing a person in the list takes the map to their pin (after an eased zoom, if one is under
-  way). Pressing a pin marks the person in the list; the little Leaflet moves the map to show the pin's card is not
-  taken for the owner's move, and while a card is open the map is not fitted again under it (the line says so, only
-  then). When the map's box changes size (a window, a phone turned) an untouched map shows everyone again; on a narrow
-  map it may zoom out to the whole world (zoom 1) to do so. A layout never runs inside another: a card closing in the
-  middle of one is dealt with after it.
+- **A pin per visitor** at their town (Vercel's reading of the internet address), in the list's stage colours, a
+  violet ring for one from an ad, a pulse while they are on the site. Pins and labels keep one size on the screen at
+  any zoom and on any width; visitors of one town stand in a ring around it; towns too close together at this zoom
+  are one numbered bubble, which zooms to them when pressed. A country and a US state are shaded by their visitors,
+  and a state with a visitor lights up red or blue by its 2024 presidential vote (`lib/admin/us-politics.ts`; the
+  half-circle button turns that off).
+- **It stays where it is put.** It shows everyone when it opens and when the time or the filter changes (also back to
+  one it was moved on before), and follows new visitors until the owner moves it (wheel, drag, pinch, a button, a
+  bubble, a place chip); after that a refresh adds and removes pins and never moves it, and ◎ shows everyone again.
+  A move of the owner's stops any move the page itself was making.
+- **A visitor's card.** Pressing a pin or a row of the list opens their card on the map (where they came from, the
+  page they are on, how many pages, the device) and brings their town into view once, zoomed in until the nearest
+  other town stands apart; their town is never inside a bubble. That is not the owner moving the map: closed, the map
+  shows everyone again. A choice the map cannot show (a member's row on Prospects, a visitor without a place, one gone
+  on a refresh) opens no card and does not hold the map still.
+- **Every string from the data is text** (React's own text and attributes, never markup); a name shows only for
+  someone signed in, from the list the page already has.
+- **The wheel zooms the map** wherever the pointer is over it (as on JobFlex); a sideways swipe does nothing. On a phone
+  one finger moves the map and two zoom it; a pinch that ends with one finger lifted goes on as a drag; a tap that
+  wobbles a few pixels is still a tap. The mouse's other buttons are left to the browser.
+- **The keyboard:** the pins and bubbles are one tab stop; the arrow keys, Home and End go between them, a pin out of
+  view is brought into it, Enter opens a pin or a bubble. Full screen fills the window (the card stays over the map),
+  Escape gives the page back.
+
+**The Statistics map** (`components/admin/visit-map.tsx`) is a Leaflet street map on `components/admin/map-kit.ts`:
+
 - **The background by value.** A map is made again only when its background's address or credit changes, not when
   the page is rendered again with an equal object; a map that is made again gets its pins. (With a background on, as
-  in production, the Statistics map once came back empty after a range link: `walk-maps` checks it with the tiles
-  answered by the walk itself.)
-- **Every string from the data is text.** Names, places and sources reach a tooltip or a card through an element
-  builder, never as a string, which Leaflet would make markup of.
-- **A refresh touches only what changed.** A pin that arrives eases in; the others, an open popup and a tooltip are
-  left as they are.
+  in production, it once came back empty after a range link: `walk-maps` checks it with the tiles answered by the walk
+  itself.)
+- **Every string from the data is text.** Places reach a tooltip or a card through an element builder, never as a
+  string, which Leaflet would make markup of.
 - **The wheel zooms only with ⌘ or Ctrl held** (a trackpad pinch arrives that way by itself); without it the page
-  scrolls and the map says how to zoom. On a phone one finger scrolls the page and two move the map. In full screen
-  there is no page under the map: the wheel and one finger move it, Tab stays inside, Escape leaves.
+  scrolls and the map says how to zoom. On a phone one finger scrolls the page and two move the map.
 - **Smooth zooming is on, except under reduced motion.** It was off since PR #9 because leaving the page while a zoom
   was easing threw. `removeMap` marks an eased zoom as finished, clears the wheel's own timer and cancels a pinch in
-  flight before the map is removed, and a drag has no glide. Leaving either map up to 260 ms after a +, a double
-  click or a Ctrl-wheel zoom was tried in a test harness and by `walk-maps` with no error; that is what is proven.
-- **Pins that stand on one spot are laid out by the map**, grouped by where they stand (not by the place's name):
-  up to six in a ring, seven or more behind one badge with their number, which opens when pressed
-  (`lib/admin/map-spread.ts`).
-- **Visitors who left are given back** to the map's layer group, so it holds no more after 150 came and went.
-- A pin says who it is when pointed at or reached with the keyboard: a name only for someone signed in (the names
-  come from the list the page already has), the stage, the city, and whether they are on the site now. The pins are
-  one tab stop; the arrow keys, Home and End go from pin to pin, and one out of view is brought into it.
+  flight before the map is removed, and a drag has no glide. Leaving the map up to 260 ms after a +, a double click or
+  a Ctrl-wheel zoom was tried in a test harness and by `walk-maps` with no error; that is what is proven.
 
 The Find deals map (`components/finder/deal-map.tsx`) is not on these rules yet: it still fits to the homes whenever
 they change, so a closer look ("Check the hot ones") takes back a map that was dragged.

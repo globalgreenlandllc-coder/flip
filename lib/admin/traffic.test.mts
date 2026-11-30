@@ -194,14 +194,28 @@ test("the one sentence", () => {
   assert.match(summary({ onSiteNow: 1, lastHalfHour: 1, top: null, visitorsToday: 10, sameTimeYesterday: 10, signedUpToday: 0 }), /10 visitors today, the same as this time yesterday\./);
 });
 
-test("map pins: only visitors with a place, nudged apart the same way each time, at most 400", () => {
-  const list = journeys([row({ visitor: "abcd1234".padEnd(32, "0") }), row({ visitor: "ffff0000".padEnd(32, "0"), lat: null, lng: null, city: null, region: null, country: null })], NOW, none);
+test("map pins: only visitors with a place, at their town's middle, with what their card says, at most 400", () => {
+  const list = journeys(
+    [
+      row({ visitor: "abcd1234".padEnd(32, "0"), path: "/", createdAt: min(9) }),
+      row({ visitor: "abcd1234".padEnd(32, "0"), path: "/app/find", createdAt: min(4) }),
+      row({ visitor: "ffff0000".padEnd(32, "0"), lat: null, lng: null, city: null, region: null, country: null }),
+    ],
+    NOW,
+    none,
+  );
   const { pins, cut } = mapPins(list);
   assert.equal(pins.length, 1);
   // The pin carries the same id as the list's row.
   assert.equal(pins[0].visitor, list.find((j) => j.lat !== null)?.id);
   assert.equal(cut, false);
-  assert.ok(Math.abs(pins[0].lat - 47.25) <= 0.015 && Math.abs(pins[0].lng + 122.44) <= 0.015);
+  // The town's middle as Vercel gave it: two visitors of one town share the spot, and the map lays them out.
+  assert.equal(pins[0].lat, 47.25);
+  assert.equal(pins[0].lng, -122.44);
+  assert.deepEqual(
+    { country: pins[0].country, region: pins[0].region, city: pins[0].city, pageCount: pins[0].pageCount, lastPage: pins[0].lastPage, firstAt: pins[0].firstAt, lastAt: pins[0].lastAt },
+    { country: "US", region: "WA", city: "Tacoma", pageCount: 2, lastPage: "Find deals", firstAt: min(9).toISOString(), lastAt: min(4).toISOString() },
+  );
   assert.deepEqual(mapPins(list).pins, pins);
   const many = journeys(Array.from({ length: 450 }, (_, i) => row({ visitor: i.toString(16).padStart(32, "0"), createdAt: min(i % 25) })), NOW, none);
   assert.equal(mapPins(many).pins.length, 400);

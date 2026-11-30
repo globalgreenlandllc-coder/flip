@@ -3,7 +3,6 @@ import { currentUser } from "@clerk/nextjs/server";
 import { kind } from "@/lib/data/asker";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { loadTraffic, parseQuery } from "@/lib/admin/traffic-server";
-import { mapTiles } from "@/lib/map-tiles";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { TrafficLive } from "@/components/admin/traffic-live";
 
@@ -37,7 +36,7 @@ export default async function TrafficPage() {
           People signed in show by name; everyone else stays anonymous. Times are Pacific, and your own visits are left out.
         </p>
       </div>
-      <TrafficLive initial={initial} tiles={mapTiles()} />
+      <TrafficLive initial={initial} />
     </div>
   );
 }
