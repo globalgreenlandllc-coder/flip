@@ -136,6 +136,17 @@ function useSample(): Sample {
   return s;
 }
 
+/**
+ * The sample as it stands now (the price, the level and the crew chosen), for the first screen's picture
+ * (components/landing/hero-house.tsx): the panel's own figures, from the panel's own function, so the two cannot
+ * disagree.
+ */
+export function useSampleNow(): { price: number; asking: number; level: string; months: number; deal: DealResult; standing: Standing } {
+  const { price, plan, crew } = useSample();
+  const s = scenario(price, STRATEGIES.find((x) => x.id === plan) ?? STRATEGIES[1], crew);
+  return { price, asking: ASKING, level: s.strategy.name, months: s.strategy.months, deal: s.deal, standing: s.standing };
+}
+
 /** Holds the sample's choices, so the panel at the top and the strategies further down move together. */
 export function SampleDealProvider({ children }: { children: React.ReactNode }) {
   const [price, setPrice] = useState(ASKING);

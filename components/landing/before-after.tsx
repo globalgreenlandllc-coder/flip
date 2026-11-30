@@ -35,8 +35,14 @@ const VIEWS = {
   },
 } as const;
 
-export function BeforeAfter({ picturesOn = false }: { picturesOn?: boolean }) {
-  const [view, setView] = useState<keyof typeof VIEWS>("exterior");
+/**
+ * `only`: show that one concept, with no choice of another. The landing page shows the kitchen here since 2026-11-30:
+ * the exterior is the first screen's picture (components/landing/hero-house.tsx), and is not shown twice.
+ */
+export function BeforeAfter({ picturesOn = false, only }: { picturesOn?: boolean; only?: keyof typeof VIEWS }) {
+  const [chosen, setView] = useState<keyof typeof VIEWS>("exterior");
+  const view = only ?? chosen;
+  const shown = (only ? [only] : Object.keys(VIEWS)) as (keyof typeof VIEWS)[];
   const [split, setSplit] = useState(50);
   const box = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
@@ -49,19 +55,21 @@ export function BeforeAfter({ picturesOn = false }: { picturesOn?: boolean }) {
   return (
     <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.45fr_1fr] lg:gap-12" data-before-after>
       <div className="min-w-0">
-        <div className="mb-4 flex gap-2" role="group" aria-label="Which concept">
-          {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={view === k}
-              onClick={() => setView(k)}
-              className={`rounded-[7px] border px-4 py-2 text-sm font-semibold ${view === k ? "border-[#141820] bg-[#141820] text-white" : "border-[#dfe3e8] bg-white text-[#596170] hover:text-[#141820]"}`}
-            >
-              {VIEWS[k].tab}
-            </button>
-          ))}
-        </div>
+        {shown.length > 1 && (
+          <div className="mb-4 flex gap-2" role="group" aria-label="Which concept">
+            {shown.map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={view === k}
+                onClick={() => setView(k)}
+                className={`rounded-[7px] border px-4 py-2 text-sm font-semibold ${view === k ? "border-[#141820] bg-[#141820] text-white" : "border-[#dfe3e8] bg-white text-[#596170] hover:text-[#141820]"}`}
+              >
+                {VIEWS[k].tab}
+              </button>
+            ))}
+          </div>
+        )}
         <div
           ref={box}
           className="relative w-full max-w-full cursor-ew-resize touch-pan-y select-none overflow-hidden rounded-[12px] bg-[#e9ecf0]"
@@ -78,15 +86,19 @@ export function BeforeAfter({ picturesOn = false }: { picturesOn?: boolean }) {
           onPointerCancel={() => (dragging.current = false)}
           data-concept-picture
         >
-          {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => (
-            <div key={k} className={k === view ? "absolute inset-0" : "hidden"}>
-              {/* The picture is twice as wide as the box: sized for that, so each half stays sharp. */}
-              <Image src={VIEWS[k].src} alt={`Illustrative concept: ${VIEWS[k].tab.toLowerCase()} before`} fill draggable={false} loading={k === view ? "eager" : "lazy"} placeholder="blur" sizes="(min-width: 1024px) 1500px, 200vw" className="object-cover object-left" />
-              <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-                <Image src={VIEWS[k].src} alt={`Illustrative concept: ${VIEWS[k].tab.toLowerCase()} after`} fill draggable={false} loading={k === view ? "eager" : "lazy"} placeholder="blur" sizes="(min-width: 1024px) 1500px, 200vw" className="object-cover object-right" />
+          {shown.map((k) => {
+            // With one concept only, it stands far down the page: it loads when it is scrolled to.
+            const loading = only ? "lazy" : k === view ? "eager" : "lazy";
+            return (
+              <div key={k} className={k === view ? "absolute inset-0" : "hidden"}>
+                {/* The picture is twice as wide as the box: sized for that, so each half stays sharp. */}
+                <Image src={VIEWS[k].src} alt={`Illustrative concept: ${VIEWS[k].tab.toLowerCase()} before`} fill draggable={false} loading={loading} placeholder="blur" sizes="(min-width: 1024px) 1500px, 200vw" className="object-cover object-left" />
+                <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
+                  <Image src={VIEWS[k].src} alt={`Illustrative concept: ${VIEWS[k].tab.toLowerCase()} after`} fill draggable={false} loading={loading} placeholder="blur" sizes="(min-width: 1024px) 1500px, 200vw" className="object-cover object-right" />
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           <span className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-white/90" style={{ left: `${split}%` }} aria-hidden />
           <span className="pointer-events-none absolute top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-[#141820]/85 text-white shadow-[0_6px_18px_rgb(0_0_0_/_0.35)]" style={{ left: `${split}%` }} aria-hidden>
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
