@@ -1,24 +1,26 @@
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { withPicture, type PictureRef } from "@/lib/api/pictures";
-import { changePayload, type PayloadStore } from "@/lib/api/deal-payload";
-import { pictureKeys, pictureStorage } from "./storage";
+import { changePayload, columnsDiffer, type DealColumnsChange, type PayloadStore } from "@/lib/api/deal-payload";
 
-/** The deal's columns a change of its payload may set with it (the resale value a person enters works them out again). */
-export interface DealColumnsChange {
-  verdict: string;
-  arv: number;
-  maxOffer: number;
-  profit: number;
-}
+export type { DealColumnsChange };
+import { pictureKeys, pictureStorage } from "./storage";
 
 /**
  * A deal's payload as lib/api/deal-payload.ts changes it: read, and written only if it is still what was read.
  * `columns`: the columns to write with the payload, as the change worked them out (null: the payload alone).
  */
 export function dealPayloadStore(userId: string, dealId: string, columns?: () => DealColumnsChange | null): PayloadStore {
+  // The columns the row held when it was last read (only read when this store writes columns).
+  let held: DealColumnsChange | null = null;
   return {
-    read: async () => (await db.deal.findFirst({ where: { id: dealId, userId }, select: { payload: true } }))?.payload ?? null,
+    read: async () => {
+      if (!columns) return (await db.deal.findFirst({ where: { id: dealId, userId }, select: { payload: true } }))?.payload ?? null;
+      const row = await db.deal.findFirst({ where: { id: dealId, userId }, select: { payload: true, verdict: true, arv: true, maxOffer: true, profit: true } });
+      held = row ? { verdict: row.verdict, arv: row.arv, maxOffer: row.maxOffer, profit: row.profit } : null;
+      return row?.payload ?? null;
+    },
+    ...(columns ? { columnsStale: () => columnsDiffer(columns() ?? null, held) } : {}),
     // One statement: the row is written only where its payload is still the text that was read. The text read is
     // compared by its md5 (Postgres' md5 of the text column is the same hash), so it is not sent back whole.
     swap: async (was, next) => {

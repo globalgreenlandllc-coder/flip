@@ -15,7 +15,26 @@ export interface PayloadStore {
   read(): Promise<string | null>;
   /** Write `next` if the payload is still exactly `was`. False: it has changed since it was read. */
   swap(was: string, next: string): Promise<boolean>;
+  /**
+   * For a store that writes the deal's columns with the payload (the resale value a person enters works them out
+   * again): whether the columns this change worked out differ from those the row held when it was read. Then the
+   * payload is written even when its text has not changed, so columns an older engine worked out are brought up to
+   * date. Absent: the store writes the payload alone.
+   */
+  columnsStale?(): boolean;
 }
+
+/** The deal's columns a change of its payload may write with it (app/app/deals/actions.ts saveOwnResale). */
+export interface DealColumnsChange {
+  verdict: string;
+  arv: number;
+  maxOffer: number;
+  profit: number;
+}
+
+/** The columns a change worked out differ from those the row holds (none held: they do). Null: the change writes none. */
+export const columnsDiffer = (next: DealColumnsChange | null, held: DealColumnsChange | null): boolean =>
+  next !== null && (held === null || next.verdict !== held.verdict || next.arv !== held.arv || next.maxOffer !== held.maxOffer || next.profit !== held.profit);
 
 export type PayloadChange =
   /** The new payload text. */
@@ -37,7 +56,8 @@ export async function changePayload(store: PayloadStore, change: (text: string) 
     // text read, and written only if the payload is still that text.
     const made = await change(was);
     if (!made.ok) return { result: "refused", why: made.why };
-    if (made.next === was) return { result: "changed" };
+    // The same text: nothing to write, unless the columns written with it are out of date.
+    if (made.next === was && !store.columnsStale?.()) return { result: "changed" };
     if (await store.swap(was, made.next)) return { result: "changed" };
   }
   return { result: "busy" };
