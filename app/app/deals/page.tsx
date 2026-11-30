@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 import { DemoBanner, UntestedBanner } from "@/components/ui/demo";
 import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
 import { DealsBrowser } from "@/components/app/deals-browser";
 import { Icon } from "@/components/ui/icon";
 import { dealsWithScenario, verdictsToday } from "@/lib/deal-scenarios";
-import { rentcastFromEnv } from "@/lib/data/house-data";
 
 export const metadata = { title: "My deals" };
 export const dynamic = "force-dynamic";
@@ -69,7 +69,7 @@ export default async function DealsPage() {
       ) : (
         <>
           {anyUntested && <UntestedBanner kind="list" />}
-          {anyDemo && <DemoBanner kind="list" />}
+          {anyDemo && <DemoBanner kind="list" realDataOn={finder} />}
           <DealsBrowser deals={deals} />
         </>
       )}

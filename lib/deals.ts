@@ -83,8 +83,17 @@ export function dealReport(payload: DealPayload | null | undefined): { report: R
     return { report: ownResaleReport(base, resale), plan: payload.plan && resale !== null ? ownPlan(payload.plan, resale) : payload.plan, own: { base, resale, why, quick: isOwnNumbers(base) } };
   }
   // A report saved before 2026-11-30 under the rule that no result on real sold prices was a GO reads by today's
-  // rule (lib/engine/gate.ts regated); any other is the report as saved.
-  return payload.report ? { report: regated(payload.report), plan: payload.plan, own: null } : null;
+  // rule (lib/engine/gate.ts regated); any other is the report as saved. A report that does not read as one (no deal
+  // with its figures, no value part) is none: whoever sent it gets a plain refusal, not an error.
+  return readsAsReport(payload.report) ? { report: regated(payload.report), plan: payload.plan, own: null } : null;
+}
+
+/** The least a report must hold to be worked from: a deal with its figures and a verdict, and a value part. */
+export function readsAsReport(report: unknown): report is Report {
+  const r = report as Partial<Report> | null | undefined;
+  if (!r || typeof r !== "object" || !r.deal || typeof r.deal !== "object" || !r.arv || typeof r.arv !== "object") return false;
+  const d = r.deal;
+  return typeof d.verdict === "string" && [d.purchasePrice, d.arv, d.maxAllowableOffer, d.profit].every((n) => typeof n === "number" && (Number.isFinite(n) || (d.resaleBasis === "own" && Number.isNaN(n))));
 }
 
 /**

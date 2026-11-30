@@ -1,4 +1,4 @@
-import { DEMO_WARNING, NO_SALES_NOTE, REAL_NOTE } from "@/lib/data/demo";
+import { DEMO_WARNING, NO_SALES_NOTE, REAL_NOTE, DEMO_LIST_WHERE_REAL } from "@/lib/data/demo";
 
 /**
  * How the app says "this number is not real". A result built on made-up
@@ -48,7 +48,7 @@ export function EstMark({ className = "", onDark = false }: { className?: string
  * and this result could not have them, the sentence that says so comes
  * first (lib/data/house-data.ts Fallback).
  */
-export function DemoBanner({ kind = "analysis", why }: { kind?: "analysis" | "quick" | "list"; why?: string }) {
+export function DemoBanner({ kind = "analysis", why, realDataOn = false }: { kind?: "analysis" | "quick" | "list"; why?: string; /** The list, where real sold prices are connected: a new analysis gives a real result. */ realDataOn?: boolean }) {
   const [, ...rest] = DEMO_WARNING[kind].split(". ");
   return (
     <div role="note" data-demo-banner className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -59,6 +59,11 @@ export function DemoBanner({ kind = "analysis", why }: { kind?: "analysis" | "qu
         </p>
       )}
       <p className="mt-1 leading-relaxed">{rest.join(". ")}</p>
+      {kind === "list" && realDataOn && (
+        <p className="mt-1 leading-relaxed" data-demo-list-real>
+          {DEMO_LIST_WHERE_REAL}
+        </p>
+      )}
     </div>
   );
 }

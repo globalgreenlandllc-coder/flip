@@ -1,4 +1,5 @@
-import type { ArvEstimate, GateReason, Report } from "./types";
+import type { ArvEstimate, CompResult, GateReason, Report } from "./types";
+import { weightedMedian, weightedPercentile } from "./math";
 import { fmt, wholeOffer } from "./deal";
 
 /**
@@ -55,7 +56,7 @@ export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[]
   void ctx;
   // The person's own resale value (own-resale.ts): there are no comparable sales to be weak. Its GO is worded apart (withGate).
   if (report.deal.resaleBasis === "own") return [];
-  if (report.arv.confidence !== "LOW") return [];
+  if (report.arv?.confidence !== "LOW") return [];
   const why = lowConfidenceWhy(report.arv);
   return [
     {
@@ -72,45 +73,101 @@ export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[]
  * says why.
  */
 export function withGate(report: Report, ctx: GateContext = {}): Report {
-  if (report.deal.verdict !== "GO") return report;
+  if (report?.deal?.verdict !== "GO") return report;
   if (report.deal.resaleBasis === "own") return worksByOwnResale(report, ctx.price);
   return withReasons(report, gateReasons(report, ctx), ctx.price);
 }
 
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+/**
+ * Whether a report's comparable sales are solid BY THEIR OWN FIGURES, worked out again here rather than read from what
+ * the report says of itself (the Medium rule of lib/engine/arv.ts confidenceFor, which High is stricter than):
+ *   - the search went no wider than its third step: within a mile and a year (REAL_SALES_TIERS);
+ *   - five or more comparable sales, each with the figures the engine gave it (a sale with a price, its distance and
+ *     age inside that search, a time-adjusted and an adjusted price, a weight);
+ *   - their adjusted prices, by weight, within 18% of each other (the 20th to the 80th percentile, as a share of the
+ *     weighted median), computed from those prices;
+ *   - the value the report states is the one those prices give, and the deal is not worked on more than that.
+ * Anything that does not read is not solid.
+ */
+export function solidByItsOwnFigures(report: Report): boolean {
+  const arv = report?.arv as Partial<ArvEstimate> | undefined;
+  const deal = report?.deal as Partial<Report["deal"]> | undefined;
+  if (!arv || typeof arv !== "object" || !deal || typeof deal !== "object") return false;
+  const c = arv.criteriaUsed as Partial<ArvEstimate["criteriaUsed"]> | undefined;
+  if (!c || !finite(c.radiusMiles) || !finite(c.months) || c.radiusMiles > 1 || c.months > 12) return false;
+  const comps = arv.comps as unknown[] | undefined;
+  if (!Array.isArray(comps) || comps.length < 5) return false;
+  const readable = comps.every((x) => {
+    const comp = x as Partial<CompResult> | null;
+    if (!comp || typeof comp !== "object" || !comp.sale || typeof comp.sale !== "object") return false;
+    return finite(comp.sale.price) && comp.sale.price > 0 && finite(comp.adjustedPrice) && comp.adjustedPrice > 0 && finite(comp.timeAdjustedPrice) && comp.timeAdjustedPrice > 0 && finite(comp.weight) && comp.weight >= 0 && finite(comp.distanceMiles) && comp.distanceMiles >= 0 && comp.distanceMiles <= c.radiusMiles! + 1e-9 && finite(comp.monthsAgo) && comp.monthsAgo >= 0 && comp.monthsAgo <= c.months! + 1e-9;
+  });
+  if (!readable) return false;
+  const weighted = (comps as CompResult[]).map((x) => ({ value: x.adjustedPrice, weight: x.weight }));
+  const middle = weightedMedian(weighted);
+  const spread = (weightedPercentile(weighted, 0.8) - weightedPercentile(weighted, 0.2)) / middle;
+  if (!(middle > 0) || !(spread < 0.18)) return false;
+  if (!finite(arv.compBased) || Math.abs(arv.compBased - middle) > 0.5) return false;
+  return finite(deal.arv) && deal.arv <= middle + 0.5;
+}
+
+/** The reason a GO is not stored where the report's comparable sales are not solid by its own figures. */
+const NOT_SHOWN_SOLID: GateReason = { code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." };
+
 /**
  * A result on real sold prices as it may be STORED (app/app/deals/actions.ts): through the gate again, on the copy the
- * browser sent back. That copy is held to more than its word: a GO is kept only where the report shows comparable
- * sales that meet the Medium rule by its own figures (five or more, their prices within 18%: lib/engine/arv.ts). A
- * report that says it is solid without showing that, or one whose comparable sales cannot be read at all, is stored as
- * CHECK THE COMPS, never as a GO.
+ * browser sent back. A GO is kept only where the report's comparable sales are solid by their own figures, worked out
+ * again here (solidByItsOwnFigures): not by what the report says of its confidence. Where a check fails the result is
+ * stored as CHECK THE COMPS, never as a GO. A report with no deal to read is handed back as it is: the caller refuses
+ * it (lib/deals.ts dealReport reads the shape first).
  */
 export function gatedToStore(report: Report, price?: string): Report {
-  if (report?.deal?.verdict !== "GO" || report.deal.resaleBasis === "own") return withGate(report, { price });
+  if (!report?.deal || typeof report.deal !== "object") return report;
+  if (report.deal.verdict !== "GO" || report.deal.resaleBasis === "own") return withGate(report, { price });
   const arv = report.arv as Partial<ArvEstimate> | undefined;
-  const readable = !!arv && Array.isArray(arv.comps) && typeof arv.spreadPct === "number" && !!arv.criteriaUsed;
-  if (readable && arv.confidence === "LOW") return withGate(report, { price });
-  const solid = readable && (arv.confidence === "HIGH" || arv.confidence === "MEDIUM") && arv.comps!.length >= 5 && arv.spreadPct! < 0.18;
-  if (solid) return report;
-  return withReasons(report, [{ code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." }], price);
+  // Weak by its own word: the gate's own reasons, as the analysis gave them.
+  if (arv && arv.confidence === "LOW" && Array.isArray(arv.comps) && arv.criteriaUsed) return withGate(report, { price });
+  if (solidByItsOwnFigures(report)) return report;
+  return withReasons(report, [NOT_SHOWN_SOLID], price);
 }
+
+/** What a deal saved before 28 November says in place of its old reason (an area's accuracy test, said on no result now). */
+export const SAVED_BEFORE_REASON: GateReason = {
+  code: "SAVED_BEFORE",
+  message: "Worked out before 28 November, on the fully renovated value; analyse the house again for today's rule.",
+  clears: "A new analysis of the same house.",
+};
 
 /**
  * A report saved before 2026-11-30, read today. Until then no result on real sold prices was a GO: where the numbers
  * said GO it was stored as CHECK FIRST, for the reason that no area had passed an accuracy test (AREA_UNTESTED), with
- * a sentence saying so. That reason decides nothing any more and is said on no result, so such a report is put through
- * today's gate when it is read: GO where its comparable sales are solid, CHECK THE COMPS where they are weak. Its
- * numbers are the saved ones, untouched (a deal saved then was worked from the middle of the range, and nothing here
- * claims otherwise). A resale typed above the fully renovated value keeps its CHECK FIRST.
+ * a sentence saying so. That reason decides nothing any more and is said on no result, so:
+ *   - a report worked on today's resale basis (`deal.resaleBasis`, kept since 2026-11-28) is put through today's gate
+ *     on its saved numbers: GO where its comparable sales are solid by their own figures, CHECK THE COMPS where they
+ *     are weak (a deal saved then was worked from the middle of the range, and nothing here claims otherwise);
+ *   - an older one (saved before 28 November, when the deal was worked on the fully renovated value, not on what the
+ *     plan reaches) keeps its CHECK FIRST, and says only that it was worked out before then and to analyse the house
+ *     again; weak comparable sales stay among its reasons.
+ * A resale typed above the fully renovated value keeps its CHECK FIRST as it is.
  */
 export function regated(report: Report): Report {
   const held = report?.deal?.withheld;
-  if (report?.deal?.verdict !== "CHECK FIRST" || !Array.isArray(held) || !held.some((r) => r.code === "AREA_UNTESTED") || held.some((r) => r.code === "RESALE_ABOVE_FULL")) return report;
+  if (report?.deal?.verdict !== "CHECK FIRST" || !Array.isArray(held) || !held.some((r) => r?.code === "AREA_UNTESTED") || held.some((r) => r?.code === "RESALE_ABOVE_FULL")) return report;
+  if (!report.deal.resaleBasis) {
+    const kept = [...held.filter((r) => r?.code !== "AREA_UNTESTED"), SAVED_BEFORE_REASON];
+    const Before = /: your price is \$/.test(report.deal.decidingFactor ?? "") ? "your price" : "asking";
+    const decidingFactor = `The numbers work at this price: ${Before} is $${fmt(wholeOffer(report.deal.maxAllowableOffer) - Math.round(report.deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%. ${SAVED_BEFORE_REASON.message}`;
+    const narrative = Array.isArray(report.narrative) ? [`VERDICT: CHECK FIRST. ${decidingFactor}`, ...(Array.isArray(report.narrative) ? report.narrative.slice(1) : [])] : report.narrative;
+    return { ...report, deal: { ...report.deal, decidingFactor, withheld: kept }, narrative };
+  }
   const { withheld: _held, ...deal } = report.deal;
   void _held;
   // The sentence the deal math gave before it was gated (lib/engine/deal.ts), with the price called what it was called.
   const Price = /: your price is \$/.test(deal.decidingFactor) ? "Your price" : "Asking";
   const decidingFactor = `${Price} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under your max offer and the deal survives resale -10% with rehab +20%.`;
-  const narrative = Array.isArray(report.narrative) ? [`VERDICT: GO. ${decidingFactor}`, ...report.narrative.slice(1)] : report.narrative;
+  const narrative = Array.isArray(report.narrative) ? [`VERDICT: GO. ${decidingFactor}`, ...(Array.isArray(report.narrative) ? report.narrative.slice(1) : [])] : report.narrative;
   return gatedToStore({ ...report, deal: { ...deal, verdict: "GO", decidingFactor }, narrative }, Price === "Asking" ? undefined : "your price");
 }
 
@@ -119,7 +176,7 @@ export function worksByOwnResale(report: Report, price?: string): Report {
   if (report.deal.verdict !== "GO") return report;
   const { deal } = report;
   const decidingFactor = `By your resale value the numbers work at this price: ${price ?? "asking"} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%. RenoFlip found no sold prices for this house to check that value against.`;
-  return { ...report, deal: { ...deal, verdict: "WORKS", decidingFactor, withheld: [OWN_RESALE_REASON] }, narrative: [`VERDICT: WORKS BY YOUR RESALE VALUE. ${decidingFactor}`, ...report.narrative.slice(1)] };
+  return { ...report, deal: { ...deal, verdict: "WORKS", decidingFactor, withheld: [OWN_RESALE_REASON] }, narrative: [`VERDICT: WORKS BY YOUR RESALE VALUE. ${decidingFactor}`, ...(Array.isArray(report.narrative) ? report.narrative.slice(1) : [])] };
 }
 
 /**
@@ -152,6 +209,6 @@ export function withReasons(report: Report, reasons: GateReason[], price?: strin
   return {
     ...report,
     deal: { ...deal, verdict, decidingFactor, withheld: reasons },
-    narrative: [`VERDICT: ${verdict}. ${decidingFactor}`, ...report.narrative.slice(1)],
+    narrative: [`VERDICT: ${verdict}. ${decidingFactor}`, ...(Array.isArray(report.narrative) ? report.narrative.slice(1) : [])],
   };
 }

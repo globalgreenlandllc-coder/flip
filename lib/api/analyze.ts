@@ -5,6 +5,7 @@ import type { NoSalesBase, PropertyFacts, RiskFlag } from "@/lib/engine";
 import { ageFlags } from "@/lib/engine/evaluate";
 import { costOnlyPlan, planRenovation } from "@/lib/engine/renovation";
 import { AREA_TIME_ZONE } from "@/lib/area";
+import { NO_SALES_PROVIDER, type Fallback } from "@/lib/data/house-data";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import type { HouseAsk, HouseData, RecordedFacts } from "@/lib/data/house-data";
 import { addressFromUrl, type ListingInfo } from "@/lib/listing/fetch-listing";
@@ -305,9 +306,16 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // what the caller sent. Where each one came from is kept and sent back with the result.
     const fromListing = subjectFromListing(listing);
     const address = listing?.address ?? addressFromUrl(listing?.url || input.listingUrl || "");
-    const data = await deps.houseData({ address, overrides: { ...fromListing, ...input.facts }, userId, asOf });
+    let data = await deps.houseData({ address, overrides: { ...fromListing, ...input.facts }, userId, asOf });
     const { facts, demo } = data;
     const subjectSources = sourcesOf(input.facts, fromListing);
+
+    // Public records say it is not a single home (land, an apartment building, a multi-family property): RenoFlip values
+    // single homes only, so there is nothing to work out for it. It ends here, free, before the photos are read.
+    if (data.noSales && data.fallback?.code === "not-a-house") {
+      console.warn("[analyze] 422 not a single home", { host: listing?.host });
+      return json({ error: `${data.fallback.message} The photos were not read, and this run does not count against your month.`, listing, provider: data.provider }, 422);
+    }
 
     // No sold prices and nobody gave the living area: the renovation cannot be priced either (flooring, paint and
     // windows go by the square foot). It ends here, free, and says what would help.
@@ -317,10 +325,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       return json({ error, listing, provider: data.provider }, 422);
     }
 
-    // Are there sold homes to compare with at all? Asked before the AI is: a house nothing can
-    // be compared to ends here, for free, and not after its photos were paid for. The answer
-    // does not depend on the condition the photos will show (the value is of the house as
-    // renovated), so it is the same question the full run asks later.
+    // Are there sold homes to compare with at all? Asked before the AI is: the answer does not depend on the condition
+    // the photos will show (the value is of the house as renovated), so it is the same question the full run asks
+    // later. Where real data is connected and none can be compared (2026-11-30), the house is one with no sold prices:
+    // the reason (how far the search went, what it found) is said first, and the photo reading, the renovation's cost
+    // and the person's own resale value follow, as for any house no sold prices can be had for. The demo always has
+    // comparable sales; a run of it with none still ends here, free.
     if (!data.noSales && Number.isNaN(estimateArv(facts, data.sales, asOf, data.config, { tiers: data.tiers }).point)) {
       console.warn("[analyze] 422 no usable comps", { host: listing?.host, provider: data.provider, sales: data.sales.length });
       // Said by how far the search really went, which is not always as far as it can go, and by what it found.
@@ -342,11 +352,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       // And by when: the answers may have been kept for up to a week, and "none sold" is true of the records as
       // they stood on the day they were read.
       const readOn = went ? new Date(went.readAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: AREA_TIME_ZONE }) : "";
-      const error =
-        demo || !went
-          ? "No usable comps for this property."
-          : `No sold home that can be compared with this one was found in the public records as read on ${readOn}: ${found}. The photos were not read, and this run does not count against your month.`;
-      return json({ error, listing, provider: data.provider }, 422);
+      if (demo || !went) return json({ error: "No usable comps for this property.", listing, provider: data.provider }, 422);
+      const fallback: Fallback = { code: "no-comparable", message: `No sold home that can be compared with this one was found in the public records as read on ${readOn}: ${found}.` };
+      data = { ...data, provider: NO_SALES_PROVIDER, noSales: true, sizeKnown: facts.sqft > 0, fallback, sales: [], tiers: [] };
+      if (!data.sizeKnown) {
+        return json({ error: `${fallback.message} The listing does not give the living area either, so the renovation could not be priced. The photos were not read, and this run does not count against your month.`, listing, provider: data.provider }, 422);
+      }
     }
 
     // What the AI is told about the house. While the property record is made up, only what the

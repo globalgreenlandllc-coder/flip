@@ -41,6 +41,7 @@ export function ConfidenceMark({ arv, careful, resale, compact = false, classNam
           {other ? "Fully renovated: " : "Range "}
           {money(said.range.low)} – {money(said.range.high)}
           {careful ? "" : said.range.low === said.range.high ? "" : `, middle ${money(said.range.middle)}`}
+          {said.capped ? ", capped by the block's ceiling" : ""}
         </span>
       )}
       {careful && (

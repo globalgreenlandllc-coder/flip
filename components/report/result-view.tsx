@@ -564,7 +564,7 @@ export function ResultView(p: ResultViewProps) {
         <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => go("comps")} />
       )}
 
-      {!pending && <OfferLab studio={studio} report={report} demo={demo} priceWhat={p.priceWhat ?? "What the listing asks"} />}
+      {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} />}
       {/* No box of reasons under the verdict (the owner, 2026-11-30: "don't show this banner and don't show anything like
           that"). Why a verdict is not a GO is said where it belongs: weak comparable sales on the resale's confidence, a
           resale typed above the fully renovated value in the card's resale note, the person's own number in its card. */}
@@ -613,8 +613,8 @@ export function ResultView(p: ResultViewProps) {
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-            <DealTable report={shown} demo={demo} />
-            <Sensitivity report={shown} demo={demo} />
+            <DealTable report={shown} demo={demo} untested={untested} />
+            <Sensitivity report={shown} demo={demo} untested={untested} />
           </div>
         )}
         {studio.changed && (
@@ -692,7 +692,7 @@ export function ResultView(p: ResultViewProps) {
             </div>
             {studio.advisor && <CompsForPlan studio={studio} report={report} demo={demo} untested={untested} />}
             {p.data && <SourceBlock data={p.data} />}
-            <CompsTable report={report} demo={demo} />
+            <CompsTable report={report} demo={demo} untested={untested} />
           </>
         )}
       </div>
@@ -712,7 +712,7 @@ export function ResultView(p: ResultViewProps) {
             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">Potential net profit{studio.changed ? " · your scenario" : ""}</p>
             <p className={`tabular text-2xl font-bold tracking-tight ${TONE[toneOf(dealStanding(shown.deal))].text}`} data-bar-profit>
               {money(shown.deal.profit)}
-              {demo && <DemoTag className="ml-2 align-middle" />}
+              {demo ? <DemoTag className="ml-2 align-middle" /> : untested && shown.deal.resaleChoice !== "mine" ? <EstMark className="ml-2" /> : null}
             </p>
             <StandingChip standing={dealStanding(shown.deal)} className="mt-1" />
           </div>

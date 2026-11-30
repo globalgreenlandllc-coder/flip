@@ -7,7 +7,7 @@ import { compsFacts, compsSentence } from "@/lib/engine/comps-summary";
 import { OWN_RESALE_BOUNDS } from "@/lib/engine/own-resale";
 import { NO_SALES_NOTE } from "@/lib/data/demo";
 import { AREA_TIME_ZONE } from "@/lib/area";
-import { DemoTag } from "@/components/ui/demo";
+import { DemoTag, EstMark } from "@/components/ui/demo";
 import { ConfidenceMark } from "./confidence";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
@@ -23,7 +23,7 @@ const signed = (n: number) => `${n >= 0 ? "+" : "−"}${money(Math.abs(n))}`;
  * ones the tab lists. Every honesty mark the tab has is here too: low confidence and why, a search that read only a
  * part of what matched or could not go wider, and when the sold homes were read; on made-up sales, DEMO.
  */
-export function CompsSummary({ report, careful, resale, data, demo, onSeeAll }: { report: Report; /** The deal is worked from the low end of the range (weak comparable sales). */ careful?: Report["deal"]["careful"]; /** The resale the deal shown is worked on. */ resale?: number; data?: DataSource; demo: boolean; untested?: boolean; onSeeAll: () => void }) {
+export function CompsSummary({ report, careful, resale, data, demo, untested = false, onSeeAll }: { report: Report; /** The deal is worked from the low end of the range (weak comparable sales). */ careful?: Report["deal"]["careful"]; /** The resale the deal shown is worked on. */ resale?: number; data?: DataSource; demo: boolean; untested?: boolean; onSeeAll: () => void }) {
   const f = compsFacts(report.arv);
   if (!f) return null;
   const search = data?.search;
@@ -64,7 +64,7 @@ export function CompsSummary({ report, careful, resale, data, demo, onSeeAll }: 
               {c.sale.sqft.toLocaleString("en-US")} sqft · {money(c.sale.price / c.sale.sqft)}/sqft{!f.real && c.sale.condition !== "unknown" ? ` · ${c.sale.condition}` : ""}
             </p>
             <p className="mt-2 border-t border-ink-200 pt-2 text-xs text-ink-700">
-              Adjusted to this house: <span className="tabular font-semibold text-ink-950" data-comp-top-adjusted>{money(c.adjustedPrice)}</span>
+              Adjusted to this house{untested && !demo ? <EstMark className="ml-1" /> : null}: <span className="tabular font-semibold text-ink-950" data-comp-top-adjusted>{money(c.adjustedPrice)}</span>
               {Math.abs(c.netAdjustment) >= 0.5 ? ` (${signed(c.netAdjustment)})` : ""}
             </p>
           </li>

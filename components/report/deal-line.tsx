@@ -206,6 +206,7 @@ export function DealLine({
     demo,
     untested,
     verdict: deal.verdict,
+    withheld: deal.withheld,
     confidence: said ? { label: said.label, reason: said.reason } : null,
     careful: deal.careful ? { middle: deal.careful.middle } : null,
   });

@@ -72,8 +72,14 @@ export function providerToSave(claimed: unknown, verdict: unknown, realDataOn: b
 export const DEMO_WARNING = {
   analysis: "Demo numbers. The sales and property records behind this result are made up, so the resale value, ceiling, max offer, profit and verdict are not real. Only the photo reading is real.",
   quick: "Demo numbers. The house and the sales behind this result are made up. Use it to see how the deal math reacts, not to price a real house.",
-  list: "Demo numbers. Deals marked DEMO were worked out from made-up sales and property records, so their resale value, max offer, profit and verdict are not real. Analyze the same house again to replace them: RenoFlip no longer fills in made-up sales.",
+  list: "Demo numbers. Deals marked DEMO were worked out from made-up sales and property records, so their resale value, max offer, profit and verdict are not real.",
 };
+
+/**
+ * Said under the DEMO list banner only where real sold prices are connected (since 2026-11-30 nothing is made up
+ * there): a demo deal saved earlier stays a demo, and a new analysis of the house is a new deal, a real one.
+ */
+export const DEMO_LIST_WHERE_REAL = "A new analysis of the same house gives a real result: RenoFlip no longer fills in made-up sales.";
 
 /**
  * What a result on real sold prices says of itself (2026-11-30, "Confidence per house"): nothing in a box and no line

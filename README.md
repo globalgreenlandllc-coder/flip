@@ -468,23 +468,28 @@ month; with 900 and 50 it takes eighteen that each use their whole share.
 Nobody can make it cost money.
 
 **When real data cannot be had** for a house (no address came with the
-listing, no such record, land or an apartment building, nobody gives its
-living area, the records around it give sale dates and no prices, the budget
-or the person's share used up, the service down or refusing flip's key), the
+listing, no such record, the records around it give sale dates and no prices,
+none of the sold homes around it can be compared with it, the budget or the
+person's share used up, the service down or refusing flip's key), the
 analysis still runs, and makes nothing up (2026-11-30, "No made-up numbers"
 below): its note says first which of those it was, it shows the photo reading
 and the renovation's cost, and it asks the person for the resale value they
 expect. Until then such a house got the demo's made-up house and sales,
 marked DEMO. Two more reasons are not about the house: an answer that could not be
 told to be its record (said with the address that came back), and a
-valuation dated another day than today. A house with a record and no
-comparable sold homes ends before the AI is asked, for free, and is told how
-far the search really went, on what day the records were read (an answer may
-have been kept for up to a week), and which of three things it found: that
-no home of similar size sold there, that homes sold and none has a price on
-record that can be used, or that homes sold and none is close enough to this
-one to price it from. Which of their differences leaves them out is not
-said, since no one of them is known to be the reason.
+valuation dated another day than today. Where none of the sold homes can be
+compared with the house, the note says how far the search really went, on
+what day the records were read (an answer may have been kept for up to a
+week), and which of three things it found: that no home of similar size sold
+there, that homes sold and none has a price on record that can be used, or
+that homes sold and none is close enough to this one to price it from. Which
+of their differences leaves them out is not said, since no one of them is
+known to be the reason. (Until 2026-11-30 that house ended before the AI was
+asked, for free; it now gets the photo reading, which is what such a result
+is, and the run counts.) Two cases still end before the photos are read, for
+free: public records list the place as land, an apartment building or a
+multi-family property (RenoFlip values single homes only), and nobody gives
+the living area (the renovation is priced by the square foot).
 
 **An estimate, and confidence per house** (`lib/engine/gate.ts`,
 `lib/engine/confidence.ts`). The sold prices are real. The method that turns
@@ -547,11 +552,21 @@ The same rule everywhere a deal is worked: the analysis
 analysis' own plan reaches less than it; a scope held there says so: `AdvisorBase.cap`, `ScopeNotes.cappedFrom`), a kept
 scenario, the finder's first look (`screenListing`, worked from the low end
 too; its pin and row are amber, "Check the comps"), a deal's card, the
-export (`resaleConfidence`, `workedFromLowEndOfRange`). A deal is put through
-the gate again when it is saved (`gatedToStore`): a GO is stored only where
-the report itself shows five or more comparable sales within 18%, whatever a
-browser's copy of the verdict says. A demo keeps its verdict and its DEMO
-marks; its sales say their condition, so it can show High.
+export (`resaleConfidence`, `workedFromLowEndOfRange`), and the numbers-only
+API where a caller brings their own sales. A deal is put through the gate
+again when it is saved (`gatedToStore`), and a GO is stored only where the
+report's comparable sales are solid by their own figures, worked out again on
+the server rather than read from what the report says of itself
+(`solidByItsOwnFigures`): a search no wider than a mile and a year, five or
+more sales each carrying the figures the engine gives a sale (inside that
+search), their adjusted prices within 18% of each other by weight
+(recomputed), the value stated being the one they give, and the deal worked on
+no more than that. Where any check fails the deal is stored as CHECK THE
+COMPS; a payload that does not read as a report is refused with a plain
+message. What cannot be checked on the server is the sold homes themselves:
+a browser could send made-up ones, and only that person would ever see the
+deal. A demo keeps its verdict and its DEMO marks; its sales say their
+condition, so it can show High.
 
 Before 2026-11-30 no result on real sold prices was a GO at all: CHECK FIRST
 stood in its place, and a box under the verdict ("What would make this a GO")
@@ -559,10 +574,14 @@ named the area's accuracy test for every house alike. The owner had the box
 and the rule removed ("don't show this banner and don't show anything like
 that"). Nothing on a result speaks of an accuracy test now: that the estimate
 has not been measured against completed flips is said here and in the
-landing page's FAQ. A deal saved under the old rule keeps its numbers and
-reads by today's (`regated`, `lib/deals.ts` `verdictToday`): GO where its
-comparable sales are solid, CHECK THE COMPS where they are weak (on the
-numbers it was saved with, which were worked from the middle). Earlier the
+landing page's FAQ. A deal saved under the old rule keeps its numbers. Where it
+was worked on today's resale basis (saved from 28 November on: it has
+`deal.resaleBasis`) it reads by today's rule (`regated`, `lib/deals.ts`
+`verdictToday`): GO where its comparable sales are solid by their own figures,
+CHECK THE COMPS where they are weak (on the numbers it was saved with, which
+were worked from the middle). An older one, worked on the fully renovated
+value, keeps its CHECK FIRST and says only "Worked out before 28 November, on
+the fully renovated value; analyse the house again for today's rule." Earlier the
 same day the word UNTESTED on every figure, and ESTIMATE beside it, had given
 way to the one small **est.** (the owner: "users will think its demo not real
 just exsemple"). A program still gets `untested: true` (the API's answer, the
@@ -612,8 +631,9 @@ What a saved deal is saved as is decided on the server
 connected), a result on real sold prices (put through the gate again first:
 `gatedToStore`, above), or one with no sold prices behind it, which is never
 a bare GO. Nothing else, so nothing saved is ever shown as a verdict without
-saying what it rests on. The numbers in it still rest on the browser's word
-for a result computed earlier, and only that person ever sees it.
+saying what it rests on. The sold homes in it still rest on the browser's
+word for a result computed earlier (what can be recomputed from them is), and
+only that person ever sees it.
 
 **What the engine does with real records** (`comps.ts`, `ceiling.ts`,
 `defaults.ts`). They differ from the demo's in four ways. *They do not say
@@ -1052,8 +1072,10 @@ pins, and the engine's own sentences ("Offer $X or walk", "ABOVE your max offer 
 target profit: $X"), so one deal never shows two offers a dollar apart. A person types whole dollars, and the price
 typed from what is shown must make the target (rounded to the nearest dollar it could be up to 50 cents too much,
 which the engine calls TIGHT). The verdict is decided on the exact figures, as before. It is
-the arithmetic, not the verdict shown, with one exception: weak comparable sales (CHECK THE COMPS) are amber
-("comps") where the arithmetic alone would be green. The verdict stays the pill, and a coloured figure on made-up
+the arithmetic, not the verdict shown, with one exception: a verdict that says to check is never beside green. Weak
+comparable sales (CHECK THE COMPS, or any verdict whose reasons include them) are amber "comps", "check the comps";
+CHECK FIRST (a resale typed above the fully renovated value, a deal saved before 28 November) is amber "check",
+"check first". The verdict stays the pill, and a coloured figure on made-up
 sales is hatched and keeps its DEMO mark. A deal's card keeps neither the
 target nor the downside figure: it tells the first from the asking price against the offer and the second from the
 saved verdict. The brand's orange is for buttons, links and accents, never a money number.
@@ -1066,7 +1088,11 @@ what is built on sold prices, the resale, and the offer, the profit and the down
 which is priced from the house and placeholder contractor rates. Under the resale stands its confidence (High, Medium
 or Low, the reason, the range; where it is Low, that the deal is worked from the low end and not the middle). A resale
 the person typed in Deal Studio is theirs, not an estimate from sold prices: it, and the offer, the profit and the
-downside solved from it, carry no mark while it is in use (the label says "Your resale"). On the person's own resale value (no sold prices
+downside solved from it, carry no mark while it is in use (the label says "Your resale"). The same mark stands
+wherever else such a figure is shown: the comps tab's value, offer and profit tiles, the full math's selling costs,
+total, resale and profit, the what-if grid, the offer lab's most to offer, resale and returns, the scenario bar's
+profit, the advisor's cards, each comparable sale's price adjusted to this house, and the finder's value, profit and
+most to pay. On the person's own resale value (no sold prices
 were found) no figure carries a mark: the label says whose number it is. A result with no resale value yet shows the
 price and the work, and "Need your resale value" in place of the other three steps. The sentence says "expect to sell near" only for
 the resale the analysis found: an estimate is "by the estimate for this plan", a resale typed or kept is called that.

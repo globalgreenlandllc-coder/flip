@@ -262,7 +262,7 @@ export default async function Landing() {
               </ul>
               <p className="mx-auto mt-5 max-w-[700px] text-xs leading-relaxed text-[#626a77]" data-hero-honest>
                 {realSales
-                  ? "The photo reading and the sold prices are real. The resale value built on them is an estimate, and each result says how solid its own comparable sales are: High, Medium or Low confidence, with a range. Where no sold prices can be found for a house, nothing is made up: you get the photo reading and the renovation's cost, and enter the resale value you expect."
+                  ? "The photo reading and the sold prices are real. The resale value built on them is an estimate, and each result says how solid its own comparable sales are: High, Medium or Low confidence, with a range. Where no sold prices can be found for a house, nothing is made up: when its living area is known, you get the photo reading and the renovation's cost, and enter the resale value you expect."
                   : "The photo reading is real; the sales behind the resale numbers are demo data, and every number built on them is marked DEMO."}
               </p>
             </div>

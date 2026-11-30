@@ -25,14 +25,18 @@ export type DealTone = "good" | "thin" | "bad";
 /**
  * Where a deal stands, from its own figures:
  *   makes     the target is made and the downside still leaves a profit           green
- *   comps     the same, on weak comparable sales (the verdict CHECK THE COMPS:
- *             worked from no more than the low end of the resale range)            amber
+ *   comps     the same, on weak comparable sales (the verdict CHECK THE COMPS, or
+ *             any verdict whose reasons include them: worked from no more than
+ *             the low end of the resale range)                                     amber
+ *   check     the same, under a verdict that says to check first (CHECK FIRST: a
+ *             resale typed above the fully renovated value, a deal saved before
+ *             28 November)                                                         amber
  *   downside  the target is made, but not on the downside (the engine's TIGHT)    amber
  *   short     a profit, short of the target (the engine's other TIGHT)            amber
  *   none      no profit: $0 as the screen shows it (the engine's PASS)            red
  *   loss      a loss                                                               red
  */
-export type Standing = "makes" | "comps" | "downside" | "short" | "none" | "loss";
+export type Standing = "makes" | "comps" | "check" | "downside" | "short" | "none" | "loss";
 
 export interface ToneInput {
   profit: number;
@@ -45,10 +49,12 @@ export interface ToneInput {
   /** Where the downside figure is not kept: whether the deal holds on it (a card tells it from the saved verdict). */
   holdsOnDownside?: boolean;
   /**
-   * The verdict the deal carries, where it has one. CHECK THE COMPS (weak comparable sales, lib/engine/gate.ts) is
-   * never green: a deal whose numbers work on weak comparable sales is amber, and says to check the comps.
+   * The verdict the deal carries, where it has one. A verdict that says to check (CHECK THE COMPS, CHECK FIRST:
+   * lib/engine/gate.ts) is never beside green: a deal whose numbers work under it is amber, and says what to check.
    */
   verdict?: string;
+  /** Why a GO was not given, where the deal keeps it: weak comparable sales among the reasons make it "comps". */
+  withheld?: { code: string }[];
 }
 
 const known = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n);
@@ -72,7 +78,11 @@ export function dealStanding(d: ToneInput): Standing {
   if (!meetsTarget(d)) return "short";
   const holds = known(d.worstCaseProfit) ? d.worstCaseProfit > 0 : (d.holdsOnDownside ?? true);
   if (!holds) return "downside";
-  return d.verdict === CHECK_THE_COMPS ? "comps" : "makes";
+  // Weak comparable sales, whatever the verdict says beside them (with a resale typed above the fully renovated value
+  // it is CHECK FIRST, and the comps are still weak): amber, "check the comps".
+  if (d.verdict === CHECK_THE_COMPS || (d.withheld ?? []).some((r) => r?.code === "LOW_CONFIDENCE")) return "comps";
+  if (d.verdict === "CHECK FIRST") return "check";
+  return "makes";
 }
 
 /** The verdict that stands in for a GO where the comparable sales are weak (lib/engine/gate.ts). */
@@ -84,7 +94,7 @@ export const CHECK_THE_COMPS = "CHECK THE COMPS";
  */
 export const withWeakComps = <T extends ToneInput>(deal: T, weak: boolean): T => (weak && (deal.verdict === "GO" || deal.verdict === undefined) ? { ...deal, verdict: CHECK_THE_COMPS } : deal);
 
-export const toneOf = (s: Standing): DealTone => (s === "makes" ? "good" : s === "comps" || s === "downside" || s === "short" ? "thin" : "bad");
+export const toneOf = (s: Standing): DealTone => (s === "makes" ? "good" : s === "comps" || s === "check" || s === "downside" || s === "short" ? "thin" : "bad");
 
 /** The colour of a deal's profit: one rule, wherever a profit is shown. */
 export const dealTone = (d: ToneInput): DealTone => toneOf(dealStanding(d));
@@ -108,13 +118,14 @@ export function toneWords(standing: Standing, targetIsYours: boolean): string {
   const target = targetIsYours ? "your target" : "the target";
   if (standing === "makes") return `Makes ${target}`;
   if (standing === "comps") return `Makes ${target}: check the comps`;
+  if (standing === "check") return `Makes ${target}: check first`;
   if (standing === "downside") return `Makes ${target}, but not on the downside`;
   if (standing === "short") return `Under ${target}`;
   return standing === "none" ? "No profit" : "Loses money";
 }
 
 /** The same in a word or two, where there is no room for the sentence (a card's corner, a table's row). */
-export const TONE_SHORT: Record<Standing, string> = { makes: "On target", comps: "Check the comps", downside: "Thin downside", short: "Under target", none: "No profit", loss: "Loss" };
+export const TONE_SHORT: Record<Standing, string> = { makes: "On target", comps: "Check the comps", check: "Check first", downside: "Thin downside", short: "Under target", none: "No profit", loss: "Loss" };
 
 export { wholeOffer };
 
@@ -169,8 +180,10 @@ export interface DealLineInput {
   downside?: number;
   demo: boolean;
   untested: boolean;
-  /** The verdict the deal carries (CHECK THE COMPS is amber, never green). */
+  /** The verdict the deal carries (CHECK THE COMPS and CHECK FIRST are amber, never green). */
   verdict?: string;
+  /** Why a GO was not given (DealResult.withheld): weak comparable sales among them make it amber whatever the verdict. */
+  withheld?: { code: string }[];
   /** How solid the resale value is, where it was drawn from comparable sales (lib/engine/confidence.ts). */
   confidence?: { label: string; reason: string } | null;
   /**
@@ -195,7 +208,7 @@ export function priceWords(x: Pick<DealLineInput, "price" | "analysedPrice" | "p
 }
 
 /** The deal's figures as the standing reads them. */
-const toneInput = (x: DealLineInput): ToneInput => ({ profit: x.profit, targetProfit: x.target, purchasePrice: x.price, maxAllowableOffer: x.maxOffer, worstCaseProfit: x.downside, verdict: x.verdict });
+const toneInput = (x: DealLineInput): ToneInput => ({ profit: x.profit, targetProfit: x.target, purchasePrice: x.price, maxAllowableOffer: x.maxOffer, worstCaseProfit: x.downside, verdict: x.verdict, withheld: x.withheld });
 
 /**
  * The deal in plain sentences, each one built from the numbers alone:

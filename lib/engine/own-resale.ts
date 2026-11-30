@@ -56,7 +56,8 @@ function ownValue(resale: number): ArvEstimate {
     low: resale,
     high: resale,
     spreadPct: 0,
-    confidence: "LOW",
+    // No comparable sales: no level is claimed for the person's own number (not LOW, which would say the sales were weak).
+    confidence: "own",
     comps: [],
     criteriaUsed: { radiusMiles: 0, months: 0, sqftTolerance: 0 },
     ceiling: null,

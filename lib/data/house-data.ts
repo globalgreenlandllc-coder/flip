@@ -57,7 +57,7 @@ import { SyntheticProvider } from "./synthetic-provider";
  * last sale, so what sold before a later sale is no longer there to be read.
  */
 
-export type FallbackCode = "no-address" | "not-found" | "not-matched" | "other-date" | "budget" | "your-share" | "unavailable" | "refused" | "not-a-house" | "no-size" | "no-prices";
+export type FallbackCode = "no-address" | "not-found" | "not-matched" | "other-date" | "budget" | "your-share" | "unavailable" | "refused" | "not-a-house" | "no-size" | "no-prices" | "no-comparable";
 
 /** Why no sold prices could be had for a house although real data is connected. */
 export interface Fallback {
@@ -229,6 +229,9 @@ function fallbackFor(err: Unavailable, ask: HouseAsk): Fallback {
     "not-a-house": `Public records list ${where} as ${type === "Land" ? "land" : type === "Apartment" ? "an apartment building" : "a multi-family property"}, and RenoFlip values single homes only.`,
     "no-size": `Neither the listing nor the public record gives the living area of ${where}, so it could not be compared with sold homes.`,
     "no-prices": `The public records around ${where} give the dates homes sold on but not the prices (some states do not publish them), so there are no real sold prices to compare with.`,
+    // Said by the analysis itself, with how far the search went and what it found (lib/api/analyze.ts); this is the
+    // short form, for anything that only has the code.
+    "no-comparable": `No sold home that can be compared with ${where} was found in the public records.`,
   };
   return { code: err.code, message: messages[err.code] };
 }

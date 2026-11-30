@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DEMO_WARNING, NO_SALES_NOTE, REAL_NOTE, UNTESTED_WARNING, isDemoProvider, isNoSalesProvider, isUntestedProvider, providerToSave } from "./demo.ts";
+import { DEMO_LIST_WHERE_REAL, DEMO_WARNING, NO_SALES_NOTE, REAL_NOTE, UNTESTED_WARNING, isDemoProvider, isNoSalesProvider, isUntestedProvider, providerToSave } from "./demo.ts";
 
 test("the action that saves a deal asks the rule what it may be saved as, and stores that and nothing the browser said", () => {
   // The action itself needs a signed-in person and a database, so it is read, not run: a tripwire for the day
@@ -55,7 +55,11 @@ test("what the notes say: nothing about an accuracy test or a GO withheld on a r
   assert.match(NO_SALES_NOTE.analysis, /nothing here is made up in their place/);
   assert.match(NO_SALES_NOTE.analysis, /This analysis counted toward your month: the photos were read\.$/);
   // Deals saved earlier on made-up sales keep their mark, and are told how to be replaced.
-  assert.match(DEMO_WARNING.list, /^Demo numbers\. Deals marked DEMO were worked out from made-up sales.+Analyze the same house again to replace them/);
+  assert.match(DEMO_WARNING.list, /^Demo numbers\. Deals marked DEMO were worked out from made-up sales/);
+  // That a new analysis gives a real result is said apart, and only where real sold prices are connected
+  // (components/ui/demo.tsx DemoBanner realDataOn): a deployment with none has nothing real to give.
+  assert.doesNotMatch(DEMO_WARNING.list, /no longer|new analysis|replace/);
+  assert.equal(DEMO_LIST_WHERE_REAL, "A new analysis of the same house gives a real result: RenoFlip no longer fills in made-up sales.");
 });
 
 test("nothing can be saved that would be shown without saying what it rests on; a GO on real sold prices is the gate's to give, not this rule's", () => {

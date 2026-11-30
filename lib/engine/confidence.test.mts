@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, REAL_SALES_CONFIG, REAL_SALES_TIERS, estimateArv, evaluate, evaluateDeal, gateReasons, gatedToStore, regated, screenListing, withGate } from "./index.ts";
+import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, REAL_SALES_CONFIG, REAL_SALES_TIERS, estimateArv, evaluate, evaluateDeal, gateReasons, gatedToStore, regated, screenListing, solidByItsOwnFigures, withGate } from "./index.ts";
 import { withReasons } from "./gate.ts";
-import { verdictToday } from "../deals.ts";
+import { dealReport, readsAsReport, verdictToday, type DealPayload } from "../deals.ts";
 import type { ArvEstimate, PropertyFacts, Report, Sale } from "./index.ts";
 import { generateMarketData } from "./synthetic.ts";
 import { carefulResale, confidenceReason, confidenceSaid, levelOf, lowWords } from "./confidence.ts";
-import { screenStanding, toneOf } from "./deal-line.ts";
+import { TONE_SHORT, dealSentences, dealStanding, screenStanding, toneOf, toneWords } from "./deal-line.ts";
+import { liveNumbers, liveReport, studioBase } from "./studio.ts";
 
 /**
  * "Confidence per house" (the owner's decision, 2026-11-30): what a result says of its resale value, and what a Low
@@ -53,7 +54,10 @@ test("what a result says of its resale value: the level in words, one reason fro
     label: "Medium confidence",
     reason: `${medium.comps.length} sold homes within ${medium.criteriaUsed.radiusMiles} miles in the last ${medium.criteriaUsed.months} months`,
     range: { low: medium.low, middle: medium.point, high: medium.high },
+    capped: false,
   });
+  // A value the block's ceiling caps says so: its range is capped with it, the spread of the sales is not.
+  assert.equal(confidenceSaid({ ...medium, cappedByCeiling: true })?.capped, true);
   assert.ok(medium.low <= medium.point && medium.point <= medium.high);
   // Low: what makes it weak, each reason that holds.
   assert.equal(confidenceSaid(arvOf(town(3)))?.reason, "only 3 comparable sales");
@@ -118,21 +122,41 @@ test("the gate at the door of the database: a GO is stored only where the report
   assert.deepEqual(gatedToStore(weak), withGate(weak));
   assert.equal(gatedToStore(weak).deal.verdict, "CHECK THE COMPS");
   // A browser's copy that says GO, and says it is solid without showing it: never stored as a GO.
+  // A browser's copy that says GO, and says it is solid without being so by its own figures: never stored as a GO.
+  // (The review's probe P1: Medium claimed on a search five miles wide, and five bare numbers for comps.)
+  const far = Array.from({ length: 8 }, (_, i) => sold(i, { miles: 0.05 + i * 0.02, daysAgo: 20 + i * 5, price: i % 2 ? 620_000 : 430_000 }));
+  const apartComps = run(far).arv.comps;
   const lies: [string, Report][] = [
     ["Medium with three comps", { ...weak, arv: { ...weak.arv, confidence: "MEDIUM", lowBecause: [] } }],
     ["High with three comps", { ...weak, arv: { ...weak.arv, confidence: "HIGH", lowBecause: [] } }],
-    ["Medium, prices far apart", { ...solid, arv: { ...solid.arv, spreadPct: 0.3 } }],
-    ["a level that is none of the three", { ...solid, arv: { ...solid.arv, confidence: "SOLID" as ArvEstimate["confidence"] } }],
-    ["no level", { ...solid, arv: { ...solid.arv, confidence: undefined as unknown as ArvEstimate["confidence"] } }],
+    ["Medium claimed on a search 5 miles and 24 months wide", { ...solid, arv: { ...solid.arv, criteriaUsed: { ...solid.arv.criteriaUsed, radiusMiles: 5, months: 24 } } }],
+    ["five bare numbers for comps, and a spread of 1%", { ...solid, arv: { ...solid.arv, comps: [1, 2, 3, 4, 5] as unknown as ArvEstimate["comps"], spreadPct: 0.01 } }],
+    ["comps 44% apart that say they are 1% apart", { ...solid, arv: { ...solid.arv, comps: apartComps, spreadPct: 0.01 } }],
+    ["a comp outside the search it claims", { ...solid, arv: { ...solid.arv, comps: solid.arv.comps.map((c, i) => (i === 0 ? { ...c, distanceMiles: 3 } : c)) } }],
+    ["a comp with no adjusted price", { ...solid, arv: { ...solid.arv, comps: solid.arv.comps.map((c, i) => (i === 0 ? { ...c, adjustedPrice: undefined as unknown as number } : c)) } }],
+    ["a value above what its comps give", { ...solid, arv: { ...solid.arv, compBased: solid.arv.compBased * 1.3 } }],
+    ["a deal worked on more than its comps give", { ...solid, deal: { ...solid.deal, arv: solid.arv.compBased * 1.3 } }],
     ["no comps", { ...solid, arv: { ...solid.arv, comps: undefined as unknown as ArvEstimate["comps"] } }],
-    ["no spread", { ...solid, arv: { ...solid.arv, spreadPct: undefined as unknown as number } }],
+    ["no search", { ...solid, arv: { ...solid.arv, criteriaUsed: undefined as unknown as ArvEstimate["criteriaUsed"] } }],
     ["no value part at all", { ...solid, arv: undefined as unknown as ArvEstimate }],
   ];
   for (const [name, report] of lies) {
+    assert.equal(report.deal.verdict, "GO", name);
     const kept = gatedToStore(report);
     assert.equal(kept.deal.verdict, "CHECK THE COMPS", name);
     assert.deepEqual(kept.deal.withheld?.map((r) => r.code), ["LOW_CONFIDENCE"], name);
+    assert.equal(solidByItsOwnFigures(report), false, name);
   }
+  // What the report says of itself is not what decides: solid comps are solid whatever spread or level it states.
+  for (const report of [{ ...solid, arv: { ...solid.arv, spreadPct: 0.3 } }, { ...solid, arv: { ...solid.arv, confidence: "SOLID" as ArvEstimate["confidence"] } }]) assert.equal(gatedToStore(report).deal.verdict, "GO");
+  // A crafted payload never throws: no deal, an empty report, odd shapes.
+  for (const odd of [{}, { deal: null }, { deal: {} }, { deal: { verdict: "GO" } }, { deal: { verdict: "GO" }, arv: { comps: "x" } }, null, undefined]) {
+    assert.doesNotThrow(() => gatedToStore(odd as unknown as Report), JSON.stringify(odd));
+    assert.doesNotThrow(() => withGate(odd as unknown as Report), JSON.stringify(odd));
+    assert.doesNotThrow(() => regated(odd as unknown as Report), JSON.stringify(odd));
+    assert.equal(dealReport({ provider: "rentcast", report: odd } as unknown as DealPayload), null, JSON.stringify(odd));
+  }
+  assert.equal(readsAsReport(solid), true);
   // TIGHT and PASS are stored as they are; so is a result on the person's own resale value (worded apart).
   const pass = evaluate({ subject: SUBJECT, sales: town(12), asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 900_000 } });
   assert.equal(gatedToStore(pass), pass);
@@ -189,4 +213,63 @@ test("a deal saved under the old rule (no GO on real sold prices) reads by today
   assert.equal(regated(typed), typed);
   // A payload that does not read has no verdict to give; one with no report (no sold prices) is not this function's.
   assert.deepEqual([verdictToday("not json"), verdictToday("{}"), verdictToday(JSON.stringify({ noSales: { base: {} } }))], [null, null, null]);
+});
+
+test("a Low result is never green, whatever verdict stands beside it: a resale typed above the fully renovated value on weak comps (the review's P2)", () => {
+  const weak = withGate(evaluate({ subject: SUBJECT, sales: town(3), asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 }, careful: true }));
+  const solid = withGate(evaluate({ subject: SUBJECT, sales: town(12), asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 }, careful: true }));
+  for (const [name, report] of [["weak", weak], ["solid", solid]] as const) {
+    const s = studioBase(report);
+    assert.ok(s.editable, name);
+    if (!s.editable) return;
+    const full = report.deal.fullyRenovated!;
+    const live = liveNumbers(s.rehab, full * 1.2, s.inputs);
+    assert.equal(live.deal.verdict, "GO", `${name}: the numbers alone`);
+    const shown = liveReport(report, live.deal, { demo: false, scope: { resaleChoice: "mine" } }).deal;
+    assert.equal(shown.verdict, "CHECK FIRST", name);
+    const codes = shown.withheld?.map((r) => r.code);
+    const standing = dealStanding({ ...shown, targetProfit: DEFAULT_DEAL_TERMS.targetProfit });
+    if (name === "weak") {
+      // The probe: [LOW_CONFIDENCE, RESALE_ABOVE_FULL] and CHECK FIRST. It was green "Makes the target"; it is amber, "check the comps".
+      assert.deepEqual(codes, ["LOW_CONFIDENCE", "RESALE_ABOVE_FULL"]);
+      assert.equal(standing, "comps");
+    } else {
+      // Solid comps and a typed resale above the fully renovated value: amber too, "check first", never green beside CHECK FIRST.
+      assert.deepEqual(codes, ["RESALE_ABOVE_FULL"]);
+      assert.equal(standing, "check");
+    }
+    assert.equal(toneOf(standing), "thin", name);
+    // The line under the verdict says the same, from the same deal.
+    const words = dealSentences({ price: shown.purchasePrice, analysedPrice: shown.purchasePrice, priceKind: "asking", maxOffer: shown.maxAllowableOffer, target: DEFAULT_DEAL_TERMS.targetProfit, targetIsYours: false, rehabWithReserve: shown.rehabWithReserve, resale: shown.arv, months: 6, profit: shown.profit, downside: shown.worstCaseProfit, demo: false, untested: true, verdict: shown.verdict, withheld: shown.withheld, resaleKind: "mine" });
+    assert.ok(words.length > 2, name);
+  }
+  // A card that keeps only the saved verdict: CHECK FIRST (a deal saved before 28 November) is amber, never "On target".
+  assert.equal(dealStanding({ profit: 90_000, purchasePrice: 200_000, maxAllowableOffer: 260_000, holdsOnDownside: true, verdict: "CHECK FIRST" }), "check");
+  assert.deepEqual([toneWords("check", false), TONE_SHORT.check], ["Makes the target: check first", "Check first"]);
+});
+
+test("a deal saved before 28 November (on the fully renovated value) is not lifted to today's verdict: it keeps CHECK FIRST and says to analyse again (the review's P3)", () => {
+  const run = (sales: Sale[]) => evaluate({ subject: SUBJECT, sales, asOf: ASOF, config: REAL_SALES_CONFIG, tiers: REAL_SALES_TIERS, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 150_000 } });
+  const UNTESTED = { code: "AREA_UNTESTED" as const, message: "RenoFlip's resale estimate has not been tested against real completed flips in this area yet.", clears: "The area's accuracy test." };
+  for (const [name, sales, alsoLow] of [["solid", town(12), false], ["weak", town(3), true]] as const) {
+    const now = run(sales);
+    // As a deal was saved between 26 and 28 November: no resaleBasis (its arv was the fully renovated value), CHECK FIRST.
+    const { resaleBasis: _b, fullyRenovated: _f, ...older } = now.deal;
+    void _b;
+    void _f;
+    const stored = withReasons({ ...now, deal: older }, [UNTESTED, ...(alsoLow ? gateReasons(now) : [])]);
+    assert.equal(stored.deal.verdict, "CHECK FIRST", name);
+    const read = regated(JSON.parse(JSON.stringify(stored)) as Report);
+    assert.equal(read.deal.verdict, "CHECK FIRST", `${name}: kept as saved`);
+    assert.deepEqual(read.deal.withheld?.map((r) => r.code), alsoLow ? ["LOW_CONFIDENCE", "SAVED_BEFORE"] : ["SAVED_BEFORE"], name);
+    assert.match(read.deal.decidingFactor, /^The numbers work at this price: asking is \$[\d,]+ under the max offer, and the deal survives resale -10% with rehab \+20%\. Worked out before 28 November, on the fully renovated value; analyse the house again for today's rule\.$/, name);
+    assert.equal(read.narrative[0], `VERDICT: CHECK FIRST. ${read.deal.decidingFactor}`);
+    assert.doesNotMatch(JSON.stringify([read.deal, read.narrative]), /accuracy|tested against|in this area yet/, name);
+    assert.deepEqual([read.deal.arv, read.deal.profit, read.deal.maxAllowableOffer], [now.deal.arv, now.deal.profit, now.deal.maxAllowableOffer], name);
+    assert.equal(verdictToday(JSON.stringify({ report: stored })), "CHECK FIRST", name);
+    // Its card is amber either way: "check the comps" where they are weak, "check first" where they are not.
+    assert.equal(dealStanding({ ...read.deal, targetProfit: DEFAULT_DEAL_TERMS.targetProfit }), alsoLow ? "comps" : "check", name);
+    // Reading it twice changes nothing more.
+    assert.deepEqual(regated(read), read, name);
+  }
 });

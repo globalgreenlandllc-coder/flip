@@ -119,7 +119,11 @@ export interface CompResult {
   weight: number;
 }
 
-export type Confidence = "HIGH" | "MEDIUM" | "LOW";
+/**
+ * How solid a resale value is, from its comparable sales (lib/engine/arv.ts confidenceFor). "own": there are no
+ * comparable sales, the value is the one the person entered (lib/engine/own-resale.ts): no level is claimed for it.
+ */
+export type Confidence = "HIGH" | "MEDIUM" | "LOW" | "own";
 
 export interface CeilingResult {
   /** 90th percentile $/sqft among the sales in the submarket that the ceiling is drawn from. */
@@ -252,7 +256,7 @@ export interface GateReason {
    * resale value the person entered (own-resale.ts). AREA_UNTESTED is on deals saved before 2026-11-30 only: until then
    * no result on real sold prices was a GO.
    */
-  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE";
+  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE" | "SAVED_BEFORE";
   /** What is open, in plain words. */
   message: string;
   /** What would clear it. */

@@ -125,16 +125,25 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                   <dd className="tabular font-semibold" data-approach-resale>{money(c.resale)}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt>Margin</dt>
+                  <dt className="flex items-center">
+                    Margin
+                    {!demo && untested && <EstMark className="ml-1.5" onDark={selected} />}
+                  </dt>
                   <dd className="tabular font-semibold">{pct(c.live.margin)}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt>Offer up to</dt>
+                  <dt className="flex items-center">
+                    Offer up to
+                    {!demo && untested && <EstMark className="ml-1.5" onDark={selected} />}
+                  </dt>
                   <dd className="tabular font-semibold">{noPrice ? "None" : money(wholeOffer(c.live.deal.maxAllowableOffer))}</dd>
                 </div>
               </dl>
               <div className={`mt-4 border-t pt-3 ${selected ? "border-white/15" : "border-ink-200"}`}>
-                <p className={`text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>Potential profit</p>
+                <p className={`flex items-center text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>
+                  Potential profit
+                  {!demo && untested && <EstMark className="ml-1.5" onDark={selected} />}
+                </p>
                 <p className={`tabular text-[28px] font-bold tracking-[-0.04em] ${selected ? TONE[toneOf(dealStanding(c.live.deal))].tint : TONE[toneOf(dealStanding(c.live.deal))].text}`} data-approach-profit data-tone={toneOf(dealStanding(c.live.deal))}>
                   {money(c.live.deal.profit)}
                 </p>

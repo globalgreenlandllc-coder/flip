@@ -1,4 +1,4 @@
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, ownNumbersBase, ownResaleReport, validOwnResale } from "@/lib/engine";
+import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, ownNumbersBase, ownResaleReport, validOwnResale, withGate } from "@/lib/engine";
 import type { DealTerms, PropertyFacts } from "@/lib/engine";
 import { DEMO_WARNING, NO_SALES_NOTE, isDemoProvider, type Providers } from "@/lib/data";
 import { admit, type Admission, type UsageLimits, type UsageStore } from "@/lib/usage/limits";
@@ -116,12 +116,14 @@ export function createEvaluateHandler(deps: EvaluateDeps) {
       const typical = rehabFromCondition(subject.condition, subject.sqft, DEFAULT_MARKET_CONFIG).likely;
       const crew = person && typed === undefined ? crewOf(person, input.deal) : 0;
       const terms = person ? dealTermsFor(person, { rehab: typed ?? typical, rehabTyped: typed !== undefined, sqft: subject.sqft, house: { places: [input.address, subject.submarket], asOf }, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
-      // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
-      const report = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) } });
-
       // The caller's own facts and sales are theirs to vouch for; ours are a demo until a real provider is connected.
       const ours = !input.subject || !input.sales;
       const demo = ours && isDemoProvider(providers.name);
+      // Anything but the demo is held to the rule a result on real sold prices is (lib/engine/gate.ts): weak comparable
+      // sales are worked from the low end of the range, and where the numbers still say GO the verdict is CHECK THE COMPS.
+      // With no renovation typed, the engine prices it from the condition and takes the crew off (evaluate.ts).
+      const worked = evaluate({ subject, sales, asOf, config: DEFAULT_MARKET_CONFIG, deal: { ...terms, askingPrice, ...(typed !== undefined ? { rehab: typed } : crew !== 0 ? { crew } : {}) }, careful: !demo });
+      const report = demo ? worked : withGate(worked);
       ok = true;
       return json({ provider: ours ? providers.name : "caller", demo, warning: demo ? DEMO_WARNING.quick : undefined, report });
     } catch (err) {

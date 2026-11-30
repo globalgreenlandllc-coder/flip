@@ -6,7 +6,7 @@ import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectKey, SubjectSources } from "@/lib/listing/subject";
 import { AREA_TIME_ZONE } from "@/lib/area";
 import { VerdictBadge } from "@/components/ui/verdict";
-import { DemoTag } from "@/components/ui/demo";
+import { EstMark, DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { StandingChip, TONE, lossText } from "@/components/ui/tone";
 import { dealStanding, meetsTarget, offerGap, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
@@ -41,12 +41,12 @@ const miles = (n: number) => `${n} mile${n === 1 ? "" : "s"}`;
 
 /** `standing`: where the deal stands, for a profit (components/ui/tone.tsx): the number takes its colour, and the chip
  *  under it says it in words, so the colour is never the only thing that does. */
-export function Stat({ label, value, sub, standing, demo = false }: { label: string; value: string; sub?: string; standing?: Standing; demo?: boolean }) {
+export function Stat({ label, value, sub, standing, demo = false, est = false }: { label: string; value: string; sub?: string; standing?: Standing; demo?: boolean; /** Rests on the resale estimate from real sold prices: "est.". */ est?: boolean }) {
   return (
     <div className="rounded-xl border border-ink-200 bg-white p-4">
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#67717a]">
         {label}
-        {demo && <DemoTag />}
+        {demo ? <DemoTag /> : est ? <EstMark /> : null}
       </div>
       <div className={`tabular mt-1.5 text-2xl font-bold tracking-tight ${standing ? TONE[toneOf(standing)].text : "text-ink-900"}`} data-stat-tone={standing ? toneOf(standing) : undefined}>{value}</div>
       {standing && <StandingChip standing={standing} className="mt-1" />}
@@ -55,13 +55,13 @@ export function Stat({ label, value, sub, standing, demo = false }: { label: str
   );
 }
 
-export function Block({ title, children, aside, demo = false, lede }: { title: string; children: React.ReactNode; aside?: React.ReactNode; demo?: boolean; lede?: string }) {
+export function Block({ title, children, aside, demo = false, est = false, lede }: { title: string; children: React.ReactNode; aside?: React.ReactNode; demo?: boolean; /** Every figure in it rests on the resale estimate from real sold prices. */ est?: boolean; lede?: string }) {
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="text-[17px] font-bold tracking-tight text-ink-900">
           {title}
-          {demo && <DemoTag className="ml-2" />}
+          {demo ? <DemoTag className="ml-2" /> : est ? <EstMark className="ml-2" /> : null}
         </h2>
         {aside}
       </div>
@@ -194,8 +194,10 @@ export function SourceBlock({ data }: { data: DataSource }) {
  * (the person's price, target or assumptions): the offer and profit tiles are the live deal's and name the analysis'
  * figures beside them.
  */
-export function ValueStats({ report, demo = false, analysed }: { report: Report; demo?: boolean; /** Kept for the callers: the tiles say nothing more on real sold prices (the confidence is in the first tile for every result). */ untested?: boolean; analysed?: Report["deal"] }) {
+export function ValueStats({ report, demo = false, untested = false, analysed }: { report: Report; demo?: boolean; /** Real sold prices: the value, the offer and the profit carry "est." (not where the person typed the resale). */ untested?: boolean; analysed?: Report["deal"] }) {
   const { arv, deal } = report;
+  const est = untested && !demo;
+  const dealEst = est && deal.resaleChoice !== "mine";
   const atAsking = !analysed || Math.abs(deal.purchasePrice - analysed.purchasePrice) < 0.5;
   const price = atAsking ? "asking" : "your price";
   const asAnalysed = (now: number, then: number | undefined) => (analysed && typeof then === "number" && Math.abs(now - then) >= 0.5 ? ` · as analyzed ${money(then)}` : "");
@@ -213,12 +215,13 @@ export function ValueStats({ report, demo = false, analysed }: { report: Report;
           says so and names that value too (2026-11-28). A deal saved before then shows it as it was. */}
       <Stat
         demo={demo}
+        est={est}
         label={deal.resaleBasis ? "Fully renovated value (ARV)" : "Resale value (ARV)"}
         value={money(arv.point)}
         sub={`${money(arv.low)} – ${money(arv.high)} · ${arv.confidence} confidence${arv.cappedByCeiling ? " · capped" : ""}${deal.careful ? ` · the deal uses ${money(deal.arv)}, the low end of this range` : deal.resaleBasis === "after-plan" && deal.arv < arv.point - 0.5 ? ` · the deal uses ${money(deal.arv)}, the resale after this plan` : ""}`}
       />
-      <Stat demo={demo} label="Offer up to" value={gap.kind === "none" ? "None" : money(wholeOffer(deal.maxAllowableOffer))} sub={offerSub} />
-      <Stat demo={demo} label={atAsking ? "Profit at asking" : "Profit at your price"} value={money(deal.profit)} sub={`${Number.isNaN(deal.roi) ? "" : `${Math.round(deal.roi * 100)}% on cash`}${asAnalysed(deal.profit, analysed?.profit)}`.replace(/^ · /, "") || undefined} standing={standing} />
+      <Stat demo={demo} est={dealEst} label="Offer up to" value={gap.kind === "none" ? "None" : money(wholeOffer(deal.maxAllowableOffer))} sub={offerSub} />
+      <Stat demo={demo} est={dealEst} label={atAsking ? "Profit at asking" : "Profit at your price"} value={money(deal.profit)} sub={`${Number.isNaN(deal.roi) ? "" : `${Math.round(deal.roi * 100)}% on cash`}${asAnalysed(deal.profit, analysed?.profit)}`.replace(/^ · /, "") || undefined} standing={standing} />
       <Stat
         demo={demo}
         label="Block ceiling"
@@ -243,7 +246,7 @@ export function Narrative({ report, demo = false }: { report: Report; demo?: boo
 }
 
 /** The sold homes the value was drawn from, with every adjustment. */
-export function CompsTable({ report, demo = false }: { report: Report; demo?: boolean }) {
+export function CompsTable({ report, demo = false, untested = false }: { report: Report; demo?: boolean; /** Real sold prices: each sale's price adjusted to this house is an estimate (placeholder rates): "est.". */ untested?: boolean }) {
   const { arv } = report;
   // Real sales have an address and a date a reader can look up, and no condition; the demo's have neither address nor meaning.
   const real = arv.comps.some((c) => c.sale.address);
@@ -256,6 +259,7 @@ export function CompsTable({ report, demo = false }: { report: Report; demo?: bo
               {(real ? ["Address", "Sold", "Sold for", "Adjusted", "Sqft", "Dist", "Gross adj", "Weight", "Adjustments"] : ["Sold", "Adjusted", "Sqft", "Condition", "Dist", "Age", "Gross adj", "Weight", "Adjustments"]).map((h) => (
                 <th key={h} className={TH}>
                   {h}
+                  {h === "Adjusted" && untested && !demo && <EstMark className="ml-1 normal-case" />}
                 </th>
               ))}
             </tr>
@@ -293,10 +297,13 @@ export function CompsTable({ report, demo = false }: { report: Report; demo?: bo
   );
 }
 
-function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
+function Row({ k, v, bold, est = false }: { k: string; v: string; bold?: boolean; est?: boolean }) {
   return (
     <div className={`flex items-baseline justify-between gap-4 py-1.5 text-sm ${bold ? "font-bold text-ink-900" : "text-ink-700"}`}>
-      <span>{k}</span>
+      <span>
+        {k}
+        {est && <EstMark className="ml-1.5" />}
+      </span>
       <span className="tabular">{v}</span>
     </div>
   );
@@ -306,9 +313,11 @@ function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
  * Every cost of the deal, then the resale value and what is left: "the full picture". In whole dollars that add up
  * (lib/engine/shown.ts): the costs to the total project cost, and resale - total - a partner's share to the profit.
  */
-export function DealTable({ report, demo = false }: { report: Report; demo?: boolean }) {
+export function DealTable({ report, demo = false, untested = false }: { report: Report; demo?: boolean; /** Real sold prices: every line that rests on the resale estimate carries "est.". */ untested?: boolean }) {
   const { deal } = report;
   const shown = shownDeal(deal);
+  // What rests on the resale: the selling costs (a share of it), so the total, the resale itself and the profit.
+  const est = untested && !demo && deal.resaleChoice !== "mine";
   const total = Math.max(1, deal.purchasePrice + deal.rehabWithReserve + deal.holdingCost + deal.financingCost + deal.closingBuy + deal.closingSell);
   const parts = [
     { label: "Purchase", value: deal.purchasePrice, colour: "bg-ink-950" },
@@ -324,23 +333,24 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
           // Worked out line by line from the person's numbers (lib/engine/money.ts): every cost is shown, and the
           // groups with the price and the renovation add up to the total project cost below.
           <div className="my-2 rounded-[12px] border border-ink-200 px-4 py-1" data-deal-table-lines>
-            <MoneyCostLines lines={deal.lines} shown={shown.money} />
+            <MoneyCostLines lines={deal.lines} shown={shown.money} est={est} />
           </div>
         ) : (
           <>
             <Row k="Holding (taxes, insurance, utilities)" v={money(shown.rough?.holding ?? deal.holdingCost)} />
             <Row k="Loan interest and points" v={money(shown.rough?.financing ?? deal.financingCost)} />
-            <Row k="Buying and selling costs" v={money(shown.rough?.closing ?? deal.closingBuy + deal.closingSell)} />
+            <Row k="Buying and selling costs" v={money(shown.rough?.closing ?? deal.closingBuy + deal.closingSell)} est={est} />
           </>
         )}
         <div className="my-2 border-t border-ink-200" />
-        <Row k="Total project cost" v={money(shown.total)} bold />
-        <Row k={resaleWords(deal).label} v={money(shown.resale)} />
+        <Row k="Total project cost" v={money(shown.total)} bold est={est} />
+        <Row k={resaleWords(deal).label} v={money(shown.resale)} est={est} />
         {/* A partner's share is not a cost: it comes off what the costs leave, on a line of its own. */}
         {deal.lines && <PartnerLine lines={deal.lines} shown={shown} />}
         <div className={`mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 ${TONE[toneOf(dealStanding(deal))].soft}`} data-deal-table-profit data-tone={toneOf(dealStanding(deal))}>
           <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink-900">
             Profit at this price
+            {est && <EstMark />}
             <StandingChip standing={dealStanding(deal)} />
           </span>
           <span className={`tabular text-2xl font-bold tracking-tight ${TONE[toneOf(dealStanding(deal))].text}`} data-deal-table-profit-value>{money(deal.profit)}</span>
@@ -370,10 +380,11 @@ export function DealTable({ report, demo = false }: { report: Report; demo?: boo
 }
 
 /** What is left if the resale comes in lower or the work runs over: nine cases, the worst one named. */
-export function Sensitivity({ report, demo = false }: { report: Report; demo?: boolean }) {
+export function Sensitivity({ report, demo = false, untested = false }: { report: Report; demo?: boolean; /** Real sold prices: every profit here rests on the resale estimate, so the grid carries "est.". */ untested?: boolean }) {
   const { deal } = report;
+  const est = untested && !demo && deal.resaleChoice !== "mine";
   return (
-    <Block title="What if things don't go to plan?" demo={demo} lede="Profit if the resale comes in lower and the work runs over.">
+    <Block title="What if things don't go to plan?" demo={demo} est={est} lede="Profit if the resale comes in lower and the work runs over.">
       <div className="card p-5" data-sensitivity>
         <table className="w-full text-sm">
           <thead className="text-[11px] uppercase tracking-wide text-ink-500">
@@ -481,10 +492,10 @@ export function ReportView({
       <ValueStats report={report} demo={demo} untested={untested} />
       <Narrative report={report} demo={demo} />
       {data && <SourceBlock data={data} />}
-      <CompsTable report={report} demo={demo} />
+      <CompsTable report={report} demo={demo} untested={untested} />
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <DealTable report={report} demo={demo} />
-        <Sensitivity report={report} demo={demo} />
+        <DealTable report={report} demo={demo} untested={untested} />
+        <Sensitivity report={report} demo={demo} untested={untested} />
       </div>
       {report.riskFlags.length > 0 && (
         <Block title="Risk flags">

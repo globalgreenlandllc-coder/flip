@@ -1,5 +1,6 @@
 "use client";
 
+import { EstMark } from "@/components/ui/demo";
 import { useMemo, useState } from "react";
 import type { RepairLevel, ScreenResult } from "@/lib/engine/screen";
 import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeType } from "@/lib/data/deal-finder";
@@ -308,10 +309,10 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                       <th className="px-3 py-2"> </th>
                       <th className="px-3 py-2">Home</th>
                       <th className="px-3 py-2 text-right">Asking</th>
-                      <th className="px-3 py-2 text-right">Similar homes sold for</th>
+                      <th className="px-3 py-2 text-right">Similar homes sold for <EstMark className="normal-case" /></th>
                       <th className="px-3 py-2 text-right">Repair</th>
-                      <th className="px-3 py-2 text-right">Profit at asking</th>
-                      <th className="px-3 py-2 text-right">Most to pay</th>
+                      <th className="px-3 py-2 text-right">Profit at asking <EstMark className="normal-case" /></th>
+                      <th className="px-3 py-2 text-right">Most to pay <EstMark className="normal-case" /></th>
                       <th className="px-3 py-2"> </th>
                     </tr>
                   </thead>
@@ -377,10 +378,10 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                       </div>
                       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
                         <CardFigure label="Asking" value={money(l.price)} />
-                        <CardFigure label="Similar homes sold for" value={s.arv ? money(s.arv.point) : "—"} note={s.arv ? `${s.arv.confidence.toLowerCase()} confidence · ${s.arv.comps} sale${s.arv.comps === 1 ? "" : "s"}` : undefined} />
+                        <CardFigure label="Similar homes sold for" est value={s.arv ? money(s.arv.point) : "—"} note={s.arv ? `${s.arv.confidence.toLowerCase()} confidence · ${s.arv.comps} sale${s.arv.comps === 1 ? "" : "s"}` : undefined} careful={s.careful && s.arv ? `worked from the low end, ${money(s.arv.low)}` : undefined} />
                         <CardFigure label="Repair" value={s.arv ? money(s.rehab.likely) : "—"} />
-                        <CardFigure label="Profit at asking" value={s.profit !== null ? money(s.profit) : "—"} tone={profitTone(standing)} chip={standing} />
-                        <CardFigure label="Most to pay" value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
+                        <CardFigure label="Profit at asking" est value={s.profit !== null ? money(s.profit) : "—"} tone={profitTone(standing)} chip={standing} />
+                        <CardFigure label="Most to pay" est value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
                       </dl>
                       <div className="mt-3 text-xs">
                         <HomeLinks home={h} attr="data-finder-card-analyze" />
@@ -458,14 +459,18 @@ function HomeLinks({ home: h, attr }: { home: FoundHome; attr: "data-finder-anal
   );
 }
 
-function CardFigure({ label, value, note, tone = "", chip }: { label: string; value: string; note?: string; tone?: string; chip?: Standing | null }) {
+function CardFigure({ label, value, note, careful, tone = "", chip, est = false }: { label: string; value: string; note?: string; /** Weak comparable sales: the first look is worked from the low end, said as on the table's row. */ careful?: string; tone?: string; chip?: Standing | null; /** Rests on the value estimated from real sold prices. */ est?: boolean }) {
   return (
     <div>
-      <dt className="text-[11px] uppercase tracking-wide text-ink-500">{label}</dt>
+      <dt className="text-[11px] uppercase tracking-wide text-ink-500">
+        {label}
+        {est && <EstMark className="ml-1 normal-case" />}
+      </dt>
       <dd className={`font-medium tabular-nums ${tone}`}>
         {value}
         {chip && <StandingChip standing={chip} className="ml-2 align-middle" />}
         {note && <span className="block text-[11px] font-normal text-ink-500">{note}</span>}
+        {careful && <span className="block text-[11px] font-semibold text-thin" data-finder-card-careful>{careful}</span>}
       </dd>
     </div>
   );

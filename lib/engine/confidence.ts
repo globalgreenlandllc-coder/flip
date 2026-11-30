@@ -70,6 +70,11 @@ export interface ConfidenceSaid {
   reason: string;
   /** The resale range, when there is one: its low end, its middle (the value itself) and its high end. */
   range: { low: number; middle: number; high: number } | null;
+  /**
+   * The block's ceiling caps the value, and the range with it: how far apart the comparable sales lie (a reason for
+   * Low) is measured before that cap, so a capped range is said to be capped.
+   */
+  capped: boolean;
 }
 
 /** What a result says of its resale value's confidence. Null where there are no comparable sales to speak of. */
@@ -81,5 +86,6 @@ export function confidenceSaid(arv: ArvEstimate): ConfidenceSaid | null {
     label: `${level} confidence`,
     reason: confidenceReason(arv),
     range: Number.isFinite(arv.low) && Number.isFinite(arv.high) ? { low: arv.low, middle: arv.point, high: arv.high } : null,
+    capped: !!arv.cappedByCeiling,
   };
 }

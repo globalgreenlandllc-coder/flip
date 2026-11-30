@@ -810,6 +810,26 @@ test("evaluate: facts and sales the caller brings are not called a demo", async 
   assert.equal((await r.evaluate({ subject, deal: { askingPrice: 700_000 } })).body.demo, true);
 });
 
+test("evaluate: a caller's own sales are held to the rule a result on real sold prices is: three of them are never a GO", async () => {
+  const r = rig();
+  const market = demoProviders();
+  const subject = await market.parcels.lookup("demo");
+  const all = await market.sales.salesNear(subject!, 2.5, 18, "2026-11-10");
+  // Every sale the demo gives near the house: solid, and the numbers' own verdict at a low price.
+  const many = await r.evaluate({ subject, sales: all, deal: { askingPrice: 300_000 } });
+  assert.equal(many.status, 200);
+  assert.notEqual(many.body.report.arv.confidence, "LOW");
+  assert.equal(many.body.report.deal.verdict, "GO");
+  // Only the three nearest: Low. Worked from the low end of the range, and CHECK THE COMPS where the numbers work.
+  const three = many.body.report.arv.comps.slice(0, 3).map((c: { sale: { id: string } }) => c.sale.id);
+  const few = await r.evaluate({ subject, sales: all.filter((s) => three.includes(s.id)), deal: { askingPrice: 300_000 } });
+  const { arv, deal } = few.body.report;
+  assert.deepEqual([few.status, few.body.provider, arv.confidence], [200, "caller", "LOW"]);
+  assert.notEqual(deal.verdict, "GO");
+  assert.equal(deal.verdict, "CHECK THE COMPS");
+  assert.ok(deal.arv <= arv.low + 0.5, `resale ${deal.arv}, low end ${arv.low}`);
+});
+
 test("evaluate: the numbers cost nothing, so a database that is down does not stop them", async () => {
   const r = rig({ usage: BROKEN_STORE });
   const res = await r.evaluate({ address: "demo", deal: { askingPrice: 700_000 } });
@@ -953,7 +973,7 @@ test("a deployment with no data provider is a demo, as before: made-up sales, ma
   assert.ok(res.body.report.arv.comps.length > 0);
 });
 
-test("analyze with real sold prices: a house nothing can be compared with ends before the AI, for free, and says so plainly", async () => {
+test("analyze with real sold prices: a thin comp set is CHECK THE COMPS; a house nothing can be compared with gets no value, the photo reading and its cost", async () => {
   // Two sold homes are a value of sorts: given, marked low-confidence, worked from the low end of its range, and where
   // the numbers still work the verdict is CHECK THE COMPS, never GO.
   const few = withRentcast([subjectRecord(), ...soldHomes(2)]);
@@ -968,11 +988,26 @@ test("analyze with real sold prices: a house nothing can be compared with ends b
   assert.ok(weak.deal.arv <= weak.arv.low + 0.5, `resale ${weak.deal.arv}, low end ${weak.arv.low}, middle ${weak.arv.point}`);
   if (weak.arv.low < weak.arv.point - 0.5) assert.deepEqual(weak.deal.careful, { low: weak.arv.low, middle: weak.arv.point, high: weak.arv.high });
 
-  // None at all is no value.
+  // None at all is no value: a house no sold prices can be had for (2026-11-30). The reason first, how far the search
+  // went; then the photo reading, the renovation's cost and the field for the person's resale value. Nothing made up.
   const r = withRentcast([subjectRecord()]);
   const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.body.provider, res.body.demo, res.body.noSales, res.body.fallback?.code, res.body.report], ["none", false, true, "no-comparable", undefined]);
+  assert.equal(res.body.fallback.message, "No sold home that can be compared with this one was found in the public records as read on November 10: none of similar size within 5 miles in the last 24 months.");
+  assert.match(res.body.warning, /^No sold home that can be compared with this one was found .+ This analysis counted toward your month: the photos were read\.$/);
+  // The record's own facts are kept for the house; the photos were read, and the run counts.
+  assert.deepEqual([res.body.base.subject.yearBuilt, res.body.base.subject.lotSqft], [1984, 7_200]);
+  assert.ok(res.body.plan.rehab.likely > 0 && res.body.base.terms.rehab === res.body.plan.rehab.likely);
+  assert.equal(r.seen.ai.length, 1);
+  assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["ok"]);
+});
+
+test("analyze with real sold prices: land or a multi-family property ends before the photos, free, and says why", async () => {
+  const r = withRentcast([{ ...subjectRecord(), propertyType: "Land", squareFootage: undefined, bedrooms: undefined, bathrooms: undefined }]);
+  const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });
   assert.equal(res.status, 422);
-  assert.equal(res.body.error, "No sold home that can be compared with this one was found in the public records as read on November 10: none of similar size within 5 miles in the last 24 months. The photos were not read, and this run does not count against your month.");
+  assert.match(res.body.error, /^Public records list .+ as land, and RenoFlip values single homes only\. The photos were not read, and this run does not count against your month\.$/);
   assert.equal(r.seen.ai.length, 0);
   assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["free"]);
 });
@@ -983,25 +1018,25 @@ test("analyze with real sold prices: what the person is told matches how far the
   // and it does not say that none of similar size sold: hundreds did, and that is what the person is told.
   const dense = withRentcast([subjectRecord(), ...soldHomes(700, { fromMiles: 0, withinMiles: 1 })]);
   const cut = await dense.analyze({ listing: PASTED, photos: HOUSE.photos, subject: { beds: 30, baths: 30 } });
-  assert.equal(cut.status, 422);
-  assert.match(cut.body.error, /^No sold home that can be compared with this one was found in the public records as read on November 10: \d{3} of similar size sold within 2\.5 miles in the last 18 months \(and more than could be read\), but none is close enough to this house, once what differs between them is counted, to price it from, and the search could not be taken further this time\. The photos were not read, and this run does not count against your month\.$/);
-  assert.doesNotMatch(cut.body.error, /none of similar size/);
+  assert.deepEqual([cut.status, cut.body.noSales, cut.body.fallback?.code], [200, true, "no-comparable"]);
+  assert.match(cut.body.fallback.message, /^No sold home that can be compared with this one was found in the public records as read on November 10: \d{3} of similar size sold within 2\.5 miles in the last 18 months \(and more than could be read\), but none is close enough to this house, once what differs between them is counted, to price it from, and the search could not be taken further this time\.$/);
+  assert.doesNotMatch(cut.body.fallback.message, /none of similar size/);
   assert.equal(dense.data.requests.filter((q) => q.outcome.status !== "free").length, 5, "one house, five requests at the most");
-  assert.equal(dense.seen.ai.length, 0);
+  assert.equal(dense.seen.ai.length, 1, "the photos were read: they are what this result is");
 
   // Thirty homes with this house's own rooms, lot and year, each two thirds of its size and under half its price:
   // what leaves them out is the adjustment for size. No reason is given that is not known to be the reason.
   const smaller = withRentcast([subjectRecord(), ...soldHomes(30, { made: { squareFootage: 1_300, soldFor: 200_000 } })]);
   const sized = await smaller.analyze({ listing: PASTED, photos: HOUSE.photos });
-  assert.equal(sized.status, 422);
-  assert.match(sized.body.error, /: 30 of similar size sold within 5 miles in the last 24 months, but none is close enough to this house, once what differs between them is counted, to price it from\. The photos/);
-  assert.doesNotMatch(sized.body.error, /rooms|lot and age/);
+  assert.deepEqual([sized.status, sized.body.noSales], [200, true]);
+  assert.match(sized.body.fallback.message, /: 30 of similar size sold within 5 miles in the last 24 months, but none is close enough to this house, once what differs between them is counted, to price it from\.$/);
+  assert.doesNotMatch(sized.body.fallback.message, /rooms|lot and age/);
 
   // Six homes sold around it and the records give the day and no price: that is said, not that none sold.
   const unpriced = withRentcast([subjectRecord(), ...soldHomes(6, { made: { soldFor: 0 } })]);
   const noPrice = await unpriced.analyze({ listing: PASTED, photos: HOUSE.photos });
-  assert.equal(noPrice.status, 422);
-  assert.equal(noPrice.body.error, "No sold home that can be compared with this one was found in the public records as read on November 10: 6 of similar size sold within 5 miles in the last 24 months, and none of them has a sale price on record that can be used. The photos were not read, and this run does not count against your month.");
+  assert.deepEqual([noPrice.status, noPrice.body.noSales], [200, true]);
+  assert.equal(noPrice.body.fallback.message, "No sold home that can be compared with this one was found in the public records as read on November 10: 6 of similar size sold within 5 miles in the last 24 months, and none of them has a sale price on record that can be used.");
 
   // The engine is handed how far the search went, and widens no further and no less. A house in the country, whose
   // sold homes are two to four and a half miles out and up to two years back, is valued from them (the demo's own
