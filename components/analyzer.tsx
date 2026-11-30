@@ -23,6 +23,8 @@ import type { SubjectSources } from "@/lib/listing/subject";
 import { markListingLinks, type PhotoSource } from "@/lib/pictures/listing-photo";
 
 interface AnalyzeResponse {
+  /** This result's own id (lib/pictures/result-id.ts): its AI pictures keep it, and the deal it is saved as. */
+  resultId?: string;
   /** Where the market data came from; `demo` is true while it is made up. */
   provider?: string;
   demo?: boolean;
@@ -496,11 +498,11 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           photosUsed={result.photosUsed}
           previews={previews}
           photoSources={result.photoSources}
-          pictures={pictures ? { ...pictures, list: [] } : undefined}
+          pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance, resultId: result.resultId ?? null } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the analysis, not on its numbers: the resale value the person enters works the same result again.
           key={`${result.base.subject.id}-${result.base.askingPrice}-${result.base.asOf}-own`}
-          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources } }}
+          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources, ...(result.resultId ? { resultId: result.resultId } : {}) } }}
         />
       )}
       {result && result.report && !result.noSales && (
@@ -518,11 +520,11 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           previews={previews}
           photoSources={result.photoSources}
           // AI pictures of the rooms: made from the room's photo, the person's own or the listing's (none yet for a new result).
-          pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance } : undefined}
+          pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance, resultId: result.resultId ?? null } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}) } }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) } }}
         />
       )}
     </div>

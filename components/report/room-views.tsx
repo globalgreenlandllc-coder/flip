@@ -8,7 +8,7 @@ import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots,
 import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
 import { lookInPlan, roomLooks, type LooksAdvisor, type RoomLook } from "@/lib/pictures/looks";
 import { createHouseRun, houseList, runSummary, type HouseList, type HouseRun, type HouseRunState, type JobResult } from "@/lib/pictures/house-run";
-import { STILL_DRAWING_SECONDS } from "@/lib/pictures/keep";
+import { findLost, lookNext } from "@/lib/pictures/look-for";
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
@@ -478,24 +478,29 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
 
   // What each busy room is doing: drawing, or looking for (and waiting for) a picture whose answer was lost.
   const [phase, setPhase] = useState<Record<string, BusyPhase | undefined>>({});
-  // The rooms whose request for a picture is in the air right now, from this screen.
-  const requests = useRef(new Set<string>());
+  // When each room's lost request was sent, for the whole-house run's look (lib/pictures/look-for.ts).
+  const lostAt = useRef<Record<string, string>>({});
   // Pictures the deal holds (or this screen has added to it), and those being added now.
   const inDeal = useRef<Set<string> | null>(null);
   const adding = useRef(new Set<string>());
 
   /**
    * Ask for one picture of a room (a look, or staged), and bring the room's screen state up to date with what came of
-   * it. `look`: the last try's answer never arrived, so the person's pictures are read first; if the picture is there
-   * it is shown, and if it is still being drawn this waits for it (up to the longest a picture can take): nothing is
-   * drawn, or counted, a second time. "first": then, if it is not there and nothing is being drawn, it is drawn.
-   * "only" (the whole-house run): it is never drawn here.
+   * it. `look`: the last try's answer never arrived (it was sent at `since`), so the person's pictures of this result
+   * are read first; if the picture is there it is shown, and while any of the person's pictures is being drawn this
+   * waits (up to the longest a picture can take, lib/pictures/look-for.ts): nothing is drawn, or counted, a second
+   * time. "first": then, if it is not there and nothing is being drawn, it is drawn — unless the button said there was
+   * nothing left to draw with, in which case it says what drawing would use instead. "only" (the whole-house run): it
+   * is never drawn here.
    */
-  const draw = useCallback(async (m: RoomModel, tab: LookTab, look: false | "first" | "only" = false): Promise<JobResult> => {
+  const draw = useCallback(async (m: RoomModel, tab: LookTab, look: false | "first" | "only" = false, since: string | null = null): Promise<JobResult> => {
     const kitAt = kitNow.current;
     const chosen = tab === "stage" ? null : (m.looks.find((l) => l.id === tab) ?? null);
     if (!kitAt || (tab !== "stage" && !chosen)) return { ok: false, message: "Your plan does no work this room's photo would show." };
     const mode = tab === "stage" ? "stage" : "renovate";
+    const kind = mode === "stage" ? "stage" : "picture";
+    // What the screen said was left when this was pressed ("Look for it" when none).
+    const leftAtPress = picturesLeft(kitAt.allowance, kind);
     // The look being drawn is the one on show: its wait, its picture or what went wrong are seen where they belong.
     setTabs((t) => ({ ...t, [m.id]: tab }));
     setDrawing((d) => ({ ...d, [m.id]: tab }));
@@ -505,48 +510,51 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
       setDrawing((d) => ({ ...d, [m.id]: undefined }));
       setPhase((x) => ({ ...x, [m.id]: undefined }));
     };
-    const fail = (message: string, again: boolean, lost: boolean, goOn = false): JobResult => {
+    const fail = (message: string, again: boolean, lost: boolean, goOn = false, sentAt?: string | null): JobResult => {
       settle();
-      setNotes((n) => ({ ...n, [m.id]: { tab, message, again, lost } }));
+      if (lost && sentAt) lostAt.current[m.id] = sentAt;
+      setNotes((n) => ({ ...n, [m.id]: { tab, message, again, lost, ...(lost && sentAt ? { sentAt } : {}) } }));
       return { ok: false, message, goOn };
     };
     const done = (pictureId: string) => {
       setFresh((f) => [...f, pictureId]);
       setLost((l) => ({ ...l, [m.id]: false }));
+      delete lostAt.current[m.id];
       settle();
     };
     if (look) {
-      const signature = chosen ? chosen.signature : "stage";
-      const since = Date.now();
-      let pending: number | null = 0;
+      const want = { room: m.room.label, kind: m.room.room, mode, signature: chosen ? chosen.signature : "stage", photoKey: m.photoKey, result: kitAt.resultId ?? null } as const;
+      const started = Date.now();
       let fresh: PictureAllowance | null = null;
       for (;;) {
-        const recent = await recentPictures([m.room.label], m.photoKey ? [m.photoKey] : []);
-        if (!recent) return fail("Still no answer from RenoFlip, so nothing was drawn this time. The earlier try may have been drawn and counted; try again when you are back online.", true, true);
+        const recent = await recentPictures([m.room.label], m.photoKey ? [m.photoKey] : [], kitAt.resultId ?? null, since);
+        if (!recent) return fail("Still no answer from RenoFlip, so nothing was drawn this time. The earlier try may have been drawn and counted; try again when you are back online.", true, true, false, since);
         if (recent.allowance) {
           fresh = recent.allowance;
           kitAt.setAllowance(recent.allowance);
         }
-        const there = recent.pictures.find((r) => r.room === m.room.label && r.kind === m.room.room && r.mode === mode && r.signature === signature && (r.photoKey ?? null) === m.photoKey);
-        if (there) {
+        const there = findLost(recent.pictures, want);
+        const next = lookNext(!!there, recent.drawing, Date.now() - started);
+        if (there && next === "found") {
           if (!(kitNow.current ?? kitAt).list.some((r) => r.id === there.id)) kitAt.add(there);
           done(there.id);
           return { ok: true };
         }
-        // Being drawn right now: the person's pictures started and not finished, less those this screen is itself waiting for.
-        pending = recent.drawing === null ? null : Math.max(0, recent.drawing - requests.current.size);
-        if (pending === 0 || Date.now() - since >= STILL_DRAWING_SECONDS * 1000) break;
+        if (next === "not-there") break;
+        if (next === "gave-up") return fail("It is not there yet, a minute on. It may still have been drawn and counted; look for it again in a while.", true, true, true, since);
         setPhase((x) => ({ ...x, [m.id]: "waiting" }));
         await wait(4000);
       }
-      if (pending !== 0) return fail("It is not there yet, a minute on. It may still have been drawn and counted; look for it again in a while.", true, true, true);
       if (look === "only") return fail("It was not there: the earlier try was not drawn.", true, false, true);
-      if (picturesLeft(fresh, mode === "stage" ? "stage" : "picture") === 0) return fail(`It was not there: the earlier try was not drawn. Your month has no ${mode === "stage" ? "staged " : ""}pictures left to draw it with.`, false, false);
+      const left = picturesLeft(fresh, kind);
+      if (left === 0) return fail(`It was not there: the earlier try was not drawn. Your month has no ${mode === "stage" ? "staged " : ""}pictures left to draw it with.`, false, false);
+      // The button said "Look for it" (none left on this screen), but the month has some after all: drawing is not done
+      // without saying what it uses.
+      if (leftAtPress === 0) return fail(`It was not there: the earlier try was not drawn. Your month has ${left === null ? "pictures" : left === 1 ? "1 picture" : `${left} pictures`} left after all, and drawing it uses 1.`, true, false);
       setPhase((x) => ({ ...x, [m.id]: "drawing" }));
     }
-    requests.current.add(m.id);
+    const sentAt = new Date().toISOString();
     const out = await requestPicture(kitAt, { room: m.room.label, kind: m.room.room, mode, lines: chosen ? chosen.lines : [], photo: m.photo ? { ...m.photo, element: loaded.current.get(m.photo.url) ?? null } : null, stored: m.pics.stored });
-    requests.current.delete(m.id);
     if (out.ok) {
       // Kept with the saved deal as it was made: nothing to add afterwards (the effect below adds any other).
       if (out.attached) inDeal.current?.add(out.picture.id);
@@ -554,23 +562,27 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
       return { ok: true };
     }
     if (out.why) setBlocked((b) => ({ ...b, [m.id]: { photoKey: m.photoKey, why: out.why!, message: out.message } }));
-    return fail(out.message, out.again, out.lost);
+    return fail(out.message, out.again, out.lost, false, sentAt);
   }, []);
 
   // A picture on this screen that the saved deal does not hold yet is added to it: one that landed before the save
-  // was answered (the save took the pictures there were when it was pressed), or after. Each is tried twice; one that
-  // still could not be added is said, with a way to add it.
+  // was answered (the save took the pictures there were when it was pressed, `inDeal`), or after. Each is tried twice;
+  // one that still could not be added is said, with a way to add it. A picture of another result is never added.
   const [unadded, setUnadded] = useState<string[]>([]);
   const [addRound, setAddRound] = useState(0);
   const dealId = pictures?.dealId ?? null;
   const pictureList = pictures?.list;
+  const savedWith = pictures?.inDeal;
+  const resultId = pictures?.resultId ?? null;
   useEffect(() => {
-    // What the deal holds when these views open: a saved deal's own pictures.
+    // What the deal holds when these views open: a saved deal's own pictures; and what the save of this result took.
     if (inDeal.current === null) inDeal.current = new Set(dealId ? (pictureList ?? []).map((r) => r.id) : []);
     const held = inDeal.current;
+    for (const id of savedWith ?? []) held.add(id);
     if (!dealId || !pictureList) return;
     for (const r of pictureList) {
       if (held.has(r.id) || adding.current.has(r.id)) continue;
+      if (r.result && resultId && r.result !== resultId) continue;
       adding.current.add(r.id);
       void (async () => {
         const ok = (await attachToDeal(r.id, dealId)) || (await attachToDeal(r.id, dealId));
@@ -579,7 +591,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
         setUnadded((u) => (ok ? u.filter((x) => x !== r.id) : u.includes(r.id) ? u : [...u, r.id]));
       })();
     }
-  }, [dealId, pictureList, addRound]);
+  }, [dealId, pictureList, savedWith, resultId, addRound]);
 
   // The whole-house run. It lives as long as these views do, and stops with them: a run must not go on drawing (and
   // counting) pictures for a result that is no longer on the screen.
@@ -589,7 +601,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
       draw: (r) => {
         const m = runRooms.current.get(r.id);
         // A room whose last answer was lost is looked for, never drawn, by the run.
-        return m && m.planLook ? draw(m, m.planLook.id, r.look ? "only" : false) : Promise.resolve({ ok: false as const, message: "Your plan does no work this room's photo would show." });
+        return m && m.planLook ? draw(m, m.planLook.id, r.look ? "only" : false, r.look ? (lostAt.current[r.id] ?? null) : null) : Promise.resolve({ ok: false as const, message: "Your plan does no work this room's photo would show." });
       },
       onChange: setRun,
     });
@@ -827,7 +839,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
               onDraw={(next) => void draw(m, next)}
               onRetry={() => {
                 const n = notes[m.id];
-                if (n) void draw(m, n.tab, n.lost === true ? "first" : false);
+                if (n) void draw(m, n.tab, n.lost === true ? "first" : false, n.sentAt ?? null);
               }}
               onUse={a ? (look) => look.choices && a.applyScope(look.choices) : null}
               onPictureError={(pictureId) => pictureError(m, pictureId)}

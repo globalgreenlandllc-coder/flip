@@ -97,6 +97,8 @@ export interface ResultViewProps {
     allowance: PictureAllowance | null;
     /** Told each time the month's count moves here, so the page's next result opens on the count as it stands (not as it stood when the page loaded). */
     onAllowance?: (a: PictureAllowance) => void;
+    /** The analysis result these pictures are of (lib/pictures/result-id.ts); null on a deal saved before results had one. */
+    resultId?: string | null;
   };
   back?: { href: string; label: string };
   /**
@@ -492,7 +494,7 @@ export function ResultView(p: ResultViewProps) {
       exportedAt: new Date(),
     });
   // A new result once saved: the deal it became, and the scenario it holds (null: the analysis' own numbers).
-  const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null } | null>(null);
+  const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null; pictures?: string[] } | null>(null);
   const pictureKit: PictureKit | undefined = p.pictures
     ? {
         enabled: p.pictures.enabled,
@@ -507,6 +509,9 @@ export function ResultView(p: ResultViewProps) {
         },
         // A saved deal (or this result once saved) keeps a new picture at once; before saving, Save keeps them.
         dealId: p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null),
+        resultId: p.pictures.resultId ?? null,
+        // The pictures the save took (those on the screen when it was pressed): the deal holds them already.
+        inDeal: savedAs?.pictures,
       }
     : undefined;
   const Title = p.titleAs ?? "h2";
@@ -554,7 +559,7 @@ export function ResultView(p: ResultViewProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <ExportControls build={buildExport} fileName={() => exportFileName(exportTitle, new Date())} />
-          {p.save?.kind === "new" && <SaveDealButton payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept })} />}
+          {p.save?.kind === "new" && <SaveDealButton payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept, pictures: pictureList.map((r) => r.id) })} />}
           {p.actions}
         </div>
       </div>

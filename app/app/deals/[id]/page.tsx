@@ -16,6 +16,7 @@ import { withSignatures } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 import { numbersOf } from "@/lib/numbers/store";
 import { MyNumbersProvider } from "@/components/numbers/use-my-numbers";
+import { isResultId } from "@/lib/pictures/result-id";
 
 /** The sources signed for the deal's owner; unsigned (its listing photos not shown) when the key cannot be had. */
 async function signedPhotoSources(userId: string, sources: PhotoSource[] | undefined): Promise<PhotoSource[] | undefined> {
@@ -41,7 +42,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   const untested = isUntestedProvider(deal.provider);
   const quick = !payload.assessment;
   // The rooms' AI pictures this deal keeps (shown without being made again), where there are rooms to show.
-  const pictures = quick ? undefined : { enabled: picturesSetUp(), list: cleanPictureRefs(payload.pictures), allowance: userId ? await pictureMonth(userId) : null };
+  const pictures = quick ? undefined : { enabled: picturesSetUp(), list: cleanPictureRefs(payload.pictures), allowance: userId ? await pictureMonth(userId) : null, resultId: isResultId(payload.resultId) ? payload.resultId : null };
   // Where its photos came from, with this person's signature on each listing photo so its rooms can show them.
   const photoSources = quick ? undefined : await signedPhotoSources(userId!, cleanPhotoSources(payload.photoSources));
   // The person's numbers now, so Deal Studio can offer them where the deal was worked out with others (no request).

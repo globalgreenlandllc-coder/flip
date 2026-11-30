@@ -26,6 +26,10 @@ export interface PictureKit {
   setAllowance(a: PictureAllowance): void;
   /** The saved deal new pictures are added to; null while the result is not saved (Save then keeps them). */
   dealId: string | null;
+  /** The analysis result these pictures are of: sent with each picture asked for, and kept with it. */
+  resultId?: string | null;
+  /** The pictures the save of this result took with it: the deal holds them already. */
+  inDeal?: string[];
 }
 
 export const pictureFile = (id: string, file: "after" | "source") => `/api/v1/pictures/${id}/${file}`;
@@ -106,6 +110,7 @@ export async function requestPicture(kit: PictureKit, job: DrawJob): Promise<Dra
   const body: Record<string, unknown> = { roomKind: job.kind, roomLabel: job.room, mode: job.mode, lines: job.mode === "renovate" ? job.lines : [] };
   const sentDealId = kit.dealId;
   if (sentDealId) body.dealId = sentDealId;
+  if (kit.resultId) body.result = kit.resultId;
   if (job.photo) {
     try {
       body.photo = await photoToSend(job.photo.url, job.photo.element);
@@ -143,14 +148,17 @@ export async function requestPicture(kit: PictureKit, job: DrawJob): Promise<Dra
 }
 
 /**
- * The person's pictures of these rooms and photos, their month, and how many of their pictures are being drawn right
+ * The person's pictures of these rooms and photos, of this result (or, made before pictures kept their result, made
+ * after `since`, when the lost request was sent), their month, and how many of their pictures are being drawn right
  * now (GET /api/v1/pictures; `drawing` null: not known): asked after a request whose answer never arrived, before the
  * same picture is drawn (and counted) again. Null: it could not be asked.
  */
-export async function recentPictures(rooms: string[], keys: string[]): Promise<{ pictures: PictureRef[]; allowance: PictureAllowance | null; drawing: number | null } | null> {
+export async function recentPictures(rooms: string[], keys: string[], result: string | null, since: string | null): Promise<{ pictures: PictureRef[]; allowance: PictureAllowance | null; drawing: number | null } | null> {
   const q = new URLSearchParams();
   for (const r of rooms) q.append("room", r);
   for (const k of keys) q.append("key", k);
+  if (result) q.set("result", result);
+  if (since) q.set("since", since);
   try {
     const res = await fetch(`/api/v1/pictures${q.size ? `?${q}` : ""}`, { cache: "no-store" });
     if (!res.ok) return null;
@@ -417,6 +425,8 @@ export interface PictureNote {
   again: boolean;
   /** No answer arrived: the picture may be there all the same, so "Try again" looks for it before it draws. */
   lost?: boolean;
+  /** When the lost request was sent (ISO): a picture made before pictures kept their result is it only if made after. */
+  sentAt?: string;
 }
 
 /** "a", "a and b", "a, b and c". */

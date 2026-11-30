@@ -1205,14 +1205,19 @@ when it is used up it says when it starts again, and the draw buttons are off). 
 in one line on the look it is about, with "Try again" where trying again can help (the server says which, `again`,
 and whether it is about the photo, `why`). A request whose answer never arrived says the truth, that the picture may
 have been drawn and counted, and "Try again" first reads the person's pictures of that room and photo, as far back as
-an unsaved result's are kept (`GET /api/v1/pictures`): the picture is shown if it is there, and if one of the
-person's pictures is still being drawn (a "started" run of the last 70 seconds) the screen waits for it instead of
-drawing it twice. With none of the month left the button stays on as "Look for it". The whole-house run looks for such
-a room's picture before it draws anything new, and never draws it. A picture whose image fails to load (in the
+an unsaved result's are kept (`GET /api/v1/pictures`): the picture is shown if it is there, and while any of the
+person's pictures is being drawn (a "started" run of the last 70 seconds; nothing is taken off for the screen's own
+requests, which may still be uploading or unanswered) the screen waits instead of drawing it twice. Each analysis
+result has its own id (`lib/pictures/result-id.ts`): the analysis returns it, every picture asked for on it keeps it,
+and a saved deal keeps it, so a lost picture is looked for only among that result's pictures (another house's kitchen
+from the same "upload:1" is never it; one made before pictures kept a result only if made after the lost request was
+sent), and a picture of another result is never added to a deal. With none of the month left the button stays on as
+"Look for it", and if the month has some after all it says what drawing would use before it draws. The whole-house
+run looks for such rooms' pictures first, finishes every look before it draws anything new, and never draws them. A picture whose image fails to load (in the
 viewer, the side-by-side or a tile) is asked about: gone only if its file answers 404 (a storage read error is a 503,
 never a 404); otherwise it is kept, tried again twice, then "Load it again", and never offered to be drawn again. Once
-a result is saved, every picture on the screen the deal does not hold yet is added to it (`PUT /api/v1/pictures`;
-one already there is left as it is): one that landed while the save was being answered, or after. One that could not
+a result is saved, every picture on the screen the save did not take is added to it (`PUT /api/v1/pictures`): one
+that landed while the save was being answered, or after. One that could not
 be added after two tries says so, with "Add it". Adding a picture to a deal, and saving a scenario, write the payload
 only if it is still what was read (compared by its md5, `lib/api/deal-payload.ts`), so two at once lose nothing.
 Looking up and adding pictures are capped at 120 a minute per person. Everything else a

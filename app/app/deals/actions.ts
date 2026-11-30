@@ -34,6 +34,7 @@ async function listOfPlan(plan: RenovationPlan | null | undefined): Promise<Pric
   }
 }
 import { cleanPictureRefs } from "@/lib/api/pictures";
+import { isResultId } from "@/lib/pictures/result-id";
 import { changePayload } from "@/lib/api/deal-payload";
 import { dealPayloadStore, deletePicturesOf } from "@/lib/pictures/deal-pictures";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
@@ -130,18 +131,23 @@ export async function saveDeal(payload: DealPayload, scenario?: unknown): Promis
   // Where the photos came from: addresses only, and only those an analysis of this person's read (the signature the
   // server gave them checks out), the signatures dropped. Anything else the browser put there keeps its place, empty.
   const photoSources = await keptPhotoSources(userId, rest.photoSources);
-  const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, seal: _seal, ...noPictures } = rest;
+  const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, seal: _seal, resultId: _result, ...noPictures } = rest;
   void _seal;
   void _sent;
   void _sources;
   void _report;
   void _noSales;
   void _ownResale;
+  void _result;
   // A result with no sold prices keeps its base as read here (held to its shape) and the resale value, never a report.
   const core: Pick<DealPayload, "report" | "noSales" | "ownResale"> = worked.own
     ? { noSales: { why: worked.own.why ? { code: String(payload.noSales?.why?.code ?? "").slice(0, 40), message: worked.own.why } : null, base: worked.own.base }, ...(worked.own.resale !== null ? { ownResale: worked.own.resale } : {}) }
     : { report };
-  const base: DealPayload = { ...noPictures, ...core, provider, ...(pictures.length ? { pictures } : {}), ...(photoSources ? { photoSources } : {}) };
+  // The result's id is kept only when it reads as one (lib/pictures/result-id.ts); a picture of another result is not
+  // kept with the deal.
+  const resultId = isResultId(rest.resultId) ? rest.resultId : undefined;
+  const ofResult = resultId ? pictures.filter((p) => !p.result || p.result === resultId) : pictures;
+  const base: DealPayload = { ...noPictures, ...core, provider, ...(ofResult.length ? { pictures: ofResult } : {}), ...(photoSources ? { photoSources } : {}), ...(resultId ? { resultId } : {}) };
   let toStore: DealPayload = base;
   // A scenario needs a deal to be a scenario of: one with no resale value yet has none.
   if (scenario !== undefined && scenario !== null && !waiting) {

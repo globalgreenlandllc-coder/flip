@@ -44,6 +44,7 @@ import type { PhotoFrom } from "../pictures/listing-photo";
 import { admitPicture, allowanceOf, pictureAllowance, type PictureAllowance, type PictureKind, type PictureLimits, type PictureStore } from "../usage/pictures";
 import type { PayloadChange } from "./deal-payload";
 import { KEEP_UNSAVED_DAYS, STILL_DRAWING_SECONDS } from "../pictures/keep";
+import { RESULT_ID, isResultId } from "../pictures/result-id";
 
 /** What a deal keeps about each of its pictures (in its payload JSON: no schema change). */
 export interface PictureRef {
@@ -64,6 +65,8 @@ export interface PictureRef {
    * the same work on another photo of the room is another picture. Absent: before 2026-11-29, matched to any photo.
    */
   photoKey?: string;
+  /** The analysis result it was asked for on (lib/pictures/result-id.ts). Absent: made before 2026-11-30. */
+  result?: string;
 }
 
 /** A photo's key as a picture keeps it (see PictureRef.photoKey). */
@@ -87,6 +90,8 @@ const RequestSchema = z.strictObject({
   photoFrom: z.enum(["own", "listing", "link"]).optional(),
   photoKey: z.string().regex(PHOTO_KEY).optional(),
   dealId: z.string().min(1).max(100).optional(),
+  /** The result it is asked for on: kept with the picture, so it is looked for, and added to a deal, only within it. */
+  result: z.string().regex(RESULT_ID).optional(),
 });
 
 export const PictureRefSchema = z.strictObject({
@@ -99,6 +104,7 @@ export const PictureRefSchema = z.strictObject({
   madeAt: z.string().max(40),
   photo: z.enum(["own", "listing", "link"]).optional(),
   photoKey: z.string().regex(PHOTO_KEY).optional(),
+  result: z.string().regex(RESULT_ID).optional(),
 });
 
 /** The refs a deal may keep: those that read as refs, at most 60. Anything else is dropped, not stored. */
@@ -117,16 +123,18 @@ const MAX_PAYLOAD_CHARS = 900_000;
 
 /**
  * A picture added to a deal's payload text (its `pictures`, the last 60 kept); the text itself when the picture is
- * already there. The change lib/api/deal-payload.ts applies, so two pictures landing at once are both kept.
+ * already there. The change lib/api/deal-payload.ts applies, so two pictures landing at once are both kept. A picture
+ * of another analysis result than the deal's is never added (another house's kitchen drawn from its "upload:1").
  */
 export function withPicture(text: string, ref: PictureRef): PayloadChange {
-  let payload: { pictures?: unknown };
+  let payload: { pictures?: unknown; resultId?: unknown };
   try {
-    payload = JSON.parse(text) as { pictures?: unknown };
+    payload = JSON.parse(text) as { pictures?: unknown; resultId?: unknown };
   } catch {
     return { ok: false, why: "unreadable" };
   }
   if (payload === null || typeof payload !== "object") return { ok: false, why: "unreadable" };
+  if (isResultId(payload.resultId) && ref.result && ref.result !== payload.resultId) return { ok: false, why: "another result" };
   const have = cleanPictureRefs(payload.pictures);
   if (have.some((r) => r.id === ref.id)) return { ok: true, next: text };
   const next = JSON.stringify({ ...payload, pictures: cleanPictureRefs([...have, ref].slice(-MAX_PICTURES_PER_DEAL)) });
@@ -238,7 +246,7 @@ export function createPictureHandler(deps: PictureDeps) {
     }
 
     const id = randomUUID();
-    const ref: PictureRef = { id, room: input.roomLabel, kind: input.roomKind, mode: input.mode, signature: pictureSignature(input.mode, lines), work: workWords(input.mode, lines), madeAt: now.toISOString(), ...(input.photoFrom && input.photoFrom !== "own" ? { photo: input.photoFrom } : {}), ...(input.photoKey ? { photoKey: input.photoKey } : {}) };
+    const ref: PictureRef = { id, room: input.roomLabel, kind: input.roomKind, mode: input.mode, signature: pictureSignature(input.mode, lines), work: workWords(input.mode, lines), madeAt: now.toISOString(), ...(input.photoFrom && input.photoFrom !== "own" ? { photo: input.photoFrom } : {}), ...(input.photoKey ? { photoKey: input.photoKey } : {}), ...(input.result ? { result: input.result } : {}) };
     try {
       await storage.put(pictureKey(userId, id, "source"), photo, "image/jpeg");
       await storage.put(pictureKey(userId, id, "after"), finished.jpeg, "image/jpeg");
@@ -347,13 +355,18 @@ const RECENT_READ_MAX = 60;
 const RECENT_MAX = 30;
 /** At most this many rooms and photos named in one look-up. */
 const RECENT_NAMES_MAX = 20;
+/** The screen's clock and the server's may differ: a picture without a result counts as "after the request" this much early. */
+const CLOCK_ALLOWANCE_MS = 120_000;
 
 /**
- * GET /api/v1/pictures[?room=<label>…][&key=<photo key>…]: the person's own pictures (newest first) of the rooms and
- * photos named (any, when none is), made as far back as an unsaved result's pictures are kept (7 days: a laptop that
- * slept through the answer still finds its picture), and where their month stands, and `drawing`: how many of their
- * pictures were asked for in the last STILL_DRAWING_SECONDS and are not finished, so are still being drawn (null when
- * that cannot be read). Nothing is drawn and nothing is counted toward the month. The times are the server's.
+ * GET /api/v1/pictures?result=<result id>&since=<when the lost request was sent>[&room=<label>…][&key=<photo key>…]:
+ * the person's own pictures (newest first) of the rooms and photos named (any, when none is), made as far back as an
+ * unsaved result's pictures are kept (7 days: a laptop that slept through the answer still finds its picture), of
+ * that analysis result only: a picture that keeps another result is never answered, and one made before pictures
+ * kept their result only when it was made after `since` (two minutes' allowance for the clocks). With neither, none.
+ * Also where their month stands, and `drawing`: how many of their pictures were asked for in the last
+ * STILL_DRAWING_SECONDS and are not finished, so are still being drawn (null when that cannot be read). Nothing is
+ * drawn and nothing is counted toward the month.
  */
 export function createPictureRecentHandler(deps: PictureRecentDeps) {
   return async function GET(req?: Request): Promise<Response> {
@@ -367,6 +380,9 @@ export function createPictureRecentHandler(deps: PictureRecentDeps) {
     const params = req ? new URL(req.url).searchParams : new URLSearchParams();
     const rooms = params.getAll("room").slice(0, RECENT_NAMES_MAX);
     const keys = params.getAll("key").slice(0, RECENT_NAMES_MAX);
+    const result = params.get("result");
+    const sinceMs = Date.parse(params.get("since") ?? "");
+    const ofThisResult = (ref: PictureRef) => (ref.result ? isResultId(result) && ref.result === result : Number.isFinite(sinceMs) && Date.parse(ref.madeAt) >= sinceMs - CLOCK_ALLOWANCE_MS);
     const since = now.getTime() - KEEP_UNSAVED_DAYS * 86_400_000;
     const pictures: PictureRef[] = [];
     try {
@@ -377,6 +393,7 @@ export function createPictureRecentHandler(deps: PictureRecentDeps) {
         if (!ref || f.key !== pictureKey(userId, ref.id, "meta")) continue;
         if (rooms.length > 0 && !rooms.includes(ref.room)) continue;
         if (keys.length > 0 && !(ref.photoKey && keys.includes(ref.photoKey))) continue;
+        if (!ofThisResult(ref)) continue;
         pictures.push(ref);
         if (pictures.length >= RECENT_MAX) break;
       }

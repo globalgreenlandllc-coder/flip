@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, rehabFromCondition, withGate } from "@/lib/engine";
 import { scopeCost } from "@/lib/engine/advisor";
 import { crewOf, dealTermsFor, type HouseFacts, type PersonNumbers } from "@/lib/numbers/terms";
@@ -487,7 +488,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       outcome.status = "ok";
       const warning = [data.fallback?.message, NO_SALES_NOTE.analysis].filter(Boolean).join(" ");
       const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
-      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage });
+      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage, resultId: randomUUID() });
     }
 
     const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
@@ -544,11 +545,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // A demo (no data provider on this deployment) says it is one; a real result says what it is not yet.
     const warning = demo ? DEMO_WARNING.analysis : UNTESTED_WARNING.analysis;
     const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
+    // resultId: this result's own id, which its AI pictures keep (lib/pictures/result-id.ts).
     // A result on real sold prices is sealed for this person (lib/api/result-seal.ts): a GO is stored only where the
     // seal checks out when it is saved. Without the key the result goes unsealed, and is stored no higher than CHECK
     // THE COMPS: the analysis is not failed for it.
     const seal = demo ? undefined : await sealed(report, userId);
-    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}) });
+    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), resultId: randomUUID() });
   }
 
   return async function POST(req: Request): Promise<Response> {

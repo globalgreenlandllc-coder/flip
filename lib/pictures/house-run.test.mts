@@ -106,6 +106,26 @@ test("house run: the pictures only looked for go first, are never drawn, use non
   assert.deepEqual(looking, ["lost"]);
 });
 
+test("house run: nothing is drawn until every picture only looked for is done, even with a slot free beside a slow look", async () => {
+  const events: string[] = [];
+  const run = createHouseRun({
+    draw: async (r) => {
+      events.push(`start ${r.id}`);
+      // The lost picture is still on its way: its look waits for it, a long while.
+      await tick(r.look ? 25 : 2);
+      events.push(`end ${r.id}`);
+      return { ok: true };
+    },
+  });
+  assert.equal(run.start([{ id: "lost", label: "Lost", look: true }, { id: "room-1", label: "Room 1" }, { id: "room-2", label: "Room 2" }], 10), true);
+  await tick(5);
+  assert.deepEqual(events, ["start lost"], "the second slot stays free while the look runs: a draw in the air would be counted as being drawn, or finish unseen");
+  await whenDone(run.state);
+  assert.deepEqual(events.slice(0, 2), ["start lost", "end lost"]);
+  assert.deepEqual(events.slice(2).filter((e) => e.startsWith("start")), ["start room-1", "start room-2"], "then the draws, two at a time");
+  assert.ok(run.state().jobs.every((j) => j.state === "done"));
+});
+
 test("house run: one after another, never more than two at a time, in the list's order", async () => {
   const d = slowDraw();
   const seen: HouseRunState[] = [];

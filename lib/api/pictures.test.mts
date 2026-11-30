@@ -335,14 +335,18 @@ test("a picture's file: not there is 404, could not be read just now is 503 — 
   assert.equal(broken.headers.get("cache-control"), "no-store");
 });
 
-test("the person's pictures, looked up: their own, of the rooms and photos named, as far back as unsaved ones are kept; nothing drawn or counted", async () => {
+const RESULT_1 = "11111111-1111-4111-8111-111111111111";
+const RESULT_2 = "22222222-2222-4222-8222-222222222222";
+
+test("the person's pictures, looked up: their own, of this result, of the rooms and photos named, as far back as unsaved ones are kept; nothing drawn or counted", async () => {
   const t = setup();
-  const made = ((await (await t.handler(post(kitchen({ photoKey: "upload:0" })))).json()) as { picture: PictureRef }).picture;
-  const bath = ((await (await t.handler(post({ ...kitchen({ photoKey: "upload:1" }), roomKind: "bathroom", roomLabel: "Hall bath", lines: [{ key: "baths", work: "refresh" }] }))).json()) as { picture: PictureRef }).picture;
+  const made = ((await (await t.handler(post(kitchen({ photoKey: "upload:0", result: RESULT_1 })))).json()) as { picture: PictureRef }).picture;
+  assert.equal(made.result, RESULT_1, "the picture keeps the result it was asked for on");
+  const bath = ((await (await t.handler(post({ ...kitchen({ photoKey: "upload:1", result: RESULT_1 }), roomKind: "bathroom", roomLabel: "Hall bath", lines: [{ key: "baths", work: "refresh" }] }))).json()) as { picture: PictureRef }).picture;
   const recent = (user: string | null, query = "", now = new Date()) =>
     createPictureRecentHandler({ userId: async () => user, now: () => now, storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS })(new Request(`http://x/api/v1/pictures${query}`));
   const ids = async (res: Response) => ((await res.json()) as { pictures: PictureRef[] }).pictures.map((p) => p.id).sort();
-  const mine = await recent("user_a");
+  const mine = await recent("user_a", `?result=${RESULT_1}`);
   const body = (await mine.json()) as { pictures: (PictureRef & { model?: string; gains?: unknown })[]; allowance: { picture: { used: number; limit: number } }; drawing: number };
   assert.equal(mine.status, 200);
   assert.deepEqual(body.pictures.map((p) => p.id).sort(), [made.id, bath.id].sort());
@@ -350,14 +354,35 @@ test("the person's pictures, looked up: their own, of the rooms and photos named
   assert.equal(body.drawing, 0, "nothing of theirs is being drawn");
   assert.equal(t.calls.length, 2, "asking drew nothing");
   assert.equal(t.usage.runs.length, 2, "…and counted nothing");
-  assert.deepEqual(await ids(await recent("user_a", "?room=Kitchen")), [made.id], "only the rooms named");
-  assert.deepEqual(await ids(await recent("user_a", "?room=Kitchen&room=Hall%20bath&key=upload%3A1")), [bath.id], "…and only the photos named");
-  assert.deepEqual(await ids(await recent("user_a", "?key=upload%3A9")), [], "another photo of the room is not this picture");
-  assert.deepEqual(await ids(await recent("user_b")), [], "another person sees none of them");
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&room=Kitchen`)), [made.id], "only the rooms named");
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&room=Kitchen&room=Hall%20bath&key=upload%3A1`)), [bath.id], "…and only the photos named");
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&key=upload%3A9`)), [], "another photo of the room is not this picture");
+  assert.deepEqual(await ids(await recent("user_a")), [], "with neither a result nor a time, none");
+  assert.deepEqual(await ids(await recent("user_b", `?result=${RESULT_1}`)), [], "another person sees none of them");
   assert.equal((await recent(null)).status, 401);
   // A laptop that slept through the answer finds its picture the next day; after a week (by the files' own times) it is gone from the look-up, as from the store.
-  assert.deepEqual(await ids(await recent("user_a", "?room=Kitchen", new Date(Date.now() + 26 * 3_600_000))), [made.id]);
-  assert.deepEqual(await ids(await recent("user_a", "", new Date(Date.now() + (KEEP_UNSAVED_DAYS * 24 + 1) * 3_600_000))), []);
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}&room=Kitchen`, new Date(Date.now() + 26 * 3_600_000))), [made.id]);
+  assert.deepEqual(await ids(await recent("user_a", `?result=${RESULT_1}`, new Date(Date.now() + (KEEP_UNSAVED_DAYS * 24 + 1) * 3_600_000))), []);
+});
+
+test("another house: its kitchen from the same \"upload:1\" is never answered to this result, nor added to this result's deal", async () => {
+  const t = setup();
+  // House 1's kitchen, Monday; house 2 is another analysis of the person's, its photos numbered the same.
+  const house1 = ((await (await t.handler(post(kitchen({ photoKey: "upload:1", result: RESULT_1 })))).json()) as { picture: PictureRef }).picture;
+  const recent = (query: string) => createPictureRecentHandler({ userId: async () => "user_a", now: () => new Date(), storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS })(new Request(`http://x/api/v1/pictures${query}`));
+  const found = (await (await recent(`?result=${RESULT_2}&room=Kitchen&key=upload%3A1&since=${encodeURIComponent(new Date(Date.now() - 60_000).toISOString())}`)).json()) as { pictures: PictureRef[] };
+  assert.deepEqual(found.pictures, [], "house 2's lost kitchen does not find house 1's");
+  assert.deepEqual(withPicture(JSON.stringify({ report: {}, resultId: RESULT_2 }), house1), { ok: false, why: "another result" }, "nor can it be added to house 2's deal");
+  assert.equal(withPicture(JSON.stringify({ report: {}, resultId: RESULT_1 }), house1).ok, true, "to its own result's deal it can");
+  assert.equal(withPicture(JSON.stringify({ report: {} }), house1).ok, true, "a deal saved before results had an id takes it as before");
+  // A picture made before pictures kept their result: answered only when made after the lost request was sent (two minutes' allowance for the clocks).
+  const legacy = ((await (await t.handler(post(kitchen({ photoKey: "upload:1" })))).json()) as { picture: PictureRef }).picture;
+  assert.equal(legacy.result, undefined);
+  const before = (await (await recent(`?result=${RESULT_2}&since=${encodeURIComponent(new Date(Date.parse(legacy.madeAt) + 10 * 60_000).toISOString())}`)).json()) as { pictures: PictureRef[] };
+  assert.deepEqual(before.pictures, [], "made ten minutes before the lost request: not it");
+  const after = (await (await recent(`?result=${RESULT_2}&since=${encodeURIComponent(new Date(Date.parse(legacy.madeAt) - 1000).toISOString())}`)).json()) as { pictures: PictureRef[] };
+  assert.deepEqual(after.pictures.map((p) => p.id), [legacy.id]);
+  assert.equal((await t.handler(post(kitchen({ result: "not-an-id" })))).status, 400, "a result that is not an id is turned away");
 });
 
 test("a picture still being drawn is said, so a screen that lost the answer waits for it instead of drawing it again", async () => {

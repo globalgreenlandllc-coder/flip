@@ -120,7 +120,7 @@ export interface HouseRun {
   /**
    * Start a run over these rooms. False, and nothing happens, when a run is already going or the list is empty.
    * `left`: the renovation pictures left this month; the run draws no more than that (null: not known). The rooms
-   * only looked for go first, before anything new is drawn, and use none of it.
+   * only looked for go first, and all of them are done before anything new is drawn; they use none of it.
    */
   start(rooms: RunRoom[], left: number | null): boolean;
   /** Start nothing more; the pictures being drawn finish. */
@@ -174,7 +174,10 @@ export function createHouseRun(opts: { draw(room: RunRoom): Promise<JobResult>; 
     };
     function pump() {
       while (!halted && inFlight < atOnce) {
-        const next = state.jobs.find((j) => j.state === "waiting");
+        // Every picture only looked for is found (or not) before anything new is drawn: a draw in the air is "being
+        // drawn" on the server and would keep a look waiting, or end it while its picture is still on its way.
+        const lookingYet = state.jobs.some((j) => j.look && (j.state === "waiting" || j.state === "drawing"));
+        const next = state.jobs.find((j) => j.look && j.state === "waiting") ?? (lookingYet ? undefined : state.jobs.find((j) => j.state === "waiting"));
         if (!next) break;
         inFlight++;
         patch(next.id, { state: "drawing" });
