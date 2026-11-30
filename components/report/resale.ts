@@ -7,6 +7,8 @@ import { money } from "@/components/ui/format";
  * "Resale value": it was worked out on the fully renovated value and keeps the numbers it was saved with.
  */
 export function resaleWords(deal: Report["deal"]): { label: string; note: string | null } {
+  // No sold prices could be had for the house: the resale is the value the person entered (lib/engine/own-resale.ts).
+  if (deal.resaleBasis === "own") return { label: "Your resale value", note: "The resale value you entered. RenoFlip found no sold prices for this house, so nothing here checks it" };
   // Deal Studio's advisor: a changed scope says where its resale comes from (2026-11-28).
   if (deal.resaleChoice === "estimate") return { label: "Resale for this scope · estimate", note: "Estimated for the scope chosen with placeholder rates for what each part adds; not measured from these sales" };
   if (deal.resaleChoice === "kept") return { label: "Resale kept", note: "Kept as it was when the scope changed; review it under Renovation budget" };
@@ -32,6 +34,7 @@ export function resaleWords(deal: Report["deal"]): { label: string; note: string
  * when its plan leaves part of the house below par (then the resale is under the fully renovated value).
  */
 export function resaleIsEstimate(deal: Report["deal"]): boolean {
+  if (deal.resaleBasis === "own") return false;
   return deal.resaleEstimated ?? (deal.resaleBasis === "after-plan" && deal.belowPar === "costs");
 }
 

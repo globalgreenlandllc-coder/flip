@@ -276,7 +276,7 @@ test("demo numbers are said first, real sold prices say the estimate is untested
   assert.equal(demo.at(-1), "An estimate, not advice.");
   assert.ok(!demo.some((s) => /accuracy-tested/.test(s)), "a demo is not called real sold prices");
   const real = dealSentences(lineOf(d, { untested: true }));
-  assert.equal(real.at(-2), "The sold prices are real, but the estimate built on them has not been accuracy-tested: check it before you offer.");
+  assert.equal(real.at(-2), "This is an estimate from real sold prices near the house, not yet accuracy-tested: check the comps before you offer.");
   assert.equal(real.at(-1), "An estimate, not advice.");
   assert.equal(dealSentences(lineOf(d)).at(-1), "An estimate, not advice.");
 });

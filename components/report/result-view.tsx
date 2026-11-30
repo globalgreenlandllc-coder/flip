@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -9,7 +9,7 @@ import type { ListingInfo } from "@/lib/listing/fetch-listing";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectSources } from "@/lib/listing/subject";
 import { VerdictPill } from "@/components/ui/verdict";
-import { DemoBanner, DemoTag, EstimateTag, UntestedBanner, UntestedTag } from "@/components/ui/demo";
+import { DemoBanner, DemoTag, EstMark, NoSalesNote, RealNote } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { StandingChip, TONE, lossText } from "@/components/ui/tone";
 import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
@@ -21,6 +21,8 @@ import { AssessmentView, ListingCard } from "./assessment-view";
 import { OlderCopyNote } from "./older-copy";
 import { OfferLab, SaveScenarioButton, useStudio, type Studio } from "./studio";
 import { DealLine, type LineJump } from "./deal-line";
+import { CompsSummary, OwnResaleCard, SectionBar, type SectionKey } from "./comps-summary";
+import { needsResale } from "@/lib/engine/own-resale";
 import { AdvisorPanel, CompsForPlan } from "./advisor";
 import { RoomViews } from "./room-views";
 import type { PictureKit } from "./room-pictures";
@@ -89,6 +91,13 @@ export interface ResultViewProps {
    */
   pictures?: { enabled: boolean; list: PictureRef[]; allowance: PictureAllowance | null };
   back?: { href: string; label: string };
+  /**
+   * No sold prices are behind this result (2026-11-30, lib/engine/own-resale.ts): the report is worked on the resale
+   * value the person entered, or (`resale` null) holds no value yet. `why`: the provider's reason, when a house was
+   * looked up. `quick`: Quick numbers on the person's own figures. `set`: a new value was entered; `dealId` is the deal
+   * this result was saved as on this screen, when it was.
+   */
+  own?: { resale: number | null; why?: string; quick?: boolean; set: (value: number, dealId: string | null) => void; saving?: { status: "idle" | "saving" | "saved" | "error"; message?: string } };
 }
 
 type TabKey = "overview" | "plan" | "comps" | "risk";
@@ -200,10 +209,23 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
 function VerdictCard({ report, analysed, studio, onReset, demo, untested, targetSet, priceKind, go }: { report: Report; analysed: Report["deal"]; studio: Studio; onReset: () => void; demo: boolean; untested: boolean; targetSet: boolean; priceKind: "asking" | "entered"; go: (to: LineJump) => void }) {
   const { deal } = report;
   const { changed, editable } = studio;
-  const label = demo ? "Demo numbers" : untested ? "Real sold prices · untested estimate" : "Estimate";
+  const own = deal.resaleBasis === "own";
+  const label = demo ? "Demo numbers" : untested ? "An estimate from real sold prices, not yet accuracy-tested" : own ? "Worked on your resale value" : "Estimate";
   const resale = resaleWords(deal);
+  // No sold prices, and no resale value entered yet: the price and the work, and no decision (there is none to make).
+  if (needsResale(deal)) {
+    return (
+      <div className="scroll-mt-36 rounded-[14px] border border-ink-200 bg-white p-5 outline-none sm:p-7" data-verdict-card data-verdict-pending tabIndex={-1}>
+        <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500" data-card-eyebrow>The deal so far</p>
+        <p className="mt-2 text-[22px] font-bold leading-snug tracking-[-0.035em] text-ink-950 sm:text-[26px]" data-decision-heading>
+          What to offer needs your resale value.
+        </p>
+        <DealLine deal={deal} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
+      </div>
+    );
+  }
   return (
-    <div className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-7" data-verdict-card>
+    <div className="scroll-mt-36 rounded-[14px] border border-ink-200 bg-white p-5 outline-none sm:p-7" data-verdict-card tabIndex={-1}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500" data-card-eyebrow>{changed ? "Your scenario" : "Your purchase decision"}</p>
@@ -222,14 +244,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
             <Icon name="info" className="h-4 w-4 text-ink-500" />
             Downside profit (resale 10% lower, the work 20% higher)
             {/* It rests on the same resale as the offer and the profit: it carries their marks. */}
-            {demo ? (
-              <DemoTag />
-            ) : (
-              <>
-                {resaleIsEstimate(deal) && <EstimateTag />}
-                {untested && <UntestedTag />}
-              </>
-            )}
+            {demo ? <DemoTag /> : untested ? <EstMark /> : null}
           </dt>
           <dd className={`tabular font-bold ${lossText(deal.worstCaseProfit)}`}>{money(deal.worstCaseProfit)}</dd>
         </div>
@@ -271,7 +286,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
               </button>
             </>
           ) : (
-            <span className="text-ink-500">The analysis&apos; own numbers. Change the price, the timeline, the assumptions or the renovation below to work the deal again.</span>
+            <span className="text-ink-500">{own ? "Worked on your resale value. Change the price, the timeline, the assumptions or the renovation below to work the deal again." : "The analysis' own numbers. Change the price, the timeline, the assumptions or the renovation below to work the deal again."}</span>
           )}
         </div>
       )}
@@ -282,7 +297,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
 /** Four tabs in the design's style; the keyboard's arrow keys move between them. */
 function Tabs({ id, tabs, active, onChange }: { id: string; tabs: { key: TabKey; label: string; count?: number }[]; active: TabKey; onChange: (key: TabKey) => void }) {
   return (
-    <div role="tablist" aria-label="Parts of the analysis" className="flex scroll-mt-24 gap-7 overflow-x-auto border-b border-ink-200">
+    <div role="tablist" aria-label="Parts of the analysis" className="flex scroll-mt-36 gap-7 overflow-x-auto border-b border-ink-200">
       {tabs.map((t, i) => (
         <button
           key={t.key}
@@ -322,13 +337,19 @@ export function ResultView(p: ResultViewProps) {
   // An old deal's stored sentences in today's words, so one card never says a negative offer beside "no price works"
   // (lib/engine/deal.ts inTodaysWords: display only, the figures and the stored row stay as they are).
   const report = useMemo(() => inTodaysWords(p.report), [p.report]);
+  // No sold prices: the result is worked on the person's own resale value, or (pending) has none yet.
+  const own = p.own ?? null;
+  const pending = needsResale(report.deal);
   // Deal Studio: the deal worked again in the browser as the person changes the price, the timeline, the assumptions
   // or (where the result has a plan) the renovation scope.
   const studio = useStudio(report, demo, p.scenario, p.plan);
   // Where there is a renovation advisor, it is the first tab and opens first, as in the design (the scope is the core
   // of the deal); otherwise the full deal math.
-  const [tab, setTab] = useState<TabKey>(studio.advisor ? "plan" : "overview");
+  const [tab, setTab] = useState<TabKey>(studio.advisor || pending ? "plan" : "overview");
   const tabsId = useId();
+  // The part of the result the page is at, for the bar that stays in view (components/report/comps-summary.tsx
+  // SectionBar): the deal, the rooms, or the tab that is open once the tabs are reached.
+  const [section, setSection] = useState<SectionKey>("deal");
   const panel = (key: TabKey) => ({ id: `${tabsId}-${key}-panel`, role: "tabpanel", "aria-labelledby": `${tabsId}-${key}`, tabIndex: 0, hidden: tab !== key, "data-panel": key });
   const shown = studio.shown;
   // What the analysed price is: the listing's asking price, or (Quick numbers, which passes priceWhat) one typed.
@@ -354,7 +375,16 @@ export function ResultView(p: ResultViewProps) {
         field?.focus({ preventScroll: true });
         return;
       }
+      // The person's own resale value (no sold prices): the field it is entered in, right under the deal.
+      if (to === "resale") {
+        const field = document.getElementById("own-resale");
+        const card = field?.closest("[data-own-resale]");
+        land(card, card, "center");
+        field?.focus({ preventScroll: true });
+        return;
+      }
       setTab(to);
+      setSection(to);
       // After the tab's panel is shown: the tabs come to the top of the screen, the panel under them takes the ring.
       requestAnimationFrame(() => {
         const tabButton = document.getElementById(`${tabsId}-${to}`);
@@ -364,6 +394,48 @@ export function ResultView(p: ResultViewProps) {
     },
     [tabsId],
   );
+  // The bar's jumps: the four tabs go through `go` (the one tab system); the deal and the rooms are parts of the page.
+  const goSection = useCallback(
+    (key: SectionKey) => {
+      if (key === "deal" || key === "rooms") {
+        const el = document.querySelector<HTMLElement>(key === "deal" ? "[data-verdict-card]" : "[data-renovation-section]");
+        el?.scrollIntoView({ block: "start" });
+        el?.focus({ preventScroll: true });
+        setSection(key);
+        return;
+      }
+      go(key);
+    },
+    [go],
+  );
+  // The current part follows the scrolling: the last of the deal, the rooms and the tabs whose top has passed under the
+  // bar. (Read on scroll, throttled to a frame: three boxes, no observer to keep in step with the tabs.)
+  useEffect(() => {
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      // A part is reached when its top has passed under the bar (the jumps stop a little under it: scroll-mt-36).
+      const line = 200;
+      const top = (sel: string) => document.querySelector(sel)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
+      const tabs = top(`[role="tablist"][aria-label="Parts of the analysis"]`);
+      const rooms = top("[data-renovation-section]");
+      // A short last panel cannot be scrolled up to the bar: at the bottom of the page the tabs are where the page is.
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      setSection((was) => {
+        const next: SectionKey = tabs <= line || (atBottom && tabs < window.innerHeight) ? tab : rooms <= line ? "rooms" : "deal";
+        return next === was ? was : next;
+      });
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(read);
+    };
+    read();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [tab]);
   // The rooms' AI pictures: those the deal keeps, and those made on this screen (kept with the deal when it is saved).
   const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
   const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(p.pictures?.allowance ?? null);
@@ -378,6 +450,7 @@ export function ResultView(p: ResultViewProps) {
       demo,
       demoKind: p.conditionFrom === "record" ? "quick" : "analysis",
       untested,
+      own: own ? { resale: own.resale, why: own.why, quick: own.quick } : null,
       analysisEstimate: studio.advisor ? studio.advisor.base.analysisEstimated : resaleIsEstimate(report.deal),
       assessment: p.assessment ?? null,
       plan: p.plan ?? null,
@@ -467,12 +540,31 @@ export function ResultView(p: ResultViewProps) {
         </div>
       </div>
 
-      {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : untested ? <UntestedBanner /> : null}
+      {/* The parts of the result, in view while the page scrolls (2026-11-30): the comps and the rest are one press away. */}
+      <SectionBar current={section} onGo={goSection} />
+
+      {/* What the numbers are, said once at the top. Made-up sales (a deployment with no data provider): DEMO. No sold
+          prices for this house: that, and why. Real sold prices: one line, with the comps a press away. */}
+      {demo ? (
+        <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} />
+      ) : own ? (
+        <NoSalesNote why={own.why} quick={own.quick} worked={!pending} />
+      ) : untested ? (
+        <RealNote onComps={() => go("comps")} plan={resaleIsEstimate(shown.deal)} />
+      ) : null}
       <OlderCopyNote listing={p.listing} priceUsed={report.deal.purchasePrice} canChangePrice={studio.editable} />
 
       <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={go} />
 
-      <OfferLab studio={studio} report={report} demo={demo} priceWhat={p.priceWhat ?? "What the listing asks"} />
+      {/* Right under the deal: the sold homes its resale rests on (the owner, 2026-11-30: "dont see comps that use to be
+          there"); where there are none, that, why, and the field for the person's own resale value. */}
+      {own ? (
+        <OwnResaleCard resale={own.resale} why={own.why} quick={own.quick} saving={own.saving} onSet={(value) => own.set(value, p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null))} />
+      ) : (
+        <CompsSummary report={report} data={p.data} demo={demo} onSeeAll={() => go("comps")} />
+      )}
+
+      {!pending && <OfferLab studio={studio} report={report} demo={demo} priceWhat={p.priceWhat ?? "What the listing asks"} />}
       <WithheldNote reasons={shown.deal.withheld} />
       {differs.map((f, i) => (
         <div key={i} className="flex gap-3 rounded-[14px] border border-[#f0dcb4] bg-[#fff8ea] p-4 text-sm leading-relaxed text-ink-900" data-record-differs>
@@ -481,7 +573,7 @@ export function ResultView(p: ResultViewProps) {
         </div>
       ))}
 
-      <section className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-7" data-renovation-section>
+      <section className="scroll-mt-36 rounded-[14px] border border-ink-200 bg-white p-5 outline-none sm:p-7" data-renovation-section tabIndex={-1}>
         <p className="kicker text-ink-500">See the renovation</p>
         <h3 className="mt-3 text-[24px] font-bold tracking-[-0.04em] text-ink-950">The numbers. And the house.</h3>
         {p.assessment && p.assessment.rooms.length > 0 ? (
@@ -512,10 +604,17 @@ export function ResultView(p: ResultViewProps) {
             {p.plan?.finishAdvice && <p className="mt-1.5 text-sm leading-relaxed text-ink-700">{p.plan.finishAdvice}</p>}
           </div>
         </div>
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-          <DealTable report={shown} demo={demo} />
-          <Sensitivity report={shown} demo={demo} />
-        </div>
+        {/* The costs, the profit and the stress test rest on the resale: without one there is no table to show. */}
+        {pending ? (
+          <p className="card p-5 text-sm leading-relaxed text-ink-700" data-math-needs-resale>
+            The full deal math (every cost, the profit and what happens if the resale drops or the work runs over) needs your resale value. Enter it at the top of the page.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+            <DealTable report={shown} demo={demo} />
+            <Sensitivity report={shown} demo={demo} />
+          </div>
+        )}
         {studio.changed && (
           <p className="text-sm text-ink-500" data-narrative-as-analyzed>
             The reasons below are the analysis&apos; own, at its price ({money(report.deal.purchasePrice)}) and its assumptions.
@@ -544,7 +643,11 @@ export function ResultView(p: ResultViewProps) {
         {studio.advisor && <AdvisorPanel studio={studio} report={report} demo={demo} untested={untested} />}
         {p.assessment && <AssessmentView assessment={p.assessment} />}
         {studio.advisor ? null : p.plan ? (
-          <PlanView plan={p.plan} demo={demo} untested={untested} />
+          <PlanView plan={p.plan} demo={demo} untested={untested} costOnly={!!own} />
+        ) : own?.quick ? (
+          <div className="card p-5 text-sm leading-relaxed text-ink-700" data-plan-none>
+            No photos were read for these numbers, so there is no room-by-room plan. The deal uses the renovation you entered plus a reserve for what photos cannot show: {money(shown.deal.rehabWithReserve)} in all.
+          </div>
         ) : (
           <div className="card p-5 text-sm leading-relaxed text-ink-700" data-plan-none>
             {rehabGiven ? (
@@ -564,17 +667,32 @@ export function ResultView(p: ResultViewProps) {
 
       <div {...panel("comps")} className="space-y-8">
         <h3 className="hidden text-xl font-bold text-ink-950 print:block">Resale and comparable sales</h3>
-        <div className="space-y-4">
-          <div>
-            <h3 className="text-[17px] font-bold tracking-tight text-ink-900">See what supports the resale.</h3>
-            <p className="mt-1 text-sm text-ink-500">The house as it was read, the value drawn from homes like it that sold, and every adjustment.</p>
+        {own ? (
+          <div className="space-y-4" data-comps-none>
+            <div>
+              <h3 className="text-[17px] font-bold tracking-tight text-ink-900">{own.quick ? "No sold homes were looked up for these numbers." : "There are no comparable sales for this house."}</h3>
+              <p className="mt-1 max-w-3xl text-sm leading-relaxed text-ink-700">
+                {own.quick ? "These are your own numbers: RenoFlip looked nothing up." : (own.why ?? "No sold prices could be found for it.")}{" "}
+                {pending ? "So there is no resale value yet: enter the one you expect at the top of the page." : `The deal is worked on your resale value, ${money(shown.deal.arv)}, and nothing here checks it.`} RenoFlip shows no made-up sales in their place.
+              </p>
+            </div>
+            {!own.quick && <SubjectLine subject={subject} sources={p.sources} conditionFrom={p.conditionFrom} demo={demo} record={undefined} noSales />}
           </div>
-          <SubjectLine subject={subject} sources={p.sources} conditionFrom={p.conditionFrom} demo={demo} record={p.data?.name} />
-          <ValueStats report={shown} demo={demo} untested={untested} analysed={studio.changed ? report.deal : undefined} />
-        </div>
-        {studio.advisor && <CompsForPlan studio={studio} report={report} demo={demo} untested={untested} />}
-        {p.data && <SourceBlock data={p.data} />}
-        <CompsTable report={report} demo={demo} />
+        ) : (
+          <>
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-[17px] font-bold tracking-tight text-ink-900">See what supports the resale.</h3>
+                <p className="mt-1 text-sm text-ink-500">The house as it was read, the value drawn from homes like it that sold, and every adjustment.</p>
+              </div>
+              <SubjectLine subject={subject} sources={p.sources} conditionFrom={p.conditionFrom} demo={demo} record={p.data?.name} />
+              <ValueStats report={shown} demo={demo} untested={untested} analysed={studio.changed ? report.deal : undefined} />
+            </div>
+            {studio.advisor && <CompsForPlan studio={studio} report={report} demo={demo} untested={untested} />}
+            {p.data && <SourceBlock data={p.data} />}
+            <CompsTable report={report} demo={demo} />
+          </>
+        )}
       </div>
 
       <div {...panel("risk")} className="space-y-5">
@@ -598,8 +716,8 @@ export function ResultView(p: ResultViewProps) {
           </div>
           <p className="text-sm text-ink-500 sm:max-w-sm" data-bar-note>
             {studio.advisor
-              ? `Your price, your scope, your timeline and assumptions, in one place. ${studio.advisor.state.resale.basis === "analysis" ? "The resale value stays the analysis'." : "The resale is the one set under Renovation budget."}`
-              : "Your price, your timeline, your assumptions, in one place. The resale value stays the analysis'."}
+              ? `Your price, your scope, your timeline and assumptions, in one place. ${own ? "The resale value is the one you entered." : studio.advisor.state.resale.basis === "analysis" ? "The resale value stays the analysis'." : "The resale is the one set under Renovation budget."}`
+              : `Your price, your timeline, your assumptions, in one place. ${own ? "The resale value is the one you entered." : "The resale value stays the analysis'."}`}
           </p>
           <div className="sm:ml-auto">
             {p.save?.kind === "saved" ? (

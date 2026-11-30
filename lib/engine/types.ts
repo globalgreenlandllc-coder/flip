@@ -240,8 +240,11 @@ export interface CostBelowTypical {
 
 /** Why a GO was withheld. */
 export interface GateReason {
-  /** RESALE_ABOVE_FULL: Deal Studio only, a resale the person typed above the fully renovated value. */
-  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL";
+  /**
+   * RESALE_ABOVE_FULL: Deal Studio only, a resale the person typed above the fully renovated value. OWN_RESALE: no sold
+   * prices could be had for the house, and the deal is worked on the resale value the person entered (own-resale.ts).
+   */
+  code: "AREA_UNTESTED" | "LOW_CONFIDENCE" | "RESALE_ABOVE_FULL" | "OWN_RESALE";
   /** What is open, in plain words. */
   message: string;
   /** What would clear it. */
@@ -285,9 +288,11 @@ export interface DealResult {
   /**
    * Which resale value `arv` is (2026-11-28): "after-plan" = what the planned renovation reaches (a full analysis);
    * "fully-renovated" = the comps' renovated value, the work taken as bringing the house up to them (Quick numbers).
+   * "own" (2026-11-30) = no sold prices could be had for the house, and `arv` is the resale value the person entered
+   * (lib/engine/own-resale.ts); until they enter one it is not a number, and nothing that rests on it is either.
    * Absent on deals saved before 2026-11-28: their `arv` is the fully renovated value.
    */
-  resaleBasis?: "after-plan" | "fully-renovated";
+  resaleBasis?: "after-plan" | "fully-renovated" | "own";
   /** The comps' fully renovated value, for comparison with `arv`. Absent on deals saved before 2026-11-28. */
   fullyRenovated?: number;
   /**

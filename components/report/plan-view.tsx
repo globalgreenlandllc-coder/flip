@@ -10,15 +10,28 @@ const ACTION_STYLE: Record<PlanItem["action"], string> = {
   skip: "bg-ink-100 text-ink-500",
 };
 
-export function PlanView({ plan, demo = false, untested = false }: { plan: RenovationPlan; demo?: boolean; untested?: boolean }) {
+/**
+ * `costOnly`: no sold prices could be had for the house (lib/engine/renovation.ts costOnlyPlan): the plan says what
+ * each part needs and what it costs, and has no value side. Nothing is said of what the house is worth as it is, what a
+ * line adds or what it nets, and nothing is "ranked by profit".
+ */
+export function PlanView({ plan, demo = false, untested = false, costOnly = false }: { plan: RenovationPlan; demo?: boolean; untested?: boolean; costOnly?: boolean }) {
   return (
-    <Block title="What to remodel, ranked by profit" demo={demo}>
-      <p className="mb-3 text-sm text-ink-700">
-        As-is about {money(plan.asIsValue)}. Renovation can add up to {money(plan.uplift)}
-        {Number.isFinite(plan.headroom) ? `, and the block will pay for about ${money(plan.headroom)} of it` : ""}.{" "}
-        <span className="font-medium text-ink-900">{plan.finishAdvice}</span>
-      </p>
-      <ScopeLadder plan={plan} />
+    <Block title={costOnly ? "What to remodel, and what it costs" : "What to remodel, ranked by profit"} demo={demo}>
+      {costOnly ? (
+        <p className="mb-3 text-sm text-ink-700" data-plan-cost-only>
+          What the photos show each part needs, priced. <span className="font-medium text-ink-900">{plan.finishAdvice}</span>
+        </p>
+      ) : (
+        <>
+          <p className="mb-3 text-sm text-ink-700">
+            As-is about {money(plan.asIsValue)}. Renovation can add up to {money(plan.uplift)}
+            {Number.isFinite(plan.headroom) ? `, and the block will pay for about ${money(plan.headroom)} of it` : ""}.{" "}
+            <span className="font-medium text-ink-900">{plan.finishAdvice}</span>
+          </p>
+          <ScopeLadder plan={plan} />
+        </>
+      )}
       <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-ink-100/60 text-left text-xs uppercase tracking-wide text-ink-500">
@@ -26,8 +39,8 @@ export function PlanView({ plan, demo = false, untested = false }: { plan: Renov
               <th className="px-3 py-2 font-medium">Action</th>
               <th className="px-3 py-2 font-medium">Item</th>
               <th className="px-3 py-2 text-right font-medium">Cost</th>
-              <th className="px-3 py-2 text-right font-medium">Adds</th>
-              <th className="px-3 py-2 text-right font-medium">Net</th>
+              {!costOnly && <th className="px-3 py-2 text-right font-medium">Adds</th>}
+              {!costOnly && <th className="px-3 py-2 text-right font-medium">Net</th>}
               <th className="px-3 py-2 font-medium">Why</th>
             </tr>
           </thead>
@@ -39,8 +52,8 @@ export function PlanView({ plan, demo = false, untested = false }: { plan: Renov
                 </td>
                 <td className="px-3 py-2 font-medium whitespace-nowrap">{i.label}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">{i.costLikely ? `${money(i.costLow)} – ${money(i.costHigh)}` : "—"}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{i.valueAdded ? money(i.valueAdded) : "—"}</td>
-                <td className={`px-3 py-2 text-right tabular-nums ${i.net < 0 ? "text-bad" : ""}`}>{i.costLikely || i.valueAdded ? money(i.net) : "—"}</td>
+                {!costOnly && <td className="px-3 py-2 text-right tabular-nums">{i.valueAdded ? money(i.valueAdded) : "—"}</td>}
+                {!costOnly && <td className={`px-3 py-2 text-right tabular-nums ${i.net < 0 ? "text-bad" : ""}`}>{i.costLikely || i.valueAdded ? money(i.net) : "—"}</td>}
                 <td className="px-3 py-2 text-ink-700">{i.reason}</td>
               </tr>
             ))}
@@ -49,8 +62,8 @@ export function PlanView({ plan, demo = false, untested = false }: { plan: Renov
             <tr className="border-t-2 border-ink-200 font-semibold">
               <td className="px-3 py-2" colSpan={2}>Total</td>
               <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">{money(plan.totals.costLow)} – {money(plan.totals.costHigh)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{money(plan.totals.valueAdded)}</td>
-              <td className={`px-3 py-2 text-right tabular-nums ${plan.totals.net < 0 ? "text-bad" : ""}`}>{money(plan.totals.net)}</td>
+              {!costOnly && <td className="px-3 py-2 text-right tabular-nums">{money(plan.totals.valueAdded)}</td>}
+              {!costOnly && <td className={`px-3 py-2 text-right tabular-nums ${plan.totals.net < 0 ? "text-bad" : ""}`}>{money(plan.totals.net)}</td>}
               <td />
             </tr>
           </tfoot>
@@ -60,6 +73,7 @@ export function PlanView({ plan, demo = false, untested = false }: { plan: Renov
         Costs are placeholder contractor rates for the Seattle area, not quotes for this house.
         {demo ? " What each item adds comes from the demo sales, so it is not real either." : ""}
         {untested ? " What each item adds follows the resale estimate above, which has not been accuracy-tested for this area." : ""}
+        {costOnly ? " No sold prices were found for this house, so nothing here says what an item adds to the resale." : ""}
       </p>
     </Block>
   );

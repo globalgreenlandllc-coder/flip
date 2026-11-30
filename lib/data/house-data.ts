@@ -12,10 +12,14 @@ import { SyntheticProvider } from "./synthetic-provider";
  *
  * With RentCast connected that is the real record at the listing's address
  * and real sales around it. Whenever those cannot be had for a house (no
- * address, no such record, the request budget used up, the service down) the
- * analysis still runs, on the demo's made-up data, and says in the first
- * line of its DEMO notice why. A result is never part real sales and part
- * made-up ones.
+ * address, no such record, the request budget used up, the service down)
+ * nothing is made up in their place (2026-11-30, the owner: "users will think
+ * its demo not real"): the house comes back with no sold homes at all
+ * (`noSales`), with the reason, and the analysis shows what is real (the
+ * photo reading, the renovation's cost) and asks the person for the resale
+ * value they expect (lib/engine/own-resale.ts). Until then such a house got
+ * the demo's made-up house and sales. Those are now only what a deployment
+ * with no data provider at all runs on (a demo, a developer's machine).
  *
  * How the sales are asked for. One request returns at most 500 records, and
  * which 500 is not said (asked for five miles around a house in Graham, the
@@ -55,12 +59,15 @@ import { SyntheticProvider } from "./synthetic-provider";
 
 export type FallbackCode = "no-address" | "not-found" | "not-matched" | "other-date" | "budget" | "your-share" | "unavailable" | "refused" | "not-a-house" | "no-size" | "no-prices";
 
-/** Why a house got the demo's data when real data is connected. */
+/** Why no sold prices could be had for a house although real data is connected. */
 export interface Fallback {
   code: FallbackCode;
-  /** One sentence for the person, said before the demo notice. */
+  /** One sentence for the person, said first on the result. */
   message: string;
 }
+
+/** What a result with no sold prices behind it is saved and shown as: not a demo (nothing in it is made up), not real sales. */
+export const NO_SALES_PROVIDER = "none";
 
 /** Where a real result's data came from: shown with the result and saved with a deal. */
 export interface DataSource {
@@ -104,10 +111,17 @@ export type RecordedFacts = Record<(typeof RECORDED_KEYS)[number], number | null
 export type FactOverrides = Partial<RecordedFacts>;
 
 export interface HouseData {
-  /** "rentcast", or "synthetic" for the demo. */
+  /** "rentcast"; "synthetic" for the demo (no data provider connected); "none" when one is connected and gave no sold prices for this house. */
   provider: string;
   demo: boolean;
-  /** Set when real data is connected and this house got the demo's all the same. */
+  /**
+   * Real data is connected and could not be had for this house: there are no sold homes, made up or real, and `facts`
+   * holds only what the listing, the caller and (where it was read) the public record say. `fallback` says why.
+   */
+  noSales?: boolean;
+  /** With `noSales`: false when nobody gave the living area (`facts.sqft` is then 0, and nothing may be priced from it). */
+  sizeKnown?: boolean;
+  /** Set with `noSales`: why. */
   fallback?: Fallback;
   recorded: RecordedFacts;
   /** The record with what the listing and the caller say laid over it: what the valuation uses. Its condition is a stand-in until the photos are read. */
@@ -178,10 +192,19 @@ const PRICED_SHARE = 0.1;
 class Unavailable extends Error {
   constructor(
     readonly code: FallbackCode,
-    readonly detail: { opensAt?: Date; propertyType?: string; answered?: string } = {},
+    readonly detail: { opensAt?: Date; propertyType?: string; answered?: string; known?: KnownRecord } = {},
   ) {
     super(code);
   }
+}
+
+/** What the house's own public record said, when it was read before the sold homes could not be: real, and kept. */
+interface KnownRecord {
+  id: string;
+  lat: number;
+  lng: number;
+  zip: string | null;
+  recorded: RecordedFacts;
 }
 
 const longDate = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
@@ -235,21 +258,37 @@ export interface HouseDataDeps {
   bookkeepingMs?: number;
 }
 
-/** The demo: one made-up house among made-up sales (synthetic-provider.ts). */
+/** The demo: one made-up house among made-up sales (synthetic-provider.ts). Only where no data provider is connected. */
 const synthetic = new SyntheticProvider();
 
-async function demoHouse(ask: HouseAsk, fallback?: Fallback): Promise<HouseData> {
+async function demoHouse(ask: HouseAsk): Promise<HouseData> {
   const record = (await synthetic.lookup())!;
   const { sqft, lotSqft, beds, baths, yearBuilt, garage } = record;
   const recorded: RecordedFacts = { sqft, lotSqft, beds, baths, yearBuilt, garage };
   const facts: PropertyFacts = { ...record, ...overlay(recorded, ask.overrides), sqft: typeof ask.overrides.sqft === "number" ? ask.overrides.sqft : sqft };
-  return { provider: "synthetic", demo: true, fallback, recorded, facts, sales: await synthetic.salesNear(facts, 2.5, 18, ask.asOf), config: DEFAULT_MARKET_CONFIG, tiers: RELAXATION_TIERS };
+  return { provider: "synthetic", demo: true, recorded, facts, sales: await synthetic.salesNear(facts, 2.5, 18, ask.asOf), config: DEFAULT_MARKET_CONFIG, tiers: RELAXATION_TIERS };
+}
+
+const NOTHING_RECORDED: RecordedFacts = { sqft: null, lotSqft: null, beds: null, baths: null, yearBuilt: null, garage: null };
+
+/**
+ * A house no sold prices could be had for: no sold homes, real or made up, and its facts as the listing and the caller
+ * give them over what its public record said, when that was read before the search failed. Nothing here is invented:
+ * a fact nobody gave stays unknown.
+ */
+function noSalesHouse(ask: HouseAsk, fallback: Fallback, known?: KnownRecord): HouseData {
+  const recorded = known?.recorded ?? NOTHING_RECORDED;
+  const laid = overlay(recorded, ask.overrides);
+  const address = ask.address ? oneLine(ask.address) : "";
+  const zip = known?.zip ?? (address ? takeApart(address).zip : null);
+  const facts: PropertyFacts = { id: known?.id ?? `no-record:${address ? addressKey(address) : "no-address"}`, lat: known?.lat ?? 0, lng: known?.lng ?? 0, submarket: zip ?? "zip not on record", ...laid, sqft: laid.sqft ?? 0, condition: "average" };
+  return { provider: NO_SALES_PROVIDER, demo: false, noSales: true, sizeKnown: laid.sqft !== null, fallback, recorded, facts, sales: [], config: REAL_SALES_CONFIG, tiers: [] };
 }
 
 export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise<HouseData> {
   // The questions are put by the shared asker (asker.ts): the budget, what is kept, what is being asked right now.
   const asker = createAsker({ store: deps.store, now: deps.now, fetcher: deps.fetcher, bookkeepingMs: deps.bookkeepingMs });
-  /** One question; a question that could not be answered becomes the reason the house gets the demo's data. */
+  /** One question; a question that could not be answered becomes the reason the house has no sold prices. */
   async function question(settings: RentcastSettings, q: Question, userId: string | null, run: Run): Promise<Answer> {
     try {
       return await asker.question(settings, q, userId, run);
@@ -313,9 +352,28 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
 
     const recorded: RecordedFacts = { sqft: record.sqft, lotSqft: record.lotSqft, beds: record.beds, baths: record.baths, yearBuilt: record.yearBuilt, garage: record.garage };
     const laid = overlay(recorded, ask.overrides);
-    if (laid.sqft === null) throw new Unavailable("no-size");
     // The zip code is what the ceiling is drawn within. A record without one takes the zip that was asked for.
     const zip = record.zip ?? takeApart(address).zip;
+    // From here the record is read: whatever stops the search for sold homes, what the record said of the house is kept.
+    const known: KnownRecord = { id: record.id, lat: record.lat, lng: record.lng, zip: zip ?? null, recorded };
+    if (laid.sqft === null) throw new Unavailable("no-size", { known });
+    try {
+      return await soldHomesAround(settings, ask, run, { address, record, recorded, laid: { ...laid, sqft: laid.sqft }, zip: zip ?? null, looked, timeLeft });
+    } catch (err) {
+      if (err instanceof Unavailable && !err.detail.known) err.detail.known = known;
+      throw err;
+    }
+  }
+
+  /** The sold homes around a house whose record was read (the second half of realHouse). */
+  async function soldHomesAround(
+    settings: RentcastSettings,
+    ask: HouseAsk,
+    run: Run,
+    got: { address: string; record: PropertyRecord; recorded: RecordedFacts; laid: RecordedFacts & { sqft: number }; zip: string | null; looked: Answer; timeLeft: (most: number) => number },
+  ): Promise<HouseData> {
+    const { address, record, recorded, laid, zip, looked, timeLeft } = got;
+    void address;
     const facts: PropertyFacts = { id: record.id, lat: record.lat, lng: record.lng, submarket: zip ?? "zip not on record", ...laid, sqft: laid.sqft, condition: "average" };
 
     // The sold homes around it.
@@ -428,6 +486,7 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
 
   return async function houseData(ask: HouseAsk): Promise<HouseData> {
     const settings = await deps.rentcast(ask.userId);
+    // No data provider on this deployment: the demo, made up from end to end and marked so.
     if (!settings) return demoHouse(ask);
     const run: Run = { over: false };
     try {
@@ -436,10 +495,11 @@ export function createHouseData(deps: HouseDataDeps): (ask: HouseAsk) => Promise
       return await within(realHouse(settings, ask, run), deps.deadlineMs ?? HOUSE_DEADLINE_MS, () => new Unavailable("unavailable"));
     } catch (err) {
       run.over = true;
-      if (err instanceof Unavailable) return demoHouse(ask, fallbackFor(err, ask));
-      // Anything else is ours. The analysis still runs, as a demo, and the log says what kind of failure it was.
+      // A provider is connected and gave nothing for this house: no sold prices, and nothing made up in their place.
+      if (err instanceof Unavailable) return noSalesHouse(ask, fallbackFor(err, ask), err.detail.known);
+      // Anything else is ours. The analysis still runs, without sold prices, and the log says what kind of failure it was.
       console.error("[rentcast] failed", kind(err));
-      return demoHouse(ask, fallbackFor(new Unavailable("unavailable"), ask));
+      return noSalesHouse(ask, fallbackFor(new Unavailable("unavailable"), ask));
     }
   };
 }

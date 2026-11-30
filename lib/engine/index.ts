@@ -15,3 +15,5 @@ export { REPAIR_CONDITION, REPAIR_LEVELS, byPromise, heatOf, screenListing } fro
 export type { Heat, RepairLevel, ScreenComp, ScreenInput, ScreenResult } from "./screen";
 export { weightedMedian, weightedPercentile, haversineMiles, monthsBetween } from "./math";
 export { DEFAULT_MARKET_CONFIG, DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS } from "./defaults";
+export { NO_SOLD_PRICES_FLAG, OWN_NUMBERS_ID, OWN_RESALE_BOUNDS, isOwnNumbers, ownNumbersBase, needsResale, onOwnResale, ownPlan, ownResaleReason, ownResaleReport, readNoSalesBase, validOwnResale } from "./own-resale";
+export type { NoSalesBase } from "./own-resale";

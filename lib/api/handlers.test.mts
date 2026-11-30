@@ -6,13 +6,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAnalyzeHandler, recordDiffers, type AnalyzeDeps } from "./analyze.ts";
 import { createEvaluateHandler, type EvaluateDeps } from "./evaluate.ts";
+import { ownResaleReport, type NoSalesBase } from "../engine/own-resale.ts";
 import { InputError, readListing, readPhotos } from "./inputs.ts";
 import { demoProviders } from "../data/index.ts";
 import { MemoryDataStore, type DataBudget } from "../data/budget.ts";
 import { createHouseData, type DataSource, type HouseAsk, type RentcastSettings } from "../data/house-data.ts";
 import type { Fetcher } from "../data/rentcast.ts";
 import { SUBJECT_ADDRESS, fakeRentcast, soldHomes, subjectRecord } from "../data/rentcast-fixtures.mts";
-import { DEFAULT_DEAL_TERMS } from "../engine/index.ts";
+import { DEFAULT_DEAL_TERMS, evaluateDeal } from "../engine/index.ts";
 import { studioBase } from "../engine/studio.ts";
 import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, limitsFor, usageSummary, type UsageLimits, type UsageStore } from "../usage/limits.ts";
 import { isAdminId } from "../admin/who.ts";
@@ -34,7 +35,13 @@ interface Reply {
   warning: string;
   usage: { used: number; limit: number; resetsOn: string };
   report: Report;
-  plan: { totals: { costLikely: number } };
+  /** No sold prices could be had: this, and `base` in place of `report`. */
+  noSales: boolean;
+  base: NoSalesBase;
+  /** The numbers-only route on the person's own figures: the resale value they sent. */
+  resale: number;
+  assessment: PhotoAssessment;
+  plan: { totals: { costLikely: number }; rehab: { likely: number }; items: { valueAdded: number }[] };
   listing: ListingInfo;
   blocked: boolean;
   subjectSources: Record<string, string>;
@@ -833,12 +840,14 @@ function withRentcast(records: Record<string, unknown>[], budget: Partial<DataBu
 /** A listing page a person pasted for the house the fixtures are about. */
 const PASTED = { url: "", fetched: true, address: SUBJECT_ADDRESS, price: 250_000, beds: 3, baths: 2, sqft: 1_800, photos: [] as string[] };
 
-test("analyze with real sold prices: the result says UNTESTED, names where its numbers came from, and is not a GO", async () => {
+test("analyze with real sold prices: the result says it is an untested estimate, names where its numbers came from, and is not a GO", async () => {
   const r = withRentcast([subjectRecord(), ...soldHomes(40)]);
   const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });
   assert.equal(res.status, 200);
   assert.deepEqual([res.body.provider, res.body.demo, res.body.untested, res.body.fallback], ["rentcast", false, true, undefined]);
-  assert.match(res.body.warning, /^Real sold prices, untested estimate\./);
+  // The owner's one line first (2026-11-30), then what it rests on and that it is never a GO.
+  assert.match(res.body.warning, /^Estimate from real sold prices near this house; check the comps before you offer\. /);
+  assert.match(res.body.warning, /has not been tested against real completed flips in this area yet.+no result is a GO until the area passes its accuracy test\.$/);
 
   // At $250,000 against half-million-dollar sales the deal math says GO. It may not be given yet.
   const { deal, arv, subject } = res.body.report;
@@ -886,27 +895,61 @@ test("analyze: what can end a run for free is checked before a paid data request
   assert.equal(r.data.requests.length, 0);
 });
 
-test("analyze: when real sold prices cannot be had for a house, it gets the demo's and is told why first", async () => {
+test("analyze: when real sold prices cannot be had for a house, nothing is made up: the photo reading and the renovation's cost, the reason, and no value", async () => {
   const r = withRentcast([subjectRecord(), ...soldHomes(40)], { requests: 2 });
   // An address the records do not have.
   const unknown = await r.analyze({ listing: { ...PASTED, address: "9 Nowhere Rd, Fixture Falls, WA 98000" }, photos: HOUSE.photos });
   assert.equal(unknown.status, 200);
-  assert.deepEqual([unknown.body.provider, unknown.body.demo, unknown.body.untested, unknown.body.fallback.code, unknown.body.data], ["synthetic", true, false, "not-found", undefined]);
-  assert.match(unknown.body.warning, /^The public records RenoFlip reads \(through RentCast\) have no property at 9 Nowhere Rd, Fixture Falls, WA 98000\. Check the address on the listing; a home in a building needs its unit number\. Demo numbers\./);
-  // A demo is a demo: its verdict is the deal math's, marked DEMO by whoever shows it, and no real fact is claimed.
-  assert.ok(["GO", "TIGHT", "PASS"].includes(unknown.body.report.deal.verdict));
+  assert.deepEqual([unknown.body.provider, unknown.body.demo, unknown.body.untested, unknown.body.noSales, unknown.body.fallback.code, unknown.body.data], ["none", false, false, true, "not-found", undefined]);
+  // Why, first; then what is shown, that nothing is made up, and that the run counted.
+  assert.match(unknown.body.warning, /^The public records RenoFlip reads \(through RentCast\) have no property at 9 Nowhere Rd, Fixture Falls, WA 98000\. Check the address on the listing; a home in a building needs its unit number\. No sold prices could be found for this house, so RenoFlip has not estimated its resale value, and nothing here is made up in their place\./);
+  assert.match(unknown.body.warning, /This analysis counted toward your month: the photos were read\.$/);
+  assert.doesNotMatch(unknown.body.warning, /demo/i);
+  // No report: no resale value, no offer, no profit, no verdict, no sold home of any kind.
+  assert.equal(unknown.body.report, undefined);
+  const body = JSON.stringify(unknown.body);
+  assert.doesNotMatch(body, /"arv"|"verdict"|"maxAllowableOffer"|"comps"|synthetic|DEMO|Demo numbers/);
+  // What is real: the photo reading, and the renovation priced from it at the listing's own size.
+  const base = unknown.body.base as NoSalesBase;
+  assert.deepEqual([base.askingPrice, base.subject.sqft, base.subject.condition, base.subject.submarket], [PASTED.price, PASTED.sqft, ASSESSMENT.overallCondition, "98000"]);
+  assert.equal(base.terms.rehab, unknown.body.plan.rehab.likely);
+  assert.ok(base.terms.rehab > 0);
+  assert.ok(unknown.body.plan.items.every((i) => i.valueAdded === 0), "no line is said to add anything to a resale nobody estimated");
+  assert.equal(unknown.body.assessment.overallCondition, ASSESSMENT.overallCondition);
+  assert.match(base.narrative[1], /^Renovation: \$[\d,]+ likely \(\$[\d,]+ to \$[\d,]+\), priced from what the photos show each part needs at placeholder contractor rates\./);
+  // The photos were read, so the run counts (and the person is told).
+  assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["ok"]);
+  // The AI was told nothing the listing did not say: there is no made-up record to leak a year or a neighbourhood from.
   assert.equal(r.seen.told[0].yearBuilt, undefined);
 
-  // No address at all (photos dragged in, a price typed).
+  // The person's own resale value finishes the math, with the engine's own function; it is never a GO.
+  const worked = ownResaleReport(base, 520_000);
+  assert.deepEqual([worked.deal.arv, worked.deal.resaleBasis, worked.arv.comps.length], [520_000, "own", 0]);
+  assert.notEqual(worked.deal.verdict, "GO");
+
+  // No address at all (photos dragged in, a price typed): no size either, so nothing can be priced. It ends free, before the AI.
   const bare = await r.analyze(HOUSE);
-  assert.deepEqual([bare.body.demo, bare.body.fallback.code], [true, "no-address"]);
+  assert.equal(bare.status, 422);
+  assert.match(bare.body.error, /^No address came with this listing, so real sold prices could not be looked up\. .+The listing does not give the living area either, so the renovation could not be priced\. .+The photos were not read, and this run does not count against your month\.$/);
+  assert.equal(r.seen.ai.length, 1, "the photos of the house without a size were not read");
+  assert.equal(r.store.runs[1].outcome.status, "free");
 
   // The budget: one house goes through on it, the next finds it used up.
   assert.equal((await r.analyze({ listing: PASTED, photos: HOUSE.photos })).body.demo, false);
   const late = await r.analyze({ listing: { ...PASTED, address: "101 Sample St, Fixture Falls, WA 98000" }, photos: HOUSE.photos });
-  assert.deepEqual([late.status, late.body.demo, late.body.fallback.code], [200, true, "budget"]);
-  assert.match(late.body.warning, /^RenoFlip's real sold-price lookups are used up for now; more open up on December 11\. Demo numbers\./);
+  assert.deepEqual([late.status, late.body.demo, late.body.noSales, late.body.provider, late.body.fallback.code], [200, false, true, "none", "budget"]);
+  assert.match(late.body.warning, /^RenoFlip's real sold-price lookups are used up for now; more open up on December 11\. No sold prices could be found for this house/);
+  assert.equal(late.body.report, undefined);
   assert.equal(r.data.requests.filter((q) => q.outcome.status !== "free").length, 2, "nothing was spent past the budget");
+});
+
+test("a deployment with no data provider is a demo, as before: made-up sales, marked so, and never called anything else", async () => {
+  const r = rig();
+  const res = await r.analyze(HOUSE);
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.body.provider, res.body.demo, res.body.untested, res.body.noSales, res.body.fallback], ["synthetic", true, false, undefined, undefined]);
+  assert.match(res.body.warning, /^Demo numbers\./);
+  assert.ok(res.body.report.arv.comps.length > 0);
 });
 
 test("analyze with real sold prices: a house nothing can be compared with ends before the AI, for free, and says so plainly", async () => {
@@ -972,19 +1015,21 @@ test("analyze with real sold prices: what the person is told matches how far the
   assert.equal(onlyFar.status, 200, JSON.stringify(onlyFar.body.error));
   assert.deepEqual([onlyFar.body.report.arv.criteriaUsed.radiusMiles, onlyFar.body.report.arv.comps.length >= 5, Number.isFinite(onlyFar.body.plan.totals.costLikely), onlyFar.body.report.arv.comps.every((c) => c.distanceMiles > 2.5)], [5, true, true, true]);
 
-  // The lookups run out after the first mile found nothing to compare: the person is told the lookups ran out,
-  // and gets the demo, marked as one. Not "nothing sold within 5 miles".
+  // The lookups run out after the first mile found nothing to compare: the person is told the lookups ran out, and
+  // gets no sold prices and nothing made up in their place. Not "nothing sold within 5 miles", and not a demo.
   const oddHomes = soldHomes(2, { made: { bedrooms: 30, bathrooms: 30 } });
   const short = withRentcast([subjectRecord(), ...oddHomes], { requests: 2 });
   const out = await short.analyze({ listing: PASTED, photos: HOUSE.photos });
-  assert.deepEqual([out.status, out.body.demo, out.body.fallback.code], [200, true, "budget"]);
+  assert.deepEqual([out.status, out.body.demo, out.body.noSales, out.body.provider, out.body.fallback.code, out.body.report], [200, false, true, "none", "budget", undefined]);
   assert.match(out.body.warning, /^RenoFlip's real sold-price lookups are used up for now/);
+  // The house's own record had been read before the lookups ran out: what it says of the house is kept.
+  assert.deepEqual([out.body.base.subject.yearBuilt, out.body.subjectSources.yearBuilt], [subjectRecord().yearBuilt, "record"]);
 
-  // And when not even the demo can value the house as described, the reason real prices were not had is still said.
+  // However the house is described, a result without sold prices holds no value to be wrong about: it still says why.
   const neither = withRentcast([subjectRecord(), ...soldHomes(2)], { requests: 2 });
   const none = await neither.analyze({ listing: PASTED, photos: HOUSE.photos, subject: { beds: 30, baths: 30 } });
-  assert.equal(none.status, 422);
-  assert.match(none.body.error, /^RenoFlip's real sold-price lookups are used up for now; more open up on December 11\. No usable comps for this property\.$/);
+  assert.deepEqual([none.status, none.body.noSales, none.body.fallback.code, none.body.report], [200, true, "budget", undefined]);
+  assert.match(none.body.warning, /^RenoFlip's real sold-price lookups are used up for now; more open up on December 11\. No sold prices could be found for this house/);
 });
 
 test("analyze with real sold prices: where the listing and the public record disagree, the result says so", async () => {
@@ -1012,13 +1057,19 @@ test("recordDiffers: only real differences, only where both sides speak", () => 
 });
 
 test("the numbers-only route and Quick Numbers have no way to a paid data request", async () => {
-  // They are wired to the demo's house and nothing else. This is a tripwire for the day somebody wires
-  // them to the data layer: neither takes an address, and neither is held to a monthly allowance. It reads
-  // what they import, and what the module they get the demo from imports in its turn.
+  // They are wired to the demo's house or to the person's own numbers, and nothing else. This is a tripwire for the
+  // day somebody wires them to the data layer: neither takes an address, and neither is held to a monthly allowance.
+  // It reads what they import, and what the module they get the demo from imports in its turn.
   const PAID = /from\s+["'][^"']*(?:house-data|rentcast|prisma-data-store|budget|address-match)(?:\.ts)?["']/;
-  for (const file of ["lib/api/evaluate.ts", "app/api/v1/evaluate/route.ts", "app/app/quick/page.tsx", "components/evaluator.tsx", "lib/data/index.ts", "lib/data/synthetic-provider.ts", "lib/data/demo.ts", "lib/data/provider.ts"]) {
+  // One thing only may be taken from the data layer, by the two files that must know it: whether real sold prices are
+  // connected at all (then nothing is run on made-up sales, 2026-11-30). That is a setting, not a request.
+  const SETTING = /import \{ rentcastFromEnv \} from "@\/lib\/data\/house-data";\n/;
+  for (const file of ["lib/api/evaluate.ts", "app/api/v1/evaluate/route.ts", "app/app/quick/page.tsx", "components/evaluator.tsx", "lib/data/index.ts", "lib/data/synthetic-provider.ts", "lib/data/demo.ts", "lib/data/provider.ts", "lib/engine/own-resale.ts"]) {
     const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
-    assert.doesNotMatch(source, PAID, `${file} reaches for the data provider`);
+    const allowed = file === "app/api/v1/evaluate/route.ts" || file === "app/app/quick/page.tsx";
+    const rest = allowed ? source.replace(SETTING, "") : source;
+    assert.doesNotMatch(rest, PAID, `${file} reaches for the data provider`);
+    if (allowed) assert.deepEqual(source.match(/rentcastFromEnv\(\) !== null/g)?.length, 1, `${file} asks only whether real data is connected`);
   }
   // (The tripwire itself trips on the file that does reach for it.)
   assert.match(readFileSync(new URL("../../app/api/v1/analyze/route.ts", import.meta.url), "utf8"), PAID);
@@ -1027,6 +1078,36 @@ test("the numbers-only route and Quick Numbers have no way to a paid data reques
   assert.equal(res.status, 200);
   assert.deepEqual([res.body.provider, res.body.demo], ["synthetic", true]);
   assert.equal(r.api.calls.length, 0);
+});
+
+test("the numbers-only route, where real sold prices are connected, runs on the person's own numbers and nothing made up", async () => {
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)]);
+  const evaluateReal = async (body: unknown) => {
+    const res = await createEvaluateHandler({ ...r.deps, realData: () => true })(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: (await res.json()) as Reply };
+  };
+  // No resale value, no renovation: it asks for them, and makes neither up.
+  assert.deepEqual([(await evaluateReal({ deal: { askingPrice: 400_000 } })).status, (await evaluateReal({ deal: { askingPrice: 400_000 } })).body.error], [400, "Enter the resale value you expect after the work."]);
+  assert.equal((await evaluateReal({ resale: 600_000, deal: { askingPrice: 400_000 } })).body.error, "Enter what the renovation will cost.");
+  assert.equal((await evaluateReal({ resale: -5, deal: { askingPrice: 400_000, rehab: 50_000 } })).status, 400);
+
+  const res = await evaluateReal({ resale: 600_000, deal: { askingPrice: 400_000, rehab: 50_000, targetProfit: 40_000, holdingMonths: 5 } });
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.body.provider, res.body.demo, res.body.noSales, res.body.resale], ["none", false, true, 600_000]);
+  const { deal, arv, subject } = res.body.report;
+  assert.deepEqual([deal.arv, deal.resaleBasis, deal.purchasePrice, deal.terms?.rehab, deal.terms?.targetProfit, deal.terms?.holdingMonths, arv.comps.length, subject.id], [600_000, "own", 400_000, 50_000, 40_000, 5, 0, "own-numbers"]);
+  // The engine's own arithmetic on those numbers, and never a GO: nothing checked the resale.
+  assert.equal(Math.round(deal.profit), Math.round(evaluateDeal(600_000, { ...DEFAULT_DEAL_TERMS, askingPrice: 400_000, rehab: 50_000, targetProfit: 40_000, holdingMonths: 5 }).profit));
+  assert.notEqual(deal.verdict, "GO");
+  if (deal.withheld) assert.deepEqual(deal.withheld.map((w) => w.code), ["OWN_RESALE"]);
+  assert.doesNotMatch(JSON.stringify(res.body), /synthetic|Ballard|DEMO/);
+  // Nothing was asked of the data provider, and nothing of the demo's house is in the answer.
+  assert.equal(r.api.calls.length, 0);
+  // A caller who brings their own house and sales is answered as before.
+  const market = demoProviders();
+  const mine = await market.parcels.lookup("demo");
+  const own = await evaluateReal({ subject: mine, sales: await market.sales.salesNear(mine!, 2.5, 18, "2026-11-10"), deal: { askingPrice: 400_000 } });
+  assert.deepEqual([own.status, own.body.provider, own.body.demo], [200, "caller", false]);
 });
 
 test("the demo does not age: the same house gets the same demo result whatever day it is asked", async () => {

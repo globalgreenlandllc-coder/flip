@@ -3,7 +3,7 @@ import type { Verdict } from "@/lib/engine/types";
 import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
 import { toneOf, wholeOffer } from "@/lib/engine/deal-line";
 import { savedStanding } from "@/lib/usage/progress";
-import { DemoTag, UntestedTag } from "@/components/ui/demo";
+import { DemoTag, EstMark } from "@/components/ui/demo";
 import { VerdictBadge } from "@/components/ui/verdict";
 import { Icon } from "@/components/ui/icon";
 import { hostName, money, shortDay } from "@/components/ui/format";
@@ -26,7 +26,7 @@ export function MiniDeal({ deal: d, lead = false }: { deal: DealSummary; lead?: 
   // No link behind it: Quick numbers, or photos run with no listing. The price is then the one the person entered.
   const listed = d.source !== null;
   const where = !listed ? "No listing link" : (hostName(d.source) ?? (d.source ? "pasted page" : "a listing without a link"));
-  const marks = demo ? <DemoTag /> : untested ? <UntestedTag /> : null;
+  const marks = demo ? <DemoTag /> : untested ? <EstMark /> : null;
   const noOffer = d.maxOffer < 0;
   const size = lead ? "text-[22px] sm:text-[26px]" : "text-[17px] sm:text-[19px]";
   return (

@@ -121,8 +121,9 @@ const usd = (n: number) => {
 };
 
 /** Where the resale the deal is worked on comes from: what the analysis found, an estimate for a changed scope (or a
- *  plan that leaves part of the house below par), a value kept when the scope changed, or one the person typed. */
-export type ResaleKind = "found" | "estimate" | "kept" | "mine";
+ *  plan that leaves part of the house below par), a value kept when the scope changed, one the person typed in the
+ *  advisor, or ("own") the resale value they entered because no sold prices could be had for the house. */
+export type ResaleKind = "found" | "estimate" | "kept" | "mine" | "own";
 
 export interface DealLineInput {
   /** The price the deal is worked at now. */
@@ -176,7 +177,8 @@ const toneInput = (x: DealLineInput): ToneInput => ({ profit: x.profit, targetPr
  *   4. where the target is made but not on the downside, what the downside leaves;
  *   5. the work to put in, the resale and the months: "expect to sell near" only for the resale the analysis found;
  *      an estimate is called the estimate, a typed or kept resale the person's own;
- *   6. on real sold prices, that the estimate is untested; and always that it is an estimate, not advice.
+ *   6. on real sold prices, that the estimate has not been accuracy-tested and the comps are to be checked; on the
+ *      person's own resale value, that nothing checked it; and always that it is an estimate, not advice.
  *
  * Nothing is said that the numbers do not hold: a deal that never kept its target says "the profit target", one that
  * never kept its months says none.
@@ -218,12 +220,25 @@ export function dealSentences(x: DealLineInput): string[] {
   const kind = x.resaleKind ?? "found";
   if (kind === "estimate") out.push(`${work}; by the estimate for this plan it sells near ${usd(x.resale)}${months}.`);
   else if (kind === "mine") out.push(`${work}; the sale is taken at your resale of ${usd(x.resale)}${months}.`);
+  else if (kind === "own") out.push(`${work}; the sale is taken at your resale value, ${usd(x.resale)}${months ? `,${months}` : ""}. RenoFlip found no sold prices for this house to check that against.`);
   else if (kind === "kept") out.push(`${work}; the sale is taken at the resale you kept, ${usd(x.resale)}${months ? `,${months}` : ""}.`);
   else out.push(`${work}, and expect to sell near ${usd(x.resale)}${months}.`);
 
-  if (!x.demo && x.untested) out.push("The sold prices are real, but the estimate built on them has not been accuracy-tested: check it before you offer.");
+  if (!x.demo && x.untested) out.push("This is an estimate from real sold prices near the house, not yet accuracy-tested: check the comps before you offer.");
   out.push("An estimate, not advice.");
   return out;
+}
+
+/**
+ * The sentences of a result that has no resale value yet (no sold prices could be had, and the person has not entered
+ * theirs: lib/engine/own-resale.ts): the price, the work, and that the offer and the profit wait for that number.
+ */
+export function pendingSentences(x: { price: number; priceKind: "asking" | "entered"; rehabWithReserve: number }): string[] {
+  return [
+    x.priceKind === "asking" ? `Asking is ${usd(x.price)}.` : `Your price is ${usd(x.price)}.`,
+    `Put about ${usd(x.rehabWithReserve)} into the work, reserve included.`,
+    "RenoFlip found no sold prices for this house, so what to offer and what you would make need the resale value you expect after the work: enter it to finish the math.",
+  ];
 }
 
 /** The sentences as one paragraph. */

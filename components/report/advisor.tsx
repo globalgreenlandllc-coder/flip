@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import type { CompResult, Report } from "@/lib/engine/types";
 import type { CategoryKey, PlanItem, ScopeOption } from "@/lib/engine/renovation";
 import { ADVISOR_BOUNDS, APPROACHES, approaches, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
-import { DemoTag, EstimateTag, UntestedTag } from "@/components/ui/demo";
+import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
@@ -26,14 +26,21 @@ function adjustedWords(comps: CompResult[]): string {
   return `adjusted for size and features, and for condition only where the record says it (${c.withCondition} of ${c.total})`;
 }
 
-/** The marks a figure carries: DEMO on made-up sales; on real sold prices UNTESTED, and ESTIMATE where it rests on placeholder rates. */
-export function Marks({ demo, untested, estimate }: { demo: boolean; untested: boolean; estimate?: boolean }) {
-  return (
-    <>
-      {estimate && <EstimateTag className="ml-1.5" />}
-      {demo ? <DemoTag className="ml-1.5" /> : untested ? <UntestedTag className="ml-1.5" /> : null}
-    </>
-  );
+/**
+ * The marks a figure carries. On made-up sales (a deployment with no data provider): DEMO, with ESTIMATE where it rests
+ * on placeholder rates, as before. On real sold prices: one small "est." (components/ui/demo.tsx EstMark), which says
+ * both. On the person's own resale value (no sold prices): none, the figure is worked from their number and says so
+ * in words where it stands.
+ */
+export function Marks({ demo, untested, estimate, onDark }: { demo: boolean; untested: boolean; estimate?: boolean; onDark?: boolean }) {
+  if (demo)
+    return (
+      <>
+        {estimate && <EstimateTag className="ml-1.5" />}
+        <DemoTag className="ml-1.5" />
+      </>
+    );
+  return untested ? <EstMark className="ml-1.5" onDark={onDark} /> : null;
 }
 
 export const OPTION_WORD: Record<ScopeOption, string> = { skip: "Leave", refresh: "Refresh", replace: "Replace" };
@@ -61,6 +68,8 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
   const resaleNow = studio.resale;
   const estimateNow = a.now.estimate;
   const atYourPrice = Math.abs(x.purchase - asking) < 0.5 ? `at the asking price of ${money(asking)}` : `at your price of ${money(x.purchase)}`;
+  // No sold prices: every approach is worked on the person's own resale value, and none says what a part adds.
+  const own = !!a.base.own;
 
   return (
     <section className="space-y-6" data-advisor>
@@ -70,8 +79,10 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
           More renovation. <span className="text-ink-500">Or more return?</span>
         </h3>
         <p className="mt-2 max-w-3xl text-sm text-ink-700">
-          What each approach costs, what it may sell for, and what it leaves you {atYourPrice}, with your timeline and assumptions.
-          {demo
+          {own ? `What each approach costs and what it leaves you ${atYourPrice}, with your timeline and assumptions.` : `What each approach costs, what it may sell for, and what it leaves you ${atYourPrice}, with your timeline and assumptions.`}
+          {own
+            ? ` Every approach is worked on your resale value, ${money(resaleNow)}: RenoFlip found no sold prices for this house, so it cannot say what a lighter or a bigger job would sell for. If one would sell for another price, change your resale value.`
+            : demo
             ? " On demo numbers."
             : `${
                 a.base.analysisEstimated
@@ -97,7 +108,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 </div>
                 {c.id === "ready" && <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${selected ? "bg-white/15 text-white" : "bg-[#fff1ea] text-[#b9411d]"}`}>The analysis</span>}
               </div>
-              <p className={`mt-1 text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>{c.blurb}</p>
+              <p className={`mt-1 text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>{own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
               <dl className={`mt-4 space-y-1.5 text-sm ${selected ? "text-[#dfe5e8]" : "text-ink-700"}`}>
                 <div className="flex justify-between gap-3">
                   <dt>Renovation</dt>
@@ -105,8 +116,8 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 </div>
                 <div className="flex flex-wrap justify-between gap-x-3">
                   <dt className="flex items-center">
-                    Resale
-                    <Marks demo={demo} untested={untested} estimate={c.estimated && !demo} />
+                    {own ? "Your resale value" : "Resale"}
+                    <Marks demo={demo} untested={untested} estimate={c.estimated && !demo} onDark={selected} />
                   </dt>
                   <dd className="tabular font-semibold" data-approach-resale>{money(c.resale)}</dd>
                 </div>
@@ -142,7 +153,9 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
         The cards use the standard costs{a.state.crewPct > 0 ? `, less your crew's ${Math.round(a.state.crewPct * 1000) / 10}%` : a.state.crewPct < 0 ? `, plus ${Math.round(-a.state.crewPct * 1000) / 10}% for your crew` : ""}; a cost you type for a line counts in the plan below, not on the cards.
       </p>
 
-      <div className="flex flex-wrap items-start gap-4 rounded-[14px] border border-ink-200 bg-white p-5" data-best>
+      {/* With no sold prices every scope sells for the one number the person entered, so the scope with the highest
+          profit would simply be the cheapest: it is not offered. */}
+      {!own && <div className="flex flex-wrap items-start gap-4 rounded-[14px] border border-ink-200 bg-white p-5" data-best>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-bold text-ink-900">Find the highest profit</p>
           <p className="mt-0.5 text-xs text-ink-500">
@@ -186,9 +199,9 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
             </button>
           )}
         </div>
-      </div>
+      </div>}
 
-      {a.state.reviewOpen && (
+      {a.state.reviewOpen && !own && (
         <div className="rounded-[14px] border border-[#f0dcb4] bg-[#fff8ea] p-5 text-sm text-ink-900" role="status" data-review-resale>
           <p className="font-bold">Scope changed: review the resale.</p>
           {a.state.resale.basis === "estimate" ? (
@@ -248,7 +261,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
 
       {/* What the chosen scope reaches, and what it leaves below par with its cost in resale (PR #10's honesty, kept
           for every scope). The analysis' own plan is called "this plan"; a scope the person chose, "this scope". */}
-      <Block title={a.now.plan === a.base.analysisPlan ? "What this plan reaches" : "What this scope reaches"} demo={demo}>
+      {!own && <Block title={a.now.plan === a.base.analysisPlan ? "What this plan reaches" : "What this scope reaches"} demo={demo}>
         <p className="mb-3 text-sm text-ink-700">
           As-is about {money(a.now.plan.asIsValue)}. Renovation can add up to {money(a.now.plan.uplift)}
           {Number.isFinite(a.now.plan.headroom) ? `, and the block will pay for about ${money(a.now.plan.headroom)} of it` : ""}.{" "}
@@ -268,13 +281,13 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 : `${a.now.plan === a.base.analysisPlan ? "Resale after this plan" : "Estimate for this scope"} · the deal uses ${money(resaleNow)}, ${a.state.resale.basis === "mine" ? "your resale" : "the resale kept"}`
           }
         />
-      </Block>
+      </Block>}
 
       <div className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-plan-lines>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[20px] font-bold tracking-[-0.03em] text-ink-950">Make the plan yours.</p>
-            <p className="mt-0.5 text-sm text-ink-500">You know your crew. Leave, refresh or replace each part, and put your own numbers in. A cost never moves the resale; a change of scope asks you to review it.</p>
+            <p className="mt-0.5 text-sm text-ink-500">{own ? "You know your crew. Leave, refresh or replace each part, and put your own numbers in. Neither a cost nor the scope moves your resale value: change it yourself if this scope would sell for another price." : "You know your crew. Leave, refresh or replace each part, and put your own numbers in. A cost never moves the resale; a change of scope asks you to review it."}</p>
           </div>
           <div className="w-52">
             <NumberField id="advisor-crew" label="My crew is cheaper by" unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); moves the costs you did not type. It starts from My numbers.`} />
@@ -303,7 +316,10 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
               {demo && <DemoTag className="ml-2" />}
             </span>
           </div>
-          <p className="pt-1 text-xs text-ink-500">Costs are placeholder contractor rates for the Seattle area, not quotes for this house. What a part adds to the resale is estimated with placeholder rates{demo ? " on demo sales" : ", not measured from these sales"}.</p>
+          <p className="pt-1 text-xs text-ink-500" data-plan-costs-note>
+            Costs are placeholder contractor rates for the Seattle area, not quotes for this house.{" "}
+            {own ? "With no sold prices for this house, nothing here says what a part adds to the resale." : `What a part adds to the resale is estimated with placeholder rates${demo ? " on demo sales" : ", not measured from these sales"}.`}
+          </p>
         </div>
       </div>
     </section>
@@ -347,7 +363,7 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
         <div className="min-w-0">
           <p className="font-semibold text-ink-950">{item.label}</p>
           <p className="mt-0.5 text-xs text-ink-500">
-            {kind ?? (item.need === "none" ? "At par for the block" : item.need === "replace" ? "Needs a full replace" : "Needs a refresh")}
+            {kind ?? (item.need === "none" ? (a.base.own ? "Nothing to do in the photos" : "At par for the block") : item.need === "replace" ? "Needs a full replace" : "Needs a refresh")}
             {chooseable && advised && option !== advised ? ` · the analysis: ${OPTION_WORD[advised].toLowerCase()}` : ""}
           </p>
           <p className="mt-1 text-xs leading-relaxed text-ink-700">{item.reason}</p>
@@ -363,8 +379,8 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
             ))}
           </div>
         )}
-        {item.valueAdded > 0 && (
-          <p className="mt-1.5 text-xs text-ink-700">
+        {item.valueAdded > 0 && !a.base.own && (
+          <p className="mt-1.5 text-xs text-ink-700" data-line-adds>
             Adds about <span className="tabular font-semibold text-ink-950">{money(item.valueAdded)}</span> to the resale
             <Marks demo={demo} untested={untested} estimate={!demo} />
           </p>
@@ -403,7 +419,8 @@ export function CompsForPlan({ studio, report, demo, untested }: { studio: Studi
   const x = studio.inputs;
   const asking = report.deal.purchasePrice;
   const cards = useMemo(() => (a && x ? approaches(a.base, x, a.state.crewPct, asking) : []), [a, x, asking]);
-  if (!a || !x) return null;
+  // No sold prices: there is nothing to hold a resale against.
+  if (!a || !x || a.base.own) return null;
   const comps = report.arv.comps;
   const rows = [{ label: "Your scope now", value: studio.resale, estimate: resaleIsEstimate(a.base, a.state) }, ...cards.map((c) => ({ label: c.label, value: c.resale, estimate: c.estimated }))];
   const groups = demo ? compsByCondition(comps) : [];

@@ -1,4 +1,4 @@
-import type { GateReason, Report } from "./types";
+import type { ArvEstimate, GateReason, Report } from "./types";
 import { fmt, wholeOffer } from "./deal";
 
 /**
@@ -23,6 +23,13 @@ import { fmt, wholeOffer } from "./deal";
  * Not applied to demo results. Those are made up from end to end and say so
  * in the verdict itself.
  */
+/** Why no figure worked on a resale value the person entered is a GO (own-resale.ts gives the same words). */
+export const OWN_RESALE_REASON: GateReason = {
+  code: "OWN_RESALE",
+  message: "The resale value is the one you entered: RenoFlip found no sold prices for this house to check it against.",
+  clears: "Recent sales of renovated homes like this one nearby, or a broker's opinion of the resale value.",
+};
+
 export interface GateContext {
   /** Has this house's area passed the accuracy test (plan section 25)? */
   areaTested: boolean;
@@ -30,7 +37,24 @@ export interface GateContext {
   price?: string;
 }
 
+/** Why a resale value is low-confidence, each reason that holds, in words (ArvEstimate.lowBecause). Empty when none is kept. */
+export function lowConfidenceWhy(arv: Pick<ArvEstimate, "comps" | "spreadPct" | "criteriaUsed" | "lowBecause">): string[] {
+  const { comps, spreadPct, criteriaUsed } = arv;
+  return (arv.lowBecause ?? []).map((reason) =>
+    reason === "few"
+      ? comps.length === 1
+        ? "there is only one comparable sale"
+        : `there are only ${comps.length} comparable sales`
+      : reason === "apart"
+        ? `the comparable sales' adjusted prices lie ${Math.round(spreadPct * 100)}% apart`
+        : `comparable sales had to be looked for as far as ${criteriaUsed.radiusMiles} mile${criteriaUsed.radiusMiles === 1 ? "" : "s"} away and ${criteriaUsed.months} months back`,
+  );
+}
+
 export function gateReasons(report: Report, ctx: GateContext): GateReason[] {
+  // No sold prices were found and the deal is worked on the person's own resale value (own-resale.ts): there is no
+  // estimate of RenoFlip's to be untested or low-confidence. The one reason is that nothing checked their number.
+  if (report.deal.resaleBasis === "own") return [OWN_RESALE_REASON];
   const reasons: GateReason[] = [];
   if (!ctx.areaTested) {
     reasons.push({
@@ -40,16 +64,7 @@ export function gateReasons(report: Report, ctx: GateContext): GateReason[] {
     });
   }
   if (report.arv.confidence === "LOW") {
-    const { comps, spreadPct, criteriaUsed } = report.arv;
-    const why = (report.arv.lowBecause ?? []).map((reason) =>
-      reason === "few"
-        ? comps.length === 1
-          ? "there is only one comparable sale"
-          : `there are only ${comps.length} comparable sales`
-        : reason === "apart"
-          ? `the comparable sales' adjusted prices lie ${Math.round(spreadPct * 100)}% apart`
-          : `comparable sales had to be looked for as far as ${criteriaUsed.radiusMiles} mile${criteriaUsed.radiusMiles === 1 ? "" : "s"} away and ${criteriaUsed.months} months back`,
-    );
+    const why = lowConfidenceWhy(report.arv);
     reasons.push({
       code: "LOW_CONFIDENCE",
       message: why.length ? `The resale value is low-confidence: ${why.join(", and ")}.` : "The resale value is low-confidence.",

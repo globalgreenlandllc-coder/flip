@@ -1,10 +1,11 @@
-import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, withGate } from "@/lib/engine";
+import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, rehabFromCondition, withGate } from "@/lib/engine";
 import { scopeCost } from "@/lib/engine/advisor";
 import { crewOf, dealTermsFor, type HouseFacts, type PersonNumbers } from "@/lib/numbers/terms";
-import type { PropertyFacts, RiskFlag } from "@/lib/engine";
-import { planRenovation } from "@/lib/engine/renovation";
+import type { NoSalesBase, PropertyFacts, RiskFlag } from "@/lib/engine";
+import { ageFlags } from "@/lib/engine/evaluate";
+import { costOnlyPlan, planRenovation } from "@/lib/engine/renovation";
 import { AREA_TIME_ZONE } from "@/lib/area";
-import { DEMO_WARNING, UNTESTED_WARNING } from "@/lib/data/demo";
+import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import type { HouseAsk, HouseData, RecordedFacts } from "@/lib/data/house-data";
 import { addressFromUrl, type ListingInfo } from "@/lib/listing/fetch-listing";
 import { streetDetails } from "@/lib/listing/address";
@@ -36,10 +37,16 @@ import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListi
  * Order: who is asking -> is the request well-formed -> may they run one more
  * (lib/usage) -> listing -> photos -> asking price -> the house's record and
  * the sold homes around it (lib/data/house-data.ts: real when a provider is
- * connected, the demo's otherwise) -> are there comps at all -> Claude vision
+ * connected, the demo's when none is) -> are there comps at all -> Claude vision
  * -> ARV + ceiling -> renovation plan ranked by profit -> deal math with the
  * plan's cost -> may it be a GO (lib/engine/gate.ts). Everything that can end
  * the run for free comes before the paid data, and that before the AI.
+ *
+ * When a provider is connected and no sold prices can be had for the house
+ * (2026-11-30), nothing is made up in their place: the photos are read, the
+ * renovation is priced from what they show, and the answer carries `noSales`
+ * and a `base` in place of a report (lib/engine/own-resale.ts). The person
+ * enters the resale value they expect, and the deal is worked from that.
  */
 export interface AnalyzeDeps {
   userId: () => Promise<string | null>;
@@ -301,11 +308,19 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const { facts, demo } = data;
     const subjectSources = sourcesOf(input.facts, fromListing);
 
+    // No sold prices and nobody gave the living area: the renovation cannot be priced either (flooring, paint and
+    // windows go by the square foot). It ends here, free, and says what would help.
+    if (data.noSales && !data.sizeKnown) {
+      console.warn("[analyze] 422 no sold prices and no living area", { host: listing?.host, code: data.fallback?.code });
+      const error = `${data.fallback?.message ?? "No sold prices could be found for this house."} The listing does not give the living area either, so the renovation could not be priced. Paste the listing page (on the listing press ⌘A then ⌘C, and paste here) so its size comes through, and run it again. The photos were not read, and this run does not count against your month.`;
+      return json({ error, listing, provider: data.provider }, 422);
+    }
+
     // Are there sold homes to compare with at all? Asked before the AI is: a house nothing can
     // be compared to ends here, for free, and not after its photos were paid for. The answer
     // does not depend on the condition the photos will show (the value is of the house as
     // renovated), so it is the same question the full run asks later.
-    if (Number.isNaN(estimateArv(facts, data.sales, asOf, data.config, { tiers: data.tiers }).point)) {
+    if (!data.noSales && Number.isNaN(estimateArv(facts, data.sales, asOf, data.config, { tiers: data.tiers }).point)) {
       console.warn("[analyze] 422 no usable comps", { host: listing?.host, provider: data.provider, sales: data.sales.length });
       // Said by how far the search really went, which is not always as far as it can go, and by what it found.
       // "None sold", "some sold and none has a price on record" and "plenty sold, none like this house" are three
@@ -328,8 +343,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       const readOn = went ? new Date(went.readAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: AREA_TIME_ZONE }) : "";
       const error =
         demo || !went
-          ? // A demo that stood in for real data says why it did, here too.
-            [data.fallback?.message, "No usable comps for this property."].filter(Boolean).join(" ")
+          ? "No usable comps for this property."
           : `No sold home that can be compared with this one was found in the public records as read on ${readOn}: ${found}. The photos were not read, and this run does not count against your month.`;
       return json({ error, listing, provider: data.provider }, 422);
     }
@@ -359,25 +373,15 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const { assessment } = reading;
 
     const subject: PropertyFacts = { ...facts, condition: assessment.overallCondition };
-    const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
-    if (Number.isNaN(arv.point)) return json({ error: "No usable comps for this property.", listing, assessment }, 422);
 
-    const plan = planRenovation({
-      subject,
-      currentCondition: assessment.overallCondition,
-      needs: assessment.categoryNeeds,
-      // Comp-based (uncapped) ARV on purpose: the planner derives the as-is
-      // value from it and lets the ceiling decide how much of the uplift the
-      // block will pay for. Passing the already-capped arv.point made the
-      // ceiling shrink every item a little instead of skipping the ones that
-      // would not come back.
-      arvPoint: arv.compBased,
-      ceiling: arv.ceiling,
-      config: data.config,
-    });
+    const photoFlags: RiskFlag[] = [
+      ...assessment.redFlags.map((m) => ({ code: "PHOTO_RED_FLAG", message: m, basis: "photos" as const })),
+      ...assessment.unknowns.map((m) => ({ code: "VERIFY_ON_SITE", message: m, basis: "photos" as const })),
+    ];
+    // The age flags follow the year built, wherever that came from (the listing, the caller,
+    // the property record); the rest follow the sales.
+    const fromAge = subjectSources.yearBuilt;
 
-    // The deal is worked out on what the PLANNED work reaches (renovation.ts afterPlanValue), not on the fully
-    // renovated value: a plan that leaves a part below par does not sell for what a fully renovated house does.
     // The deal's money: the person's own numbers when the route has them, with what this house says (its state by its
     // zip code, its tax from the county record or else from the listing, the HOA dues the listing states). The
     // renovation is the plan's at typical prices, or at the person's crew's.
@@ -397,6 +401,50 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
           : {}),
       ...(hoaListed && !hoaListed.loose && typeof hoaListed.value === "number" ? { hoaMonthly: hoaListed.value } : {}),
     };
+    // No sold prices for this house: what is real, and nothing in place of the rest (lib/engine/own-resale.ts).
+    if (data.noSales) {
+      const plan = costOnlyPlan({ subject, needs: assessment.categoryNeeds });
+      // The person's own numbers, as for any analysis: the money worked out from them, the renovation at their crew's.
+      const ownTerms = person ? dealTermsFor(person, { rehab: plan.rehab.likely, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
+      const ownRehab = crew !== 0 ? scopeCost(plan, { costs: [], crewPct: crew }).rehab : plan.rehab.likely;
+      const usd = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
+      const base: NoSalesBase = {
+        subject,
+        asOf,
+        rehab: rehabFromCondition(subject.condition, subject.sqft, data.config),
+        askingPrice,
+        terms: { ...ownTerms, rehab: ownRehab, ...(crew !== 0 ? { crew } : {}) },
+        riskFlags: [...photoFlags, ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
+        narrative: [
+          `Photos: ${assessment.summary}`,
+          `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs at placeholder contractor rates. ${plan.finishAdvice}`,
+        ],
+      };
+      outcome.status = "ok";
+      const warning = [data.fallback?.message, NO_SALES_NOTE.analysis].filter(Boolean).join(" ");
+      const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
+      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage });
+    }
+
+    const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
+    if (Number.isNaN(arv.point)) return json({ error: "No usable comps for this property.", listing, assessment }, 422);
+
+    const plan = planRenovation({
+      subject,
+      currentCondition: assessment.overallCondition,
+      needs: assessment.categoryNeeds,
+      // Comp-based (uncapped) ARV on purpose: the planner derives the as-is
+      // value from it and lets the ceiling decide how much of the uplift the
+      // block will pay for. Passing the already-capped arv.point made the
+      // ceiling shrink every item a little instead of skipping the ones that
+      // would not come back.
+      arvPoint: arv.compBased,
+      ceiling: arv.ceiling,
+      config: data.config,
+    });
+
+    // The deal is worked out on what the PLANNED work reaches (renovation.ts afterPlanValue), not on the fully
+    // renovated value: a plan that leaves a part below par does not sell for what a fully renovated house does.
     const terms = person ? dealTermsFor(person, { rehab: plan.rehab.likely, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
     const rehabUsed = crew !== 0 ? scopeCost(plan, { costs: [], crewPct: crew }).rehab : plan.rehab.likely;
     const worked = evaluate({
@@ -407,13 +455,6 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // Real sold prices, and a method no area has been accuracy-tested with yet: the numbers may work, a GO may not be given.
     const report = demo ? worked : withGate(worked, { areaTested: false });
 
-    const photoFlags: RiskFlag[] = [
-      ...assessment.redFlags.map((m) => ({ code: "PHOTO_RED_FLAG", message: m, basis: "photos" as const })),
-      ...assessment.unknowns.map((m) => ({ code: "VERIFY_ON_SITE", message: m, basis: "photos" as const })),
-    ];
-    // The age flags follow the year built, wherever that came from (the listing, the caller,
-    // the property record); the rest follow the sales.
-    const fromAge = subjectSources.yearBuilt;
     const differs = demo ? [] : recordDiffers(data.recorded, fromListing);
     report.riskFlags = [
       ...photoFlags,
@@ -426,10 +467,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     );
 
     outcome.status = "ok";
-    // A demo that stands in for real data says why first; a real result says what it is not yet.
-    const warning = demo ? [data.fallback?.message, DEMO_WARNING.analysis].filter(Boolean).join(" ") : UNTESTED_WARNING.analysis;
+    // A demo (no data provider on this deployment) says it is one; a real result says what it is not yet.
+    const warning = demo ? DEMO_WARNING.analysis : UNTESTED_WARNING.analysis;
     const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
-    return json({ provider: data.provider, demo, untested: !demo, fallback: data.fallback, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage });
+    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage });
   }
 
   return async function POST(req: Request): Promise<Response> {

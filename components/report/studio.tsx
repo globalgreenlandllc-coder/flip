@@ -116,8 +116,18 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
   const analysed = base.editable ? base.inputs : null;
   const ab = useMemo(() => (base.editable ? advisorBase(report, plan, base) : null), [base, report, plan]);
   const adv = ab && ab.ok ? ab.base : null;
-  const [raw, setInputs] = useState<StudioInputs | null>(() => (base.editable ? clampInputs(stored?.inputs ?? base.inputs) : null));
-  const [state, setState] = useState<AdvisorState | null>(() => (adv ? cleanAdvisor(adv, stored?.advisor ?? defaultAdvisor(adv)) : null));
+  // What the person changed, kept apart from the base it was changed on: a result's base can change under the same
+  // screen (no sold prices: the deal exists once they enter their resale value, and is worked again when they change
+  // it, lib/engine/own-resale.ts), and what they set must stay while the rest follows the new base.
+  const [inputsSet, setInputsSet] = useState<StudioInputs | null>(() => (base.editable ? clampInputs(stored?.inputs ?? base.inputs) : null));
+  const raw = useMemo(() => (base.editable ? (inputsSet ?? base.inputs) : null), [base, inputsSet]);
+  /** Change the inputs from what they are now (the base's own where none were set). */
+  const setInputs = (change: StudioInputs | null | ((was: StudioInputs | null) => StudioInputs | null)) =>
+    setInputsSet((was) => (typeof change === "function" ? change(base.editable ? (was ?? base.inputs) : was) : change));
+  const [stateSet, setStateSet] = useState<AdvisorState | null>(() => (adv ? cleanAdvisor(adv, stored?.advisor ?? defaultAdvisor(adv)) : null));
+  const state = useMemo(() => (adv ? cleanAdvisor(adv, stateSet ?? defaultAdvisor(adv)) : null), [adv, stateSet]);
+  /** Change the advisor's state from what it is now (the state as held to the base in force). */
+  const setState = (change: (s: AdvisorState | null) => AdvisorState | null) => setStateSet((was) => change(adv ? cleanAdvisor(adv, was ?? defaultAdvisor(adv)) : was));
   // The timeline is the person's own once they move it, or when a saved scenario is opened (it kept its months).
   const [monthsMine, setMonthsMine] = useState<boolean>(() => !!stored);
   // The person's numbers, once taken over for this deal ("Work it again with my current numbers").
@@ -204,10 +214,10 @@ export function useStudio(report: Report, demo: boolean, stored?: OpenScenario |
     },
     monthsFollow,
     reset: () => {
-      setInputs(analysed);
+      setInputsSet(null);
+      setStateSet(null);
       setMonthsMine(false);
       setTaken(null);
-      if (adv) setState(defaultAdvisor(adv));
     },
     changed,
     live,
@@ -407,7 +417,7 @@ export function OfferLab({ studio, report, demo, priceWhat }: { studio: Studio; 
 
         <div className="min-w-0 space-y-5">
           <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
-            <Figure label={resale.label} value={money(studio.resale)} sub={studio.advisor?.changed && studio.advisor.state.resale.basis !== "analysis" ? "Set under Renovation budget; these numbers do not move it" : "What the analysis found; these numbers do not move it"} tag={demo} data="resale" />
+            <Figure label={resale.label} value={money(studio.resale)} sub={studio.shown.deal.resaleBasis === "own" ? "The value you entered; these numbers do not move it" : studio.advisor?.changed && studio.advisor.state.resale.basis !== "analysis" ? "Set under Renovation budget; these numbers do not move it" : "What the analysis found; these numbers do not move it"} tag={demo} data="resale" />
             <Figure label="Cash needed" value={money(live.cashNeeded)} sub={x.money?.pay === "partner" ? "Every cost before the sale: your partner's money" : "Every cost before the sale, less the loan"} tag={demo} data="cash" />
             <Figure label="Return on project cost" value={pctText(live.roiOnCost)} sub="Profit ÷ total project cost" tag={demo} data="roi-cost" />
             <Figure label="Return on cash" value={pctText(live.roiOnCash, 0)} sub={x.money?.pay === "partner" ? "Your profit ÷ your partner's cash" : "Profit ÷ the cash you put in"} tag={demo} data="roi-cash" />

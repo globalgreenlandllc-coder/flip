@@ -420,3 +420,47 @@ export function planRenovation(input: RenovationInput): RenovationPlan {
   const basis = renovationBasis(input);
   return { basis, ...scopePlan(basis, advisedChoices(basis, costs), { mode: "advise", costs }) };
 }
+
+/**
+ * The plan when no sold prices could be had for the house (2026-11-30, lib/engine/own-resale.ts): what the photos say
+ * each part needs, priced, and no value side at all. Nothing is ranked by profit, since nothing is known of what the
+ * work adds: a part that needs a refresh is refreshed, one that needs replacing is replaced, systems are required,
+ * and a part the photos do not show is budgeted as everywhere else. The person changes any of it in Deal Studio.
+ */
+export function costOnlyPlan(input: { subject: Pick<PropertyFacts, "sqft" | "baths">; needs: CategoryNeeds; costs?: Record<CategoryKey, CategoryCost> }): RenovationPlan {
+  const costs = input.costs ?? DEFAULT_RENOVATION_COSTS;
+  const basis: RenovationBasis = { arvPoint: 0, asIsValue: 0, uplift: 0, cap: null, sqft: input.subject.sqft, baths: input.subject.baths, needs: input.needs };
+  const choices: ScopeChoices = {};
+  for (const key of Object.keys(costs) as CategoryKey[]) {
+    const need = input.needs[key] ?? "unknown";
+    if (!costs[key].system && (need === "refresh" || need === "replace")) choices[key] = need;
+  }
+  const plan = costOnly(scopePlan(basis, choices, { mode: "chosen", costs }));
+  const items = plan.items;
+  return {
+    basis,
+    ...plan,
+    items,
+    finishLevel: "mid",
+    finishAdvice: "No sold prices were found for this house, so RenoFlip cannot say what finish level its block pays for. Stay at a mid-grade finish unless nearby renovated sales show the block pays for more.",
+  };
+}
+
+/**
+ * A scope's plan with its value side taken out, for a house no sold prices could be had for: every line says what it
+ * is and what it costs, and none says what it adds or earns (there is nothing to draw that from). Used for the plan of
+ * the analysis (costOnlyPlan) and for every scope the person chooses after it (lib/engine/advisor.ts scopeOf).
+ */
+export function costOnly(plan: RenovationPlan): RenovationPlan {
+  const items = plan.items.map((i) => {
+    let reason = i.reason;
+    if (i.action === "skip") reason = i.need === "refresh" || i.need === "replace" ? "Left as it is." : "The photos show nothing to do here.";
+    else if (i.action === "refresh") reason = i.need === "refresh" ? "The photos show it needs a refresh." : i.need === "replace" ? "A refresh where the photos show a full replace is needed." : "A refresh of a part the photos show at par.";
+    else if (i.action === "replace") reason = i.need === "replace" ? "The photos show it needs replacing." : i.need === "refresh" ? "A full replace where the photos show a refresh would do." : "A replace of a part the photos show at par.";
+    else if (i.action === "required") reason = i.need === "replace" ? "A failing system: a condition of sale, whatever the house sells for." : "Service it and make it presentable, so it does not become an inspection negotiation.";
+    // A cost that rests on an assumed number of bathrooms keeps saying so.
+    if (i.reason.includes("The number of bathrooms is not known") && !reason.includes("not known")) reason = `${reason} The number of bathrooms is not known: priced as ${BATHS_WHEN_UNKNOWN}.`;
+    return { ...i, valueAdded: 0, net: -i.costLikely, roi: Number.NaN, reason };
+  });
+  return { ...plan, items, leftBelowPar: [], ceilingBinds: false, totals: { ...plan.totals, valueAdded: 0, net: -plan.totals.costLikely } };
+}

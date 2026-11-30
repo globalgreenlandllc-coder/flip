@@ -384,8 +384,11 @@ test("whose numbers a deal shows is carried through: taken over, changed here, i
   const partnered = await rig({ numbers: mine((m) => ((m.pay = "partner"), (m.partnerShare = 0.5))) }).analyze(HOUSE);
   const partneredOut = buildDealExport({ title: "t", source: null, report: partnered.body.report, demo: true, demoKind: "analysis", untested: false, analysisEstimate: false, scenario: null, exportedAt: new Date() });
   if (partnered.body.report.deal.profit > 0) {
-    assert.ok(partneredOut.analysis.partnerCut > 0);
-    near(partneredOut.analysis.resale - partneredOut.analysis.totalProjectCost - partneredOut.analysis.partnerCut, partneredOut.analysis.profit);
+    // (The export's figures are null only on a result with no resale value yet: lib/engine/own-resale.ts.)
+    const a = partneredOut.analysis;
+    assert.ok(a.partnerCut !== null && a.resale !== null && a.totalProjectCost !== null && a.profit !== null);
+    assert.ok(a.partnerCut! > 0);
+    near(a.resale! - a.totalProjectCost! - a.partnerCut!, a.profit!);
   }
   // A saved scenario keeps the label it was sent with, and nothing else of it.
   const saved = scenarioFor(report, { inputs: taken }, { demo: true, now: new Date(), plan: rough.body.plan });

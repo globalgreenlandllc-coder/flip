@@ -14,7 +14,8 @@ import { moneyWhose, type StudioInputs, type LiveNumbers } from "@/lib/engine/st
 import type { ApproachId, CostEdit, CostLine, ResaleBasis, ScopeMap } from "@/lib/engine/advisor";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
-import { DEMO_WARNING, UNTESTED_WARNING } from "@/lib/data/demo";
+import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
+import { needsResale } from "@/lib/engine/own-resale";
 import { AREA_TIME_ZONE } from "@/lib/area";
 
 export const EXPORT_FORMAT = "renoflip-deal";
@@ -60,30 +61,42 @@ export interface ExportInput {
   exportedAt: Date;
   /** The rooms' AI pictures made for this deal: which room, what they show. Never their image data. */
   pictures?: { room: string; mode: "renovate" | "stage"; work: string; madeAt: string }[];
+  /**
+   * No sold prices are behind the result (lib/engine/own-resale.ts): the resale value is the person's own, or null
+   * while they have entered none (then the file holds the price and the renovation, and no figure that rests on a sale).
+   */
+  own?: { resale: number | null; why?: string; quick?: boolean } | null;
 }
 
 const pct = (n: number | null) => (n === null ? null : Math.round(n * 10000) / 100);
 
+/**
+ * A deal's figures. One with no resale value yet (no sold prices, and the person has entered none) holds the price and
+ * what the work costs; every figure that rests on a sale, and the verdict, is null: there is none to give.
+ */
 function dealPart(deal: Report["deal"]) {
+  const pending = needsResale(deal);
+  const n = (v: number): number | null => (pending || !Number.isFinite(v) ? null : v);
   return {
-    verdict: deal.verdict,
+    verdict: pending ? null : deal.verdict,
+    needsResaleValue: pending,
     price: deal.purchasePrice,
-    resale: deal.arv,
+    resale: n(deal.arv),
     resaleBasis: deal.resaleBasis ?? null,
     fullyRenovatedValue: deal.fullyRenovated ?? null,
     renovationWithReserve: deal.rehabWithReserve,
     holding: deal.holdingCost,
     financing: deal.financingCost,
     buyingCosts: deal.closingBuy,
-    sellingCosts: deal.closingSell,
-    totalProjectCost: deal.totalCost,
+    sellingCosts: n(deal.closingSell),
+    totalProjectCost: n(deal.totalCost),
     // A partner's share of what the costs leave: not a cost, and resale - totalProjectCost - partnerCut = profit.
-    partnerCut: deal.partnerCut ?? 0,
-    profit: deal.profit,
-    marginPct: deal.arv > 0 ? pct(deal.profit / deal.arv) : null,
-    maximumOffer: deal.maxAllowableOffer,
+    partnerCut: pending ? null : (deal.partnerCut ?? 0),
+    profit: n(deal.profit),
+    marginPct: !pending && deal.arv > 0 ? pct(deal.profit / deal.arv) : null,
+    maximumOffer: n(deal.maxAllowableOffer),
     targetProfit: deal.targetProfit ?? null,
-    downsideProfit: deal.worstCaseProfit,
+    downsideProfit: n(deal.worstCaseProfit),
     decidingFactor: deal.decidingFactor,
     withheld: (deal.withheld ?? []).map((r) => r.message),
     // A deal worked out from itemised numbers (My numbers, 2026-11-30): whose numbers they are ("mine", "typical" or
@@ -97,9 +110,18 @@ function dealPart(deal: Report["deal"]) {
 function marks(x: ExportInput): string[] {
   const out: string[] = [];
   if (x.demo) out.push(`DEMO: ${DEMO_WARNING[x.demoKind]}`);
-  if (x.untested) out.push(`UNTESTED: ${UNTESTED_WARNING.analysis}`);
+  // On screen each such figure carries a small "est."; the file says what that means once (flags.untested says it to a program).
+  if (x.untested) out.push(`EST. (real sold prices, not yet accuracy-tested): ${UNTESTED_WARNING.analysis}`);
+  if (x.own) {
+    out.push(
+      x.own.quick
+        ? `YOUR OWN NUMBERS: ${NO_SALES_NOTE.quick}`
+        : `NO SOLD PRICES: ${x.own.why ? `${x.own.why} ` : ""}RenoFlip estimated no resale value for this house and made none up. ${x.own.resale === null ? "No resale value has been entered, so the file holds no offer, profit or verdict." : "The resale value is the one the person entered; the offer and the profit are worked from it and nothing checks it."}`,
+    );
+  }
   const estimate = x.analysisEstimate || !!x.scenario?.advisor?.estimate;
-  if (estimate) out.push("ESTIMATE: what a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
+  if (estimate && !x.untested) out.push("ESTIMATE: what a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
+  if (estimate && x.untested) out.push("What a renovation level adds to the resale is worked out with placeholder rates for each part's share of the value, not measured from these sales.");
   if (x.plan || x.scenario?.advisor) out.push("Costs are placeholder contractor rates for the Seattle area, not quotes for this house.");
   if (x.scenario?.advisor?.reviewOpen) out.push("Scope changed: review the resale. The renovation scope was changed and the resale the scenario is worked on has not been confirmed for it.");
   // What the lender's terms and the buying, holding and selling costs are: the person's own, or typical starting points.
@@ -127,6 +149,9 @@ export function buildDealExport(x: ExportInput) {
     flags: {
       demo: x.demo,
       untested: x.untested,
+      // No sold prices behind the result; the resale value is the person's own, or not entered yet.
+      noSoldPrices: !!x.own,
+      needsResaleValue: !!x.own && x.own.resale === null,
       analysisResaleIsEstimate: x.analysisEstimate,
       scenarioResaleIsEstimate: !!s?.advisor?.estimate,
       costsBelowTypical: below.map((l) => ({ line: l.label, cost: l.cost, typicalLow: l.low, typicalHigh: l.high, typed: l.typed })),
@@ -158,7 +183,7 @@ export function buildDealExport(x: ExportInput) {
         }
       : null,
     plan: x.plan
-      ? x.plan.items.map((i) => ({ key: i.key, line: i.label, need: i.need, action: i.action, costLikely: i.costLikely, costLow: i.costLow, costHigh: i.costHigh, addsToResale: i.valueAdded, reason: i.reason }))
+      ? x.plan.items.map((i) => ({ key: i.key, line: i.label, need: i.need, action: i.action, costLikely: i.costLikely, costLow: i.costLow, costHigh: i.costHigh, addsToResale: x.own ? null : i.valueAdded, reason: i.reason }))
       : null,
     rooms: x.assessment ? x.assessment.rooms.map((r) => ({ room: r.label, kind: r.room, condition: r.condition, finish: r.finishLevel, needsWork: r.issues, keep: r.keep })) : null,
     soldHomes: report.arv.comps.map((c) => ({

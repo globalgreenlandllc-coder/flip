@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { Verdict } from "@/lib/engine/types";
-import { isDemoProvider, isUntestedProvider } from "@/lib/data/demo";
+import { NEEDS_RESALE, isDemoProvider, isNoSalesProvider, isUntestedProvider } from "@/lib/data/demo";
 import { VerdictBadge } from "@/components/ui/verdict";
+import { EstMark } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { hostName, moneyShort, shortDay } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
@@ -25,11 +26,16 @@ export interface DealSummary {
 
 /**
  * A saved deal as a card. flip keeps no listing photos (they are the listing's own), so the top of the card is a
- * quiet panel with the verdict, marked DEMO or UNTESTED as it was worked out.
+ * quiet panel with the verdict. A deal worked out on made-up sales says DEMO in its badge; one on real sold prices
+ * carries "est." beside its two figures; one with no sold prices behind it says its figures are on the person's own
+ * resale value, or, while they have entered none, that it needs one (no figure, no verdict: there is none to show).
  */
 export function DealCard({ deal: d }: { deal: DealSummary }) {
   const demo = isDemoProvider(d.provider);
   const untested = isUntestedProvider(d.provider);
+  // No sold prices behind it: worked on the person's own resale value, or waiting for one.
+  const own = isNoSalesProvider(d.provider);
+  const waiting = own && d.verdict === NEEDS_RESALE;
   // No link behind it: Quick numbers, or photos run with no listing — the card cannot tell them apart without the saved
   // result, so it says only what is true of both. A listing with no link (a pasted page) says so.
   // Where the deal stands, as on the deal itself (lib/engine/deal-line.ts). A card keeps neither the target nor the
@@ -42,12 +48,19 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
     <Link
       href={`/app/deals/${d.id}`}
       data-deal-card={d.verdict}
+      data-deal-kind={demo ? "demo" : untested ? "real" : own ? (waiting ? "needs-resale" : "own") : "other"}
       className="group flex flex-col overflow-hidden rounded-[14px] border border-ink-200 bg-white transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_30px_#153d3512] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
     >
       <div className="relative h-32 overflow-hidden bg-gradient-to-br from-[#eef0ea] via-[#e3e7df] to-[#d7dcd6]">
         <Icon name="home" className="absolute -bottom-3 -right-2 h-28 w-28 text-white/60 transition-transform duration-300 group-hover:scale-105" strokeWidth={1.2} />
         <div className="absolute left-3 top-3">
-          <VerdictBadge verdict={d.verdict as Verdict} size="sm" demo={demo} untested={untested} />
+          {waiting ? (
+            <span className="inline-block whitespace-nowrap rounded-lg bg-white/95 px-2 py-0.5 text-xs font-bold text-ink-950" data-card-needs-resale>
+              Needs your resale value
+            </span>
+          ) : (
+            <VerdictBadge verdict={d.verdict as Verdict} size="sm" demo={demo} untested={untested} />
+          )}
         </div>
         {d.scenario && (
           <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-[11px] font-bold text-ink-950" data-scenario-badge title="Your Deal Studio scenario opens with the deal; the card shows the analysis' numbers">
@@ -60,22 +73,40 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
         <h3 className="line-clamp-2 text-[17px] font-bold leading-snug tracking-tight text-ink-900">{d.title}</h3>
         <p className="mt-1 truncate text-sm text-ink-500">{where}</p>
         {/* The design's shortlist card: the two numbers that decide, then the margin and the price as rows. */}
-        <div className="mt-auto grid grid-cols-2 gap-3 border-t border-ink-200 pt-4">
-          <div>
-            <p className="text-xs text-ink-500">Offer up to</p>
-            <p className="tabular mt-1 text-xl font-bold tracking-tight text-ink-900">{d.maxOffer < 0 ? "None" : moneyShort(wholeOffer(d.maxOffer))}</p>
-            {d.maxOffer < 0 && <p className="text-xs text-ink-500">No price reaches the target</p>}
+        {waiting ? (
+          <div className="mt-auto border-t border-ink-200 pt-4" data-card-waiting>
+            <p className="text-sm font-bold text-ink-950">No offer or profit yet</p>
+            <p className="mt-1 text-xs leading-relaxed text-ink-700">No sold prices were found for this house. Open it and enter the resale value you expect, and the offer and the profit are worked out from it.</p>
           </div>
-          <div>
-            <p className="text-xs text-ink-500">Potential net profit</p>
-            <p className={`tabular mt-1 text-xl font-bold tracking-tight ${TONE[tone].text}`} data-card-profit data-tone={tone}>{moneyShort(d.profit)}</p>
-            <StandingChip standing={standing} className="mt-1" />
+        ) : (
+          <div className="mt-auto grid grid-cols-2 gap-3 border-t border-ink-200 pt-4">
+            <div>
+              <p className="text-xs text-ink-500">
+                Offer up to
+                {untested && <EstMark className="ml-1" />}
+              </p>
+              <p className="tabular mt-1 text-xl font-bold tracking-tight text-ink-900">{d.maxOffer < 0 ? "None" : moneyShort(wholeOffer(d.maxOffer))}</p>
+              {d.maxOffer < 0 && <p className="text-xs text-ink-500">No price reaches the target</p>}
+            </div>
+            <div>
+              <p className="text-xs text-ink-500">
+                Potential net profit
+                {untested && <EstMark className="ml-1" />}
+              </p>
+              <p className={`tabular mt-1 text-xl font-bold tracking-tight ${TONE[tone].text}`} data-card-profit data-tone={tone}>{moneyShort(d.profit)}</p>
+              <StandingChip standing={standing} className="mt-1" />
+            </div>
+            {own && (
+              <p className="col-span-2 text-xs text-ink-500" data-card-own>
+                On the resale value you entered: no sold prices were found for this house.
+              </p>
+            )}
           </div>
-        </div>
+        )}
         <dl className="mt-3 divide-y divide-ink-200 border-t border-ink-200 text-sm">
           <div className="flex justify-between gap-3 py-2">
             <dt className="text-ink-500">Profit margin</dt>
-            <dd className="tabular font-semibold text-ink-900">{d.arv > 0 ? `${((d.profit / d.arv) * 100).toFixed(1)}%` : "—"}</dd>
+            <dd className="tabular font-semibold text-ink-900">{!waiting && d.arv > 0 ? `${((d.profit / d.arv) * 100).toFixed(1)}%` : "—"}</dd>
           </div>
           <div className="flex justify-between gap-3 py-2">
             <dt className="text-ink-500">Asking price</dt>

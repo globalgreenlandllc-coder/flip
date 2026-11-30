@@ -16,23 +16,26 @@ const SIZE = {
 
 const MARK = {
   demo: { word: "Demo", title: "Made-up sales data, not a real valuation", tone: "text-amber-300" },
-  untested: { word: "Untested", title: "Real sold prices, worked out by a method that has not been accuracy-tested for this area yet", tone: "text-sky-300" },
 };
+/** What a verdict worked out from real sold prices says when pointed at (the word UNTESTED left the badge 2026-11-30). */
+const REAL_TITLE = "An estimate from real sold prices; not yet accuracy-tested for this area, so never a GO";
 
 /**
- * The verdict. With `demo` or `untested`, that word is part of the badge
- * itself: a verdict worked out from made-up sales, or from real ones by a
- * method nobody has tested here yet, must never be readable as a proven
- * one, however it is cropped, copied or screenshotted.
+ * The verdict. With `demo`, that word is part of the badge itself: a verdict
+ * worked out from made-up sales must never be readable as a real one, however
+ * it is cropped, copied or screenshotted. A verdict from real sold prices
+ * (`untested`) carries no word of its own since 2026-11-30: it can never be a
+ * GO (lib/engine/gate.ts), so what it shows is CHECK FIRST, TIGHT or PASS,
+ * none of which reads as a go-ahead; the figures beside it carry "est.".
  */
 export function VerdictBadge({ verdict, size = "md", demo = false, untested = false }: { verdict: Verdict; size?: "sm" | "md" | "lg"; demo?: boolean; untested?: boolean }) {
   const sz = SIZE[size];
-  const mark = demo ? MARK.demo : untested ? MARK.untested : null;
+  const mark = demo ? MARK.demo : null;
   // A saved deal's verdict is a string from the database: one this version does not know is shown in the neutral colour.
   const colour = STYLE[verdict] ?? STYLE["CHECK FIRST"];
-  if (!mark) return <span className={`inline-block whitespace-nowrap rounded-lg font-bold tracking-wide ${sz.verdict} ${colour}`}>{verdict}</span>;
+  if (!mark) return <span {...(untested ? { "data-real-verdict": "", title: REAL_TITLE } : {})} className={`inline-block whitespace-nowrap rounded-lg font-bold tracking-wide ${sz.verdict} ${colour}`}>{verdict}</span>;
   return (
-    <span {...(demo ? { "data-demo-verdict": "" } : { "data-untested-verdict": "" })} title={mark.title} className="inline-flex items-stretch overflow-hidden whitespace-nowrap rounded-lg font-bold tracking-wide">
+    <span data-demo-verdict="" title={mark.title} className="inline-flex items-stretch overflow-hidden whitespace-nowrap rounded-lg font-bold tracking-wide">
       <span className={`flex items-center bg-[#0b1116] uppercase tracking-wider ${mark.tone} ${sz.mark}`}>{mark.word}</span>
       <span className={`${sz.verdict} ${colour}`}>{verdict}</span>
     </span>
@@ -56,18 +59,18 @@ const CHIP: Record<Verdict, string> = {
 };
 
 /**
- * The verdict on the result's purchase decision card: the verdict and what it means, with DEMO or UNTESTED as part of the
- * same pill, never apart from it (as with VerdictBadge).
+ * The verdict on the result's purchase decision card: the verdict and what it means, with DEMO as part of the same
+ * pill, never apart from it (as with VerdictBadge).
  */
 export function VerdictPill({ verdict, demo = false, untested = false }: { verdict: Verdict; demo?: boolean; untested?: boolean }) {
-  const mark = demo ? MARK.demo : untested ? MARK.untested : null;
+  const mark = demo ? MARK.demo : null;
   const colour = CHIP[verdict] ?? CHIP["CHECK FIRST"];
   const means = VERDICT_MEANS[verdict] ?? "";
   return (
     <span
-      {...(demo ? { "data-demo-verdict": "" } : untested ? { "data-untested-verdict": "" } : {})}
+      {...(demo ? { "data-demo-verdict": "" } : untested ? { "data-real-verdict": "" } : {})}
       data-verdict={verdict}
-      title={mark?.title}
+      title={mark?.title ?? (untested ? REAL_TITLE : undefined)}
       className="inline-flex max-w-full items-stretch overflow-hidden rounded-md text-[13px] font-bold"
     >
       {mark && <span className={`flex items-center bg-[#0b1116] px-2 text-[10px] uppercase tracking-wider ${mark.tone}`}>{mark.word}</span>}

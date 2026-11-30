@@ -33,6 +33,16 @@ function connected(records: Record<string, unknown>[], over: { budget?: Partial<
 const NOTHING_COMPARES = { beds: 30, baths: 30 };
 const NEXT_DOOR = "4823 Orchard Loop Rd, Fixture Falls, WA 98000";
 
+
+/**
+ * A house no sold prices could be had for (2026-11-30): nothing is made up in their place. It is not a demo, it has no
+ * sold home, real or invented, and it says it has none.
+ */
+function fell(d: { provider: string; demo: boolean; noSales?: boolean; sales: unknown[]; source?: unknown; tiers: unknown[] }): boolean {
+  assert.deepEqual([d.provider, d.demo, d.sales.length, d.source, d.tiers.length], ["none", false, 0, undefined, 0], "no sold prices: not a demo, no sale of any kind");
+  return d.noSales === true;
+}
+
 test("not connected: every house gets the demo's made-up data, and nothing is asked of anybody", async () => {
   const t = connected([subjectRecord(), ...soldHomes(30)], { off: true });
   const data = await t.ask();
@@ -146,7 +156,7 @@ test("the settings are asked for the person asking: someone given no share of th
   // Each uses two requests on the first house (its record, the sold homes around it).
   assert.equal((await ask("ann", SUBJECT_ADDRESS)).demo, false);
   const annNext = await ask("ann", "77 Other Way, Fixture Falls, WA 98000");
-  assert.deepEqual([annNext.demo, annNext.fallback?.code], [true, "your-share"]);
+  assert.deepEqual([fell(annNext), annNext.fallback?.code], [true, "your-share"]);
   // The one with no share of their own: the same second house is real.
   const bossNext = await ask("boss", "77 Other Way, Fixture Falls, WA 98000");
   assert.deepEqual([bossNext.demo, bossNext.fallback], [false, undefined]);
@@ -159,7 +169,7 @@ test("only an answer is shared: someone waiting on a question that was refused f
   assert.equal((await t.ask()).demo, false);
   t.api.delayMs = 15;
   const [ann, bob] = await Promise.all([t.ask({ address: "77 Other Way, Fixture Falls, WA 98000" }), t.ask({ address: "77 Other Way, Fixture Falls, WA 98000", userId: "bob" })]);
-  assert.deepEqual([ann.demo, ann.fallback?.code], [true, "your-share"]);
+  assert.deepEqual([fell(ann), ann.fallback?.code], [true, "your-share"]);
   assert.deepEqual([bob.demo, bob.fallback], [false, undefined], "Bob has asked for nothing: he is not told he used his share");
   // He paid for the house's record himself. (The sold homes around that spot were already kept, from Ann's first house.)
   assert.deepEqual(t.store.requests.filter((r) => r.userId === "bob").map((r) => [r.kind, r.outcome.status]), [["property", "billed"]]);
@@ -176,7 +186,7 @@ test("only an answer is shared: someone waiting on a question that was refused f
     return refuse ? new Response("{}", { status: 500 }) : answer;
   };
   const [one, two] = await Promise.all([down.ask(), down.ask({ userId: "bob" })]);
-  assert.deepEqual([one.demo, one.fallback?.code, two.demo], [true, "unavailable", false]);
+  assert.deepEqual([fell(one), one.fallback?.code, two.demo, two.noSales], [true, "unavailable", false, undefined]);
 
   // "No such address" is the answer to one asking, and costs nothing: it is not shared and not kept. Each asks.
   const none = connected([subjectRecord(), ...soldHomes(40)]);
@@ -191,7 +201,7 @@ test("an answer that is not the house's is the answer to one writing of its addr
   const t = connected([subjectRecord(), ...soldHomes(40)]);
   const misspelt = "4821 Orchard Loop Rd, Fixture Fals, WA 98000";
   const wrong = await t.ask({ address: misspelt });
-  assert.deepEqual([wrong.demo, wrong.fallback?.code], [true, "not-found"]);
+  assert.deepEqual([fell(wrong), wrong.fallback?.code], [true, "not-found"]);
   // The address rightly written was never asked about: it is asked, and found. Nobody is told "no property at" it
   // on the strength of another writing, though the two share a zip code, a number and a street.
   assert.equal(addressKey(misspelt), addressKey(SUBJECT_ADDRESS));
@@ -278,7 +288,7 @@ test("a run that waits on another run's question waits no longer than its own ti
   const second = await Promise.race([ask("bob"), new Promise<"still waiting">((done) => setTimeout(() => done("still waiting"), 3_500))]);
   const took = performance.now() - started;
   assert.notEqual(second, "still waiting", "the second run was held past its own time by the first one's question");
-  assert.deepEqual([(second as Awaited<ReturnType<typeof houseData>>).demo, (second as Awaited<ReturnType<typeof houseData>>).fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(second as Awaited<ReturnType<typeof houseData>>), (second as Awaited<ReturnType<typeof houseData>>).fallback?.code], [true, "unavailable"]);
   assert.ok(took < 2_100 + 400, `it was answered inside its own limit: ${Math.round(took)} ms`);
   assert.equal(api.calls.length, 1, "and it did not send a request of its own with no time left for it");
   // The first run's request then fails: it is on the record as one that may have been billed, and nothing else is.
@@ -301,7 +311,7 @@ test("the caller has its answer inside the limit even while the bookkeeping of a
   const started = performance.now();
   const data = await t.ask();
   const took = performance.now() - started;
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "unavailable"]);
   assert.ok(took < 2_100 + 400, `answered inside the limit: ${Math.round(took)} ms`);
   // The request that was sent is finished underneath: recorded as billed and its answer kept, and nothing more was
   // sent for a run that was over.
@@ -324,7 +334,7 @@ test("a database that does not answer does not hold a run past its time", async 
   const started = performance.now();
   const data = await t.ask();
   clearTimeout(socket);
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "unavailable"]);
   assert.ok(performance.now() - started < 2_100 + 400, `answered inside the limit: ${Math.round(performance.now() - started)} ms`);
   assert.equal(t.api.calls.length, 0, "what could not be counted was not sent");
 });
@@ -340,7 +350,7 @@ test("a request is not sent once its run has given up, and does not stay on the 
   const store = new Slow();
   const t = connected([subjectRecord(), ...soldHomes(40)], { store, deadlineMs: 2_100, bookkeepingMs: 60 });
   const data = await t.ask();
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "unavailable"]);
   // The count comes back after the run was given up on: nothing is sent then, and the row is taken back.
   await new Promise((done) => setTimeout(done, 700));
   assert.equal(t.api.calls.length, 0);
@@ -363,7 +373,7 @@ test("a question that never finishes does not hold up the next run for the same 
   const started = performance.now();
   const first = await t.ask();
   clearTimeout(socket);
-  assert.deepEqual([first.demo, first.fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(first), first.fallback?.code], [true, "unavailable"]);
   assert.ok(performance.now() - started < 4_000, "the first run gave up inside its own time");
   // What was sent stays counted: it may have been billed.
   assert.equal(t.billed(), 1);
@@ -379,19 +389,19 @@ test("what is kept of an answer never holds an owner's name or mailing address",
   for (const kept of t.store.cache.values()) assert.doesNotMatch(kept.payload, /Madeup|PO Box|mailing|owner|LOT 1 OF/i);
 });
 
-test("no address, no lookup: the demo's data, the reason in words, and no request", async () => {
+test("no address, no lookup: no sold prices, nothing made up, the reason in words, and no request", async () => {
   const t = connected([subjectRecord(), ...soldHomes(40)]);
   const data = await t.ask({ address: undefined });
-  assert.deepEqual([data.provider, data.demo, data.fallback?.code], ["synthetic", true, "no-address"]);
+  assert.deepEqual([data.provider, data.demo, fell(data), data.fallback?.code], ["none", false, true, "no-address"]);
   assert.match(data.fallback!.message, /No address came with this listing/);
   assert.equal(t.api.calls.length, 0);
   assert.equal((await t.ask({ address: "   " })).fallback?.code, "no-address");
 });
 
-test("an address the records do not have: the demo's data, said as that, and not charged to the budget", async () => {
+test("an address the records do not have: no sold prices, said as that, and not charged to the budget", async () => {
   const t = connected([subjectRecord(), ...soldHomes(40)]);
   const data = await t.ask({ address: "9 Nowhere Rd, Fixture Falls, WA 98000" });
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "not-found"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "not-found"]);
   assert.match(data.fallback!.message, /have no property at 9 Nowhere Rd, Fixture Falls, WA 98000\. Check the address on the listing/);
   assert.deepEqual(t.store.requests.map((r) => r.outcome.status), ["free"]);
 });
@@ -402,7 +412,7 @@ test("an answer about the house next door is not this house's record, however th
   t.api.nearest = true;
   for (const address of [SUBJECT_ADDRESS, "4821 Orchard Loop Rd, Fixture Falls, WA", "4821 Orchard Loop Rd, Fixture Falls, WA 98000, USA", "4821 Orchard Loop Rd"]) {
     const data = await t.ask({ address });
-    assert.deepEqual([data.demo, data.fallback?.code], [true, "not-matched"], address);
+    assert.deepEqual([fell(data), data.fallback?.code], [true, "not-matched"], address);
     // The person is not told that the records have no such property: a record came back, and it is named.
     assert.match(data.fallback!.message, /answered .+ with the record of 4823 Orchard Loop Rd, Fixture Falls, WA 98000, which RenoFlip could not tell to be the same home, so it was not used\./);
     assert.doesNotMatch(data.fallback!.message, /have no property/);
@@ -442,7 +452,7 @@ test("an answer about the house next door is not this house's record, however th
   // A lot on the property is not the house, even where the service answers with the house's record.
   own.api.fetch = async () => new Response(JSON.stringify([subjectRecord()]), { status: 200 });
   const lot = await own.ask({ address: "Lot 12, 4821 Orchard Loop Rd, Fixture Falls, WA 98000" });
-  assert.deepEqual([lot.demo, lot.fallback?.code], [true, "not-matched"]);
+  assert.deepEqual([fell(lot), lot.fallback?.code], [true, "not-matched"]);
 });
 
 test("another house's record kept under this house's name is never served as this house's", async () => {
@@ -451,7 +461,7 @@ test("another house's record kept under this house's name is never served as thi
   const neighbour = recordFrom(record(1, { address: NEXT_DOOR, squareFootage: 2_950 }))!;
   await t.store.cachePut({ key: `rentcast:property:v4:${addressKey(SUBJECT_ADDRESS)}`, provider: "rentcast", payload: JSON.stringify({ records: [neighbour], returned: 1, total: null }), fetchedAt: TODAY, expiresAt: new Date(TODAY.getTime() + 86_400_000) });
   const data = await t.ask();
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "not-matched"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "not-matched"]);
   assert.equal(t.api.calls.length, 0, "it was read from what was kept: nothing was asked");
   // Once that has run out, the house is asked for and found.
   t.clock.now = new Date(TODAY.getTime() + 25 * 3_600_000);
@@ -462,14 +472,14 @@ test("another house's record kept under this house's name is never served as thi
 test("land and apartment buildings are not valued as houses", async () => {
   const t = connected([subjectRecord({ propertyType: "Land" }), ...soldHomes(40)]);
   const data = await t.ask();
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "not-a-house"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "not-a-house"]);
   assert.match(data.fallback!.message, /as land, and RenoFlip values single homes only/);
   assert.deepEqual(t.asked(), ["property"], "no search is paid for a property that will not be valued");
 
   for (const [propertyType, words] of [["Apartment", "as an apartment building"], ["Multi-Family", "as a multi-family property"]] as const) {
     const other = connected([subjectRecord({ propertyType }), ...soldHomes(40)]);
     const got = await other.ask();
-    assert.deepEqual([got.demo, got.fallback?.code, other.asked()], [true, "not-a-house", ["property"]], propertyType);
+    assert.deepEqual([fell(got), got.fallback?.code, other.asked()], [true, "not-a-house", ["property"]], propertyType);
     assert.ok(got.fallback!.message.includes(`${words}, and RenoFlip values single homes only`), got.fallback!.message);
   }
   // A condo, a townhouse and a manufactured home are homes, each compared with its own kind.
@@ -504,7 +514,7 @@ test("the sold homes kept for one house are not another house's: not at another 
 test("a house whose size nobody gives cannot be compared; the listing's size is enough", async () => {
   const t = connected([subjectRecord({ squareFootage: null }), ...soldHomes(40)]);
   const without = await t.ask();
-  assert.deepEqual([without.demo, without.fallback?.code], [true, "no-size"]);
+  assert.deepEqual([fell(without), without.fallback?.code], [true, "no-size"]);
   const withListing = await t.ask({ overrides: { sqft: 1_820 } });
   assert.deepEqual([withListing.demo, withListing.facts.sqft, withListing.recorded.sqft], [false, 1_820, null]);
 });
@@ -515,12 +525,12 @@ test("a record that leaves its zip code field out takes the zip of the address",
   assert.deepEqual([data.demo, data.facts.submarket], [false, "98000"]);
 });
 
-test("the budget used up: the demo's data, and the day more open up", async () => {
+test("the budget used up: no sold prices, nothing made up, and the day more open up", async () => {
   const t = connected([subjectRecord(), ...soldHomes(40)], { budget: { requests: 2 } });
   assert.equal((await t.ask()).demo, false);
   // Another house, and nothing left to ask with.
   const data = await t.ask({ address: "101 Sample St, Fixture Falls, WA 98000" });
-  assert.deepEqual([data.provider, data.demo, data.fallback?.code], ["synthetic", true, "budget"]);
+  assert.deepEqual([data.provider, data.demo, fell(data), data.fallback?.code], ["none", false, true, "budget"]);
   assert.match(data.fallback!.message, /used up for now; more open up on December 11\./);
   assert.equal(t.api.calls.length, 2, "nothing was sent past the budget");
   assert.equal(t.store.requests.length, 2);
@@ -530,16 +540,16 @@ test("one person's share used up does not take real data from the next person", 
   const t = connected([subjectRecord(), ...soldHomes(40), record(900, { address: "77 Other Way, Fixture Falls, WA 98000" })], { budget: { perPerson: 2 } });
   assert.equal((await t.ask()).demo, false);
   const mine = await t.ask({ address: "77 Other Way, Fixture Falls, WA 98000" });
-  assert.deepEqual([mine.demo, mine.fallback?.code], [true, "your-share"]);
+  assert.deepEqual([fell(mine), mine.fallback?.code], [true, "your-share"]);
   assert.match(mine.fallback!.message, /^You have used your share/);
   assert.equal((await t.ask({ address: "77 Other Way, Fixture Falls, WA 98000", userId: "bob" })).demo, false);
 });
 
-test("the service down: the demo's data, and a request that got no answer is counted as spent", async () => {
+test("the service down: no sold prices, and a request that got no answer is counted as spent", async () => {
   const t = connected([subjectRecord(), ...soldHomes(40)]);
   t.api.fail = { status: 500 };
   const refused = await t.ask();
-  assert.deepEqual([refused.demo, refused.fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(refused), refused.fallback?.code], [true, "unavailable"]);
   assert.match(refused.fallback!.message, /did not answer just now\. Run it again in a few minutes/);
   assert.deepEqual(t.store.requests.map((r) => r.outcome.status), ["free"]);
 
@@ -565,12 +575,25 @@ test("the service down: the demo's data, and a request that got no answer is cou
   assert.equal((await t.ask()).demo, false, "and when it answers again, the data is real again");
 });
 
-test("the search fails after the record was read: still the demo's, never half of each", async () => {
+test("the search fails after the record was read: no sold prices at all, never a part of them, and the record's own facts kept", async () => {
   const t = connected([subjectRecord(), ...soldHomes(40)]);
   t.api.fail = { status: 503, only: "sales" };
   const data = await t.ask();
-  assert.deepEqual([data.provider, data.demo, data.fallback?.code, data.source], ["synthetic", true, "unavailable", undefined]);
-  assert.equal(data.sales.length, 600);
+  assert.deepEqual([data.provider, data.demo, fell(data), data.fallback?.code, data.source], ["none", false, true, "unavailable", undefined]);
+  // Not one sale, real or made up (the demo's house came with 600 of them).
+  assert.equal(data.sales.length, 0);
+  // What the house's own record said was read and paid for: it is kept, so the renovation can be priced from its size.
+  assert.deepEqual([data.recorded.sqft, data.facts.sqft, data.sizeKnown, data.facts.submarket], [1_800, 1_800, true, "98000"]);
+});
+
+test("no sold prices and no record: the house holds only what the listing and the caller gave, and says when it has no size", async () => {
+  const t = connected([subjectRecord(), ...soldHomes(40)]);
+  const none = await t.ask({ address: "9 Nowhere Rd, Fixture Falls, WA 98000" });
+  assert.deepEqual([fell(none), none.fallback?.code, none.sizeKnown, none.facts.sqft, none.recorded.sqft, none.facts.beds, none.facts.yearBuilt], [true, "not-found", false, 0, null, null, null]);
+  // Nothing of the demo's house is in it: not its id, not its neighbourhood, not its rooms.
+  assert.doesNotMatch(JSON.stringify(none), /synthetic|Ballard|subject-/i);
+  const listed = await t.ask({ address: "9 Nowhere Rd, Fixture Falls, WA 98000", overrides: { sqft: 1_650, beds: 3 } });
+  assert.deepEqual([fell(listed), listed.sizeKnown, listed.facts.sqft, listed.facts.beds, listed.facts.submarket, listed.facts.condition], [true, true, 1_650, 3, "98000", "average"]);
 });
 
 test("at the edge of town a mile holds too few sales, so the search goes on to two and a half", async () => {
@@ -693,32 +716,32 @@ test("a wider search that cannot be asked leaves what the first one found, when 
   // there are no real prices, and the person is told that, not that nothing sold for miles around.
   const none = connected(homes, { budget: { requests: 2 } });
   const stopped = await none.ask({ overrides: NOTHING_COMPARES });
-  assert.deepEqual([stopped.demo, stopped.fallback?.code], [true, "budget"]);
+  assert.deepEqual([fell(stopped), stopped.fallback?.code], [true, "budget"]);
   assert.match(stopped.fallback!.message, /used up for now/);
 });
 
 test("records with the day of a sale and no price: one search, and the person is told the area does not publish prices", async () => {
   const t = connected([subjectRecord(), ...soldHomes(30, { made: { soldFor: 0 } })]);
   const data = await t.ask();
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "no-prices"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "no-prices"]);
   assert.match(data.fallback!.message, /give the dates homes sold on but not the prices \(some states do not publish them\)/);
   assert.deepEqual(t.asked(), ["property", "sales 1 mi"], "asking wider would buy more of the same");
 });
 
-test("all the asking for one house has a time limit, and past it the house gets the demo's data", async () => {
+test("all the asking for one house has a time limit, and past it the house has no sold prices", async () => {
   const t = connected([subjectRecord(), ...soldHomes(40)], { deadlineMs: 2_060 });
   t.api.delayMs = 90;
   const data = await t.ask();
-  assert.deepEqual([data.demo, data.fallback?.code], [true, "unavailable"]);
+  assert.deepEqual([fell(data), data.fallback?.code], [true, "unavailable"]);
   assert.deepEqual(t.asked(), ["property"], "nothing more was asked once too little time was left");
 });
 
-test("real sold prices are for a valuation dated today: any other date gets the demo, said as that, and nothing is asked", async () => {
+test("real sold prices are for a valuation dated today: any other date gets none, said as that, and nothing is asked", async () => {
   // A record keeps a home's last sale only, so what stood on record on another day cannot be read today.
   const t = connected([subjectRecord(), ...soldHomes(40)]);
   for (const asOf of ["2026-08-01", "2026-11-08", "2026-11-12", "2027-01-01"]) {
     const data = await t.ask({ asOf });
-    assert.deepEqual([data.demo, data.fallback?.code], [true, "other-date"], asOf);
+    assert.deepEqual([fell(data), data.fallback?.code], [true, "other-date"], asOf);
     assert.equal(data.fallback!.message, `Real sold prices are read as they stand today, so a valuation dated ${asOf} cannot be built on them.`);
   }
   assert.equal(t.api.calls.length, 0);

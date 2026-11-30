@@ -106,7 +106,7 @@ const NAMES: Record<SubjectKey, string> = { sqft: "living area", beds: "bedrooms
  * is made up, its part carries the DEMO tag and the rest does not. A fact
  * nobody gave is named as not known, never shown as a number.
  */
-export function SubjectLine({ subject, sources, conditionFrom, demo, record }: { subject: PropertyFacts; sources?: SubjectSources; conditionFrom?: "photos" | "record"; demo: boolean; record?: string }) {
+export function SubjectLine({ subject, sources, conditionFrom, demo, record, noSales = false }: { subject: PropertyFacts; sources?: SubjectSources; conditionFrom?: "photos" | "record"; demo: boolean; record?: string; /** No sold prices could be had: the record may not have been read at all, and there are no sold homes to adjust. */ noSales?: boolean }) {
   const words: Record<SubjectKey, string | null> = {
     sqft: `${subject.sqft.toLocaleString("en-US")} sqft`,
     beds: subject.beds === null ? null : `${subject.beds} bd`,
@@ -139,7 +139,8 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record }: {
   const real = !demo && Boolean(record);
   // A real record's area is its zip code; one without a zip has nothing to say here.
   const area = !real ? [`area ${subject.submarket}`] : /^\d{5}$/.test(subject.submarket) ? [`zip code ${subject.submarket}`] : [];
-  const recorded = [...from("record"), ...(conditionFrom === "photos" ? [] : [`${subject.condition} condition`]), ...area];
+  // With no sold prices the record line holds only what a record that was read said (the area is the address's own).
+  const recorded = noSales ? from("record") : [...from("record"), ...(conditionFrom === "photos" ? [] : [`${subject.condition} condition`]), ...area];
   const unknown = order.filter((k) => words[k] === null).map((k) => NAMES[k]);
   return (
     <div className="space-y-1.5 text-sm leading-relaxed text-ink-500" data-subject>
@@ -158,13 +159,15 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record }: {
           <span className="font-semibold text-ink-700">From the photos:</span> {subject.condition} condition
         </p>
       )}
-      <p data-subject-record>
-        <span className="font-semibold text-ink-700">{demo ? "From a made-up property record" : real ? `From the public record (${record})` : "From the property record"}:</span> {recorded.join(" · ")}
-        {demo && <DemoTag className="ml-2" />}
-      </p>
+      {(!noSales || recorded.length > 0) && (
+        <p data-subject-record>
+          <span className="font-semibold text-ink-700">{demo ? "From a made-up property record" : real ? `From the public record (${record})` : noSales ? "From the public record" : "From the property record"}:</span> {recorded.join(" · ")}
+          {demo && <DemoTag className="ml-2" />}
+        </p>
+      )}
       {unknown.length > 0 && (
         <p data-subject-unknown>
-          <span className="font-semibold text-ink-700">Not known:</span> {unknown.join(" · ")}. Sold homes are not adjusted for what is not known{subject.baths === null ? "; the remodel plan prices the bathrooms as two, and says so on that line" : ""}.
+          <span className="font-semibold text-ink-700">Not known:</span> {unknown.join(" · ")}.{noSales ? "" : " Sold homes are not adjusted for what is not known"}{subject.baths === null ? `${noSales ? " The" : "; the"} remodel plan prices the bathrooms as two, and says so on that line` : ""}{noSales && subject.baths !== null ? "" : "."}
         </p>
       )}
     </div>
@@ -235,7 +238,7 @@ export function ValueStats({ report, demo = false, untested = false, analysed }:
         demo={demo}
         label={deal.resaleBasis ? "Fully renovated value (ARV)" : "Resale value (ARV)"}
         value={money(arv.point)}
-        sub={`${money(arv.low)} – ${money(arv.high)} · ${arv.confidence} confidence${arv.cappedByCeiling ? " · capped" : ""}${untested ? " · accuracy not measured yet" : ""}${deal.resaleBasis === "after-plan" && deal.arv < arv.point - 0.5 ? ` · the deal uses ${money(deal.arv)}, the resale after this plan` : ""}`}
+        sub={`${money(arv.low)} – ${money(arv.high)} · ${arv.confidence} confidence${arv.cappedByCeiling ? " · capped" : ""}${untested ? " · an estimate, not yet accuracy-tested" : ""}${deal.resaleBasis === "after-plan" && deal.arv < arv.point - 0.5 ? ` · the deal uses ${money(deal.arv)}, the resale after this plan` : ""}`}
       />
       <Stat demo={demo} label="Offer up to" value={gap.kind === "none" ? "None" : money(wholeOffer(deal.maxAllowableOffer))} sub={offerSub} />
       <Stat demo={demo} label={atAsking ? "Profit at asking" : "Profit at your price"} value={money(deal.profit)} sub={`${Number.isNaN(deal.roi) ? "" : `${Math.round(deal.roi * 100)}% on cash`}${asAnalysed(deal.profit, analysed?.profit)}`.replace(/^ · /, "") || undefined} standing={standing} />

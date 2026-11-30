@@ -21,5 +21,5 @@ export function demoProviders(): Providers {
   return { sales: synthetic, parcels: synthetic, name: "synthetic" };
 }
 
-export { DEMO_WARNING, UNTESTED_WARNING, isDemoProvider, isUntestedProvider, providerToSave } from "./demo";
+export { DEMO_WARNING, NEEDS_RESALE, NO_SALES_NOTE, REAL_NOTE, UNTESTED_WARNING, isDemoProvider, isNoSalesProvider, isUntestedProvider, providerToSave } from "./demo";
 export type { ParcelProvider, SalesProvider } from "./provider";

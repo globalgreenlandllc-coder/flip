@@ -1,5 +1,6 @@
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
+import { isOwnNumbers, ownPlan, ownResaleReport, readNoSalesBase, validOwnResale, type NoSalesBase } from "@/lib/engine/own-resale";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { ListingInfo } from "@/lib/listing/fetch-listing";
 import type { SubjectSources } from "@/lib/listing/subject";
@@ -10,11 +11,22 @@ import type { PhotoSource } from "@/lib/pictures/listing-photo";
 
 /** Everything needed to re-render a saved deal. Stored as JSON. */
 export interface DealPayload {
-  report: Report;
+  /**
+   * The result. Absent on a deal with no sold prices behind it (`noSales`): its report is worked out from `noSales.base`
+   * and `ownResale` whenever it is shown (dealReport below), never stored, so it cannot go stale or be sent in by a browser.
+   */
+  report?: Report;
+  /**
+   * No sold prices could be had for the house (2026-11-30, lib/engine/own-resale.ts): why, and everything the result
+   * holds that needs no sale. With it, `provider` is "none".
+   */
+  noSales?: { why?: { code: string; message: string } | null; base: NoSalesBase };
+  /** With `noSales`: the resale value the person entered. Absent: none yet, and the deal has no offer, profit or verdict. */
+  ownResale?: number | null;
   plan?: RenovationPlan;
   assessment?: PhotoAssessment;
   listing?: ListingInfo | null;
-  /** Where the market data behind the numbers came from, as the API reported it ("synthetic" = demo, "rentcast" = real sold prices). */
+  /** Where the market data behind the numbers came from, as the API reported it ("synthetic" = demo, "rentcast" = real sold prices, "none" = no sold prices: the person's own resale value). */
   provider?: string;
   /** For a result built on real records: which record, how many sold homes, how fresh. */
   data?: DataSource;
@@ -55,10 +67,30 @@ export function dealColumns(report: Report | undefined | null): { askingPrice: n
   return cols;
 }
 
+/**
+ * A deal as it is worked: its own report and plan, or, for one with no sold prices behind it, the report worked from
+ * its base on the resale value the person entered (none yet: a report with no value, lib/engine/own-resale.ts
+ * needsResale) and the plan with no value side. Null when the payload holds neither a report nor a base that reads.
+ */
+export function dealReport(payload: DealPayload | null | undefined): { report: Report; plan: RenovationPlan | undefined; own: { base: NoSalesBase; resale: number | null; why?: string; quick: boolean } | null } | null {
+  if (!payload) return null;
+  if (payload.noSales) {
+    const base = readNoSalesBase(payload.noSales.base);
+    if (!base) return null;
+    const resale = validOwnResale(payload.ownResale) ? payload.ownResale : null;
+    const why = typeof payload.noSales.why?.message === "string" ? payload.noSales.why.message.slice(0, 1_000) : undefined;
+    return { report: ownResaleReport(base, resale), plan: payload.plan && resale !== null ? ownPlan(payload.plan, resale) : payload.plan, own: { base, resale, why, quick: isOwnNumbers(base) } };
+  }
+  return payload.report ? { report: payload.report, plan: payload.plan, own: null } : null;
+}
+
 /** The most deals one person can keep. A ceiling on the table, far above what a person saves by hand. */
 export const MAX_SAVED_DEALS = 500;
 
 export function dealTitle(payload: DealPayload): string {
-  const s = payload.report.subject;
+  const s = payload.report?.subject ?? payload.noSales?.base.subject;
+  if (!s) return payload.listing?.address ?? "A deal";
+  // Quick numbers on the person's own figures is about no house.
+  if (payload.noSales && isOwnNumbers(payload.noSales.base)) return payload.listing?.address ?? "Your own numbers";
   return payload.listing?.address ?? payload.data?.record.address ?? [`${s.sqft.toLocaleString()} sqft`, [s.beds === null ? "" : `${s.beds} bd`, s.baths === null ? "" : `${s.baths} ba`].filter(Boolean).join(" / "), s.submarket].filter(Boolean).join(" · ");
 }

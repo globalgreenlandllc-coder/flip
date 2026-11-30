@@ -84,13 +84,16 @@ test("export: the scenario's numbers equal liveNumbers' at the same inputs, scop
   assert.equal(belowTypical(now.cost.lines).length >= 0, true);
 });
 
-test("export: on real sold prices the marks say UNTESTED, sold homes keep their address, and no GO is exported", () => {
+test("export: on real sold prices the file says what est. means and stays marked untested for a program, sold homes keep their address, and no GO is exported", () => {
   const { r, plan } = analysed(300_000);
   const real = withGate(r, { areaTested: false });
   const sales = real.arv.comps.map((c, i) => ({ ...c, sale: { ...c.sale, address: `${100 + i} Real St, Tacoma, WA 98402` } }));
   const withAddr = { ...real, arv: { ...real.arv, comps: sales } };
   const out = buildDealExport(input({ report: withAddr, plan, demo: false, untested: true }));
-  assert.ok(out.marks.some((m) => m.startsWith("UNTESTED:")));
+  assert.ok(out.marks.some((m) => m.startsWith("EST. (real sold prices, not yet accuracy-tested): Estimate from real sold prices near this house; check the comps before you offer.")));
+  assert.ok(!out.marks.some((m) => m.startsWith("UNTESTED:")), "the word that read as 'not real' is gone from what a person reads");
+  // A program still has it as a flag.
+  assert.deepEqual([out.flags.untested, out.flags.noSoldPrices, out.flags.needsResaleValue], [true, false, false]);
   assert.ok(!out.marks.some((m) => m.startsWith("DEMO:")));
   assert.notEqual(out.analysis.verdict, "GO");
   assert.equal(out.soldHomes[0].address, "100 Real St, Tacoma, WA 98402");

@@ -28,6 +28,17 @@ const STALE_AFTER_MONTHS = 4;
 
 const monthOf = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
+/** What the year a house was built in says to check, or that the year is not known. No sale is needed to say it. */
+export function ageFlags(yearBuilt: number | null): RiskFlag[] {
+  if (yearBuilt === null) {
+    return [{ code: "YEAR_UNKNOWN", message: "The year built is not known. Find it before offering: before 1978 means lead paint handling and likely asbestos, before 1960 an inspection of the sewer line, panel and plumbing." }];
+  }
+  const flags: RiskFlag[] = [];
+  if (yearBuilt < 1978) flags.push({ code: "PRE_1978", message: "Built before 1978: budget for lead paint handling and likely asbestos in flooring or insulation." });
+  if (yearBuilt < 1960) flags.push({ code: "OLD_SYSTEMS", message: "Pre-1960: assume the sewer line, electrical panel and plumbing need inspection before closing." });
+  return flags;
+}
+
 export function evaluate(opts: EvaluateOptions): Report {
   const { subject, sales, asOf, config } = opts;
   const tiers = opts.tiers ?? RELAXATION_TIERS;
@@ -137,16 +148,7 @@ export function evaluate(opts: EvaluateOptions): Report {
   if (arv.confidence === "LOW") {
     riskFlags.push({ code: "LOW_CONFIDENCE", message: "Comp set is thin or scattered. Get a broker opinion before offering." });
   }
-  if (subject.yearBuilt === null) {
-    riskFlags.push({ code: "YEAR_UNKNOWN", message: "The year built is not known. Find it before offering: before 1978 means lead paint handling and likely asbestos, before 1960 an inspection of the sewer line, panel and plumbing." });
-  } else {
-    if (subject.yearBuilt < 1978) {
-      riskFlags.push({ code: "PRE_1978", message: "Built before 1978: budget for lead paint handling and likely asbestos in flooring or insulation." });
-    }
-    if (subject.yearBuilt < 1960) {
-      riskFlags.push({ code: "OLD_SYSTEMS", message: "Pre-1960: assume the sewer line, electrical panel and plumbing need inspection before closing." });
-    }
-  }
+  riskFlags.push(...ageFlags(subject.yearBuilt));
   if (opts.deal.rehab === undefined) {
     riskFlags.push({ code: "REHAB_FROM_CONDITION", message: `Rehab $${fmt(rehab.likely)} is a condition-tier estimate ($${fmt(rehab.low)} to $${fmt(rehab.high)}), not a photo-based scope. A ${Math.round(dealInputs.hiddenRiskReserve * 100)}% reserve was added on top.` });
   }
