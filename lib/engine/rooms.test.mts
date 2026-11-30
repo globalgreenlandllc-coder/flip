@@ -96,6 +96,33 @@ test("areas: an area's kind is the reading's own, except 'other', which is told 
     ["Nursery", "bedroom"],
     ["Powder room", "bathroom"],
     ["Butler's pantry", "kitchen"],
+    // The re-check (2026-11-30): "facing" with a space describes; only after a compass word is it part of the name.
+    ["Kitchen facing garden", "kitchen"],
+    ["Den facing backyard", "office"],
+    ["Sunroom facing the garden", "living"],
+    ["Living room facing yard", "living"],
+    ["Primary bedroom facing street", "bedroom"],
+    ["Bedroom facing the lake", "bedroom"],
+    ["Office level with deck", "office"],
+    ["South facing bedroom", "bedroom"],
+    ["South-facing bedroom", "bedroom"],
+    ["North-west facing family room", "living"],
+    // Stairs and landings outside are a path (a deck's landing the deck's), whichever word is used; inside, the entry's.
+    ["Exterior stairs", "path"],
+    ["Deck stairs", "path"],
+    ["Deck steps", "path"],
+    ["Porch stairs", "path"],
+    ["Garden stairs", "path"],
+    ["Rear deck landing", "deck"],
+    ["Stair landing", "entry"],
+    ["Stairs", "entry"],
+    ["Basement stairs", "entry"],
+    // Where it is, said after it, describes it.
+    ["Bonus room over garage", "office"],
+    ["Bedroom above garage", "bedroom"],
+    ["Office above the garage", "office"],
+    ["Laundry in the garage", "laundry"],
+    ["Storage under the stairs", "other"],
   ];
   const wrong = named.map(([label, want]) => [label, want, areaKind("other", label)]).filter(([, want, got]) => want !== got);
   assert.deepEqual(wrong, [], "label, wanted, got");

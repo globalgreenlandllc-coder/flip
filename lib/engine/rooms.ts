@@ -118,13 +118,14 @@ function described(part: string): string {
   return part
     // "Walk-in closet", "Walk-out basement": the walk is the room's, not a path.
     .replace(/\bwalk[- ]?(in|out|through|thru)\b/g, " ")
-    // "Garden-level bedroom", "South-facing bedroom", "Lake-view bedroom".
-    .replace(/\b[a-z]+[- ](level|facing)\b/g, " ")
-    .replace(/\b[a-z]+-(view|side|front)\b/g, " ")
+    // "Garden-level bedroom", "South-facing bedroom", "Lake-view bedroom": a hyphen joins the modifier. With a space
+    // only after a compass word ("South facing bedroom"): "Kitchen facing garden" is the kitchen, its tail stripped below.
+    .replace(/\b[a-z]+-(level|facing|view|side|front)\b/g, " ")
+    .replace(/\b(north|south|east|west)(-?(east|west))?\s+facing\b/g, " ")
     // "Bedroom with deck access".
     .replace(/\b[a-z]+\s+access\b|\baccess\b/g, " ")
     // "Kitchen with garden view", "Deck off the kitchen", "View from the deck": the tail describes, the head names.
-    .replace(/\s(with|facing|overlooking|off|onto|from|toward|towards|of|to|into|beside|near|by|next to|leading to|opening to|looking)\b.*$/, " ");
+    .replace(/\s(with|facing|overlooking|off|onto|from|toward|towards|of|to|into|in|over|above|under|below|beside|near|by|next to|leading to|opening to|looking)\b.*$/, " ");
 }
 
 /** The kind an area's name says by its head noun: the last noun of the first part of the name that has one; null: none. */
@@ -140,15 +141,23 @@ function nameKind(label: string): RoomKind | null {
     .replace(/\s+/g, " ");
   for (const raw of name.split(/,|\band\b/)) {
     const part = ` ${described(raw.trim())} `;
-    let head: { end: number; len: number; kind: RoomKind } | null = null;
+    let head: { start: number; end: number; len: number; kind: RoomKind; noun: string } | null = null;
     for (const [re, kind] of NOUN_RES) {
       re.lastIndex = 0;
       for (let m = re.exec(part); m; m = re.exec(part)) {
         const end = m.index + m[0].length;
-        if (!head || end > head.end || (end === head.end && m[0].length > head.len)) head = { end, len: m[0].length, kind };
+        if (!head || end > head.end || (end === head.end && m[0].length > head.len)) head = { start: m.index, end, len: m[0].length, kind, noun: m[0] };
       }
     }
-    if (head) return head.kind;
+    if (!head) continue;
+    // Stairs or a landing after an outside word are outside ("Deck stairs", "Exterior stairs", "Garden stairs"): a path,
+    // as "Deck steps" is, or a deck's landing; inside ("Stair landing", "Upstairs hallway") they are the entry's.
+    if (/^(stair|stairs|staircase|stairway|landing)$/.test(head.noun)) {
+      const before = part.slice(0, head.start);
+      if (/\b(deck|porch|patio|balcony|terrace|veranda|lanai)\b/.test(before) && head.noun === "landing") return "deck";
+      if (/\b(exterior|outside|outdoor|outdoors|deck|porch|patio|balcony|terrace|veranda|lanai|garden|yard|backyard|front|rear|back)\b/.test(before)) return "path";
+    }
+    return head.kind;
   }
   return null;
 }

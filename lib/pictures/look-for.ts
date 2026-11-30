@@ -27,8 +27,8 @@ export interface LostPicture {
 export function findLost(pictures: PictureRef[], want: LostPicture): PictureRef | null {
   return (
     pictures.find(
-      // The kinds as an area's are told: the server keeps the kind it drew by (an "other" sent by an older screen is told
-      // from its name there too, lib/api/pictures.ts).
+      // The kinds as an area's are told (areaKind of kind and name), on both sides: the server keeps a picture with the
+      // kind its screen sent ("other" from a screen opened before areas had kinds), and the area is told when it is read.
       (r) => r.room === want.room && areaKind(r.kind, r.room) === areaKind(want.kind, want.room) && r.mode === want.mode && r.signature === want.signature && (r.photoKey ?? null) === want.photoKey && (r.result ? r.result === want.result : true),
     ) ?? null
   );
