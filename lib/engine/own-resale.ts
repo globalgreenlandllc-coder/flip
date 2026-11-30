@@ -13,11 +13,12 @@
  * Pure: no React, no network. The same function builds the report in the browser (as the person types) and on the
  * server (when a deal is saved), so the two never differ.
  */
-import type { ArvEstimate, DealResult, DealTerms, GateReason, PropertyFacts, RehabRange, Report, RiskFlag } from "./types";
+import type { ArvEstimate, DealResult, DealTerms, GateReason, NoPhotos, PropertyFacts, RehabRange, Report, RiskFlag } from "./types";
 import { evaluateDeal, fmt, wholeOffer } from "./deal";
 import { OWN_RESALE_REASON, worksByOwnResale } from "./gate";
 import type { RenovationPlan } from "./renovation";
 import { clampMoney, type HouseMoney, type MonthsRule } from "./money";
+import { keptNoPhotos } from "./no-photos-mark";
 
 /** What a no-sold-prices result is worked from: everything a report holds that needs no sale. */
 export interface NoSalesBase {
@@ -31,6 +32,8 @@ export interface NoSalesBase {
   riskFlags: RiskFlag[];
   /** The reasons that hold without a resale value: what the photos show, what the renovation costs. */
   narrative: string[];
+  /** No photos were read: the work is the person's deal finder repair choice (Report.noPhotos). Absent: read from photos. */
+  noPhotos?: NoPhotos;
 }
 
 /** The range a resale value may take (the same as Deal Studio's own typed resale, lib/engine/advisor.ts). */
@@ -112,7 +115,7 @@ export function ownResaleReport(base: NoSalesBase, resale: number | null): Repor
     const decidingFactor = isOwnNumbers(base) ? "The offer and the profit need a resale value." : "The offer and the profit need a resale value: RenoFlip found no sold prices for this house.";
     // (A verdict there is none of: the type needs a value, and no screen shows it while the resale is missing.)
     const deal: DealResult = { ...blank, verdict: "PASS", decidingFactor, sensitivity: [], resaleBasis: "own" };
-    return { subject: base.subject, asOf: base.asOf, arv: ownValue(Number.NaN), rehab: base.rehab, deal, riskFlags, narrative: [decidingFactor, ...base.narrative] };
+    return { subject: base.subject, asOf: base.asOf, arv: ownValue(Number.NaN), rehab: base.rehab, deal, riskFlags, narrative: [decidingFactor, ...base.narrative], ...(base.noPhotos ? { noPhotos: base.noPhotos } : {}) };
   }
   const deal: DealResult = { ...evaluateDeal(resale, inputs), resaleBasis: "own" };
   const narrative = [
@@ -125,7 +128,7 @@ export function ownResaleReport(base: NoSalesBase, resale: number | null): Repor
     `Max allowable offer at $${fmt(inputs.targetProfit)} target profit: $${fmt(wholeOffer(deal.maxAllowableOffer))}.`,
   ];
   // The numbers may work, by the person's number: said as that ("Works by your resale value"), never as a bare GO.
-  return worksByOwnResale({ subject: base.subject, asOf: base.asOf, arv: ownValue(resale), rehab: base.rehab, deal, riskFlags, narrative });
+  return worksByOwnResale({ subject: base.subject, asOf: base.asOf, arv: ownValue(resale), rehab: base.rehab, deal, riskFlags, narrative, ...(base.noPhotos ? { noPhotos: base.noPhotos } : {}) });
 }
 
 /**
@@ -212,6 +215,10 @@ export function readNoSalesBase(raw: unknown): NoSalesBase | null {
     riskFlags.push({ code: fl.code.slice(0, 60), message: fl.message.slice(0, 2_000), ...(basis ? { basis } : {}) });
   }
   const narrative = (Array.isArray(b.narrative) ? b.narrative : []).filter((x): x is string => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 2_000));
+  // No photos read (a deal finder home): a mark is kept as one of the three repairs, whatever shape it came in; one that
+  // is there is never dropped (no-photos-mark.ts).
+  const mark = keptNoPhotos(b.noPhotos, s.condition);
+  const noPhotos: { noPhotos?: NoPhotos } = mark ? { noPhotos: mark } : {};
   return {
     subject: { id: s.id.slice(0, 200), lat: s.lat, lng: s.lng, submarket: s.submarket.slice(0, 100), sqft: s.sqft, lotSqft: s.lotSqft, beds: s.beds, baths: s.baths, yearBuilt: s.yearBuilt, garage: s.garage, condition: s.condition as PropertyFacts["condition"] },
     asOf: b.asOf,
@@ -220,5 +227,6 @@ export function readNoSalesBase(raw: unknown): NoSalesBase | null {
     terms: { rehab: t.rehab, hiddenRiskReserve: t.hiddenRiskReserve, holdingMonths: t.holdingMonths, monthlyHolding: t.monthlyHolding, financing: { rate: f.rate, ltc: f.ltc, points: f.points }, closingBuyPct: t.closingBuyPct, closingSellPct: t.closingSellPct, targetProfit: t.targetProfit , ...itemised(t) },
     riskFlags,
     narrative,
+    ...noPhotos,
   };
 }

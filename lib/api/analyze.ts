@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, rehabFromCondition, withGate } from "@/lib/engine";
 import { scopeCost } from "@/lib/engine/advisor";
 import { crewOf, dealTermsFor, type HouseFacts, type PersonNumbers } from "@/lib/numbers/terms";
-import type { NoSalesBase, PropertyFacts, RiskFlag } from "@/lib/engine";
+import type { FinderRepair, NoSalesBase, PropertyFacts, RiskFlag } from "@/lib/engine";
+import { photoReasons, withReasons } from "@/lib/engine/gate";
+import { isRepair, noPhotosNote, repairChoiceAssessment, repairChoicePlan, repairWords } from "@/lib/finder/no-photos";
 import { ageFlags } from "@/lib/engine/evaluate";
 import { costOnlyPlan, dealCostsOf, planRenovation } from "@/lib/engine/renovation";
 import { RESEARCHED_LIST, feeOf, priceHouse, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
@@ -12,14 +14,15 @@ import { NO_SALES_PROVIDER, type Fallback } from "@/lib/data/house-data";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import type { HouseAsk, HouseData, RecordedFacts, TypeDiffers } from "@/lib/data/house-data";
 import { addressFromUrl, type ListingInfo } from "@/lib/listing/fetch-listing";
-import { streetDetails } from "@/lib/listing/address";
 import { pageAddress, sameAddress, sameLink } from "@/lib/listing/house";
 import { addressForBlocked, type ResolvedListing } from "@/lib/listing/resolve";
+import { notThisHome } from "@/lib/listing/same-home";
 import { mergeListings, sourcesOf, subjectFromListing } from "@/lib/listing/subject";
 import { UnsafeUrlError, checkUrl } from "@/lib/net/safe-fetch";
 import { admit, type Admission, type RunOutcome, type UsageLimits, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
 import { MAX_PHOTOS, isPhotoReadError, type PhotoContext, type PhotoInput, type PhotoReading } from "@/lib/vision/analyze-photos";
 import type { PhotoSource } from "@/lib/pictures/listing-photo";
+import type { PhotoAssessment } from "@/lib/vision/schema";
 import { withSignatures } from "@/lib/pictures/listing-photo-sign";
 import { sealResult } from "./result-seal";
 import type { Report as EngineReport } from "@/lib/engine/types";
@@ -39,6 +42,8 @@ import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListi
  *   subject?: {sqft, lotSqft, beds, baths, yearBuilt, garage}   correct a fact
  *   deal?: Partial<DealInputs>           override any assumption; askingPrice falls back to the listing price
  *   asOf?: string                        YYYY-MM-DD
+ *   repair?: "light"|"medium"|"heavy"    a home from the deal finder: the repair the search expected. Where its photos
+ *                                        cannot be had, the analysis runs on that repair, never stops (2026-11-30)
  *
  * Order: who is asking -> is the request well-formed -> may they run one more
  * (lib/usage) -> listing -> photos -> asking price -> the house's record and
@@ -88,6 +93,8 @@ interface AnalyzeInput {
   facts: ReturnType<typeof readFactOverrides>;
   deal: DealOverrides;
   asOf?: string;
+  /** A deal finder home's repair choice: what its work is taken to be when no photos can be had for it. */
+  repair?: FinderRepair;
 }
 
 export const json = (data: unknown, status = 200, headers?: Record<string, string>) => Response.json(data, { status, headers });
@@ -118,7 +125,15 @@ function readInput(body: Record<string, unknown>, now: Date): AnalyzeInput {
     facts: readFactOverrides(body.subject),
     deal: readDeal(body.deal),
     asOf: readAsOf(body.asOf),
+    repair: readRepair(body.repair),
   };
+}
+
+/** The deal finder's repair choice, when one is sent: one of its three levels, nothing else. */
+function readRepair(value: unknown): FinderRepair | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (!isRepair(value)) throw new InputError("`repair` must be light, medium or heavy.");
+  return value;
 }
 
 /**
@@ -167,30 +182,8 @@ export function recordDiffers(recorded: RecordedFacts, listing: Partial<Record<"
   ];
 }
 
-/**
- * Why a page found by a deal finder home's address is not that home's, or null when it is. The page must say its
- * own address (a page with no address of its own, such as the zip code's search page, is not this home's), with the
- * home's number, the first word of its street and its zip code; the same unit and the same directions, when either
- * address gives them; and the same street type, when both do. A price it gives must be within 15% of the home's
- * asking price, since a page for the address at another price may be an older listing, with older photos.
- */
-export function notThisHome(home: Pick<ListingInfo, "address" | "price">, page: Pick<ListingInfo, "address" | "price">): string | null {
-  if (!page.address) return "the page does not say which house it is";
-  const same = sameAddress(home.address, page.address);
-  if (same === "different") return `it is for another house (${page.address})`;
-  if (same === "unknown") return `its address (${page.address}) cannot be matched to this one`;
-  const mine = streetDetails(home.address);
-  const theirs = streetDetails(page.address);
-  if (mine && theirs) {
-    if (mine.unit !== theirs.unit) return `it is not this home's unit (${page.address})`;
-    if (mine.directions !== theirs.directions || (mine.type && theirs.type && mine.type !== theirs.type)) return `its address (${page.address}) cannot be matched to this one`;
-  }
-  const usd = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
-  if (typeof home.price === "number" && home.price > 0 && typeof page.price === "number" && Math.abs(page.price - home.price) > 0.15 * home.price) {
-    return `it gives another price (${usd(page.price)}, not ${usd(home.price)}) and may be an older listing`;
-  }
-  return null;
-}
+// Why a page found by a home's address is not that home's: shared with the browser's own Zillow read (lib/finder/zillow-read.ts).
+export { notThisHome };
 
 /**
  * Where a listing was read from another site's copy (the portal blocked the server, or the deal finder's home was
@@ -312,7 +305,16 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const photos: PhotoInput[] = sent.map((c) => c.photo);
     const uploadsKept = sent.filter((c) => c.source?.from === "upload").length;
     const photosUsed = { uploaded: uploadsKept, fromListing: sent.length - uploadsKept, failed: failed.length, leftOut: Math.min(uploaded.length + remote.length, MAX_PHOTOS) - photos.length };
-    if (photos.length === 0) {
+    // A home from the deal finder none of whose photos could be had (none found by its address, the page found was not
+    // this home's, or none of the photos found could be fetched) is not stopped (2026-11-30, the owner's "Full analysis
+    // never stops"): it runs on the repair the person's search expected, and says so (lib/finder/no-photos.ts). Only a
+    // home sent with that choice: a link from a finder page that did not send one stops as before.
+    const fromFinder = !input.listingUrl && listing?.read?.via === "finder" && uploaded.length === 0;
+    const noPhotos =
+      photos.length === 0 && fromFinder && input.repair
+        ? { repair: input.repair, why: finderMissing ?? (remoteUrls.length === 1 ? `The one photo found for ${listing?.address ?? "this home"} could not be fetched.` : remoteUrls.length ? `None of the ${remoteUrls.length} photos found for ${listing?.address ?? "this home"} could be fetched.` : null) }
+        : null;
+    if (photos.length === 0 && !noPhotos) {
       // The server being turned away is said as that even when the person's browser had read the
       // page (without photos): what helps them next is the same three ways in.
       const error = blockedHost
@@ -403,22 +405,31 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // (The area is passed on only when it is a real zip code: a record without one has a stand-in there.)
     const known: PhotoContext = { address: listing?.address, sqft: real("sqft"), beds: real("beds"), baths: real("baths"), yearBuilt: real("yearBuilt"), submarket: !demo && /^\d{5}$/.test(facts.submarket) ? facts.submarket : undefined };
 
-    // From here the AI is asked, so the run counts against the month unless the AI never answered.
-    outcome.status = "failed";
-    outcome.photos = photos.length;
-    let reading: PhotoReading;
-    try {
-      reading = await deps.readPhotos(photos, known);
-    } catch (err) {
-      const known = isPhotoReadError(err) ? err : null;
-      if (known && !known.billed) outcome.status = "free";
-      console.error("[analyze] photo reading failed", known ? (known.cause ?? known.message) : err);
-      return json({ error: known ? `Photo analysis failed: ${known.message}` : "Photo analysis failed. Try again in a minute.", listing }, 502);
+    let assessment: PhotoAssessment;
+    if (noPhotos) {
+      // No photos to read: the AI is not asked. The work is the repair choice; the run counts when it gives a result.
+      outcome.photos = 0;
+      assessment = repairChoiceAssessment(noPhotos.repair);
+    } else {
+      // From here the AI is asked, so the run counts against the month unless the AI never answered.
+      outcome.status = "failed";
+      outcome.photos = photos.length;
+      let reading: PhotoReading;
+      try {
+        reading = await deps.readPhotos(photos, known);
+      } catch (err) {
+        const known = isPhotoReadError(err) ? err : null;
+        if (known && !known.billed) outcome.status = "free";
+        console.error("[analyze] photo reading failed", known ? (known.cause ?? known.message) : err);
+        return json({ error: known ? `Photo analysis failed: ${known.message}` : "Photo analysis failed. Try again in a minute.", listing }, 502);
+      }
+      outcome.model = reading.model;
+      outcome.inputTokens = reading.inputTokens;
+      outcome.outputTokens = reading.outputTokens;
+      assessment = reading.assessment;
     }
-    outcome.model = reading.model;
-    outcome.inputTokens = reading.inputTokens;
-    outcome.outputTokens = reading.outputTokens;
-    const { assessment } = reading;
+    // What the result says of where its work came from, when no photos were read (sent back with it).
+    const noPhotosSaid = noPhotos ? { noPhotos: { repair: noPhotos.repair, why: noPhotos.why, note: noPhotosNote(noPhotos.repair) } } : {};
 
     const subject: PropertyFacts = { ...facts, condition: assessment.overallCondition };
 
@@ -468,7 +479,8 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // No sold prices for this house: what is real, and nothing in place of the rest (lib/engine/own-resale.ts). The
     // work the photos show, priced from the list; nothing of what it adds.
     if (data.noSales) {
-      const plan = costOnlyPlan({ subject, needs: assessment.categoryNeeds, priced });
+      const costed = costOnlyPlan({ subject, needs: assessment.categoryNeeds, priced });
+      const plan = noPhotos ? repairChoicePlan(costed, noPhotos.repair) : costed;
       // The person's own numbers, as for any analysis: the money worked out from them, the renovation at their crew's.
       const ownTerms = person ? dealTermsFor(person, { rehab: plan.rehab.likely, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
       const ownRehab = crew !== 0 ? scopeCost(plan, { costs: [], crewPct: crew }).rehab : plan.rehab.likely;
@@ -482,13 +494,16 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
         riskFlags: [...photoFlags, ...typeFlags(data.typeDiffers, taxSetAside), ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],
         narrative: [
           `Photos: ${assessment.summary}`,
-          `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs, at ${COSTS_IN_GENERAL}. ${plan.finishAdvice}`,
+          noPhotos
+            ? `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), your ${noPhotos.repair} repair choice (${repairWords(noPhotos.repair)}), at ${COSTS_IN_GENERAL}. ${plan.finishAdvice}`
+            : `Renovation: ${usd(plan.totals.costLikely)} likely (${usd(plan.totals.costLow)} to ${usd(plan.totals.costHigh)}), priced from what the photos show each part needs, at ${COSTS_IN_GENERAL}. ${plan.finishAdvice}`,
         ],
+        ...(noPhotos ? { noPhotos: { repair: noPhotos.repair } } : {}),
       };
       outcome.status = "ok";
       const warning = [data.fallback?.message, NO_SALES_NOTE.analysis].filter(Boolean).join(" ");
       const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
-      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage, resultId: randomUUID() });
+      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage, ...noPhotosSaid, resultId: randomUUID() });
     }
 
     const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
@@ -514,7 +529,9 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     };
     const work = planRenovation(planInput).rehab.likely;
     const terms = person ? dealTermsFor(person, { rehab: work, sqft: subject.sqft, house, overrides: input.deal }) : mergeDeal(DEFAULT_DEAL_TERMS, input.deal);
-    const plan = planRenovation({ ...planInput, dealCosts: dealCostsOf(terms) });
+    const planned = planRenovation({ ...planInput, dealCosts: dealCostsOf(terms) });
+    // No photos read: the same plan, its lines said as the repair choice they are.
+    const plan = noPhotos ? repairChoicePlan(planned, noPhotos.repair) : planned;
 
     // The deal is worked out on what the PLANNED work reaches (renovation.ts afterPlanValue), not on the fully
     // renovated value: a plan that leaves a part below par does not sell for what a fully renovated house does.
@@ -528,7 +545,9 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     });
     // Real sold prices: the verdict is the numbers' own where this house's comparable sales are solid, and CHECK THE
     // COMPS where they are weak (lib/engine/gate.ts, 2026-11-30: "confidence per house"). A demo keeps its verdict.
-    const report = demo ? worked : withGate(worked);
+    // No photos read: never a GO, on a demo either (gate.ts NO_PHOTOS); the mark goes with the report and its seal.
+    const marked = noPhotos ? { ...worked, noPhotos: { repair: noPhotos.repair } } : worked;
+    const report = demo ? withReasons(marked, photoReasons(marked)) : withGate(marked);
 
     const differs = demo ? [] : [...typeFlags(data.typeDiffers, taxSetAside), ...recordDiffers(data.recorded, fromListing)];
     report.riskFlags = [
@@ -550,7 +569,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // seal checks out when it is saved. Without the key the result goes unsealed, and is stored no higher than CHECK
     // THE COMPS: the analysis is not failed for it.
     const seal = demo ? undefined : await sealed(report, userId);
-    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), resultId: randomUUID() });
+    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), ...noPhotosSaid, resultId: randomUUID() });
   }
 
   return async function POST(req: Request): Promise<Response> {

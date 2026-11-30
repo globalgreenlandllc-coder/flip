@@ -10,7 +10,9 @@ import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { dealStanding as standingOf, toneOf, wholeOffer, withWeakComps, type ToneInput } from "@/lib/engine/deal-line";
-import { gateReasons } from "@/lib/engine/gate";
+import { gateReasons, gatedVerdict, photoReasons } from "@/lib/engine/gate";
+import { REPAIR_NAME } from "@/lib/finder/no-photos";
+import { keptNoPhotos } from "@/lib/engine/no-photos-mark";
 import { NumberField, type Studio } from "./studio";
 import { Block } from "./report-view";
 import { ScopeLadder } from "./plan-view";
@@ -78,9 +80,14 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
   // No sold prices: every approach is worked on the person's own resale value, and none says what a part adds.
   const own = !!a.base.own;
   // Weak comparable sales (real sold prices), or ones not confirmed when the deal was saved (lib/engine/gate.ts
-  // gateReasons): an approach whose numbers work is amber, "Check the comps", never green.
-  const weak = !demo && !own && gateReasons(report).length > 0;
-  const dealStanding = (d: ToneInput) => standingOf(withWeakComps(d, weak));
+  // gateReasons): an approach whose numbers work is amber, "Check the comps", never green. No photos read
+  // (Report.noPhotos): amber too, "check first", on a demo as well.
+  const held = demo || own ? photoReasons(report) : gateReasons(report);
+  const noPhotos = held.some((r) => r.code === "NO_PHOTOS");
+  // The repair the plan is, where no photos were read (the mark as it may be kept: lib/engine/no-photos-mark.ts).
+  const choice = keptNoPhotos(report.noPhotos, report.subject?.condition)?.repair;
+  const dealStanding = (d: ToneInput) =>
+    standingOf(noPhotos && (d.verdict === "GO" || d.verdict === undefined) ? { ...d, verdict: gatedVerdict(held), withheld: held } : withWeakComps(d, held.length > 0));
 
   return (
     <section className="space-y-6" data-advisor>
@@ -119,7 +126,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 </div>
                 {c.id === "ready" && <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${selected ? "bg-white/15 text-white" : "bg-[#fff1ea] text-[#b9411d]"}`}>The analysis</span>}
               </div>
-              <p className={`mt-1 text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>{own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
+              <p className={`mt-1 text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>{choice && c.id === "ready" ? `The analysis' plan: your ${REPAIR_NAME[choice]} repair choice from the deal finder, priced from the list.` : own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
               <dl className={`mt-4 space-y-1.5 text-sm ${selected ? "text-[#dfe5e8]" : "text-ink-700"}`}>
                 <div className="flex justify-between gap-3">
                   <dt>Renovation</dt>
@@ -289,6 +296,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
         </p>
         <ScopeLadder
           plan={a.now.plan}
+          choice={choice}
           scope={a.now.plan !== a.base.analysisPlan}
           // The deal uses the scope's estimate only when the resale is that estimate; a kept or typed resale is said apart.
           afterLabel={
@@ -308,7 +316,11 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
           <div>
             <p className="text-[20px] font-bold tracking-[-0.03em] text-ink-950">Make the plan yours.</p>
             <p className="mt-0.5 text-sm text-ink-500">{own ? "You know your crew. Leave, refresh or replace each part, and put your own numbers in. Neither a cost nor the scope moves your resale value: change it yourself if this scope would sell for another price." : "You know your crew. Leave, refresh or replace each part, and put your own numbers in. A cost never moves the resale; a change of scope asks you to review it."}</p>
-            {listed && <p className="mt-0.5 text-xs text-ink-500" data-plan-follows>The analysis&apos; plan follows the photos: each part gets the work they show it needs.</p>}
+            {listed && (
+              <p className="mt-0.5 text-xs text-ink-500" data-plan-follows>
+                {choice ? `No photos were read: the analysis' plan is your ${REPAIR_NAME[choice]} repair choice from the deal finder.` : "The analysis' plan follows the photos: each part gets the work they show it needs."}
+              </p>
+            )}
           </div>
           <div className="w-52">
             <NumberField id="advisor-crew" label={listed ? "My crew's labor is cheaper by" : "My crew is cheaper by"} unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); ${(listed ? CREW_HINT.listed : CREW_HINT.before).toLowerCase()}. It starts from My numbers.`} />

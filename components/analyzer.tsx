@@ -21,6 +21,8 @@ import type { DataSource } from "@/lib/data/house-data";
 import type { UsageSummary } from "@/lib/usage/limits";
 import type { SubjectSources } from "@/lib/listing/subject";
 import { markListingLinks, type PhotoSource } from "@/lib/pictures/listing-photo";
+import { readZillowByAddress } from "@/lib/finder/zillow-read";
+import type { FinderRepair } from "@/lib/engine/types";
 
 interface AnalyzeResponse {
   /** This result's own id (lib/pictures/result-id.ts): its AI pictures keep it, and the deal it is saved as. */
@@ -50,6 +52,8 @@ interface AnalyzeResponse {
   /** No sold prices could be had (lib/engine/own-resale.ts): what the result holds that needs no sale. */
   noSales?: boolean;
   base?: NoSalesBase;
+  /** A deal finder home none of whose photos could be had: worked on the search's repair choice (lib/finder/no-photos.ts). */
+  noPhotos?: { repair: FinderRepair; why: string | null; note: string };
 }
 
 type Photo = { url: string } | { base64: string; mediaType: "image/jpeg" };
@@ -100,10 +104,22 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   const previewLinks = useRef<string[]>([]);
   useEffect(() => () => previewLinks.current.forEach((u) => URL.revokeObjectURL(u)), []);
   const [extension, setExtension] = useState<string | null>(null);
+  // Why the browser button did not bring a deal finder home's Zillow photos, when it was there and tried (said beside
+  // the result no photos were read for).
+  const [browserMiss, setBrowserMiss] = useState<string | null>(null);
+  // The deal finder's repair choice for the home it handed over: what the analysis is worked on if no photo of it can
+  // be had. Sent only while the form holds the finder's reading (another house pasted since is not that home).
+  const finderRepair = prefill?.repair ?? null;
+  const formRef = useRef<HTMLFormElement>(null);
 
+  // The browser button's answer to hello, as one promise: a run that starts on arrival (a deal finder hand-off) waits
+  // for it, since the state above is not set yet when that run starts.
+  const extensionCheck = useRef<Promise<string | null> | null>(null);
   useEffect(() => {
     let alive = true;
-    detectExtension().then((v) => { if (alive) setExtension(v); });
+    const asked = detectExtension();
+    extensionCheck.current = asked;
+    asked.then((v) => { if (alive) setExtension(v); });
     return () => { alive = false; };
   }, []);
 
@@ -151,11 +167,15 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     setError(null);
     setBlocked(null);
     setResult(null);
+    setBrowserMiss(null);
     let form = analysisStarted(settled);
     setHouse(form);
     // The address the page read, or else the words of the address in the link, without commas: where a link's city
     // ends cannot always be told from the link alone ("Fixture-Falls"), and a comma in the wrong place would be wrong.
     setRunningFor(form.read?.address ?? (form.link ? (addressFromUrl(form.link)?.replace(/,/g, "") ?? null) : null));
+    // The run is under way from here: the button is off (it is off while there is a status) before anything is waited
+    // for, so a press while the page waits for the browser button's hello cannot start a second, counted run.
+    setStatus("Starting…");
     const listingUrl = form.link;
     try {
       const photos: Photo[] = form.photoLinks
@@ -174,6 +194,23 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           for (const url of fetched.photos) photos.push({ url });
           if (fetched.photos.length) setShowLinks(true);
         }
+      }
+      // A home from the deal finder, with no photos yet, and the browser button there (2026-11-30, "Full analysis never
+      // stops"): its Zillow page, found by its address and read through the person's browser, gives its photos
+      // (lib/finder/zillow-read.ts). Bounded in time and free; what does not come is gone without, and the server looks next.
+      const finderHome = form.read?.read?.via === "finder" && !!form.read.address && photos.length === 0 && files.length === 0 && !webLink(listingUrl);
+      const button = finderHome ? (extension ?? (await (extensionCheck.current ?? Promise.resolve(null)))) : null;
+      if (finderHome && button && form.read?.address) {
+        setStatus("Looking for this home on Zillow through your browser…");
+        const got = await readZillowByAddress({ address: form.read.address, price: form.read.price }, (url, ms) => fetchViaExtension(url, ms));
+        if ("listing" in got) {
+          const zillow = got.listing;
+          form = browserRead(form, zillow);
+          // Only while the form is still this home's: the person may have moved on to another link meanwhile.
+          setHouse((now) => (now.read?.read?.via === "finder" && now.read.address === form.read?.address && !now.link.trim() ? browserRead(now, zillow) : now));
+          for (const url of form.photoLinks.split(/\s+/).filter((u) => /^https?:\/\//.test(u))) photos.push({ url });
+          if (photos.length) setShowLinks(true);
+        } else setBrowserMiss(`Your browser button looked on Zillow: ${got.why}.`);
       }
       // Uploads go after the photo links, and the request takes MAX_PHOTOS: the uploads past that are not read.
       const uploadsSent = Math.max(0, Math.min(files.length, MAX_UPLOADS, MAX_PHOTOS - photos.length));
@@ -195,6 +232,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           listing,
           photos: photos.length ? photos.slice(0, MAX_PHOTOS) : undefined,
           deal: askingPrice ? { askingPrice } : undefined,
+          // The finder's repair choice, for its own home only: what the work is if no photo of it can be had.
+          repair: fromFinder && finderRepair ? finderRepair : undefined,
         }),
       });
       const text = await res.text();
@@ -274,6 +313,12 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     }
   }
 
+  /** "Add photos" on a result no photos were read for: the form above takes them, and says how. */
+  function addPhotos() {
+    setHouse((now) => ({ ...now, notice: "Add this home's photos here: drag them from the listing's gallery into the drop zone, or paste photo links. Then press Analyze this house; running it again uses one analysis." }));
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function handlePaste(e: React.ClipboardEvent) {
     const items = Array.from(e.clipboardData.files);
     if (items.length) { e.preventDefault(); addFiles(items); return; }
@@ -311,10 +356,12 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   const read = house.read;
   const readPhotos = house.filled.photos.length;
   const readHow = read?.read?.via === "button" ? "From the listing page" : read?.read?.via === "browser" ? "Read through your browser" : read?.read?.via === "finder" ? "From the deal finder" : "Read from your paste";
+  // A result no photos were read for: why, as the analysis and the browser button found it, and the way to add them.
+  const noPhotosSaid = result?.noPhotos ? { why: [result.noPhotos.why, browserMiss].filter(Boolean).join(" ") || null, onAddPhotos: addPhotos } : undefined;
 
   return (
     <div className="space-y-8">
-      <form onSubmit={run} onPaste={handlePaste} className="card p-5 shadow-[0_8px_30px_#10182008] sm:p-6 print:hidden">
+      <form ref={formRef} onSubmit={run} onPaste={handlePaste} className="card scroll-mt-24 p-5 shadow-[0_8px_30px_#10182008] sm:p-6 print:hidden">
         <div className="grid gap-5 lg:grid-cols-[1fr_220px]">
           <div className="space-y-5">
             <div>
@@ -406,14 +453,20 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                 {read.beds ? ` · ${read.beds} bd` : ""}
                 {read.baths ? ` · ${read.baths} ba` : ""}
                 {read.sqft ? ` · ${read.sqft.toLocaleString()} sqft` : ""}
-                {read.read?.via === "finder" ? (
-                  // The deal finder hands over a listing record: it never has a description or photos, and the place to get the photos is the listing.
+                {read.read?.via === "finder" && readPhotos > 0 ? (
+                  // The browser button found the home on Zillow and its photos are in the box.
+                  " · its photos read on Zillow through your browser"
+                ) : read.read?.via === "finder" ? (
+                  // The deal finder hands over a listing record: it never has a description or photos. They are looked for by
+                  // the address (on Zillow through the browser button first, where it is there); none found, the analysis
+                  // runs on the search's repair choice (lib/finder/no-photos.ts), and the listing's own can be added here.
                   <>
-                    . The deal finder gives no photos: RenoFlip looks for this listing&apos;s photos by its address. If it cannot find them, open the home on{" "}
+                    . The deal finder gives no photos: RenoFlip looks for them by the address{extension ? ", on Zillow through your browser first" : ""}.{" "}
+                    {finderRepair ? `If none can be found, the analysis runs on your ${finderRepair} repair choice and says so. ` : ""}To use the listing&apos;s own photos, open it on{" "}
                     <a href={zillowHref(read.address ?? "")} target="_blank" rel="noreferrer noopener" className="underline" data-form-zillow>
                       Zillow
                     </a>{" "}
-                    and drag its photos into the drop zone.
+                    and drag them into the drop zone.
                   </>
                 ) : (
                   <>
@@ -507,6 +560,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           photoSources={result.photoSources}
           pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance, resultId: result.resultId ?? null } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
+          noPhotos={noPhotosSaid}
           // Keyed on the analysis, not on its numbers: the resale value the person enters works the same result again.
           key={`${result.base.subject.id}-${result.base.askingPrice}-${result.base.asOf}-own`}
           save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources, ...(result.resultId ? { resultId: result.resultId } : {}) } }}
@@ -529,6 +583,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           // AI pictures of the rooms: made from the room's photo, the person's own or the listing's (none yet for a new result).
           pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance, resultId: result.resultId ?? null } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
+          noPhotos={noPhotosSaid}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
           save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) } }}

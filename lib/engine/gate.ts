@@ -1,7 +1,8 @@
-import type { ArvEstimate, CompResult, GateReason, Report } from "./types";
+import type { ArvEstimate, CompResult, FinderRepair, GateReason, Report } from "./types";
 import { weightedMedian, weightedPercentile } from "./math";
 import { fmt, wholeOffer } from "./deal";
 import { weakComps } from "./confidence";
+import { keptNoPhotos } from "./no-photos-mark";
 
 /**
  * What stands where the deal math says GO (2026-11-30, the owner's decision "Confidence per house").
@@ -18,6 +19,8 @@ import { weakComps } from "./confidence";
  *   - No sold prices, the person's own resale value: there are no comps, so no confidence. The verdict is the numbers'
  *     own, said as theirs: where they say GO it is WORKS ("Works by your resale value"), never a bare GO.
  *   - Deal Studio, a resale typed above the house's fully renovated value: CHECK FIRST, as before.
+ *   - No photos read (Report.noPhotos: a deal finder home whose photos could not be had, worked on the person's repair
+ *     choice): CHECK FIRST, whatever the comparable sales, and on the person's own resale value too. Never a GO.
  *
  * TIGHT and PASS stand as they are: both already tell the reader not to offer at this price.
  *
@@ -52,6 +55,26 @@ export function lowConfidenceWhy(arv: Pick<ArvEstimate, "comps" | "spreadPct" | 
   );
 }
 
+const REPAIR_WORDS: Record<FinderRepair, string> = { light: "light", medium: "medium", heavy: "heavy" };
+
+/** Why a result no photos were read for is not a GO: the work is the person's repair choice, not what the house needs. */
+export function noPhotosReason(repair: FinderRepair): GateReason {
+  return {
+    code: "NO_PHOTOS",
+    message: `No photos were read, so the work is your ${REPAIR_WORDS[repair]} repair choice from the deal finder, not what the house needs.`,
+    clears: "The listing's photos: add them and run the analysis again.",
+  };
+}
+
+/**
+ * The no-photos reason, where the report says no photos were read for it (Report.noPhotos); else none. A mark of any
+ * shape counts (no-photos-mark.ts keptNoPhotos): a mark that is there never lets the result be a GO.
+ */
+export function photoReasons(report: Pick<Report, "noPhotos"> & { subject?: { condition?: unknown } } | null | undefined): GateReason[] {
+  const mark = keptNoPhotos(report?.noPhotos, report?.subject?.condition);
+  return mark ? [noPhotosReason(mark.repair)] : [];
+}
+
 /** The reason a GO is not stored where the report's comparable sales are not solid by its own figures. */
 const NOT_SHOWN_SOLID: GateReason = { code: "LOW_CONFIDENCE", message: "The resale value is low-confidence.", clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby." };
 
@@ -68,12 +91,15 @@ export const NOT_SEALED_REASON: GateReason = {
  */
 export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[] {
   void ctx;
+  // No photos read: whatever the comparable sales say, the work is a guess (said last, after what the sales say).
+  const photos = photoReasons(report);
   // The person's own resale value (own-resale.ts): there are no comparable sales to be weak. Its GO is worded apart (withGate).
-  if (report.deal.resaleBasis === "own") return [];
+  if (report.deal.resaleBasis === "own") return photos;
   const mark = report.arv?.unconfirmed;
   const unconfirmed = mark === "seal" ? [NOT_SEALED_REASON] : mark === "comps" ? [NOT_SHOWN_SOLID] : [];
   // The one rule for weak comparable sales (confidence.ts weakComps): Find deals' "Check the comps" is the same one.
-  if (!weakComps(report.arv)) return unconfirmed;
+  // No photos read is a reason beside it, never in its place.
+  if (!weakComps(report.arv)) return [...unconfirmed, ...photos];
   const why = lowConfidenceWhy(report.arv);
   return [
     {
@@ -82,6 +108,7 @@ export function gateReasons(report: Report, ctx: GateContext = {}): GateReason[]
       clears: "A broker's opinion of the resale value, or more recent sales of homes like this one nearby.",
     },
     ...unconfirmed.filter((r) => r.code !== "LOW_CONFIDENCE"),
+    ...photos,
   ];
 }
 
@@ -173,8 +200,9 @@ export function gatedToStore(report: Report, price?: string): Report {
   // (confirmedToStore): that reason.
   if (arv && arv.confidence === "LOW" && Array.isArray(arv.comps) && arv.criteriaUsed) return withGate(report, { price });
   if (arv && (arv.unconfirmed === "seal" || arv.unconfirmed === "comps")) return withGate(report, { price });
-  if (solidByItsOwnFigures(report)) return report;
-  return withReasons(report, [NOT_SHOWN_SOLID], price);
+  // Solid comparable sales: a GO, unless no photos were read for it.
+  if (solidByItsOwnFigures(report)) return withReasons(report, photoReasons(report), price);
+  return withReasons(report, [NOT_SHOWN_SOLID, ...photoReasons(report)], price);
 }
 
 /** What a deal saved before 28 November says in place of its old reason (an area's accuracy test, said on no result now). */
@@ -219,6 +247,9 @@ export function regated(report: Report): Report {
 /** A GO on the resale value the person entered: the numbers work by their number, and it is said as that. */
 export function worksByOwnResale(report: Report, price?: string): Report {
   if (report.deal.verdict !== "GO") return report;
+  // No photos read: by the person's own value AND on a repair they guessed, it is CHECK FIRST, never WORKS.
+  const photos = photoReasons(report);
+  if (photos.length) return withReasons(report, [OWN_RESALE_REASON, ...photos], price);
   const { deal } = report;
   const decidingFactor = `By your resale value the numbers work at this price: ${price ?? "asking"} is $${fmt(wholeOffer(deal.maxAllowableOffer) - Math.round(deal.purchasePrice))} under the max offer, and the deal survives resale -10% with rehab +20%. RenoFlip found no sold prices for this house to check that value against.`;
   return { ...report, deal: { ...deal, verdict: "WORKS", decidingFactor, withheld: [OWN_RESALE_REASON] }, narrative: [`VERDICT: WORKS BY YOUR RESALE VALUE. ${decidingFactor}`, ...(Array.isArray(report.narrative) ? report.narrative.slice(1) : [])] };
@@ -236,6 +267,11 @@ export function resaleAboveFullReason(typed: number, full: number): GateReason {
   };
 }
 
+/** The verdict that stands in for a GO for these reasons: CHECK FIRST for any but weak or unconfirmed comparable sales. */
+export function gatedVerdict(reasons: GateReason[]): "CHECK FIRST" | "CHECK THE COMPS" {
+  return reasons.some((r) => r.code === "RESALE_ABOVE_FULL" || r.code === "AREA_UNTESTED" || r.code === "SAVED_BEFORE" || r.code === "NO_PHOTOS") ? "CHECK FIRST" : "CHECK THE COMPS";
+}
+
 /**
  * The report with what stands in for its GO for the given reasons (none: the report as it is). `price`: as
  * GateContext.price. A resale typed above the fully renovated value makes it CHECK FIRST; weak comparable sales alone,
@@ -244,7 +280,7 @@ export function resaleAboveFullReason(typed: number, full: number): GateReason {
 export function withReasons(report: Report, reasons: GateReason[], price?: string): Report {
   if (report.deal.verdict !== "GO" || reasons.length === 0) return report;
   const { deal } = report;
-  const verdict = reasons.some((r) => r.code === "RESALE_ABOVE_FULL" || r.code === "AREA_UNTESTED" || r.code === "SAVED_BEFORE") ? "CHECK FIRST" : "CHECK THE COMPS";
+  const verdict = gatedVerdict(reasons);
   // A deal saved before 28 November says that, and to analyse the house again; weak comps among its reasons, those too.
   const saved = reasons.find((r) => r.code === "SAVED_BEFORE");
   const rest = reasons.filter((r) => r.code !== "SAVED_BEFORE");

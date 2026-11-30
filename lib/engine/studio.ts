@@ -16,7 +16,7 @@
 import type { DealInputs, DealResult, GateReason, Report } from "./types";
 import { costsAt, evaluateDeal } from "./deal";
 import { SCOPE_WORDS, clampMoney, sameMoney, washingtonOf, type HouseMoney, type MoneyTerms, type MonthsRule } from "./money";
-import { gateReasons, resaleAboveFullReason, withReasons, worksByOwnResale } from "./gate";
+import { gateReasons, photoReasons, resaleAboveFullReason, withReasons, worksByOwnResale } from "./gate";
 
 /** What the person can change in PR 1 of Deal Studio. Rates are fractions (0.11 = 11%). */
 export interface StudioInputs {
@@ -269,7 +269,8 @@ export function liveReport(report: Report, live: DealResult, opts: { demo: boole
   // 28 November (lib/engine/gate.ts regated), weak comparable sales, or ones not confirmed when it was saved (lib/
   // deals.ts reportToStore). Each reason once: the gate's own, as it reads the result now, first.
   const kept = (report.deal.withheld ?? []).filter((r) => r?.code === "SAVED_BEFORE" || r?.code === "LOW_CONFIDENCE" || r?.code === "NOT_SEALED");
-  const reasons = opts.demo ? typedAbove : [...gateReasons(next), ...typedAbove, ...kept].filter((r, i, all) => all.findIndex((o) => o.code === r.code) === i);
+  // A demo keeps its verdict, except where no photos were read (Report.noPhotos): that is never a GO, on demo numbers too.
+  const reasons = opts.demo ? [...photoReasons(next), ...typedAbove] : [...gateReasons(next), ...typedAbove, ...kept].filter((r, i, all) => all.findIndex((o) => o.code === r.code) === i);
   return withReasons(next, reasons, price);
 }
 
