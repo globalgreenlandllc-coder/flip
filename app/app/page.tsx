@@ -88,10 +88,14 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const unread = deals === null;
   const latest = list[0] ?? null;
   const rest = bestDeals(list.slice(1), 3);
-  // The scenarios of their latest deals, in one bounded question (lib/usage/progress-store.ts): the badge, the third
-  // step and the list of what to check all read from it.
-  const scenarios = userId && list.length > 0 ? await scenarioFacts(userId) : new Map<string, ScenarioFacts>();
-  const done = userId ? await readDone(userId, deals?.total ?? 0, [...scenarios.values()].some((f) => f.scenario)) : NOTHING_DONE;
+  // The scenarios of the deals this page reads (all of them, up to 200: the ones shown and the ones "To check" looks
+  // through), in one question (lib/usage/progress-store.ts), asked beside the steps': the badge, the third step and
+  // the list of what to check all read from it.
+  const [scenarios, steps0] = await Promise.all([
+    userId && list.length > 0 ? scenarioFacts(userId, list.map((d) => d.id)) : Promise.resolve(new Map<string, ScenarioFacts>()),
+    userId ? readDone(userId, deals?.total ?? 0) : Promise.resolve(NOTHING_DONE),
+  ]);
+  const done = { ...steps0, scenario: [...scenarios.values()].some((f) => f.scenario) };
   const withBadge = (d: DealSummary): DealSummary => ({ ...d, scenario: scenarios.get(d.id)?.scenario === true });
   const steps = pathSteps(done, { latestDeal: latest?.id ?? null, pictures });
   const month = monthWords(usage, pictureLeft);

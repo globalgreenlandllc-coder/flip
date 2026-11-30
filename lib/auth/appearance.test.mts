@@ -35,6 +35,15 @@ test("the form sits flat on the page: no card shadow, border or padding, Google 
   }
   assert.equal(el.card.padding, "0");
   assert.match(String(el.socialButtonsBlockButton.border), /^1px solid #/);
+  // The live check of 2026-11-30: Clerk's own style won, border-width 0 and a 7% shadow. The edge is the control
+  // border, 3:1 on white, and is marked to win over what Clerk sets underneath; so is the shadow's removal.
+  for (const part of ["socialButtonsBlockButton", "alternativeMethodsBlockButton"]) {
+    const style = el[part] as Record<string, unknown>;
+    assert.equal(style.border, `1px solid ${AUTH_COLORS.border} !important`, part);
+    assert.equal(style.boxShadow, "none !important", part);
+    assert.equal((style["&:hover"] as Record<string, unknown>).borderColor, `${AUTH_COLORS.borderHover} !important`, part);
+  }
+  assert.ok(contrast(AUTH_COLORS.border, "#ffffff") >= 3, `the button's edge: ${contrast(AUTH_COLORS.border, "#ffffff").toFixed(2)}`);
   // On a 320px phone a fixed-width CAPTCHA is wider than the form: it takes the form's width.
   assert.equal(AUTH_FORM_APPEARANCE.captcha.size, "flexible");
 });

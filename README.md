@@ -90,7 +90,8 @@ Top to bottom:
    line, tune the plan (and see it renovated, where AI pictures are set up), save and compare. Each is marked from
    rows the app already keeps (`lib/usage/progress-store.ts`): a search of theirs in Find deals that was answered
    (noted per person when it is, `noteSearched`, whether the answer came from the provider or from what was kept;
-   never for an estimate or a search where no zip code could be read), a finished analysis or Quick numbers run, a
+   never for an estimate or a search where no zip code could be read; for searches made before that note was kept,
+   a lookup of theirs for homes for sale that the provider answered), a finished analysis or Quick numbers run, a
    deal that holds a scenario or a picture made, a saved deal.
    The first step not done is the next one. Someone who has done all four gets them as one short row.
 5. Their other deals, best first, up to three (`bestDeals`): real sold prices before demo, on target before thin
@@ -99,8 +100,11 @@ Top to bottom:
 7. "To check", a plain list, only when there is something: a saved deal with a verdict of CHECK FIRST, one whose own
    scenario comes to CHECK FIRST, or one whose scenario changed the work and has not had its resale confirmed.
 
-The scenarios are read in one bounded question (`scenarioFacts`): the latest 40 deals, three small values picked out
-of each payload by the database (a payload can be about 900,000 characters; none of it is read into the app).
+The scenarios are read in one question (`scenarioFacts`), asked beside the steps': for the deals Home reads (its
+list, up to 200), so a deal shown or one "To check" looks at always has its own. Only the payloads that hold a
+scenario are parsed, each once, and the database picks three small values out of them (a payload can be about
+900,000 characters; none of it is read into the app). A payload that cannot be parsed (a NUL written into it from a
+scraped description) is passed over; it no longer takes every other deal's scenario with it.
 
 Opening Home runs nothing: no analysis, no lookup, no call to the app's API. What could not be read is said as
 that, never as a zero. The sidebar follows the same order (`components/app/nav.tsx`): Home, Find deals, Check a
@@ -115,7 +119,10 @@ Both admin maps (`components/admin/traffic-map.tsx`, `visit-map.tsx`) share `com
   pins and never moves the map; "Show everyone" fits it again, and the line over the map says how many visitors are
   outside the view. Choosing a person in the list takes the map to their pin (after an eased zoom, if one is under
   way). Pressing a pin marks the person in the list; the little Leaflet moves the map to show the pin's card is not
-  taken for the owner's move, and while a card is open the map is not fitted again under it (the line says so).
+  taken for the owner's move, and while a card is open the map is not fitted again under it (the line says so, only
+  then). When the map's box changes size (a window, a phone turned) an untouched map shows everyone again; on a narrow
+  map it may zoom out to the whole world (zoom 1) to do so. A layout never runs inside another: a card closing in the
+  middle of one is dealt with after it.
 - **The background by value.** A map is made again only when its background's address or credit changes, not when
   the page is rendered again with an equal object; a map that is made again gets its pins. (With a background on, as
   in production, the Statistics map once came back empty after a range link: `walk-maps` checks it with the tiles
@@ -1043,7 +1050,7 @@ the sold homes are real too; without one, all market data is synthetic
 no result has been accuracy-tested. Nothing here is a valuation until the
 rates are fitted and the accuracy test is passed.
 
-Listing links: paste one and the analysis starts. The page is read for its
+Listing links: paste one, then press Analyze (a paste starts nothing). The page is read for its
 metadata and photos. Zillow, Redfin, Realtor and Trulia block server reads,
 so for those the address is taken from the link and the same MLS listing is
 read from Estately (`lib/listing/resolve.ts`); the report says so. Movoto

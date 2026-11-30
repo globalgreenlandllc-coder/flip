@@ -95,6 +95,8 @@ export function TrafficMap({
   const needsFit = useRef(true);
   const drawn = useRef(false);
   const fromMap = useRef(false);
+  /** A layout is running ("yes"), and another was asked for while it ran ("again"). */
+  const laying = useRef<"no" | "yes" | "again">("no");
   /** The layout, for a badge to call when it is pressed (it is made inside the layout itself). */
   const again = useRef<() => void>(() => {});
   const latest = useRef({ pins, names, onSelect, selected });
@@ -102,6 +104,8 @@ export function TrafficMap({
   const [made, setMade] = useState(0);
   const [moved, setMoved] = useState(false);
   const [outside, setOutside] = useState(0);
+  // A visitor's card is open on the map (the map is then not fitted again under it, and the line says so).
+  const [cardOpen, setCardOpen] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   // The background by what it is, not by the object that says it: a page rendered again on the server hands over an
@@ -126,6 +130,7 @@ export function TrafficMap({
     if (!m || !el.current) return;
     const bounds = m.getBounds();
     setOutside(latest.current.pins.filter((p) => !bounds.contains([p.lat, p.lng])).length);
+    setCardOpen(reading(m));
     const at = whereIs(m);
     el.current.dataset.center = at.center;
     el.current.dataset.zoom = at.zoom;
@@ -153,8 +158,8 @@ export function TrafficMap({
     [choose],
   );
 
-  /** Each visitor on their place: alone on the spot, a few in a ring around it, a crowd behind one badge. */
-  const layout = useCallback(() => {
+  /** One layout, as `layout` below runs it (never inside itself). */
+  const layoutOnce = useCallback(() => {
     const L = leaflet.current;
     const m = map.current;
     const group = layer.current;
@@ -245,6 +250,31 @@ export function TrafficMap({
     if (el.current) el.current.dataset.shown = String([...entries.current.values()].filter((e) => e.shown).length);
   }, [dress]);
 
+  /**
+   * Each visitor on their place: alone on the spot, a few in a ring around it, a crowd behind one badge.
+   *
+   * Never inside itself: taking a pin off the map closes its card, and a card closing can fit and lay out the map
+   * again, half-way through this one (the re-check of 2026-11-30 found a ring left about 5 px across). A call that
+   * comes while a layout runs is run once, after it.
+   */
+  const layout = useCallback(() => {
+    if (laying.current !== "no") {
+      laying.current = "again";
+      return;
+    }
+    // Read through a function: whatever a layout sets while it runs is what the loop must see.
+    const askedAgain = () => laying.current === "again";
+    try {
+      do {
+        laying.current = "yes";
+        layoutOnce();
+      } while (askedAgain());
+    } finally {
+      laying.current = "no";
+    }
+  }, [layoutOnce]);
+
+
   useEffect(() => {
     again.current = layout;
   }, [layout]);
@@ -271,6 +301,9 @@ export function TrafficMap({
       if (gone || !host || !frame.current || map.current) return;
       const m = createMap(L, host, tileUrl ? { url: tileUrl, attribution: tileCredit } : null, { center: [39.5, -98.35], zoom: 3, maxZoom: 12 });
       leaflet.current = L;
+      // The whole world fits a phone's width at zoom 1 (at 2 it does not): visitors as far apart as London and Honolulu
+      // can then all be shown on a narrow map.
+      m.setMinZoom(1);
       layer.current = L.layerGroup().addTo(m);
       map.current = m;
       const moves = trackMoves(m, () => {
@@ -294,22 +327,37 @@ export function TrafficMap({
         layout();
         measure();
       };
-      // A popup closed on a map that was never moved: it shows everyone again at once (it was held while it was read).
-      const closed = () => {
-        if (movedRef.current) return;
-        const bounds = m.getBounds();
-        if (latest.current.pins.some((p) => !bounds.contains([p.lat, p.lng]))) fit();
-        settle();
-      };
+      // A card closed on a map that was never moved: it shows everyone again (it was held while it was read). After
+      // whatever closed it has finished: a layout takes a pin off the map, which closes its card, and fitting the map
+      // in the middle of that layout would leave the rest of it on the old zoom.
+      const closed = () =>
+        queueMicrotask(() => {
+          if (map.current !== m || movedRef.current || reading(m)) return settle();
+          const bounds = m.getBounds();
+          if (latest.current.pins.some((p) => !bounds.contains([p.lat, p.lng]))) fit();
+          settle();
+        });
+      // The map's box changed size (the window, a phone turned, full screen): Leaflet has measured it again; a map the
+      // owner has not moved shows everyone in the room it has now, unless a card is being read.
+      const resized = () =>
+        queueMicrotask(() => {
+          if (map.current !== m) return;
+          if (!movedRef.current && !reading(m)) fit();
+          settle();
+        });
       m.on("zoomend", settle);
       m.on("moveend", measure);
       m.on("popupclose", closed);
+      m.on("popupopen", measure);
+      m.on("resize", resized);
       off = () => {
         moves.off();
         quiet();
         m.off("zoomend", settle);
         m.off("moveend", measure);
         m.off("popupclose", closed);
+        m.off("popupopen", measure);
+        m.off("resize", resized);
         removeMap(L, m);
       };
       host.dataset.ready = "true";
@@ -506,8 +554,10 @@ export function TrafficMap({
           ? `${outside} more outside this view. The map stays where you put it.`
           : "Everyone is in this view. The map stays where you put it."
         : outside > 0
-          ? // Only while a pin's card is open: the map is not fitted again under what is being read.
-            `${outside} more outside this view while a visitor's card is open. Close it and the map shows everyone again.`
+          ? cardOpen
+            ? // The map is not fitted again under a card that is being read.
+              `${outside} more outside this view while a visitor's card is open. Close it and the map shows everyone again.`
+            : `${outside} more outside this view.`
           : "Showing everyone. Drag or zoom, and the map stays where you put it.";
 
   return (

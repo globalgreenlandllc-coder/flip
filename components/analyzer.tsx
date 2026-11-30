@@ -308,7 +308,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                 onChange={(e) => { const link = e.target.value; setHouse((now) => ({ ...now, link })); }}
               />
               <p className="mt-1.5 text-xs text-ink-500">
-                Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site, then press Analyze this house. Nothing runs until you press it.
+                {/* While a run is going (one Home's box or the deal finder handed over, or one just pressed), it says so; otherwise how to start one. */}
+                {status ? "An analysis is running for the house in this form. Its result shows below when it is ready." : "Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site, then press Analyze this house. Nothing runs until you press it."}
                 {extension ? " Chrome extension detected: the listing is read through your browser as soon as you paste its link." : ""}
                 {reading ? <span data-form-reading> Reading the listing through your browser…</span> : null}
               </p>
