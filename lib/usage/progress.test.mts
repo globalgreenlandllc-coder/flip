@@ -147,7 +147,10 @@ const deal = (id: string, over: Partial<DealFigures> = {}): DealFigures & { id: 
 test("a saved deal stands where its card and its own page say (the one colour rule)", () => {
   // The target is made where the asking price is at or under the most to offer; TIGHT with it made is the downside.
   assert.equal(savedStanding(deal("a")), "makes");
-  assert.equal(savedStanding(deal("a", { verdict: "CHECK FIRST" })), "makes");
+  // A verdict that says to check is never beside green (2026-11-30): CHECK THE COMPS is "comps", CHECK FIRST "check".
+  assert.equal(savedStanding(deal("a", { verdict: "CHECK FIRST" })), "check");
+  assert.equal(savedStanding(deal("a", { verdict: "CHECK THE COMPS" })), "comps");
+  assert.equal(savedStanding(deal("a", { verdict: "WORKS", provider: "none" })), "makes");
   assert.equal(savedStanding(deal("a", { verdict: "TIGHT" })), "downside");
   assert.equal(savedStanding(deal("a", { askingPrice: 430_000, profit: 20_000, verdict: "TIGHT" })), "short");
   assert.equal(savedStanding(deal("a", { profit: -5_000, verdict: "PASS" })), "loss");
@@ -173,6 +176,16 @@ test("the deals shown first: real sold prices before demo, on target before thin
   assert.deepEqual(bestDeals(list, 0), []);
   // A result that does not say where its numbers came from is a demo (lib/data/demo.ts).
   assert.deepEqual(bestDeals([deal("old", { provider: null, profit: 500_000 }), deal("real", { profit: 1 })], 1).map((d) => d.id), ["real"]);
+  // On target first, then the ones to check (weak comps, or check first), then the rest; a deal still waiting for the
+  // person's resale value has no profit (its row keeps 0) and comes after every deal that has one.
+  const checks = [
+    deal("waiting", { provider: "none", verdict: "NEEDS RESALE", profit: 0, maxOffer: 0 }),
+    deal("loss", { profit: -10_000, verdict: "PASS" }),
+    deal("comps", { profit: 150_000, verdict: "CHECK THE COMPS" }),
+    deal("go", { profit: 90_000 }),
+    deal("own", { provider: "none", verdict: "WORKS", profit: 70_000 }),
+  ];
+  assert.deepEqual(bestDeals(checks, 5).map((d) => d.id), ["go", "own", "comps", "loss", "waiting"]);
 });
 
 test("to check: a CHECK FIRST verdict, a scenario that comes to CHECK FIRST, or a scenario whose resale is not confirmed; nothing else", () => {
@@ -198,6 +211,11 @@ test("to check: a CHECK FIRST verdict, a scenario that comes to CHECK FIRST, or 
   assert.match(LOOK_WORDS["check-first"], /^Check first/);
   assert.match(LOOK_WORDS["scenario-check-first"], /^Your scenario says check first/);
   assert.match(LOOK_WORDS["review-resale"], /confirm the resale/);
+  // Confidence per house (2026-11-30): weak comps, a deal waiting for the person's resale value, a scenario on weak comps.
+  const now = needsALook([deal("weak", { verdict: "CHECK THE COMPS" }), deal("waiting", { provider: "none", verdict: "NEEDS RESALE", profit: 0 }), deal("go"), deal("scenario")], new Map([["scenario", { reviewOpen: false, verdict: "CHECK THE COMPS" }]]), 9);
+  assert.deepEqual(now.map((l) => [l.deal.id, l.why]), [["weak", ["check-the-comps"]], ["waiting", ["needs-resale"]], ["scenario", ["scenario-check-the-comps"]]]);
+  // Nothing in what it says names a box under the verdict (there is none since 2026-11-30), or an accuracy test.
+  for (const words of Object.values(LOOK_WORDS)) assert.doesNotMatch(words, /listed under its verdict|what would clear|accuracy/i, words);
 });
 
 test("the link box says its press is an analysis; when it would be turned away it says why, and 'switched off' is not 'used up'", () => {

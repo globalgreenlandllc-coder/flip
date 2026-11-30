@@ -83,8 +83,11 @@ Top to bottom:
 1. One line of what RenoFlip is. A site without sold prices connected says "check", not "find".
 2. For someone with a saved deal, that deal first: "Continue where you left off" (`components/app/mini-deal.tsx`),
    with three of the deal line's numbers (for sale at, offer up to, you make about), where it stands in words, and
-   its DEMO or UNTESTED mark. They are the analysis' numbers, as the Deal table keeps them. No banners: where a demo
-   deal is shown, one small line says what DEMO means; the marks stay on each figure.
+   its mark: DEMO on made-up sales, **est.** on real sold prices, "by your resale value" where none were found (a deal
+   still waiting for that value shows the price only and says it needs one). They are the analysis' numbers, as the
+   Deal table keeps them, with the verdict as it reads today (`lib/deal-scenarios.ts` `verdictsToday`: a deal saved
+   before 2026-11-30 under the old rule). No banners: where a demo deal is shown, one small line says what DEMO means;
+   the marks stay on each figure.
 3. "Start here": the two ways in, side by side (`components/app/home-start.tsx`). ZIP codes open Find deals with them
    filled in (`?zips=`), and nothing is searched until its own button is pressed. A listing link opens Check a house
    and starts the analysis, once: that press is the run (`lib/finder/hand-off.ts`), and the button says so.
@@ -96,11 +99,14 @@ Top to bottom:
    a lookup of theirs for homes for sale that the provider answered), a finished analysis or Quick numbers run, a
    deal that holds a scenario or a picture made, a saved deal.
    The first step not done is the next one. Someone who has done all four gets them as one short row.
-5. Their other deals, best first, up to three (`bestDeals`): real sold prices before demo, on target before thin
-   before a loss, then by profit. A demo's made-up profit never outranks a deal on real sold prices.
+5. Their other deals, best first, up to three (`bestDeals`): real sold prices before demo, on target before the ones
+   to check (CHECK THE COMPS, CHECK FIRST) before thin before a loss, then by profit; a deal still waiting for the
+   person's resale value last. A demo's made-up profit never outranks a deal on real sold prices.
 6. Their month in plain words with a bar (`monthWords`): the numbers the limits enforce, an admin's own included.
-7. "To check", a plain list, only when there is something: a saved deal with a verdict of CHECK FIRST, one whose own
-   scenario comes to CHECK FIRST, or one whose scenario changed the work and has not had its resale confirmed.
+7. "To check", a plain list, only when there is something: a saved deal whose verdict (as it reads today) is CHECK
+   THE COMPS or CHECK FIRST (saved before 28 November), one still waiting for the person's resale value, one whose
+   own scenario comes to CHECK THE COMPS or CHECK FIRST, or one whose scenario changed the work and has not had its
+   resale confirmed.
 
 The scenarios are read in one question (`scenarioFacts`), asked beside the steps': for the deals Home reads (its
 list, up to 200), so a deal shown or one "To check" looks at always has its own. Only the payloads that hold a
