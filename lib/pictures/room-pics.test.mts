@@ -4,7 +4,7 @@ import type { PictureRef } from "../api/pictures.ts";
 import { unreadAllowance, allowanceOf, DEFAULT_PICTURE_LIMITS } from "../usage/pictures.ts";
 import { pictureSignature, type PictureLine } from "./prompt.ts";
 import type { RoomLook } from "./looks.ts";
-import { picturesLeft, roomPics, tilePicture } from "./room-pics.ts";
+import { housePictureKey, pictureFits, picturesLeft, roomPics, tilePicture } from "./room-pics.ts";
 
 const look = (id: RoomLook["id"], lines: PictureLine[], inPlan = false): RoomLook => ({ id, label: id, lines, signature: pictureSignature("renovate", lines), work: [], inPlan, choices: null, figures: null });
 const COSMETIC = look("cosmetic", [{ key: "kitchen", work: "refresh" }]);
@@ -92,4 +92,64 @@ test("room pictures: one photo tied to two rooms with the same lines is one reno
   // A room's own picture of the look wins over a shared one made earlier.
   const own = pic({ room: "Dining", kind: "dining", signature: FLOORS.signature, photoKey: "https://photos.example/open-plan.jpg" });
   assert.equal(roomPics([...list, own], "Dining", "dining", [FLOORS], "https://photos.example/open-plan.jpg").byLook.full?.id, own.id);
+});
+
+test("areas (2026-11-30): an older picture is matched by its area's kind; one drawn with work the area cannot have is not shown", () => {
+  // The owner's yard, read as "other" before areas had kinds: drawn with the house's floors and paint (a floor over the soil).
+  const YARD = "Rear/side yard and garden";
+  const landscaping = look("full", [{ key: "landscaping", work: "replace" }], true);
+  const onTheSoil = pic({ room: YARD, kind: "other", signature: pictureSignature("renovate", [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }]), work: "Floors: replace · Paint: replace" });
+  const stagedThen = pic({ room: YARD, kind: "other", mode: "stage", signature: "stage", work: "Staged" });
+  const yardNow = roomPics([onTheSoil, stagedThen], YARD, "yard", [landscaping], null);
+  assert.equal(yardNow.earlier, null, "the floor laid over the soil is not the yard's picture");
+  assert.equal(yardNow.byLook.full, undefined);
+  assert.equal(yardNow.stage?.id, stagedThen.id, "its staged picture, of the same area, is still its own");
+  // Its only kept picture not shown: the photo kept with it is still the yard's, to draw from again or stage (review).
+  const onlyThat = roomPics([onTheSoil], YARD, "yard", [landscaping], null);
+  assert.equal(onlyThat.stored?.id, onTheSoil.id, "the yard's photo is kept with the picture not shown");
+  assert.equal(onlyThat.earlier, null);
+  assert.equal(tilePicture(onlyThat, [landscaping]), null);
+  assert.equal(tilePicture(yardNow, [landscaping])?.id, stagedThen.id);
+  // Drawn again as a yard, it is the yard's look.
+  const asYard = pic({ room: YARD, kind: "yard", signature: landscaping.signature, work: "Landscaping: replace" });
+  assert.equal(roomPics([onTheSoil, asYard], YARD, "yard", [landscaping], null).byLook.full?.id, asYard.id);
+  // An "other" foyer's floors-and-paint picture is the entry's still: the same area, work an entry has.
+  const FOYER = "Entry foyer / stair landing";
+  const floors = look("full", [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }], true);
+  const foyerThen = pic({ room: FOYER, kind: "other", signature: floors.signature, work: "Floors: replace · Paint: replace" });
+  assert.equal(roomPics([foyerThen], FOYER, "entry", [floors], null).byLook.full?.id, foyerThen.id);
+  // Which work fits which area: by the lines in the picture's signature.
+  assert.equal(pictureFits("yard", "renovate|landscaping:replace"), true);
+  assert.equal(pictureFits("yard", "renovate|flooring:replace,paint:replace"), false);
+  assert.equal(pictureFits("exterior", "renovate|exterior:refresh,landscaping:refresh,roof:required"), true);
+  assert.equal(pictureFits("other", "renovate|flooring:replace"), false);
+  assert.equal(pictureFits("kitchen", "renovate|flooring:replace,kitchen:replace"), true);
+  assert.equal(pictureFits("garage", "stage"), true);
+  assert.equal(pictureFits("yard", "renovate|"), false);
+});
+
+test("areas (review): one photo's picture is two areas' only when it is asked for in the very same words", () => {
+  const living = look("full", [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }], true);
+  const drawnForLiving = pic({ room: "Living room", kind: "living", signature: living.signature, work: "Floors: replace · Paint: replace", photoKey: "upload:3" });
+  // A living room open to the dining room: the same lines, the same words: one picture for both.
+  assert.equal(roomPics([drawnForLiving], "Dining room", "dining", [living], "upload:3").byLook.full?.id, drawnForLiving.id);
+  // A yard and a path both take the landscaping, but a path is drawn in words of its own: two pictures.
+  const landscaping = look("full", [{ key: "landscaping", work: "replace" }], true);
+  const drawnForYard = pic({ room: "Back yard", kind: "yard", signature: landscaping.signature, work: "Yard: replace", photoKey: "upload:3" });
+  const path = roomPics([drawnForYard], "Garden path", "path", [landscaping], "upload:3");
+  assert.equal(path.byLook.full, undefined, "the yard's picture is not the path's");
+  assert.equal(path.earlier, null);
+  // An "other" yard from before is a yard: its picture is another yard's on the same photo.
+  const drawnForOldYard = pic({ room: "Rear/side yard and garden", kind: "other", signature: landscaping.signature, work: "Yard: replace", photoKey: "upload:3" });
+  assert.equal(roomPics([drawnForOldYard], "Side yard", "yard", [landscaping], "upload:3").byLook.full?.id, drawnForOldYard.id);
+});
+
+test("areas (review): the whole-house run draws one picture for two areas only when the words are the same", () => {
+  const living = look("full", [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }], true);
+  const landscaping = look("full", [{ key: "landscaping", work: "replace" }], true);
+  assert.equal(housePictureKey("upload:3", "living", living), housePictureKey("upload:3", "dining", living), "a living and a dining room on one photo: one picture");
+  assert.notEqual(housePictureKey("upload:3", "yard", landscaping), housePictureKey("upload:3", "path", landscaping), "a yard and a path on one photo: two");
+  assert.notEqual(housePictureKey("upload:3", "living", living), housePictureKey("upload:4", "living", living), "another photo: another picture");
+  assert.equal(housePictureKey(null, "living", living), null);
+  assert.equal(housePictureKey("upload:3", "living", null), null);
 });

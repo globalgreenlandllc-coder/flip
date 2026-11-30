@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { CategoryKey, PlanItem, RenovationPlan, ScopeOption } from "@/lib/engine/renovation";
 import { choiceKeys } from "@/lib/engine/advisor";
-import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots, SHARED_LINE, type PhotoSlot, type RoomKind } from "@/lib/engine/rooms";
+import { areaKind, conditionWords, isOutside, ownLines, orderRooms, photoSlots, roomLines, roomSlots, SHARED_LINE, type PhotoSlot, type RoomKind } from "@/lib/engine/rooms";
 import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
 import { lookInPlan, roomLooks, type LooksAdvisor, type RoomLook } from "@/lib/pictures/looks";
 import { createHouseRun, houseList, runSummary, type HouseList, type HouseRun, type HouseRunState, type JobResult } from "@/lib/pictures/house-run";
@@ -19,7 +19,7 @@ import type { Studio } from "./studio";
 import { needsResale, onOwnResale } from "@/lib/engine/own-resale";
 import { resaleIsEstimate } from "./resale";
 import type { PhotosUsed } from "./result-view";
-import { picturesLeft, roomPics, tilePicture, type RoomPics } from "@/lib/pictures/room-pics";
+import { housePictureKey, picturesLeft, roomPics, tilePicture, type RoomPics } from "@/lib/pictures/room-pics";
 import { RoomPicture, attachToDeal, pictureFile, pictureKept, recentPictures, requestPicture, type BusyPhase, type LookTab, type PictureKit, type PictureNote } from "./room-pictures";
 
 type Room = PhotoAssessment["rooms"][number];
@@ -34,7 +34,13 @@ const KIND_WORD: Record<RoomKind, string> = {
   basement: "Basement",
   garage: "Garage",
   laundry: "Laundry",
-  other: "Room",
+  entry: "Entry, hall and stairs",
+  office: "Office or den",
+  yard: "Yard and garden",
+  deck: "Deck, patio or porch",
+  path: "Driveway and walks",
+  outbuilding: "Shed or outbuilding",
+  other: "Area",
 };
 
 /** One photo a room view can show: its address, whose it is, and the other rooms the reading tied it to (null: none). */
@@ -423,7 +429,9 @@ function thumbOf(img: HTMLImageElement): string | null {
  * image merely failed to load is never called gone or offered to be drawn again.
  */
 export function RoomViews({ assessment, previews, photosUsed, photoSources, studio, plan, demo, untested, savedDeal, pictures }: { assessment: PhotoAssessment; previews: string[]; photosUsed?: PhotosUsed | null; photoSources?: PhotoSource[]; studio: Studio; plan?: RenovationPlan | null; demo: boolean; untested: boolean; savedDeal: boolean; pictures?: PictureKit }) {
-  const rooms = orderRooms(assessment.rooms as Room[]);
+  // Each area by its kind, told from its name where the reading said "other" (a reading before 2026-11-30 had no kind for
+  // a yard, a deck or a path): a yard shows the yard's line, never the house's floors and paint (lib/engine/rooms.ts).
+  const rooms = orderRooms((assessment.rooms as Room[]).map((r) => ({ ...r, room: areaKind(r.room, r.label) })));
   const [at, setAt] = useState(0);
   // Each room's own screen state, by its place in the list: the photo on show, a photo the person added there (this
   // browser's link to it, and the name its pictures keep for it), the look on show, what is being drawn, what went wrong.
@@ -684,8 +692,9 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
       drawing: !!m.planLook && drawing[m.id] === m.planLook.id,
       blocked: blockedHere(m)?.why ?? null,
       lost: !!m.planLook && notes[m.id]?.lost === true && notes[m.id]?.tab === m.planLook.id,
-      // One photo with the same work in the same words is one picture (lib/pictures/room-pics.ts shares it between the rooms).
-      picture: m.planLook && m.photoKey ? `${m.photoKey}|${m.planLook.signature}|${roomLines(m.room.room).join()}` : null,
+      // One photo with the same work in the same words is one picture (lib/pictures/room-pics.ts shares it between the
+      // rooms): a yard and a path (the same line, in words of their own) are two.
+      picture: housePictureKey(m.photoKey, m.room.room, m.planLook),
     })),
     leftForRun,
   );
@@ -851,7 +860,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
             />
             <div className="min-w-0 space-y-4">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#b9411d]">{KIND_WORD[r.room]}</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#b9411d]" data-room-kind-word>{KIND_WORD[r.room] ?? KIND_WORD.other}</p>
                 <h4 className="mt-1 text-xl font-bold tracking-tight text-ink-950">{r.label}</h4>
                 <p className="mt-0.5 text-sm text-ink-500" data-room-condition>
                   {conditionWords(r.condition)} · {r.finishLevel} finishes · read from the photos
@@ -898,7 +907,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                         <span className="tabular font-bold text-ink-950">{money(ownCost)}</span>
                       </p>
                       <p className="mt-0.5 text-xs text-ink-500">
-                        {[ownShared ? "each of these lines covers the whole house, not this room alone" : null, own.length < items.length ? "flooring and paint are counted once, in the plan" : null].filter(Boolean).join("; ").replace(/^./, (c) => c.toUpperCase()) || "Before the reserve for what photos cannot show."}
+                        {[ownShared ? (isOutside(r.room) ? "each of these lines covers the whole outside or the whole lot, not this area alone" : "each of these lines covers the whole house, not this room alone") : null, own.length < items.length ? "flooring and paint are counted once, in the plan" : null].filter(Boolean).join("; ").replace(/^./, (c) => c.toUpperCase()) || "Before the reserve for what photos cannot show."}
                       </p>
                     </div>
                   )}

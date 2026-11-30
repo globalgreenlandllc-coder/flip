@@ -17,6 +17,7 @@ import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import { needsResale } from "@/lib/engine/own-resale";
+import { areaKind } from "@/lib/engine/rooms";
 import { confidenceSaid } from "@/lib/engine/confidence";
 import { AREA_TIME_ZONE } from "@/lib/area";
 import { costsNote } from "@/lib/pricing/words";
@@ -203,7 +204,7 @@ export function buildDealExport(x: ExportInput) {
       : null,
     // Which price list the plan's costs are from; null for a plan priced before the list.
     priceList: x.plan?.basis?.priceList ? { region: x.plan.basis.priceList.region, updated: x.plan.basis.priceList.updatedAt, version: x.plan.basis.priceList.version, houseInRegion: x.plan.basis.priceList.inRegion } : null,
-    rooms: x.assessment ? x.assessment.rooms.map((r) => ({ room: r.label, kind: r.room, condition: r.condition, finish: r.finishLevel, needsWork: r.issues, keep: r.keep })) : null,
+    rooms: x.assessment ? x.assessment.rooms.map((r) => ({ room: r.label, kind: areaKind(r.room, r.label), condition: r.condition, finish: r.finishLevel, needsWork: r.issues, keep: r.keep })) : null,
     soldHomes: report.arv.comps.map((c) => ({
       address: x.demo ? null : (c.sale.address ?? null),
       saleDate: c.sale.saleDate,

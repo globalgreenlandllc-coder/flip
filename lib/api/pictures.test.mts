@@ -459,3 +459,28 @@ test("two pictures landing on one saved deal at once are both kept; one already 
   assert.equal(text, before, "already there: nothing written");
   assert.deepEqual(withPicture("not json", ref(1)), { ok: false, why: "unreadable" });
 });
+
+test("areas (2026-11-30, review): drawn by the area's kind, kept with the kind the screen sent, so a screen opened before finds it and never pays twice", async () => {
+  const t = setup();
+  // A screen opened before areas had kinds sends the foyer, and the yard, as "other".
+  const foyerAsk = { roomKind: "other", roomLabel: "Entry foyer / stair landing", mode: "renovate", lines: [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }], photo: photo.toString("base64"), photoKey: "upload:4", result: RESULT_1 };
+  const foyer = ((await (await t.handler(post(foyerAsk))).json()) as { picture: PictureRef }).picture;
+  assert.match(t.calls[0].prompt, /Floors: new light oak luxury vinyl plank/, "drawn as an entry: the floors and the paint");
+  assert.equal(foyer.kind, "other", "kept with the kind that screen sent");
+  const yardAsk = { ...foyerAsk, roomLabel: "Rear/side yard and garden", lines: [{ key: "flooring", work: "replace" }, { key: "paint", work: "replace" }, { key: "landscaping", work: "replace" }], photoKey: "upload:2" };
+  const yard = ((await (await t.handler(post(yardAsk))).json()) as { picture: PictureRef }).picture;
+  assert.match(t.calls[1].prompt, /^WORK: Yard, new planting/, "drawn as a yard: the landscaping only, by the outside's rules");
+  assert.doesNotMatch(t.calls[1].prompt, /Floors:|Walls and ceiling:/);
+  assert.equal(yard.kind, "other");
+  assert.equal(yard.signature, "renovate|landscaping:replace", "its work is the yard's");
+  // That screen's look-up for a lost answer (lib/pictures/look-for.ts findLost, which before compared r.kind === want.kind).
+  const recent = createPictureRecentHandler({ userId: async () => "user_a", now: () => new Date(), storage: () => t.storage, usage: t.usage, limits: () => DEFAULT_PICTURE_LIMITS });
+  const found = ((await (await recent(new Request(`http://x/api/v1/pictures?result=${RESULT_1}`))).json()) as { pictures: PictureRef[] }).pictures;
+  const oldScreenFinds = (want: { room: string; kind: string; signature: string; photoKey: string }) => found.find((r) => r.room === want.room && r.kind === want.kind && r.signature === want.signature && r.photoKey === want.photoKey);
+  assert.equal(oldScreenFinds({ room: "Entry foyer / stair landing", kind: "other", signature: "renovate|flooring:replace,paint:replace", photoKey: "upload:4" })?.id, foyer.id, "an \"other\" look-up finds the \"other\" picture");
+  assert.equal(oldScreenFinds({ room: "Rear/side yard and garden", kind: "other", signature: "renovate|landscaping:replace", photoKey: "upload:2" })?.id, yard.id);
+  // A screen of this build sends the area's kind; it is kept as sent too.
+  const entry = ((await (await t.handler(post({ ...foyerAsk, roomKind: "entry", photoKey: "upload:5" }))).json()) as { picture: PictureRef }).picture;
+  assert.equal(entry.kind, "entry");
+  assert.equal(t.calls[2].prompt, t.calls[0].prompt, "the same words as the foyer sent as \"other\"");
+});

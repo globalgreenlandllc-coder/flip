@@ -31,3 +31,15 @@ test("while any of the person's pictures is being drawn, the look waits: nothing
   assert.equal(lookNext(true, 3, 0), "found");
   assert.equal(lookNext(false, 1, STILL_DRAWING_SECONDS * 1000), "gave-up", "past the longest a picture can take, it stops waiting and says so");
 });
+
+test("areas (2026-11-30): a lost picture is found whichever way its area's kind was sent: as \"other\" by a screen opened before, or as the area", () => {
+  const FOYER = "Entry foyer / stair landing";
+  const sentAsOther = ref("6", { room: FOYER, kind: "other", signature: "renovate|flooring:replace,paint:replace", result: HOUSE_2 });
+  const sentAsEntry = ref("7", { room: FOYER, kind: "entry", signature: "renovate|flooring:replace,paint:replace", result: HOUSE_2 });
+  const asked = (kind: string): LostPicture => ({ room: FOYER, kind, mode: "renovate", signature: "renovate|flooring:replace,paint:replace", photoKey: "upload:1", result: HOUSE_2 });
+  assert.equal(findLost([sentAsOther], asked("other"))?.id, sentAsOther.id);
+  assert.equal(findLost([sentAsOther], asked("entry"))?.id, sentAsOther.id);
+  assert.equal(findLost([sentAsEntry], asked("other"))?.id, sentAsEntry.id);
+  // Another area's picture is not it, whatever the kinds.
+  assert.equal(findLost([ref("8", { room: "Dining room", kind: "other", signature: "renovate|flooring:replace,paint:replace", result: HOUSE_2 })], asked("other")), null);
+});
