@@ -56,6 +56,11 @@ export interface PictureStore {
   monthUsed(q: { userId: string; monthStart: Date; startedSince: Date }): Promise<Record<PictureKind, number>>;
   finish(id: string, outcome: RunOutcome): Promise<void>;
   discard(id: string): Promise<void>;
+  /**
+   * How many of this person's pictures (of either kind) were started since `since` and are not finished: being drawn
+   * right now. A screen whose request lost its answer waits for these rather than draw the same picture again.
+   */
+  drawingNow?(q: { userId: string; since: Date }): Promise<number>;
 }
 
 /** Where a person's month stands, for the screen: "7 of 10 renovation pictures left this month". */
@@ -155,5 +160,8 @@ export class MemoryPictureStore implements PictureStore {
   }
   async discard(id: string): Promise<void> {
     this.runs = this.runs.filter((r) => r.id !== id);
+  }
+  async drawingNow(q: { userId: string; since: Date }): Promise<number> {
+    return this.runs.filter((r) => r.userId === q.userId && r.at >= q.since && r.outcome.status === "started").length;
   }
 }

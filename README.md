@@ -1204,12 +1204,18 @@ for the screen and not asked for again (three refusals in a day pause a person's
 when it is used up it says when it starts again, and the draw buttons are off). A picture that was not made says why
 in one line on the look it is about, with "Try again" where trying again can help (the server says which, `again`,
 and whether it is about the photo, `why`). A request whose answer never arrived says the truth, that the picture may
-have been drawn and counted, and "Try again" first reads the person's pictures of the last quarter of an hour
-(`GET /api/v1/pictures`) and shows the picture if it is there instead of drawing it twice. A picture whose image fails
-to load is asked about: gone only if its file answers 404 (a storage read error is a 503, never a 404); otherwise it
-is kept, tried again, and never offered to be drawn again. A picture asked for before a result was saved and landed
-after is added to the deal then (`PUT /api/v1/pictures`); adding a picture to a deal, and saving a scenario, write the
-payload only if it is still what was read (`lib/api/deal-payload.ts`), so two at once lose nothing. Everything else a
+have been drawn and counted, and "Try again" first reads the person's pictures of that room and photo, as far back as
+an unsaved result's are kept (`GET /api/v1/pictures`): the picture is shown if it is there, and if one of the
+person's pictures is still being drawn (a "started" run of the last 70 seconds) the screen waits for it instead of
+drawing it twice. With none of the month left the button stays on as "Look for it". The whole-house run looks for such
+a room's picture before it draws anything new, and never draws it. A picture whose image fails to load (in the
+viewer, the side-by-side or a tile) is asked about: gone only if its file answers 404 (a storage read error is a 503,
+never a 404); otherwise it is kept, tried again twice, then "Load it again", and never offered to be drawn again. Once
+a result is saved, every picture on the screen the deal does not hold yet is added to it (`PUT /api/v1/pictures`;
+one already there is left as it is): one that landed while the save was being answered, or after. One that could not
+be added after two tries says so, with "Add it". Adding a picture to a deal, and saving a scenario, write the payload
+only if it is still what was read (compared by its md5, `lib/api/deal-payload.ts`), so two at once lose nothing.
+Looking up and adding pictures are capped at 120 a minute per person. Everything else a
 person must be able to find (drawn by AI from the room's photo and sent to OpenAI, a concept and not a promise, the
 listing's photo and the copy kept, who can see it, how long it is kept) is under one "About these pictures" button,
 shown wherever a picture can be made or is kept; the same facts are in the FAQ, and on paper each picture's caption

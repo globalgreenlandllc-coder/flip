@@ -8,6 +8,8 @@ import { conditionWords, ownLines, orderRooms, photoSlots, roomLines, roomSlots,
 import type { PhotoFrom, PhotoSource } from "@/lib/pictures/listing-photo";
 import { lookInPlan, roomLooks, type LooksAdvisor, type RoomLook } from "@/lib/pictures/looks";
 import { createHouseRun, houseList, runSummary, type HouseList, type HouseRun, type HouseRunState, type JobResult } from "@/lib/pictures/house-run";
+import { STILL_DRAWING_SECONDS } from "@/lib/pictures/keep";
+import type { PictureAllowance } from "@/lib/usage/pictures";
 import { Icon } from "@/components/ui/icon";
 import { money } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
@@ -18,7 +20,7 @@ import { needsResale, onOwnResale } from "@/lib/engine/own-resale";
 import { resaleIsEstimate } from "./resale";
 import type { PhotosUsed } from "./result-view";
 import { picturesLeft, roomPics, tilePicture, type RoomPics } from "@/lib/pictures/room-pics";
-import { RoomPicture, attachToDeal, pictureFile, pictureKept, recentPictures, requestPicture, type LookTab, type PictureKit, type PictureNote } from "./room-pictures";
+import { RoomPicture, attachToDeal, pictureFile, pictureKept, recentPictures, requestPicture, type BusyPhase, type LookTab, type PictureKit, type PictureNote } from "./room-pictures";
 
 type Room = PhotoAssessment["rooms"][number];
 
@@ -78,8 +80,9 @@ function RoomPhotos({ room, list, at, setAt, quiet, onBroken, onLoaded }: { room
   const alt = current.with ? `${ALT_WHOSE[current.from]} the reading tied to ${[room.label, ...current.with].join(" and ")}` : `${ALT_WHOSE[current.from]} of the ${room.label.toLowerCase()}`;
   return (
     <div className="relative min-h-[260px] overflow-hidden rounded-[12px] bg-ink-100" data-room-photos={current.added ? "added" : current.with ? "shared" : current.from} data-room-photo-count={list.length}>
+      {/* One element per photo: a picture is drawn from the element that shows its photo, never one that moved on. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img ref={img} src={current.url} alt={alt} onLoad={(e) => onLoaded(current.url, e.currentTarget)} onError={() => onBroken(current.url)} className="absolute inset-0 h-full w-full object-cover" data-room-photo />
+      <img key={current.url} ref={img} src={current.url} alt={alt} onLoad={(e) => onLoaded(current.url, e.currentTarget)} onError={() => onBroken(current.url)} className="absolute inset-0 h-full w-full object-cover" data-room-photo />
       <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-md bg-white/95 px-2.5 py-1.5 text-xs font-bold text-ink-900" data-room-photo-caption>
         <Icon name="camera" className="h-4 w-4 shrink-0" />
         {caption}
@@ -262,12 +265,18 @@ function HouseConfirm({ list, busy, onGo, onClose }: { list: HouseList; busy: bo
   const head = useRef<HTMLParagraphElement>(null);
   useEffect(() => head.current?.focus(), []);
   const n = list.uses;
+  const k = list.look.length;
   const why = skipSentences(list);
   return (
     <div className="rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4 text-sm print:hidden" role="group" aria-label="Picture the whole house" data-house-confirm>
       <p ref={head} tabIndex={-1} className="font-bold text-ink-950 outline-none">
-        {n > 0 ? `Draw ${n} picture${n === 1 ? "" : "s"}?` : "Nothing to draw right now"}
+        {n > 0 ? `Draw ${n} picture${n === 1 ? "" : "s"}?` : k > 0 ? (k === 1 ? "Look for the picture?" : `Look for ${k} pictures?`) : "Nothing to draw right now"}
       </p>
+      {k > 0 && (
+        <p className="mt-1 text-ink-900" data-house-look>
+          First it looks for {k === 1 ? "the picture" : "the pictures"} whose answer was lost, and does not draw {k === 1 ? "it" : "them"} again: {list.look.map((r) => r.label).join(", ")}. Looking uses none of your month.
+        </p>
+      )}
       {n > 0 && (
         <>
           <p className="mt-1 text-ink-700">One for each room that needs work, at the level your plan has it:</p>
@@ -293,16 +302,16 @@ function HouseConfirm({ list, busy, onGo, onClose }: { list: HouseList; busy: bo
         </ul>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {n > 0 && (
+        {(n > 0 || k > 0) && (
           <button type="button" onClick={onGo} disabled={busy} className="btn-primary text-sm" data-house-go>
             <Icon name="sparkle" className="h-4 w-4" />
-            Draw {n} picture{n === 1 ? "" : "s"}
+            {n > 0 ? `Draw ${n} picture${n === 1 ? "" : "s"}` : k === 1 ? "Look for it" : "Look for them"}
           </button>
         )}
         <button type="button" onClick={onClose} className="btn-secondary text-sm" data-house-cancel>
-          {n > 0 ? "Not now" : "Close"}
+          {n > 0 || k > 0 ? "Not now" : "Close"}
         </button>
-        {busy && n > 0 && (
+        {busy && (n > 0 || k > 0) && (
           <span className="text-xs text-ink-700" data-house-wait>
             A picture is being drawn in a room: this can start when it is done.
           </span>
@@ -317,7 +326,10 @@ function HouseProgress({ run, saved, busy, onStop, onRest, onClose }: { run: Hou
   const head = useRef<HTMLParagraphElement>(null);
   useEffect(() => head.current?.focus(), []);
   const sum = runSummary(run);
-  const failed = run.jobs.filter((j) => j.state === "failed");
+  const failed = run.jobs.filter((j) => j.state === "failed" && !j.look);
+  const notFound = run.jobs.filter((j) => j.state === "failed" && j.look);
+  const drewWords = sum.of === 0 ? "" : sum.drawn === sum.of ? `Drew ${sum.of === 1 ? "the picture" : `all ${sum.of} pictures`}.` : `Drew ${sum.drawn} of ${sum.of} pictures.`;
+  const foundWords = sum.looked === 0 ? "" : sum.found === sum.looked ? (sum.looked === 1 ? "Found the picture whose answer was lost." : `Found the ${sum.looked} pictures whose answers were lost.`) : `Found ${sum.found} of the ${sum.looked} pictures whose answers were lost.`;
   const notStarted = run.jobs.filter((j) => j.state === "not-started");
   return (
     <div className="rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4 text-sm print:hidden" role="status" aria-live="polite" data-house-progress data-house-running={run.running ? "" : undefined}>
@@ -325,7 +337,7 @@ function HouseProgress({ run, saved, busy, onStop, onRest, onClose }: { run: Hou
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <p ref={head} tabIndex={-1} className="font-bold text-ink-950 outline-none">
-              Drawing the house: {sum.drawn} of {sum.of} drawn
+              {sum.of > 0 ? `Drawing the house: ${sum.drawn} of ${sum.of} drawn` : "Looking for the picture from the earlier try…"}
             </p>
             <p className="mt-0.5 text-xs text-ink-700" data-house-leaving>
               Leaving this page stops the run. {saved ? "The pictures already drawn stay with the deal." : "Save the deal to keep the pictures already drawn: an unsaved result's pictures cannot be opened again once you leave."}
@@ -338,8 +350,13 @@ function HouseProgress({ run, saved, busy, onStop, onRest, onClose }: { run: Hou
       ) : (
         <div data-house-summary>
           <p ref={head} tabIndex={-1} className="font-bold text-ink-950 outline-none">
-            {sum.drawn === sum.of ? `Drew ${sum.of === 1 ? "the picture" : `all ${sum.of} pictures`}.` : `Drew ${sum.drawn} of ${sum.of} pictures.`}
+            {[drewWords, foundWords].filter(Boolean).join(" ")}
           </p>
+          {notFound.map((j) => (
+            <p key={j.id} className="mt-1 text-ink-900" data-house-not-found={j.label}>
+              <span className="font-semibold">{j.label}</span>: {j.note}
+            </p>
+          ))}
           {failed.map((j) => (
             <p key={j.id} className="mt-1 text-ink-900" data-house-failed={j.label}>
               <span className="font-semibold">{j.label}</span> was not drawn: {j.note}
@@ -370,6 +387,8 @@ function HouseProgress({ run, saved, busy, onStop, onRest, onClose }: { run: Hou
 const NONE_FRESH: string[] = [];
 
 const RUN_WORD = { waiting: "Waiting", drawing: "Drawing…", done: "Drawn", failed: "Not drawn", "not-started": "Not started" } as const;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A small copy of a photo this screen has already loaded, for the room's tile: nothing is fetched for it. */
 function thumbOf(img: HTMLImageElement): string | null {
@@ -457,58 +476,110 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
     });
   }, []);
 
+  // What each busy room is doing: drawing, or looking for (and waiting for) a picture whose answer was lost.
+  const [phase, setPhase] = useState<Record<string, BusyPhase | undefined>>({});
+  // The rooms whose request for a picture is in the air right now, from this screen.
+  const requests = useRef(new Set<string>());
+  // Pictures the deal holds (or this screen has added to it), and those being added now.
+  const inDeal = useRef<Set<string> | null>(null);
+  const adding = useRef(new Set<string>());
+
   /**
    * Ask for one picture of a room (a look, or staged), and bring the room's screen state up to date with what came of
-   * it. `lookFirst`: the last try's answer never arrived, so the person's recent pictures are read before anything is
-   * drawn; if the picture is there it is shown, and nothing is drawn or counted again.
+   * it. `look`: the last try's answer never arrived, so the person's pictures are read first; if the picture is there
+   * it is shown, and if it is still being drawn this waits for it (up to the longest a picture can take): nothing is
+   * drawn, or counted, a second time. "first": then, if it is not there and nothing is being drawn, it is drawn.
+   * "only" (the whole-house run): it is never drawn here.
    */
-  const draw = useCallback(async (m: RoomModel, tab: LookTab, lookFirst = false): Promise<JobResult> => {
+  const draw = useCallback(async (m: RoomModel, tab: LookTab, look: false | "first" | "only" = false): Promise<JobResult> => {
     const kitAt = kitNow.current;
-    const look = tab === "stage" ? null : (m.looks.find((l) => l.id === tab) ?? null);
-    if (!kitAt || (tab !== "stage" && !look)) return { ok: false, message: "Your plan does no work this room's photo would show." };
+    const chosen = tab === "stage" ? null : (m.looks.find((l) => l.id === tab) ?? null);
+    if (!kitAt || (tab !== "stage" && !chosen)) return { ok: false, message: "Your plan does no work this room's photo would show." };
     const mode = tab === "stage" ? "stage" : "renovate";
     // The look being drawn is the one on show: its wait, its picture or what went wrong are seen where they belong.
     setTabs((t) => ({ ...t, [m.id]: tab }));
     setDrawing((d) => ({ ...d, [m.id]: tab }));
+    setPhase((x) => ({ ...x, [m.id]: look ? "looking" : "drawing" }));
     setNotes((n) => ({ ...n, [m.id]: undefined }));
+    const settle = () => {
+      setDrawing((d) => ({ ...d, [m.id]: undefined }));
+      setPhase((x) => ({ ...x, [m.id]: undefined }));
+    };
+    const fail = (message: string, again: boolean, lost: boolean, goOn = false): JobResult => {
+      settle();
+      setNotes((n) => ({ ...n, [m.id]: { tab, message, again, lost } }));
+      return { ok: false, message, goOn };
+    };
     const done = (pictureId: string) => {
       setFresh((f) => [...f, pictureId]);
       setLost((l) => ({ ...l, [m.id]: false }));
-      setDrawing((d) => ({ ...d, [m.id]: undefined }));
+      settle();
     };
-    if (lookFirst) {
-      const recent = await recentPictures();
-      if (!recent) {
-        setDrawing((d) => ({ ...d, [m.id]: undefined }));
-        const message = "Still no answer from RenoFlip, so nothing was drawn this time. The earlier try may have been drawn and counted; try again when you are back online.";
-        setNotes((n) => ({ ...n, [m.id]: { tab, message, again: true, lost: true } }));
-        return { ok: false, message };
+    if (look) {
+      const signature = chosen ? chosen.signature : "stage";
+      const since = Date.now();
+      let pending: number | null = 0;
+      let fresh: PictureAllowance | null = null;
+      for (;;) {
+        const recent = await recentPictures([m.room.label], m.photoKey ? [m.photoKey] : []);
+        if (!recent) return fail("Still no answer from RenoFlip, so nothing was drawn this time. The earlier try may have been drawn and counted; try again when you are back online.", true, true);
+        if (recent.allowance) {
+          fresh = recent.allowance;
+          kitAt.setAllowance(recent.allowance);
+        }
+        const there = recent.pictures.find((r) => r.room === m.room.label && r.kind === m.room.room && r.mode === mode && r.signature === signature && (r.photoKey ?? null) === m.photoKey);
+        if (there) {
+          if (!(kitNow.current ?? kitAt).list.some((r) => r.id === there.id)) kitAt.add(there);
+          done(there.id);
+          return { ok: true };
+        }
+        // Being drawn right now: the person's pictures started and not finished, less those this screen is itself waiting for.
+        pending = recent.drawing === null ? null : Math.max(0, recent.drawing - requests.current.size);
+        if (pending === 0 || Date.now() - since >= STILL_DRAWING_SECONDS * 1000) break;
+        setPhase((x) => ({ ...x, [m.id]: "waiting" }));
+        await wait(4000);
       }
-      if (recent.allowance) kitAt.setAllowance(recent.allowance);
-      const signature = look ? look.signature : "stage";
-      const known = new Set(kitAt.list.map((r) => r.id));
-      const there = recent.pictures.find((r) => r.room === m.room.label && r.kind === m.room.room && r.mode === mode && r.signature === signature && (r.photoKey ?? null) === m.photoKey && !known.has(r.id));
-      if (there) {
-        kitAt.add(there);
-        const dealNow = kitNow.current?.dealId;
-        if (dealNow) void attachToDeal(there.id, dealNow);
-        done(there.id);
-        return { ok: true };
-      }
+      if (pending !== 0) return fail("It is not there yet, a minute on. It may still have been drawn and counted; look for it again in a while.", true, true, true);
+      if (look === "only") return fail("It was not there: the earlier try was not drawn.", true, false, true);
+      if (picturesLeft(fresh, mode === "stage" ? "stage" : "picture") === 0) return fail(`It was not there: the earlier try was not drawn. Your month has no ${mode === "stage" ? "staged " : ""}pictures left to draw it with.`, false, false);
+      setPhase((x) => ({ ...x, [m.id]: "drawing" }));
     }
-    const out = await requestPicture(kitAt, { room: m.room.label, kind: m.room.room, mode, lines: look ? look.lines : [], photo: m.photo ? { ...m.photo, element: loaded.current.get(m.photo.url) ?? null } : null, stored: m.pics.stored });
+    requests.current.add(m.id);
+    const out = await requestPicture(kitAt, { room: m.room.label, kind: m.room.room, mode, lines: chosen ? chosen.lines : [], photo: m.photo ? { ...m.photo, element: loaded.current.get(m.photo.url) ?? null } : null, stored: m.pics.stored });
+    requests.current.delete(m.id);
     if (out.ok) {
-      // Asked for before the result was saved and landed after: the deal it became takes it now.
-      const dealNow = kitNow.current?.dealId;
-      if (dealNow && out.sentDealId !== dealNow) void attachToDeal(out.picture.id, dealNow);
+      // Kept with the saved deal as it was made: nothing to add afterwards (the effect below adds any other).
+      if (out.attached) inDeal.current?.add(out.picture.id);
       done(out.picture.id);
       return { ok: true };
     }
-    setDrawing((d) => ({ ...d, [m.id]: undefined }));
     if (out.why) setBlocked((b) => ({ ...b, [m.id]: { photoKey: m.photoKey, why: out.why!, message: out.message } }));
-    setNotes((n) => ({ ...n, [m.id]: { tab, message: out.message, again: out.again, lost: out.lost } }));
-    return { ok: false, message: out.message };
+    return fail(out.message, out.again, out.lost);
   }, []);
+
+  // A picture on this screen that the saved deal does not hold yet is added to it: one that landed before the save
+  // was answered (the save took the pictures there were when it was pressed), or after. Each is tried twice; one that
+  // still could not be added is said, with a way to add it.
+  const [unadded, setUnadded] = useState<string[]>([]);
+  const [addRound, setAddRound] = useState(0);
+  const dealId = pictures?.dealId ?? null;
+  const pictureList = pictures?.list;
+  useEffect(() => {
+    // What the deal holds when these views open: a saved deal's own pictures.
+    if (inDeal.current === null) inDeal.current = new Set(dealId ? (pictureList ?? []).map((r) => r.id) : []);
+    const held = inDeal.current;
+    if (!dealId || !pictureList) return;
+    for (const r of pictureList) {
+      if (held.has(r.id) || adding.current.has(r.id)) continue;
+      adding.current.add(r.id);
+      void (async () => {
+        const ok = (await attachToDeal(r.id, dealId)) || (await attachToDeal(r.id, dealId));
+        adding.current.delete(r.id);
+        if (ok) held.add(r.id);
+        setUnadded((u) => (ok ? u.filter((x) => x !== r.id) : u.includes(r.id) ? u : [...u, r.id]));
+      })();
+    }
+  }, [dealId, pictureList, addRound]);
 
   // The whole-house run. It lives as long as these views do, and stops with them: a run must not go on drawing (and
   // counting) pictures for a result that is no longer on the screen.
@@ -517,7 +588,8 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
     const made = createHouseRun({
       draw: (r) => {
         const m = runRooms.current.get(r.id);
-        return m && m.planLook ? draw(m, m.planLook.id) : Promise.resolve({ ok: false as const, message: "Your plan does no work this room's photo would show." });
+        // A room whose last answer was lost is looked for, never drawn, by the run.
+        return m && m.planLook ? draw(m, m.planLook.id, r.look ? "only" : false) : Promise.resolve({ ok: false as const, message: "Your plan does no work this room's photo would show." });
       },
       onChange: setRun,
     });
@@ -599,6 +671,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
       drawn: !!m.planLook && !!m.pics.byLook[m.planLook.id],
       drawing: !!m.planLook && drawing[m.id] === m.planLook.id,
       blocked: blockedHere(m)?.why ?? null,
+      lost: !!m.planLook && notes[m.id]?.lost === true && notes[m.id]?.tab === m.planLook.id,
       // One photo with the same work in the same words is one picture (lib/pictures/room-pics.ts shares it between the rooms).
       picture: m.planLook && m.photoKey ? `${m.photoKey}|${m.planLook.signature}|${roomLines(m.room.room).join()}` : null,
     })),
@@ -608,7 +681,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
     if (anyDrawing) return;
     // The rooms as they stand at the question: what was listed is what is drawn, whatever changes on screen meanwhile.
     runRooms.current = new Map(models.map((m) => [m.id, m]));
-    if (runner.current?.start(list.draw.map((r) => ({ id: r.id, label: r.label })), leftForRun)) setHouse("run");
+    if (runner.current?.start([...list.look.map((r) => ({ id: r.id, label: r.label, look: true })), ...list.draw.map((r) => ({ id: r.id, label: r.label }))], leftForRun)) setHouse("run");
   };
   const anyPhoto = models.some((m) => m.photo || m.pics.stored);
 
@@ -626,6 +699,15 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
             </span>
           )}
         </div>
+      )}
+      {kit && dealId && unadded.length > 0 && (
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-ink-900 print:hidden" role="alert" data-pictures-unadded>
+          <Icon name="alert" className="h-3.5 w-3.5 translate-y-0.5 text-thin" strokeWidth={2} />
+          <span>{unadded.length === 1 ? "1 picture could not be added to the deal." : `${unadded.length} pictures could not be added to the deal.`}</span>
+          <button type="button" onClick={() => setAddRound((n) => n + 1)} className="font-bold text-ink-950 underline" data-pictures-add>
+            {unadded.length === 1 ? "Add it" : "Add them"}
+          </button>
+        </p>
       )}
       {enabled && house === "confirm" && <HouseConfirm list={list} busy={anyDrawing} onGo={startRun} onClose={() => setHouse("closed")} />}
       {enabled && house === "run" && <HouseProgress run={run} saved={!!kit.dealId} busy={anyDrawing} onStop={() => runner.current?.stop()} onRest={() => setHouse("confirm")} onClose={() => setHouse("closed")} />}
@@ -673,7 +755,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
                 )}
                 {(job || busy) && (
                   <span className={`absolute inset-x-1.5 bottom-1.5 rounded px-1.5 py-0.5 text-center text-[10px] font-bold ${job?.state === "failed" || job?.state === "not-started" ? "bg-white text-ink-950" : "bg-black/70 text-white"}`} data-room-tile-run>
-                    {job ? RUN_WORD[job.state] : "Drawing…"}
+                    {job ? RUN_WORD[job.state] : phase[m.id] === "drawing" || !phase[m.id] ? "Drawing…" : "Looking…"}
                   </span>
                 )}
                 {!job && !busy && !picture && m.photo && enabled && m.planLook && <span className="absolute right-1.5 top-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-bold text-ink-950">Not drawn yet</span>}
@@ -735,6 +817,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
               tab={tab}
               onTab={(next) => setTabs((t) => ({ ...t, [m.id]: next }))}
               busy={busy}
+              phase={phase[m.id] ?? "drawing"}
               held={run.running}
               blocked={stuck ? stuck.why : null}
               note={note}
@@ -744,7 +827,7 @@ export function RoomViews({ assessment, previews, photosUsed, photoSources, stud
               onDraw={(next) => void draw(m, next)}
               onRetry={() => {
                 const n = notes[m.id];
-                if (n) void draw(m, n.tab, n.lost === true);
+                if (n) void draw(m, n.tab, n.lost === true ? "first" : false);
               }}
               onUse={a ? (look) => look.choices && a.applyScope(look.choices) : null}
               onPictureError={(pictureId) => pictureError(m, pictureId)}

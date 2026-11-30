@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { withPicture, type PictureRef } from "@/lib/api/pictures";
 import { changePayload, type PayloadStore } from "@/lib/api/deal-payload";
@@ -7,8 +8,9 @@ import { pictureKeys, pictureStorage } from "./storage";
 export function dealPayloadStore(userId: string, dealId: string): PayloadStore {
   return {
     read: async () => (await db.deal.findFirst({ where: { id: dealId, userId }, select: { payload: true } }))?.payload ?? null,
-    // One statement: the row is written only where its payload is still the text that was read.
-    swap: async (was, next) => (await db.deal.updateMany({ where: { id: dealId, userId, payload: was }, data: { payload: next } })).count === 1,
+    // One statement: the row is written only where its payload is still the text that was read. The text read is
+    // compared by its md5 (Postgres' md5 of the text column is the same hash), so it is not sent back whole.
+    swap: async (was, next) => (await db.$executeRaw`UPDATE "Deal" SET "payload" = ${next} WHERE "id" = ${dealId} AND "userId" = ${userId} AND md5("payload") = ${createHash("md5").update(was, "utf8").digest("hex")}`) === 1,
   };
 }
 

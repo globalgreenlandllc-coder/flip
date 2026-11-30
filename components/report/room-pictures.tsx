@@ -39,6 +39,15 @@ const BEFORE_WORD: Record<PhotoFrom, string> = { own: "Before · your photo", li
 /** What every AI picture is, as each one's caption says it on paper (on screen it is under "About these pictures"). */
 const CONCEPT_WORDS = "An AI concept of a possible look, not the house's condition, hidden problems or its value.";
 
+/** The element has this photo loaded, at this address. */
+function showsPhoto(element: HTMLImageElement, url: string): boolean {
+  try {
+    return element.complete && element.naturalWidth > 0 && (element.currentSrc || element.src) === new URL(url, window.location.href).href;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The room's photo, resized in this browser, as base64 JPEG (long side 1600): what the picture service is given. The
  * photo already on the screen is used when it is loaded (`element`), so a listing's photo is not fetched from its site
@@ -47,7 +56,8 @@ const CONCEPT_WORDS = "An AI concept of a possible look, not the house's conditi
  */
 async function photoToSend(url: string, element?: HTMLImageElement | null): Promise<string> {
   let bitmap: ImageBitmap;
-  if (element && element.complete && element.naturalWidth > 0) {
+  // The element only if it shows this very photo now: a room's <img> may have moved on to another of its photos.
+  if (element && showsPhoto(element, url)) {
     bitmap = await createImageBitmap(element);
   } else {
     const res = await fetch(url);
@@ -82,7 +92,7 @@ export interface DrawJob {
  * the photo itself (the picture service would not draw it, or it could not be read), so that photo is not offered
  * again; `lost`, no answer arrived at all, so the picture may have been drawn and counted all the same.
  */
-export type DrawOutcome = { ok: true; picture: PictureRef; sentDealId: string | null } | { ok: false; message: string; again: boolean; why: "refused" | "photo" | null; lost: boolean };
+export type DrawOutcome = { ok: true; picture: PictureRef; sentDealId: string | null; attached: boolean } | { ok: false; message: string; again: boolean; why: "refused" | "photo" | null; lost: boolean };
 
 /** Said when a request's answer never arrived. The truth: the server may have drawn and counted it. */
 export const LOST_WORDS = "The connection dropped. The picture may still have been drawn and counted. Try again looks for it first, and draws only if it is not there.";
@@ -122,26 +132,30 @@ export async function requestPicture(kit: PictureKit, job: DrawJob): Promise<Dra
     // Sent, and no answer: nobody here knows whether it was drawn.
     return { ok: false, again: true, why: null, lost: true, message: LOST_WORDS };
   }
-  const json = (await res.json().catch(() => null)) as { picture?: PictureRef; allowance?: PictureAllowance | null; error?: string; again?: boolean; why?: string } | null;
+  const json = (await res.json().catch(() => null)) as { picture?: PictureRef; attached?: boolean; allowance?: PictureAllowance | null; error?: string; again?: boolean; why?: string } | null;
   if (json?.allowance) kit.setAllowance(json.allowance);
   if (!json) return { ok: false, again: true, why: null, lost: true, message: LOST_WORDS };
   if (!res.ok || !json.picture) {
     return { ok: false, again: json.again === true, why: json.why === "refused" || json.why === "photo" ? json.why : null, lost: false, message: json.error ?? "The picture could not be made just now." };
   }
   kit.add(json.picture);
-  return { ok: true, picture: json.picture, sentDealId };
+  return { ok: true, picture: json.picture, sentDealId, attached: json.attached === true };
 }
 
 /**
- * The person's pictures of the last quarter of an hour and their month (GET /api/v1/pictures): asked after a request
- * whose answer never arrived, before the same picture is drawn (and counted) again. Null: it could not be asked.
+ * The person's pictures of these rooms and photos, their month, and how many of their pictures are being drawn right
+ * now (GET /api/v1/pictures; `drawing` null: not known): asked after a request whose answer never arrived, before the
+ * same picture is drawn (and counted) again. Null: it could not be asked.
  */
-export async function recentPictures(): Promise<{ pictures: PictureRef[]; allowance: PictureAllowance | null } | null> {
+export async function recentPictures(rooms: string[], keys: string[]): Promise<{ pictures: PictureRef[]; allowance: PictureAllowance | null; drawing: number | null } | null> {
+  const q = new URLSearchParams();
+  for (const r of rooms) q.append("room", r);
+  for (const k of keys) q.append("key", k);
   try {
-    const res = await fetch("/api/v1/pictures", { cache: "no-store" });
+    const res = await fetch(`/api/v1/pictures${q.size ? `?${q}` : ""}`, { cache: "no-store" });
     if (!res.ok) return null;
-    const json = (await res.json()) as { pictures?: PictureRef[]; allowance?: PictureAllowance | null };
-    return { pictures: Array.isArray(json.pictures) ? json.pictures : [], allowance: json.allowance ?? null };
+    const json = (await res.json()) as { pictures?: PictureRef[]; allowance?: PictureAllowance | null; drawing?: number | null };
+    return { pictures: Array.isArray(json.pictures) ? json.pictures : [], allowance: json.allowance ?? null, drawing: typeof json.drawing === "number" ? json.drawing : null };
   } catch {
     return null;
   }
@@ -367,8 +381,11 @@ function BeforeAfter({ before, after, label, beforeLabel, reveal, onRevealed, on
   );
 }
 
+/** What a room's busy state is: drawing; looking for a picture whose answer was lost; or waiting for it to land. */
+export type BusyPhase = "drawing" | "looking" | "waiting";
+
 /** The room's photo while its picture is being drawn: a light sweeping over it, and the wait said in words. */
-function Drawing({ photo, what }: { photo: ReactNode; what: string }) {
+function Drawing({ photo, what, phase }: { photo: ReactNode; what: string; phase: BusyPhase }) {
   return (
     <div className="relative overflow-hidden rounded-[12px]" data-picture-busy>
       {/* The sweep's keyframes travel with the component, so no shared stylesheet is touched. */}
@@ -378,7 +395,11 @@ function Drawing({ photo, what }: { photo: ReactNode; what: string }) {
         <div className="rf-picture-sweep absolute inset-0 bg-gradient-to-r from-transparent via-white/45 to-transparent" style={{ animation: "rf-picture-sweep 1.6s linear infinite" }} />
       </div>
       <p className="absolute inset-x-3 bottom-3 rounded-md bg-black/70 px-3 py-2 text-xs font-semibold text-white" role="status">
-        Drawing {what}… about 10 to 30 seconds.
+        {phase === "looking"
+          ? "Looking for the picture from the earlier try…"
+          : phase === "waiting"
+            ? "The earlier try is still being drawn… waiting for it, not drawing it again."
+            : `Drawing ${what}… about 10 to 30 seconds.`}
       </p>
     </div>
   );
@@ -501,6 +522,8 @@ export function RoomPicture(p: {
   onTab(tab: LookTab): void;
   /** What is being drawn for this room now. */
   busy: LookTab | null;
+  /** What the busy room is doing (drawing, or looking for / waiting for a picture whose answer was lost). */
+  phase: BusyPhase;
   /** Drawing is held while the whole-house run is going. */
   held: boolean;
   /** The photo on show cannot be drawn from: the picture service would not ("refused"), or it could not be read ("photo"). */
@@ -619,11 +642,22 @@ export function RoomPicture(p: {
             ] as const
           ).map(([id, ref]) => {
             const l = looks.find((x) => x.id === id);
+            // Tried again by itself twice, as the single viewer is; then on a press.
+            const fails = p.unloaded[ref.id] ?? 0;
             return (
               <figure key={id} className="min-w-0" data-look-compare-side={id}>
                 <div className="relative overflow-hidden rounded-[12px] bg-ink-100">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img key={p.unloaded[ref.id] ?? 0} src={pictureFile(ref.id, "after")} alt={`${l?.label ?? id}: the room after the work, drawn by AI`} className="block w-full" onError={() => p.onPictureError(ref.id)} />
+                  {fails < 3 ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={fails} src={pictureFile(ref.id, "after")} alt={`${l?.label ?? id}: the room after the work, drawn by AI`} className="block w-full" onError={() => p.onPictureError(ref.id)} />
+                  ) : (
+                    <p className="flex aspect-[3/2] flex-col items-start justify-end gap-1 p-3 text-xs text-ink-900" role="status" data-look-compare-unloaded>
+                      This picture is kept, but it could not be loaded just now.
+                      <button type="button" onClick={() => p.onReload(ref.id)} className="font-bold text-ink-950 underline" data-picture-reload>
+                        Load it again
+                      </button>
+                    </p>
+                  )}
                   <span className="absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 text-[11px] font-semibold text-white">{l?.label ?? id}</span>
                 </div>
                 <figcaption className="mt-1.5 text-xs text-ink-700">
@@ -643,7 +677,7 @@ export function RoomPicture(p: {
           })}
         </div>
       ) : drawing ? (
-        <Drawing photo={p.photoNode} what={whatDrawn} />
+        <Drawing photo={p.photoNode} what={whatDrawn} phase={p.phase} />
       ) : shown && failed < 3 ? (
         <BeforeAfter
           key={`${shown.id}:${failed}`}
@@ -779,8 +813,9 @@ export function RoomPicture(p: {
             <span className="min-w-0 flex-1 basis-56">{note.message}</span>
             {note.again && !p.blocked && (
               <span className="inline-flex items-baseline gap-2">
-                <button type="button" onClick={p.onRetry} disabled={p.busy !== null || p.held || usedUp} className="font-bold text-ink-950 underline disabled:opacity-50" data-picture-retry>
-                  Try again
+                {/* Looking for a picture whose answer was lost costs nothing: it stays on with none of the month left. */}
+                <button type="button" onClick={p.onRetry} disabled={p.busy !== null || p.held || (usedUp && !note.lost)} className="font-bold text-ink-950 underline disabled:opacity-50" data-picture-retry>
+                  {note.lost && usedUp ? "Look for it" : "Try again"}
                 </button>
                 {!usedUp && (
                   <span className="text-ink-500" data-picture-retry-uses>

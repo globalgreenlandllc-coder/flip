@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import jpeg from "jpeg-js";
-import { HOUSE_RUN_AT_ONCE, createHouseRun, houseList, runSummary, type HouseRoom, type HouseRunState, type JobResult } from "./house-run.ts";
+import { HOUSE_RUN_AT_ONCE, createHouseRun, houseList, runSummary, type HouseRoom, type HouseRunState, type JobResult, type RunRoom } from "./house-run.ts";
 import { createPictureHandler, type PictureDeps } from "../api/pictures.ts";
 import { folderStorage } from "./storage.ts";
 import type { DrawResult } from "./openai.ts";
@@ -71,6 +71,41 @@ test("house list: a room being drawn now, a photo the service refused, and two r
   assert.deepEqual(tight.skip.map((s) => `${s.room.id}:${s.why}`), ["room-2:month", "room-3:month"]);
 });
 
+test("house list: a room whose last answer was lost is looked for, not drawn, and uses none of the month", () => {
+  const list = houseList([room(1), room(2, { lost: true }), room(3, { lost: true, drawn: true }), room(4, { lost: true, drawing: true }), room(5)], 1);
+  assert.deepEqual(list.look.map((r) => r.id), ["room-2"], "drawn since, or being drawn now: nothing to look for");
+  assert.deepEqual(list.draw.map((r) => r.id), ["room-1"]);
+  assert.equal(list.uses, 1, "looking costs nothing");
+  assert.deepEqual(list.skip.map((s) => `${s.room.id}:${s.why}`), ["room-3:drawn", "room-4:drawing", "room-5:month"]);
+  assert.deepEqual(houseList([room(1, { lost: true })], 0).look.map((r) => r.id), ["room-1"], "with none left, a lost picture is still looked for");
+});
+
+test("house run: the pictures only looked for go first, are never drawn, use none of the month, and one not found does not stop the run", async () => {
+  const asked: RunRoom[] = [];
+  const run = createHouseRun({
+    draw: async (r) => {
+      asked.push(r);
+      await tick(2);
+      if (r.id === "lost-1") return { ok: true };
+      if (r.id === "lost-2") return { ok: false, message: "It was not there: the earlier try was not drawn.", goOn: true };
+      return { ok: true };
+    },
+  });
+  assert.equal(run.start([{ id: "room-1", label: "Room 1" }, { id: "lost-1", label: "Lost 1", look: true }, { id: "room-2", label: "Room 2" }, { id: "lost-2", label: "Lost 2", look: true }], 1), true);
+  await whenDone(run.state);
+  assert.deepEqual(asked.map((r) => `${r.id}${r.look ? ":look" : ""}`), ["lost-1:look", "lost-2:look", "room-1"], "looked for first; then one drawn, the month's one");
+  const s = run.state();
+  assert.deepEqual(s.jobs.map((j) => `${j.id}:${j.state}`), ["lost-1:done", "lost-2:failed", "room-1:done", "room-2:not-started"]);
+  assert.equal(s.stopped, null, "a picture looked for and not there is not a failure of the run");
+  assert.deepEqual(runSummary(s), { drawn: 1, of: 2, found: 1, looked: 2, notDrawn: s.jobs.filter((j) => j.id === "lost-2" || j.id === "room-2") });
+  // With none of the month left, the run still looks.
+  const looking: string[] = [];
+  const only = createHouseRun({ draw: async (r) => { looking.push(r.id); return { ok: true }; } });
+  assert.equal(only.start([{ id: "lost", label: "Lost", look: true }, { id: "room", label: "Room" }], 0), true);
+  await whenDone(only.state);
+  assert.deepEqual(looking, ["lost"]);
+});
+
 test("house run: one after another, never more than two at a time, in the list's order", async () => {
   const d = slowDraw();
   const seen: HouseRunState[] = [];
@@ -82,7 +117,7 @@ test("house run: one after another, never more than two at a time, in the list's
   assert.ok(seen.every((s) => s.jobs.filter((j) => j.state === "drawing").length <= 2), "the screen never sees more than two being drawn");
   assert.ok(run.state().jobs.every((j) => j.state === "done"));
   assert.equal(run.state().stopped, null);
-  assert.deepEqual(runSummary(run.state()), { drawn: 7, of: 7, notDrawn: [] });
+  assert.deepEqual(runSummary(run.state()), { drawn: 7, of: 7, found: 0, looked: 0, notDrawn: [] });
   // Asking for more at once than two is held to two.
   const wide = slowDraw();
   const greedy = createHouseRun({ draw: wide.draw, atOnce: 9 });

@@ -36,17 +36,25 @@ export interface HouseRoom {
    * tied to both, and the same work) are one picture, drawn once.
    */
   picture?: string | null;
+  /**
+   * The last request for its picture lost its answer (the connection dropped): the picture may have been drawn and
+   * counted all the same. A run looks for it first and never draws it.
+   */
+  lost?: boolean;
 }
 
 /**
  * Why a room is not drawn by the run. "month": the month's pictures run out before it. "same": another room in the
  * list is the same picture (`as` names it). "drawing": it is being drawn now. "refused" / "photo": see `blocked`.
+ * (A room whose last answer was lost is not left out: it is in `look`.)
  */
 export type SkipWhy = "no-work" | "no-photo" | "drawn" | "drawing" | "same" | "refused" | "photo" | "month";
 
 export interface HouseList {
   /** The rooms a run would draw, in order. */
   draw: HouseRoom[];
+  /** The rooms whose last answer was lost: a run looks for their pictures first, and draws none of them. */
+  look: HouseRoom[];
   /** The rooms it would not, with why (`as`: for "same", the room whose picture shows this one too). */
   skip: { room: HouseRoom; why: SkipWhy; as?: string }[];
   /** How many pictures the run uses. */
@@ -62,6 +70,7 @@ export interface HouseList {
  */
 export function houseList(rooms: HouseRoom[], left: number | null): HouseList {
   const draw: HouseRoom[] = [];
+  const look: HouseRoom[] = [];
   const skip: { room: HouseRoom; why: SkipWhy; as?: string }[] = [];
   const room = left === null ? Number.POSITIVE_INFINITY : Math.max(0, Math.floor(left));
   for (const r of rooms) {
@@ -69,13 +78,14 @@ export function houseList(rooms: HouseRoom[], left: number | null): HouseList {
     if (!r.level) skip.push({ room: r, why: "no-work" });
     else if (r.drawn) skip.push({ room: r, why: "drawn" });
     else if (r.drawing) skip.push({ room: r, why: "drawing" });
+    else if (r.lost) look.push(r);
     else if (!r.hasPhoto) skip.push({ room: r, why: "no-photo" });
     else if (r.blocked) skip.push({ room: r, why: r.blocked });
     else if (twin) skip.push({ room: r, why: "same", as: twin.label });
     else if (draw.length >= room) skip.push({ room: r, why: "month" });
     else draw.push(r);
   }
-  return { draw, skip, uses: draw.length, left };
+  return { draw, look, skip, uses: draw.length, left };
 }
 
 export type JobState = "waiting" | "drawing" | "done" | "failed" | "not-started";
@@ -83,6 +93,8 @@ export type JobState = "waiting" | "drawing" | "done" | "failed" | "not-started"
 export interface HouseJob {
   id: string;
   label: string;
+  /** Only looked for (its last answer was lost): never drawn by the run, and not counted in what it uses. */
+  look?: boolean;
   state: JobState;
   /** Why it was not drawn, in the words the screen shows. */
   note?: string;
@@ -95,15 +107,22 @@ export interface HouseRunState {
   stopped: "failed" | "by-person" | null;
 }
 
-/** What drawing one room came to. `message`: what the screen says when it was not drawn. */
-export type JobResult = { ok: true } | { ok: false; message: string };
+/**
+ * What drawing (or looking for) one room's picture came to. `message`: what the screen says when it is not there.
+ * `goOn`: not a failure of the drawing (a picture looked for and not found), so the run goes on with the others.
+ */
+export type JobResult = { ok: true } | { ok: false; message: string; goOn?: boolean };
+
+/** A room as a run is given it. `look`: look for its picture only (see HouseRoom.lost). */
+export type RunRoom = { id: string; label: string; look?: boolean };
 
 export interface HouseRun {
   /**
    * Start a run over these rooms. False, and nothing happens, when a run is already going or the list is empty.
-   * `left`: the renovation pictures left this month; the run asks for no more than that (null: not known).
+   * `left`: the renovation pictures left this month; the run draws no more than that (null: not known). The rooms
+   * only looked for go first, before anything new is drawn, and use none of it.
    */
-  start(rooms: { id: string; label: string }[], left: number | null): boolean;
+  start(rooms: RunRoom[], left: number | null): boolean;
   /** Start nothing more; the pictures being drawn finish. */
   stop(): void;
   state(): HouseRunState;
@@ -112,7 +131,7 @@ export interface HouseRun {
 /** At most this many pictures are drawn at a time, whatever is asked. */
 export const HOUSE_RUN_AT_ONCE = 2;
 
-export function createHouseRun(opts: { draw(room: { id: string; label: string }): Promise<JobResult>; onChange?(state: HouseRunState): void; atOnce?: number }): HouseRun {
+export function createHouseRun(opts: { draw(room: RunRoom): Promise<JobResult>; onChange?(state: HouseRunState): void; atOnce?: number }): HouseRun {
   const atOnce = Math.min(HOUSE_RUN_AT_ONCE, Math.max(1, Math.floor(opts.atOnce ?? HOUSE_RUN_AT_ONCE)));
   let state: HouseRunState = { running: false, jobs: [], stopped: null };
   const set = (next: HouseRunState) => {
@@ -123,12 +142,17 @@ export function createHouseRun(opts: { draw(room: { id: string; label: string })
   // The running list's own "stop"; null when nothing is running.
   let stopNow: (() => void) | null = null;
 
-  function start(rooms: { id: string; label: string }[], left: number | null): boolean {
+  function start(rooms: RunRoom[], left: number | null): boolean {
     if (state.running || rooms.length === 0) return false;
-    const budget = left === null ? rooms.length : Math.max(0, Math.min(rooms.length, Math.floor(left)));
-    // A room past the month's last picture is never asked for.
-    const jobs: HouseJob[] = rooms.map((r, i) => (i < budget ? { id: r.id, label: r.label, state: "waiting" } : { id: r.id, label: r.label, state: "not-started", note: "This month's renovation pictures were used up before it." }));
-    if (budget === 0) {
+    const looks = rooms.filter((r) => r.look);
+    const draws = rooms.filter((r) => !r.look);
+    const budget = left === null ? draws.length : Math.max(0, Math.min(draws.length, Math.floor(left)));
+    // Looked for first; then drawn, and a room past the month's last picture is never asked for.
+    const jobs: HouseJob[] = [
+      ...looks.map((r): HouseJob => ({ id: r.id, label: r.label, look: true, state: "waiting" })),
+      ...draws.map((r, i): HouseJob => (i < budget ? { id: r.id, label: r.label, state: "waiting" } : { id: r.id, label: r.label, state: "not-started", note: "This month's renovation pictures were used up before it." })),
+    ];
+    if (budget === 0 && looks.length === 0) {
       set({ running: false, jobs, stopped: "failed" });
       return false;
     }
@@ -155,14 +179,14 @@ export function createHouseRun(opts: { draw(room: { id: string; label: string })
         inFlight++;
         patch(next.id, { state: "drawing" });
         void opts
-          .draw({ id: next.id, label: next.label })
+          .draw(next.look ? { id: next.id, label: next.label, look: true } : { id: next.id, label: next.label })
           .catch((): JobResult => ({ ok: false, message: "The picture could not be made just now." }))
           .then((result) => {
             inFlight--;
             if (result.ok) patch(next.id, { state: "done" });
             else {
               patch(next.id, { state: "failed", note: result.message });
-              halted = halted ?? "failed";
+              if (!result.goOn) halted = halted ?? "failed";
             }
             pump();
           });
@@ -176,8 +200,18 @@ export function createHouseRun(opts: { draw(room: { id: string; label: string })
   return { start, stop: () => stopNow?.(), state: () => state };
 }
 
-/** A finished run in a sentence: "Drew 3 of 4 pictures." */
-export function runSummary(state: HouseRunState): { drawn: number; of: number; notDrawn: HouseJob[] } {
-  const drawn = state.jobs.filter((j) => j.state === "done").length;
-  return { drawn, of: state.jobs.length, notDrawn: state.jobs.filter((j) => j.state === "failed" || j.state === "not-started") };
+/**
+ * A run in numbers: "Drew 3 of 4 pictures", and of the pictures only looked for, how many were found. `notDrawn`: the
+ * rooms "Draw the rest" would go on with.
+ */
+export function runSummary(state: HouseRunState): { drawn: number; of: number; found: number; looked: number; notDrawn: HouseJob[] } {
+  const draws = state.jobs.filter((j) => !j.look);
+  const looks = state.jobs.filter((j) => j.look);
+  return {
+    drawn: draws.filter((j) => j.state === "done").length,
+    of: draws.length,
+    found: looks.filter((j) => j.state === "done").length,
+    looked: looks.length,
+    notDrawn: state.jobs.filter((j) => j.state === "failed" || j.state === "not-started"),
+  };
 }

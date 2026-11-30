@@ -25,10 +25,12 @@
  * "photo", it could not be read), so the screen stops offering that photo instead of walking the person into the
  * three-refusals pause.
  *
- * GET /api/v1/pictures lists the person's pictures of the last quarter of an hour, with the month's count: what a
- * screen asks after a request whose answer never arrived (the connection dropped), before it draws again a picture
- * that may already be there. PUT /api/v1/pictures { id, dealId } adds one of the person's pictures to one of their
- * saved deals: for a picture that was asked for before the result was saved and landed after.
+ * GET /api/v1/pictures lists the person's pictures of the rooms and photos a screen names, as far back as an unsaved
+ * result's are kept, with the month's count and how many of their pictures are being drawn right now: what a screen
+ * asks after a request whose answer never arrived (the connection dropped), before it draws again a picture that may
+ * already be there, or still be on its way. PUT /api/v1/pictures { id, dealId } adds one of the person's pictures to
+ * one of their saved deals: for a picture that landed before the result's save was answered, or after. Both are
+ * capped per person per minute (generously: they cost a read, never a picture).
  *
  * Everything outside is passed in (deps), so tests run it with a list, a folder and a stand-in.
  */
@@ -41,6 +43,7 @@ import type { DrawResult, PictureSettings } from "../pictures/openai";
 import type { PhotoFrom } from "../pictures/listing-photo";
 import { admitPicture, allowanceOf, pictureAllowance, type PictureAllowance, type PictureKind, type PictureLimits, type PictureStore } from "../usage/pictures";
 import type { PayloadChange } from "./deal-payload";
+import { KEEP_UNSAVED_DAYS, STILL_DRAWING_SECONDS } from "../pictures/keep";
 
 /** What a deal keeps about each of its pictures (in its payload JSON: no schema change). */
 export interface PictureRef {
@@ -300,52 +303,99 @@ function refFromMeta(bytes: Uint8Array | null): PictureRef | null {
   }
 }
 
+/** The per-minute cap on looking up and adding pictures, and the count that keeps it (lib/pictures/listing-photo-store.ts). */
+export interface PictureAskCap {
+  /** Counts this request and gives the person's count this minute. Throws when it cannot be counted. */
+  count(userId: string, now: Date): Promise<number>;
+  /** Clears the counts that are over; run after the answer, on the person's first ask of a minute. */
+  sweep?(now: Date): Promise<unknown>;
+  later?(task: () => Promise<unknown>): void;
+}
+
+export const PICTURE_ASKS_PER_MINUTE = 120;
+
+/** Null: within the cap. Otherwise the answer to send. */
+async function overCap(cap: PictureAskCap | undefined, userId: string, now: Date): Promise<Response | null> {
+  if (!cap) return null;
+  let used: number;
+  try {
+    used = await cap.count(userId, now);
+  } catch (err) {
+    // Not counted, not answered: the cap is not given up when the count cannot be made.
+    console.error("[pictures] not counted", err instanceof Error ? err.name : err);
+    return json({ error: "Your pictures cannot be read just now. Try again in a minute." }, 503);
+  }
+  if (used === 1 && cap.sweep && cap.later) {
+    const sweep = cap.sweep;
+    cap.later(() => sweep(now).catch((err) => console.error("[pictures] the old counts were not cleared", err instanceof Error ? err.name : err)));
+  }
+  if (used > PICTURE_ASKS_PER_MINUTE) return json({ error: "Too many requests for your pictures this minute. Try again in a minute." }, 429, { "retry-after": "60" });
+  return null;
+}
+
 export interface PictureRecentDeps {
   userId(): Promise<string | null>;
   now(): Date;
   storage(): PictureStorage | null;
   usage: PictureStore;
   limits(): PictureLimits;
+  cap?: PictureAskCap;
 }
 
-/** "Just now" for a screen whose request lost its answer: the last quarter of an hour, by the server's own clock, and a dozen pictures at most. */
-export const RECENT_PICTURE_MINUTES = 15;
-const RECENT_MAX = 12;
+/** At most this many of the person's picture files are read for one look-up, and this many pictures answered. */
+const RECENT_READ_MAX = 60;
+const RECENT_MAX = 30;
+/** At most this many rooms and photos named in one look-up. */
+const RECENT_NAMES_MAX = 20;
 
 /**
- * GET /api/v1/pictures: the person's own pictures made in the last quarter of an hour (newest first, a dozen at most),
- * and where their month stands. Nothing is drawn and nothing is counted. The window is the server's clock's, never the
- * browser's.
+ * GET /api/v1/pictures[?room=<label>…][&key=<photo key>…]: the person's own pictures (newest first) of the rooms and
+ * photos named (any, when none is), made as far back as an unsaved result's pictures are kept (7 days: a laptop that
+ * slept through the answer still finds its picture), and where their month stands, and `drawing`: how many of their
+ * pictures were asked for in the last STILL_DRAWING_SECONDS and are not finished, so are still being drawn (null when
+ * that cannot be read). Nothing is drawn and nothing is counted toward the month. The times are the server's.
  */
 export function createPictureRecentHandler(deps: PictureRecentDeps) {
-  return async function GET(): Promise<Response> {
+  return async function GET(req?: Request): Promise<Response> {
     const userId = await deps.userId();
     if (!userId) return json({ error: "Sign in to see pictures." }, 401);
     const storage = deps.storage();
     if (!storage) return json({ error: "AI pictures are not set up on this site yet." }, 503);
     const now = deps.now();
-    const since = now.getTime() - RECENT_PICTURE_MINUTES * 60_000;
+    const capped = await overCap(deps.cap, userId, now);
+    if (capped) return capped;
+    const params = req ? new URL(req.url).searchParams : new URLSearchParams();
+    const rooms = params.getAll("room").slice(0, RECENT_NAMES_MAX);
+    const keys = params.getAll("key").slice(0, RECENT_NAMES_MAX);
+    const since = now.getTime() - KEEP_UNSAVED_DAYS * 86_400_000;
     const pictures: PictureRef[] = [];
     try {
       const metas = (await storage.list(`pictures/${userId}/`)).filter((f) => f.key.endsWith("/meta.json") && f.uploadedAt.getTime() >= since);
       metas.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
-      for (const f of metas.slice(0, RECENT_MAX)) {
+      for (const f of metas.slice(0, RECENT_READ_MAX)) {
         const ref = refFromMeta(await storage.get(f.key));
-        if (ref && f.key === pictureKey(userId, ref.id, "meta")) pictures.push(ref);
+        if (!ref || f.key !== pictureKey(userId, ref.id, "meta")) continue;
+        if (rooms.length > 0 && !rooms.includes(ref.room)) continue;
+        if (keys.length > 0 && !(ref.photoKey && keys.includes(ref.photoKey))) continue;
+        pictures.push(ref);
+        if (pictures.length >= RECENT_MAX) break;
       }
     } catch (err) {
       console.error("[pictures] could not list pictures", err instanceof Error ? err.name : err);
       return json({ error: "Your pictures could not be read just now." }, 503);
     }
     const allowance = await pictureAllowance(deps.usage, deps.limits(), userId, now).catch(() => null);
-    return json({ pictures, allowance });
+    const drawing = deps.usage.drawingNow ? await deps.usage.drawingNow({ userId, since: new Date(now.getTime() - STILL_DRAWING_SECONDS * 1000) }).catch(() => null) : null;
+    return json({ pictures, allowance, drawing });
   };
 }
 
 export interface PictureAttachDeps {
   userId(): Promise<string | null>;
+  now?(): Date;
   storage(): PictureStorage | null;
   attachToDeal(userId: string, dealId: string, ref: PictureRef): Promise<boolean>;
+  cap?: PictureAskCap;
 }
 
 const AttachSchema = z.strictObject({ id: z.string().refine(validPictureId), dealId: z.string().min(1).max(100) });
@@ -360,6 +410,8 @@ export function createPictureAttachHandler(deps: PictureAttachDeps) {
     if (!userId) return json({ error: "Sign in to keep pictures." }, 401);
     const storage = deps.storage();
     if (!storage) return json({ error: "AI pictures are not set up on this site yet." }, 503);
+    const capped = await overCap(deps.cap, userId, deps.now ? deps.now() : new Date());
+    if (capped) return capped;
     let raw: unknown;
     try {
       raw = await req.json();
