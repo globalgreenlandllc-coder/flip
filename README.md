@@ -793,7 +793,9 @@ exactly that: a home hot in Find deals lost money in its full analysis.
 Such a home is listed after the hot ones, with an amber badge "Check the
 comps", an amber pin with a broken ring, its profit amber "Check the comps",
 and why in a few words ("only 3 comparable sales"); a closer look takes it
-too, and searches as the full analysis does. A screen kept or sent before
+too, and looks again the way the full analysis does (wider where there are few
+sales: it widens until five are found, so a home whose sales are only far apart
+in price is looked at on the same mile and year). A screen kept or sent before
 the rule is read by it (`heatShown`: "hot" on a Low value is "check"; a heat
 the page does not know is "can't value").
 

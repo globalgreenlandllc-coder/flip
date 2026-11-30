@@ -454,7 +454,7 @@ function weakArea() {
 }
 const WEAK_SEARCH: DealSearch = { ...SEARCH, zips: ["98005"] };
 
-test("a home that reaches the target only on few sales nearby is 'Check the comps', not hot; checking it searches wider, as a full analysis does, and it then loses money", async () => {
+test("a home that reaches the target only on few sales nearby is 'Check the comps', not hot; checking it looks again the way a full analysis does, wider as there are few, and it then loses money", async () => {
   const { records, forSale } = weakArea();
   const t = finder(records, forSale);
   const first = await t.f.find(WEAK_SEARCH, "ann");

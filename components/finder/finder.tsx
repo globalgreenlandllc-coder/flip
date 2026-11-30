@@ -8,6 +8,7 @@ import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeT
 import { parseMoney } from "@/lib/finder/money";
 import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
+import { keepEarlierChecks } from "@/lib/finder/checked";
 import { DealMap, type MapTiles } from "./deal-map";
 import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
 import { StandingChip, TONE } from "@/components/ui/tone";
@@ -120,7 +121,8 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
   // The profit the search asked for: what a home's standing is told against (lib/engine/deal-line.ts screenStanding).
   const searchTarget = answer?.search.targetProfit ?? 0;
   // A closer look: the hot ones first, then the ones whose target is reached only on weak comparable sales ("Check the
-  // comps"), which it searches wider for, as a full analysis does (lib/data/house-data.ts). Each by its first look.
+  // comps"), which it looks at again the way a full analysis does, wider where there are few sales
+  // (lib/data/house-data.ts: it widens until five are found). Each by its first look.
   const toCheck = homes
     .filter((h) => (heatShown(h.screen) === "hot" || heatShown(h.screen) === "check") && h.checked?.status !== "ok")
     .sort((a, b) => HEAT_RANK[heatShown(a.screen)] - HEAT_RANK[heatShown(b.screen)])
@@ -141,8 +143,13 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
     setConfirming(false);
     setError(null);
     setBusy(`Looking at ${toCheck.length} home${toCheck.length === 1 ? "" : "s"} one by one: each one's own record and the homes sold right around it…`);
+    const showing = answer;
+    const asked = toCheck.map((h) => h.listing.id);
     try {
-      setAnswer(await post("/api/v1/deals/check", { ...answer.search, price: { min: answer.search.price[0], max: answer.search.price[1] }, ids: toCheck.map((h) => h.listing.id) }));
+      const next = await post("/api/v1/deals/check", { ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] }, ids: asked });
+      // A press marks only the homes it asked about: one checked by an earlier press of the same search stays checked
+      // (lib/finder/checked.ts), so it is neither shown as its first look again nor offered again.
+      setAnswer(keepEarlierChecks(next, showing, asked));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -279,7 +286,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
               </span>
               {homes.length > 0 && ` · ${count("hot")} hot${count("check") > 0 ? ` · ${count("check")} to check the comps` : ""} · ${count("warm")} warm`}
               <span className="block text-xs text-ink-500" data-finder-rule>
-                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}, on solid comparable sales: 5 or more homes like it sold within a mile in the last year, at prices close together. Check the comps: the same profit, but on weaker sales (fewer of them, or prices far apart), so it is worked from the low end of what they sold for; checking it searches wider, as a full analysis does. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
+                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}, on solid comparable sales: 5 or more homes like it sold within a mile in the last year, at prices close together. Check the comps: the same profit, but on weaker sales (fewer of them, or prices far apart), so it is worked from the low end of what they sold for; checking it looks again the way a full analysis does, wider where there are few sales. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
               </span>
               {answer.inRange > homes.length && <span className="block text-xs text-ink-500">Showing the {homes.length.toLocaleString("en-US")} most promising of {answer.inRange.toLocaleString("en-US")}.</span>}
               <span className="block text-xs text-ink-500">
@@ -465,7 +472,7 @@ function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
   return (
     <div className="mt-1 text-xs font-semibold text-thin" {...{ [inCard ? "data-finder-card-weak" : "data-finder-weak"]: checked ? "checked" : "first-look" }}>
       Check the comps: {words.length ? words.join(", ") : "the comparable sales are weak"}.{" "}
-      {checked ? "Look at the sales below before you offer." : "Checking it searches wider, as a full analysis does."}
+      {checked ? "Look at the sales below before you offer." : "Checking it looks again the way a full analysis does, wider where there are few sales."}
     </div>
   );
 }

@@ -15,7 +15,8 @@ import { lowWordsFor, weakComps } from "./confidence";
  * reason a result is never a GO on them, by one rule (confidence.ts weakComps; lib/engine/gate.ts gateReasons). The
  * first look searches no further than a mile and a year; where it finds fewer than five sales like the home there, or
  * their prices lie far apart, a full analysis may have to search wider, and its low end can lie far under the first
- * look's. A closer look (lib/data/deal-finder.ts check) searches as the full analysis does.
+ * look's. A closer look (lib/data/deal-finder.ts check) looks again the way a full analysis does: wider where there are
+ * few sales (it widens until five are found), on the same mile and year where they are only far apart in price.
  *
  * Pure: no React, no network.
  */
