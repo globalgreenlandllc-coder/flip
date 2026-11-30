@@ -56,6 +56,8 @@ export interface UsageLimits {
   plan?: "free" | "plan";
   /** The plan's renewal failed: the month counted is the last one paid for, and no new one opens until it is paid. */
   pastDue?: true;
+  /** The plan has moved to a new month whose payment Stripe is still taking: the month counted is the last one paid for. */
+  renewing?: true;
   /** What this person could buy when their month is spent, where anything is on sale to them (lib/billing/offers.ts). */
   offers?: Offers;
 }
@@ -273,7 +275,9 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
       reason: "monthly",
       message: limits.pastDue
         ? `You have used all ${limits.monthlyAnalyses} analyses of the month you paid for, and the payment for the next one did not go through. Update your card under Plan & billing: the new month's analyses open once it is paid. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`
-        : `You have used all ${limits.monthlyAnalyses} analyses ${month}. The count starts again on ${longDate(periodEnd)}. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`,
+        : limits.renewing
+          ? `You have used all ${limits.monthlyAnalyses} analyses of the month you paid for. Stripe is taking the payment for the next month now: its analyses open as soon as it is paid. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`
+          : `You have used all ${limits.monthlyAnalyses} analyses ${month}. The count starts again on ${longDate(periodEnd)}. Quick numbers and your saved deals still work.${offerWords(limits.offers)}`,
       retryAfterSeconds: Math.max(1, Math.ceil((periodEnd.getTime() - at.getTime()) / 1000)),
     };
   } else if (counts.windowPaid > limits.analysesPerWindow) {

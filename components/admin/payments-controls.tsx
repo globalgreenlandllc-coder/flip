@@ -36,6 +36,51 @@ export function CheckButton({ check, name, label = "Check connection" }: { check
   );
 }
 
+/** "Clear dispute", with a confirm step: the person may buy again; the dispute stays on record. */
+export function ClearDisputeButton({ userId, clear }: { userId: string; clear: (userId: string) => Promise<CheckResult> }) {
+  const router = useRouter();
+  const [asking, setAsking] = useState(false);
+  const [result, setResult] = useState<CheckResult | null>(null);
+  const [pending, start] = useTransition();
+  if (result?.ok) return <span className="text-xs font-semibold text-good" role="status" data-dispute-cleared>{result.lines[0]}</span>;
+  return (
+    <span className="flex flex-wrap items-center gap-2" data-clear-dispute={userId}>
+      {!asking ? (
+        <button type="button" className="btn-secondary px-3 py-1 text-xs" onClick={() => setAsking(true)} data-clear-dispute-ask>
+          Clear dispute
+        </button>
+      ) : (
+        <>
+          <span className="text-xs text-ink-700">Settled with them? They may buy again.</span>
+          <button
+            type="button"
+            className="btn-primary px-3 py-1 text-xs"
+            disabled={pending}
+            data-clear-dispute-yes
+            onClick={() =>
+              start(async () => {
+                const done = await clear(userId).catch(() => ({ ok: false as const, message: "That could not be saved just now." }));
+                setResult(done);
+                if (done.ok) router.refresh();
+              })
+            }
+          >
+            {pending ? "Clearing…" : "Yes, clear it"}
+          </button>
+          <button type="button" className="btn-secondary px-3 py-1 text-xs" disabled={pending} onClick={() => setAsking(false)}>
+            Cancel
+          </button>
+        </>
+      )}
+      {result && !result.ok && (
+        <span className="text-xs text-bad" role="alert">
+          {result.message}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** The owner's switch, with a confirm step that says what it will do with the key that is connected. */
 export function SellingSwitch({ on, turnOn, turnOff, set }: { on: boolean; turnOn: string; turnOff: string; set: (on: boolean) => Promise<{ ok: true; selling: boolean } | { ok: false; message: string }> }) {
   const router = useRouter();

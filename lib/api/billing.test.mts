@@ -158,10 +158,16 @@ test("the status the after-payment page asks: only the person's own purchase say
 
 // ---- the webhook ----
 
+/** What the route hands Next's `after()`: kept here, and run when the test says. */
+function later() {
+  const waiting: (() => Promise<unknown>)[] = [];
+  return { after: (work: () => Promise<unknown>) => void waiting.push(work), waiting, run: () => Promise.all(waiting.splice(0).map((w) => w())) };
+}
 function hook(mode: "test" | "live" = "test", secret: string | null = SECRET) {
   const store = new MemoryBillingStore();
-  const handler = createWebhookHandler({ config: () => config(mode, secret), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => gateway().g });
-  return { store, handler };
+  const l = later();
+  const handler = createWebhookHandler({ config: () => config(mode, secret), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => gateway().g, after: l.after });
+  return { store, handler, later: l };
 }
 const reportEvent = (id = "evt_1", livemode = false) =>
   JSON.stringify({ id, type: "checkout.session.completed", created: Math.floor(T.getTime() / 1000), livemode, data: { object: { id: "cs_test_r1", mode: "payment", payment_status: "paid", payment_intent: "pi_1", customer: "cus_ann", amount_total: 900, metadata: { app: APP_MARK, userId: "ann", kind: "report", credits: "1" } } } });
@@ -205,7 +211,7 @@ test("the webhook: an old delivery replayed is refused by its age, and a fresh o
 test("the webhook: not set up answers 503; an event of the other mode is refused; a failure in handling answers 500 and keeps nothing", async () => {
   const payload = reportEvent();
   assert.equal((await deliver(hook("test", null).handler, payload, signed(payload))).status, 503);
-  const none = createWebhookHandler({ config: () => null, verify: () => Promise.reject(new Error("never")) as never, store: new MemoryBillingStore(), gateway: () => gateway().g });
+  const none = createWebhookHandler({ config: () => null, verify: () => Promise.reject(new Error("never")) as never, store: new MemoryBillingStore(), gateway: () => gateway().g, after: later().after });
   assert.equal((await deliver(none, payload, signed(payload))).status, 503);
   // A live event at a test key's endpoint (it could only carry this signature by a mistake of set-up).
   const live = reportEvent("evt_live", true);
@@ -243,7 +249,7 @@ test("S7: the portal is limited per person too; the Selling switch is read fresh
 
 test("a subscriber buying a report waits for that report, not for the plan they already have", async () => {
   const a = api({});
-  await a.store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: null, priceCents: 3900, periodStart: T, periodEnd: new Date(T.getTime() + 30 * 86_400_000), cancelAtPeriodEnd: false, eventAt: T });
+  await a.store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: null, priceCents: 3900, periodStart: T, periodEnd: new Date(T.getTime() + 30 * 86_400_000), cancelAtPeriodEnd: false, stripeCreatedAt: T, eventAt: T });
   const ask = (kind: string) => createStatusHandler(a.deps)(new Request(`${SITE}/api/v1/billing/status?kind=${kind}&session_id=cs_test_newreport`));
   assert.equal((await said(await ask("report"))).body.landed, false);
   assert.equal((await said(await ask("plan"))).body.landed, true);
@@ -255,8 +261,61 @@ test("the webhook asks Stripe what a plan is now: a crossed 'created' cannot lea
   const store = new MemoryBillingStore();
   const { g } = gateway();
   const now = { ...g, subscription: async () => ({ id: "sub_9", customer: "cus_ann", status: "active", metadata: { app: APP_MARK, userId: "ann" }, items: { data: [{ current_period_start: Math.floor(T.getTime() / 1000), current_period_end: Math.floor(T.getTime() / 1000) + 30 * 86_400, price: { id: "p", unit_amount: 3900 } }] } }) };
-  const handler = createWebhookHandler({ config: () => config("test"), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => now });
+  const handler = createWebhookHandler({ config: () => config("test"), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => now, after: later().after });
   const created = JSON.stringify({ id: "evt_c", type: "customer.subscription.created", created: Math.floor(Date.now() / 1000), livemode: false, data: { object: { id: "sub_9", customer: "cus_ann", status: "incomplete", metadata: { app: APP_MARK, userId: "ann" } } } });
   assert.deepEqual(await said(await deliver(handler, created, signed(created))), { status: 200, body: { received: true, outcome: "applied" } });
   assert.equal(store.subs[0].status, "active");
+});
+
+// ---- the re-check of 2026-11-30 ----
+
+test("the webhook answers Stripe before anything is done at Stripe: a slow, failing task holds up neither the answer nor the status page", async () => {
+  const store = new MemoryBillingStore();
+  const { g } = gateway();
+  let cancels = 0;
+  // A Stripe whose cancel takes half a second and then fails, every time.
+  const failing: Gateway = { ...g, cancelSubscription: () => (cancels++, new Promise<void>((_, no) => setTimeout(() => no(new Error("Stripe is slow and then refuses")), 500))) };
+  const l = later();
+  const handler = createWebhookHandler({ config: () => config("test"), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => failing, after: l.after });
+  await store.addTask({ kind: "cancel_subscription", userId: "ann", mode: "test", stripeSubscriptionId: "sub_x", paymentIntent: null, reason: "refund" });
+  const payload = reportEvent();
+  const started = Date.now();
+  const res = await deliver(handler, payload, signed(payload));
+  assert.equal(res.status, 200);
+  assert.ok(Date.now() - started < 300, `answered in ${Date.now() - started} ms`);
+  // Nothing was asked of Stripe before the answer; the work is handed to after(), once.
+  assert.deepEqual([cancels, l.waiting.length], [0, 1]);
+  // Run after the answer: it asks, fails, and the task waits for a later try (it is not tried again at once).
+  await l.run();
+  assert.deepEqual([cancels, store.tasks[0].attempts, Boolean(store.tasks[0].nextTryAt), store.tasks[0].doneAt], [1, 1, true, null]);
+  const again = reportEvent("evt_2");
+  assert.equal((await deliver(handler, again, signed(again))).status, 200);
+  await l.run();
+  assert.equal(cancels, 1);
+  // The page the person lands on asks nothing of the tasks.
+  const a = api({});
+  const counted = { cancel: 0 };
+  a.deps.gateway = () => ({ ...gateway().g, cancelSubscription: async () => void counted.cancel++ });
+  await a.store.addTask({ kind: "cancel_subscription", userId: "ann", mode: "test", stripeSubscriptionId: "sub_y", paymentIntent: null, reason: "refund" });
+  assert.equal((await createStatusHandler(a.deps)(new Request(`${SITE}/api/v1/billing/status?kind=plan&session_id=cs_test_x`))).status, 200);
+  assert.equal(counted.cancel, 0);
+});
+
+test("the webhook runs only the tasks of its own key's mode: old test-mode tasks that always fail never stand in the way of a live one", async () => {
+  const store = new MemoryBillingStore();
+  const { g } = gateway();
+  const tried: string[] = [];
+  const live: Gateway = { ...g, cancelSubscription: async (id) => void tried.push(id) };
+  const l = later();
+  const handler = createWebhookHandler({ config: () => config("live"), verify: (raw, signature, s) => stripe.webhooks.constructEvent(raw, signature, s) as unknown as StripeEvent, store, gateway: () => live, after: l.after });
+  for (const n of [1, 2, 3, 4, 5, 6]) await store.addTask({ kind: "cancel_duplicate", userId: `u${n}`, mode: "test", stripeSubscriptionId: `sub_test_${n}`, paymentIntent: null, reason: "duplicate" });
+  await store.addTask({ kind: "cancel_subscription", userId: "ann", mode: "live", stripeSubscriptionId: "sub_live_ann", paymentIntent: null, reason: "dispute" });
+  const payload = reportEvent("evt_live_1", true);
+  assert.equal((await deliver(handler, payload, signed(payload))).status, 200);
+  await l.run();
+  assert.deepEqual(tried, ["sub_live_ann"]);
+  assert.ok(store.tasks.find((t) => t.mode === "live")?.doneAt);
+  assert.equal(store.tasks.filter((t) => t.mode === "test" && t.attempts > 0).length, 0);
+  // Admin → Payments in live mode lists the test-mode ones apart, as waiting for a test key.
+  assert.equal((await store.attention("live", T)).otherMode.length, 6);
 });

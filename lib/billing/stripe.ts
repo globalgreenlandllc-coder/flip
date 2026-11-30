@@ -12,7 +12,7 @@
  * setting, and a stand-in can never be handed a live key.
  */
 import Stripe from "stripe";
-import { keyMode, type StripeMode } from "./rules";
+import { isRestrictedKey, keyMode, type StripeMode } from "./rules";
 import { APP_MARK } from "./webhook";
 
 export interface StandIn {
@@ -55,6 +55,13 @@ export function stripeConfig(env: Record<string, string | undefined> = process.e
 
 /** A key is set that is not a Stripe secret key (a publishable key pasted by mistake, say): for the admin page to say so. */
 export const keyLooksWrong = (env: Record<string, string | undefined> = process.env) => Boolean(env.STRIPE_SECRET_KEY?.trim()) && keyMode(env.STRIPE_SECRET_KEY) === null;
+
+/** What is wrong with the key that is set, in words for Admin → Payments; null when it is a usable one or none is set. */
+export function keyProblem(env: Record<string, string | undefined> = process.env): string | null {
+  if (!keyLooksWrong(env)) return null;
+  if (isRestrictedKey(env.STRIPE_SECRET_KEY)) return "Set, but it is a restricted key (rk_). RenoFlip needs the standard secret key (sk_test_ or sk_live_): its webhook must read and change subscriptions, invoices, charges and refunds. Nothing can be bought until it is replaced.";
+  return "Set, but it is not a Stripe secret key (it starts with sk_test_ or sk_live_)";
+}
 
 let made: { for: string; client: Stripe } | null = null;
 
@@ -126,9 +133,12 @@ export interface Gateway {
   paymentContext(p: { charge: string | null; paymentIntent: string | null }): Promise<PaymentPlace | null>;
   /** Stop a subscription. Already stopped, or gone: done. */
   cancelSubscription(stripeSubscriptionId: string): Promise<void>;
-  /** Refund the first paid payment of a subscription. Already refunded, or nothing paid: done. */
+  /** Refund the subscription's own first paid invoice (the one that started it). Already refunded, or nothing paid: done. */
   refundFirstInvoice(stripeSubscriptionId: string): Promise<void>;
-  /** A subscription as Stripe has it now, as the plain object its events carry. Null: Stripe has no such subscription. */
+  /**
+   * A subscription as Stripe has it now, as the plain object its events carry, with its latest invoice expanded (so
+   * whether the month it is in is paid is known). Null: Stripe has no such subscription.
+   */
   subscription(stripeSubscriptionId: string): Promise<unknown | null>;
 }
 
@@ -243,8 +253,18 @@ export function stripeGateway(config: StripeConfig): Gateway {
       }
     },
     async refundFirstInvoice(subId) {
-      const invoices = await stripe.invoices.list({ subscription: subId, status: "paid", limit: 10 });
-      const first = invoices.data.at(-1);
+      // This subscription's own first paid invoice: the one that started it ("subscription_create"), or, should none be
+      // listed as such, its oldest paid one. Every page is read (a plan that went on for years has many), to a bound.
+      let first: Stripe.Invoice | null = null;
+      let seen = 0;
+      for await (const invoice of stripe.invoices.list({ subscription: subId, status: "paid", limit: 100 })) {
+        if (invoice.billing_reason === "subscription_create") {
+          first = invoice;
+          break;
+        }
+        if (!first || invoice.created < first.created) first = invoice;
+        if (++seen >= 500) break;
+      }
       if (!first?.id) return;
       const payments = await stripe.invoicePayments.list({ invoice: first.id, status: "paid", limit: 1 });
       const paymentIntent = id(payments.data[0]?.payment?.payment_intent);
@@ -258,7 +278,7 @@ export function stripeGateway(config: StripeConfig): Gateway {
     },
     async subscription(subId) {
       try {
-        return await stripe.subscriptions.retrieve(subId);
+        return await stripe.subscriptions.retrieve(subId, { expand: ["latest_invoice"] });
       } catch (err) {
         if (isMissing(err)) return null;
         throw err;

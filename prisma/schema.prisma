@@ -261,10 +261,18 @@ model BillingSubscription {
   revokedAt            DateTime?
   /// "refund" or "dispute".
   revokedFor           String?
-  lastPaymentFailedAt  DateTime?
-  /// A second plan of a person who already had one (two checkouts paid): it gives nothing, and a BillingTask cancels
-  /// it at Stripe and refunds its first payment. The id of the plan it duplicates.
+  /// The FIRST failed payment of the month not yet paid (the days of grace count from it); cleared once it is paid.
+  paymentFailedAt      DateTime?
+  /// The newer of two plans of a person that both give access (two checkouts paid, or an old plan whose retry went
+  /// through after a new one was bought): it gives nothing, and a BillingTask cancels it at Stripe and refunds its own
+  /// first payment. The id of the plan it duplicates.
   duplicateOf          String?
+  /// When Stripe made the subscription: which of two plans is the newer.
+  stripeCreatedAt      DateTime
+  /// The last billing month recorded as paid (invoice.paid, or the latest invoice when Stripe was asked). A month the
+  /// plan has moved to opens its quota only once it is paid (lib/billing/rules.ts periodPaid).
+  paidPeriodStart      DateTime?
+  paidThrough          DateTime?
   /// When what is kept here was true: the moment Stripe was asked (or, when it could not be, the event's own time).
   /// Something older arriving late changes nothing.
   eventAt              DateTime
@@ -324,10 +332,10 @@ model BillingEvent {
   @@index([processedAt])
 }
 
-/// Something that must be done at Stripe after a change is recorded, and is tried again until it is done (each is
-/// written in the same transaction as the change that calls for it, lib/billing/tasks.ts):
+/// Something that must be done at Stripe after a change is recorded, and is tried again until it is done or given up
+/// on (each is written in the same transaction as the change that calls for it, lib/billing/tasks.ts):
 ///   cancel_subscription  a plan refunded in full or disputed: stop it so it is not billed again;
-///   cancel_duplicate     a second plan of the same person: stop it and refund its first payment;
+///   cancel_duplicate     a second plan of the same person: stop it, then refund its own first payment;
 ///   reversal             a full refund or a dispute of a payment not recorded yet: applied when its purchase is.
 model BillingTask {
   id                   String    @id @default(cuid())
@@ -343,9 +351,39 @@ model BillingTask {
   claimedAt            DateTime?
   attempts             Int       @default(0)
   lastError            String?
+  /// Not tried again before this (the wait grows with each failed try).
+  nextTryAt            DateTime?
+  /// Tried as many times as it is tried and still failing: shown on Admin → Payments for a person to see to.
+  gaveUpAt             DateTime?
   doneAt               DateTime?
+  /// "<mode>:<kind>:<subscription or payment>" while the task is open, null once it is done: the database itself
+  /// keeps one open task of a kind per subscription or payment, however many changes add it at the same moment.
+  openKey              String?   @unique
 
+  @@index([mode, doneAt])
   @@index([doneAt, kind])
   @@index([userId])
   @@index([paymentIntent])
+}
+
+/// A disputed payment (a report, a month of the plan, or a payment of a known customer not recorded yet). While one
+/// is not cleared the person may not buy. Only an admin clears it (Admin → Payments); the record stays.
+model BillingDispute {
+  id              String    @id @default(cuid())
+  userId          String
+  mode            String
+  /// Stripe's id of the dispute: one record per dispute, however often its event arrives.
+  stripeDisputeId String    @unique
+  paymentIntent   String?
+  /// "report" | "plan" | "payment"
+  what            String
+  /// When the dispute was opened (the event's own time).
+  at              DateTime
+  clearedAt       DateTime?
+  /// The admin who cleared it (their name, or their account when they have none).
+  clearedBy       String?
+  createdAt       DateTime  @default(now())
+
+  @@index([userId, mode])
+  @@index([mode, clearedAt])
 }

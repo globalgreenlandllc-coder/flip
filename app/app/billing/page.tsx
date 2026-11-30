@@ -2,6 +2,7 @@ import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { BuyButton, PortalButton } from "@/components/billing/buy-button";
 import { PlanCards } from "@/components/billing/plan-cards";
+import { BLOCKED_WORDS } from "@/lib/billing/checkout";
 import { buyingFor, billingMode, myPlan, myUsage } from "@/lib/billing/me";
 import { prismaBillingStore } from "@/lib/billing/prisma-store";
 import { revoked } from "@/lib/billing/rules";
@@ -97,6 +98,16 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               Your last payment did not go through. Stripe will try again; update your card under Manage billing so the plan does not end.
             </p>
           )}
+          {sub && plan.usage.renewing && (
+            <p className="mt-3 rounded-lg border border-ink-200 bg-[#f6f7f3] px-3 py-2 text-xs text-ink-700" data-plan-renewing>
+              Stripe is taking the payment for your new billing month. Its analyses and pictures open as soon as it is paid; until then you have what was left of the month before.
+            </p>
+          )}
+          {!sub && plan.blocked && (
+            <p className="mt-3 rounded-lg border border-thin-line bg-thin-soft px-3 py-2 text-xs text-thin" data-plan-open-at-stripe={plan.blocked.why}>
+              {BLOCKED_WORDS[plan.blocked.why]}
+            </p>
+          )}
           {plan.admin && sub && (
             <p className="mt-3 text-xs text-ink-500" data-plan-admin>
               You run this site, so your own allowance is never less than an admin&apos;s ({plan.usage.monthlyAnalyses} analyses), whatever you buy here.
@@ -156,7 +167,18 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           sale={sale}
           hasPlan={Boolean(sub)}
           report={<BuyButton kind="report" label={`Buy a report for ${money(settings.report.priceCents)}`} />}
-          plan={sub ? <p className="text-sm text-ink-700">You are on it{revoked(sub) ? "" : `, until ${day(sub.periodEnd)}`}.</p> : <BuyButton kind="plan" label={`Start the plan for ${money(settings.plan.priceCents)} a month`} accent />}
+          plan={
+            sub ? (
+              <p className="text-sm text-ink-700">You are on it{revoked(sub) ? "" : `, until ${day(sub.periodEnd)}`}.</p>
+            ) : plan.blocked ? (
+              // An earlier plan of theirs is still open at Stripe: settled first under Manage billing, or a second checkout could bill twice.
+              <p className="text-sm text-ink-700" data-plan-blocked={plan.blocked.why}>
+                {BLOCKED_WORDS[plan.blocked.why]}
+              </p>
+            ) : (
+              <BuyButton kind="plan" label={`Start the plan for ${money(settings.plan.priceCents)} a month`} accent />
+            )
+          }
         />
         {sale !== "soon" && (
           <p className="max-w-3xl text-xs leading-relaxed text-ink-500" data-billing-honest>

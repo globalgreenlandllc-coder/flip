@@ -1,16 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACTIVE_STATUSES, PAST_DUE_GRACE_MS, RENEWAL_GRACE_MS, accessEnds, activeSubscription, buying, creditExpiry, keyMode, originAllowed, returnOrigin, siteOrigins, subscriptionActive, webhookAddress } from "./rules.ts";
+import { ACTIVE_STATUSES, PAST_DUE_GRACE_MS, RENEWAL_GRACE_MS, accessEnds, activeSubscription, buying, creditExpiry, isRestrictedKey, keyMode, originAllowed, periodPaid, planBlocker, returnOrigin, siteOrigins, subscriptionActive, webhookAddress } from "./rules.ts";
 
 const DAY = 86_400_000;
 const T = new Date("2026-12-10T12:00:00Z");
-const sub = (over: Partial<{ status: string; periodStart: Date; periodEnd: Date; revokedAt: Date | null; cancelAtPeriodEnd: boolean; lastPaymentFailedAt: Date | null; duplicateOf: string | null }> = {}) => ({ status: "active", periodStart: new Date(T.getTime() - 5 * DAY), periodEnd: new Date(T.getTime() + 25 * DAY), revokedAt: null, cancelAtPeriodEnd: false, lastPaymentFailedAt: new Date(T.getTime() - DAY), duplicateOf: null, ...over });
+const sub = (over: Partial<{ status: string; periodStart: Date; periodEnd: Date; revokedAt: Date | null; cancelAtPeriodEnd: boolean; paymentFailedAt: Date | null; duplicateOf: string | null }> = {}) => ({ status: "active", periodStart: new Date(T.getTime() - 5 * DAY), periodEnd: new Date(T.getTime() + 25 * DAY), revokedAt: null, cancelAtPeriodEnd: false, paymentFailedAt: new Date(T.getTime() - DAY), duplicateOf: null, ...over });
 
-test("the mode is read from the key's own prefix, and anything else is not a Stripe secret key", () => {
+test("the mode is read from the key's own prefix, and anything else is not a Stripe secret key; restricted keys are refused", () => {
   assert.equal(keyMode("sk_test_abc"), "test");
-  assert.equal(keyMode("rk_test_abc"), "test");
   assert.equal(keyMode(" sk_live_abc "), "live");
-  assert.equal(keyMode("rk_live_abc"), "live");
+  // A restricted key could lack a permission the webhook needs and fail every event for days: refused, and named.
+  for (const restricted of ["rk_test_abc", "rk_live_abc"]) {
+    assert.equal(keyMode(restricted), null, restricted);
+    assert.equal(isRestrictedKey(restricted), true, restricted);
+  }
+  assert.equal(isRestrictedKey("sk_live_abc"), false);
   for (const bad of ["pk_live_abc", "pk_test_abc", "whsec_abc", "sk_abc", "", undefined, null, "live"]) assert.equal(keyMode(bad), null, String(bad));
 });
 
@@ -76,8 +80,9 @@ test("S1: Vercel names the bare domain while people are on www: buying works on 
   assert.equal(originAllowed("https://www.renoflip.app", apex), true);
   assert.equal(originAllowed("https://renoflip.app", apex), true);
   assert.equal(returnOrigin("https://www.renoflip.app", apex), "https://www.renoflip.app");
-  // Without the setting the webhook address is on the production name (which may redirect: the page says so).
-  assert.equal(webhookAddress(apex), "https://renoflip.app/api/billing/stripe-webhook");
+  // Without the setting there is no webhook address at all (the production name may be the bare domain, which
+  // redirects): Admin → Payments says to set FLIP_SITE_ORIGIN first.
+  assert.equal(webhookAddress(apex), null);
   const set = { ...apex, FLIP_SITE_ORIGIN: "https://www.renoflip.app" };
   assert.equal(siteOrigins(set)[0], "https://www.renoflip.app");
   assert.equal(webhookAddress(set), "https://www.renoflip.app/api/billing/stripe-webhook");
@@ -85,16 +90,48 @@ test("S1: Vercel names the bare domain while people are on www: buying works on 
   assert.equal(originAllowed("https://www.flip-abc123.vercel.app", apex), false);
   for (const evil of ["https://renoflip.app.evil.com", "https://evilrenoflip.app", "https://www.renoflip.app.", "http://www.renoflip.app", "null"]) assert.equal(originAllowed(evil, set), false, evil);
   assert.equal(webhookAddress({}), null);
+  // On this machine (the stand) a plain http loopback address is the site's own; anything else must be https.
+  assert.equal(webhookAddress({ FLIP_SITE_ORIGIN: "http://localhost:3487" }), "http://localhost:3487/api/billing/stripe-webhook");
+  assert.equal(webhookAddress({ FLIP_SITE_ORIGIN: "http://www.renoflip.app" }), null);
+});
+
+test("a billing month is paid for: its first month, a recorded payment for it, or a trial; a renewal whose payment is not in is not", () => {
+  const made = new Date(T.getTime() - 40 * DAY);
+  const renewed = { status: "active", periodStart: new Date(T.getTime() - 10 * DAY), periodEnd: new Date(T.getTime() + 20 * DAY), stripeCreatedAt: made, paidThrough: new Date(T.getTime() - 10 * DAY) };
+  assert.equal(periodPaid(renewed), false);
+  assert.equal(periodPaid({ ...renewed, paidThrough: renewed.periodEnd }), true);
+  // The same second at Stripe, give or take: the same month.
+  assert.equal(periodPaid({ ...renewed, paidThrough: new Date(renewed.periodEnd.getTime() - 30_000) }), true);
+  assert.equal(periodPaid({ ...renewed, stripeCreatedAt: renewed.periodStart }), true);
+  assert.equal(periodPaid({ ...renewed, status: "trialing" }), true);
+});
+
+test("S3 (re-check): what stands in the way of a new plan: any plan of theirs still open at Stripe that is not a duplicate", () => {
+  const id = (n: string, over: Parameters<typeof sub>[0] = {}) => ({ ...sub(over), stripeSubscriptionId: n });
+  assert.equal(planBlocker([], T), null);
+  assert.equal(planBlocker([id("a", { status: "canceled" }), id("b", { status: "incomplete_expired" })], T), null);
+  assert.equal(planBlocker([id("a", { duplicateOf: "x" })], T), null);
+  assert.deepEqual(planBlocker([id("a")], T)?.why, "active");
+  // Past due beyond its days of grace gives nothing, and still blocks: Stripe's next retry may bring it back.
+  const late = id("a", { status: "past_due", paymentFailedAt: new Date(T.getTime() - 5 * DAY) });
+  assert.equal(subscriptionActive(late, T), false);
+  assert.deepEqual(planBlocker([late], T)?.why, "past_due");
+  for (const status of ["incomplete", "unpaid"]) assert.deepEqual(planBlocker([id("a", { status })], T)?.why, "unpaid", status);
+  // Refunded (stopped for this month) but still open at Stripe while RenoFlip stops it; or paused.
+  assert.deepEqual(planBlocker([id("a", { revokedAt: new Date(T.getTime() - DAY) })], T)?.why, "closing");
+  assert.deepEqual(planBlocker([id("a", { status: "paused" })], T)?.why, "closing");
+  // One that gives the plan is named first.
+  assert.deepEqual(planBlocker([late, id("b")], T)?.sub.stripeSubscriptionId, "b");
 });
 
 test("S2: a past-due plan gives what is left of the paid month for three days after the failure, and no more", () => {
   const failed = new Date(T.getTime() - 2 * DAY);
-  const pastDue = sub({ status: "past_due", periodStart: new Date(T.getTime() - 3 * DAY), periodEnd: new Date(T.getTime() + 27 * DAY), lastPaymentFailedAt: failed });
+  const pastDue = sub({ status: "past_due", periodStart: new Date(T.getTime() - 3 * DAY), periodEnd: new Date(T.getTime() + 27 * DAY), paymentFailedAt: failed });
   assert.equal(accessEnds(pastDue), failed.getTime() + PAST_DUE_GRACE_MS);
   assert.equal(subscriptionActive(pastDue, T), true);
   assert.equal(subscriptionActive(pastDue, new Date(failed.getTime() + PAST_DUE_GRACE_MS)), false);
   // No failure on record: counted from the unpaid month's start.
-  assert.equal(accessEnds(sub({ status: "past_due", lastPaymentFailedAt: null })), T.getTime() - 5 * DAY + PAST_DUE_GRACE_MS);
+  assert.equal(accessEnds(sub({ status: "past_due", paymentFailedAt: null })), T.getTime() - 5 * DAY + PAST_DUE_GRACE_MS);
 });
 
 test("S8: a plan cancelled at the end of its month ends there: no days of grace", () => {

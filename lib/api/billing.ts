@@ -9,7 +9,8 @@
  *
  * The first three need a signed-in person; a POST must also come from one of the site's own addresses (rules.ts).
  * Checkout and the portal are limited per person in the database (one atomic count per window, on every copy of the
- * server). The webhook needs no session: it needs Stripe's signature over the exact bytes received.
+ * server). The webhook needs no session: it needs Stripe's signature over the exact bytes received. It answers Stripe as
+ * soon as the event is recorded; what is to be done at Stripe because of it (tasks.ts) runs after the answer has gone.
  */
 import type { PlanSettings } from "../plans/settings";
 import type { UsageSummary } from "../usage/limits";
@@ -18,6 +19,7 @@ import { refreshPlans, type Asked } from "../billing/refresh";
 import { activeSubscription, buying, originAllowed, returnOrigin, type StripeMode } from "../billing/rules";
 import type { BillingStore } from "../billing/store";
 import type { Gateway, StripeConfig } from "../billing/stripe";
+import { kick, runTasks } from "../billing/tasks";
 import { handleEvent, type StripeEvent } from "../billing/webhook";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
@@ -168,9 +170,13 @@ export interface WebhookRouteDeps {
   verify(raw: string, signature: string, secret: string): StripeEvent;
   store: BillingStore;
   gateway(config: StripeConfig): Gateway;
+  /** Run this once the answer has gone (Next's `after()`): nothing in it delays the answer to Stripe. */
+  after(work: () => Promise<unknown>): void;
 }
 
 const MAX_EVENT_BYTES = 1_000_000;
+/** Tasks run after one event: the ones it wrote, and a few due from before (one runner per copy of the server). */
+const TASKS_AFTER_EVENT = 5;
 
 export function createWebhookHandler(deps: WebhookRouteDeps) {
   return async function POST(req: Request): Promise<Response> {
@@ -194,7 +200,10 @@ export function createWebhookHandler(deps: WebhookRouteDeps) {
     try {
       // The gateway is the webhook's way to ask Stripe what a plan or a payment is now (webhook.ts).
       const gateway = deps.gateway(config);
-      const done = await handleEvent(deps.store, event, { subscription: (id) => gateway.subscription(id), paymentContext: (p) => gateway.paymentContext(p), cancelSubscription: (id) => gateway.cancelSubscription(id), refundFirstInvoice: (id) => gateway.refundFirstInvoice(id) });
+      const done = await handleEvent(deps.store, event, { subscription: (id) => gateway.subscription(id), paymentContext: (p) => gateway.paymentContext(p) });
+      // After the answer: what this event (and earlier ones) left to do at Stripe, in this key's mode only. A failure is
+      // kept on the task and tried again later; it never undoes what was recorded, and Stripe is not kept waiting for it.
+      deps.after(() => kick(() => runTasks(deps.store, gateway, { mode: config.mode, limit: TASKS_AFTER_EVENT })));
       return json({ received: true, outcome: done.outcome });
     } catch (err) {
       // Not kept (store.once undoes it): Stripe sends it again.

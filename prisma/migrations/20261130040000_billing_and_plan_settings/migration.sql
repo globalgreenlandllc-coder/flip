@@ -1,4 +1,4 @@
--- Payments and plan settings (2026-11-30). Additive only: nine new tables, nothing altered or dropped, so the
+-- Payments and plan settings (2026-11-30). Additive only: ten new tables, nothing altered or dropped, so the
 -- tables may exist before the code that uses them is live (a branch's preview build applies migrations).
 
 -- CreateTable
@@ -62,8 +62,11 @@ CREATE TABLE "BillingSubscription" (
     "cancelAtPeriodEnd" BOOLEAN NOT NULL DEFAULT false,
     "revokedAt" TIMESTAMP(3),
     "revokedFor" TEXT,
-    "lastPaymentFailedAt" TIMESTAMP(3),
+    "paymentFailedAt" TIMESTAMP(3),
     "duplicateOf" TEXT,
+    "stripeCreatedAt" TIMESTAMP(3) NOT NULL,
+    "paidPeriodStart" TIMESTAMP(3),
+    "paidThrough" TIMESTAMP(3),
     "eventAt" TIMESTAMP(3) NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -126,9 +129,28 @@ CREATE TABLE "BillingTask" (
     "claimedAt" TIMESTAMP(3),
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "lastError" TEXT,
+    "nextTryAt" TIMESTAMP(3),
+    "gaveUpAt" TIMESTAMP(3),
     "doneAt" TIMESTAMP(3),
+    "openKey" TEXT,
 
     CONSTRAINT "BillingTask_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "BillingDispute" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "mode" TEXT NOT NULL,
+    "stripeDisputeId" TEXT NOT NULL,
+    "paymentIntent" TEXT,
+    "what" TEXT NOT NULL,
+    "at" TIMESTAMP(3) NOT NULL,
+    "clearedAt" TIMESTAMP(3),
+    "clearedBy" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "BillingDispute_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
@@ -171,6 +193,12 @@ CREATE INDEX "BillingCreditUse_purchaseId_idx" ON "BillingCreditUse"("purchaseId
 CREATE INDEX "BillingEvent_processedAt_idx" ON "BillingEvent"("processedAt");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "BillingTask_openKey_key" ON "BillingTask"("openKey");
+
+-- CreateIndex
+CREATE INDEX "BillingTask_mode_doneAt_idx" ON "BillingTask"("mode", "doneAt");
+
+-- CreateIndex
 CREATE INDEX "BillingTask_doneAt_kind_idx" ON "BillingTask"("doneAt", "kind");
 
 -- CreateIndex
@@ -178,4 +206,13 @@ CREATE INDEX "BillingTask_userId_idx" ON "BillingTask"("userId");
 
 -- CreateIndex
 CREATE INDEX "BillingTask_paymentIntent_idx" ON "BillingTask"("paymentIntent");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BillingDispute_stripeDisputeId_key" ON "BillingDispute"("stripeDisputeId");
+
+-- CreateIndex
+CREATE INDEX "BillingDispute_userId_mode_idx" ON "BillingDispute"("userId", "mode");
+
+-- CreateIndex
+CREATE INDEX "BillingDispute_mode_clearedAt_idx" ON "BillingDispute"("mode", "clearedAt");
 

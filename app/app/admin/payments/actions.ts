@@ -61,16 +61,39 @@ export async function setSellingAction(on: boolean): Promise<{ ok: true; selling
   }
 }
 
-/** "Try again now": the tasks at Stripe that are waiting (a plan to stop, a second plan to cancel and refund). */
+/**
+ * "Try again now": the tasks at Stripe of the connected key's mode that are not done (a plan to stop, a second plan
+ * to cancel and refund), at once, including ones still waiting for their next try and ones given up on.
+ */
 export async function retryTasksAction(): Promise<CheckResult> {
   if (!(await adminUser())) return NOT_FOUND;
   const config = stripeConfig();
   if (!config) return { ok: false, message: "No Stripe key is connected." };
   try {
-    const done = await runTasks(prismaBillingStore, stripeGateway(config), { limit: 20 });
+    const done = await runTasks(prismaBillingStore, stripeGateway(config), { mode: config.mode, limit: 20, force: true });
     revalidatePath("/app/admin/payments");
     return done.failed ? { ok: false, message: `${done.done} done, ${done.failed} still failing: Stripe's reason is shown beside each.` } : { ok: true, lines: [done.done ? `${done.done} done.` : "Nothing was waiting."] };
   } catch (err) {
     return { ok: false, message: stripeProblem(err).message };
+  }
+}
+
+/**
+ * "Clear dispute": the owner settled a disputed payment with the person, and lets them buy again. Every open dispute of
+ * theirs in the connected key's mode is cleared; the records stay, with who cleared them and when.
+ */
+export async function clearDisputeAction(userId: string): Promise<CheckResult> {
+  const admin = await adminUser();
+  if (!admin) return NOT_FOUND;
+  if (typeof userId !== "string" || userId.length === 0 || userId.length > 200) return { ok: false, message: "Whose dispute?" };
+  const config = stripeConfig();
+  if (!config) return { ok: false, message: "No Stripe key is connected." };
+  try {
+    const cleared = await prismaBillingStore.clearDisputes(userId, config.mode, admin.name || admin.id, new Date());
+    revalidatePath("/app/admin/payments");
+    return cleared ? { ok: true, lines: [`Cleared: ${userId} may buy again.`] } : { ok: false, message: "Nothing was open for this person (another admin may have cleared it)." };
+  } catch (err) {
+    console.error("[billing] a dispute could not be cleared", err instanceof Error ? err.name : err);
+    return { ok: false, message: "That could not be saved just now. Nothing changed; try again in a minute." };
   }
 }

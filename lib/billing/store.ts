@@ -22,8 +22,10 @@ export interface Purchase {
   endedAt: Date | null;
 }
 
-export type SubWrite = Omit<Sub, "id" | "revokedAt" | "revokedFor" | "lastPaymentFailedAt" | "duplicateOf">;
-export type SubPatch = Partial<Pick<Sub, "periodStart" | "periodEnd" | "revokedAt" | "revokedFor" | "lastPaymentFailedAt" | "duplicateOf">>;
+/** What Stripe says of a subscription (status, month, price, when it was made): replaced on every newer word. */
+export type SubWrite = Omit<Sub, "id" | "revokedAt" | "revokedFor" | "paymentFailedAt" | "duplicateOf" | "paidPeriodStart" | "paidThrough">;
+/** What RenoFlip itself notes of a subscription. */
+export type SubPatch = Partial<Pick<Sub, "periodStart" | "periodEnd" | "revokedAt" | "revokedFor" | "paymentFailedAt" | "duplicateOf" | "paidPeriodStart" | "paidThrough">>;
 
 export type TaskKind = "cancel_subscription" | "cancel_duplicate" | "reversal";
 
@@ -39,10 +41,40 @@ export interface Task {
   claimedAt: Date | null;
   attempts: number;
   lastError: string | null;
+  /** Not tried again before this (it failed: the wait grows with each try). Null: now. */
+  nextTryAt: Date | null;
+  /** Tried as often as it is tried (tasks.ts MAX_ATTEMPTS) and still failing: only an admin's "Try again now" runs it. */
+  gaveUpAt: Date | null;
   doneAt: Date | null;
 }
 
 export type TaskWrite = Pick<Task, "kind" | "userId" | "mode" | "stripeSubscriptionId" | "paymentIntent" | "reason">;
+
+/** The one open task of a kind for a subscription or a payment: a second add of the same is the same task. */
+export const taskKey = (t: Pick<Task, "kind" | "mode" | "stripeSubscriptionId" | "paymentIntent">) => `${t.mode}:${t.kind}:${t.kind === "reversal" ? t.paymentIntent : t.stripeSubscriptionId}`;
+
+/**
+ * A disputed payment of a person (the re-check of 2026-11-30): kept as its own record, so nothing that happens to the
+ * plan afterwards (a refund, a renewal) can clear it. While one is open the person may not buy; only an admin clears
+ * it (Admin → Payments, "Clear dispute"), and the record stays, with who cleared it and when.
+ */
+export interface Dispute {
+  id: string;
+  userId: string;
+  mode: StripeMode;
+  /** Stripe's id of the dispute (one record per dispute, however often its event arrives). */
+  stripeDisputeId: string;
+  paymentIntent: string | null;
+  what: "report" | "plan" | "payment";
+  at: Date;
+  clearedAt: Date | null;
+  clearedBy: string | null;
+}
+
+export type DisputeWrite = Pick<Dispute, "userId" | "mode" | "stripeDisputeId" | "paymentIntent" | "what" | "at">;
+
+/** How a task's try ended: done, or failed with when to try next (null: given up). */
+export type TaskOutcome = { ok: true } | { ok: false; error: string; nextTryAt: Date | null };
 
 /** What a change may read and write. Everything here happens inside one transaction (`once`, `tx`). */
 export interface BillingTx {
@@ -66,8 +98,10 @@ export interface BillingTx {
   /** Insert, or replace what Stripe says of it (status, period, price). What RenoFlip itself noted (revoked, failed payment, duplicate) stays. */
   putSubscription(s: SubWrite): Promise<void>;
   patchSubscription(stripeSubscriptionId: string, patch: SubPatch): Promise<void>;
-  /** Something to do at Stripe once this transaction holds. One open task of a kind per subscription or payment. */
+  /** Something to do at Stripe once this transaction holds. One open task of a kind per subscription or payment, kept so by the database itself (taskKey), however many add it at once. */
   addTask(t: TaskWrite): Promise<void>;
+  /** A disputed payment: one record per dispute. */
+  addDispute(d: DisputeWrite): Promise<void>;
   /** A full refund or dispute already seen for this payment, waiting for its purchase: taken (marked done) here. */
   takeReversal(paymentIntent: string, at: Date): Promise<"refund" | "dispute" | null>;
 }
@@ -80,12 +114,18 @@ export interface EventRecord {
 }
 
 export interface Attention {
-  /** People with a disputed payment: buying is refused to them. */
-  disputed: { userId: string; at: Date; what: string }[];
+  /** Disputes not cleared (buying is refused to these people), newest first. */
+  disputed: Dispute[];
+  /** Disputes an admin cleared, newest first: the history. */
+  cleared: Dispute[];
   /** Second plans of the same person, and what became of their cancel and refund. */
   duplicates: { userId: string; stripeSubscriptionId: string; duplicateOf: string; done: boolean; lastError: string | null }[];
-  /** Things to do at Stripe that were tried and are not done. */
+  /** Things to do at Stripe in this mode that were tried, are not done, and are still being tried. */
   failing: Task[];
+  /** Things to do at Stripe that were given up on, in EITHER mode: they need a person. */
+  gaveUp: Task[];
+  /** Things to do at Stripe written in the other mode: they can be done only with that mode's key. */
+  otherMode: Task[];
   /** A full refund or dispute of a payment that, an hour later, is still not one RenoFlip recorded. */
   strayReversals: Task[];
 }
@@ -105,8 +145,10 @@ export interface BillingStore extends BillingTx {
   purchasesOf(userId: string, mode: StripeMode): Promise<Purchase[]>;
   /** Report credits not used, not taken back and not expired. */
   creditsLeft(q: { userId: string; mode: StripeMode; at: Date }): Promise<number>;
-  /** A payment of this person was disputed (a report, or the plan): buying is refused to them. */
+  /** A payment of this person was disputed and no admin has cleared it: buying is refused to them. */
   hasDispute(userId: string, mode: StripeMode): Promise<boolean>;
+  /** An admin settled it: this person's open disputes are cleared (kept, with who and when). How many were open. */
+  clearDisputes(userId: string, mode: StripeMode, by: string, at: Date): Promise<number>;
   /**
    * See UsageStore.settle (lib/usage/limits.ts). One person's runs are settled one at a time. A run for which there is
    * neither room in the period nor a credit is taken off the usage record here, at once, so the runs settled after it
@@ -125,11 +167,14 @@ export interface BillingStore extends BillingTx {
   /** The billing portal's configuration RenoFlip made at Stripe, per mode. Null forgets it. */
   portalConfig(mode: StripeMode): Promise<string | null>;
   savePortalConfig(mode: StripeMode, id: string | null): Promise<void>;
-  /** Tasks to run at Stripe (reversals are not run, only matched), oldest first; one person's when `userId` is given. */
-  pendingTasks(q: { userId?: string; limit: number }): Promise<Task[]>;
-  /** Take a task to run it: one runner at a time; a claim older than two minutes may be taken again. */
-  claimTask(id: string, at: Date): Promise<boolean>;
-  finishTask(id: string, outcome: { ok: true } | { ok: false; error: string }, at: Date): Promise<void>;
+  /**
+   * Tasks to run at Stripe in this mode (reversals are not run, only matched), oldest first: the ones due now and not
+   * given up on; with `force` (an admin's "Try again now"), every open one of the mode.
+   */
+  pendingTasks(q: { mode: StripeMode; limit: number; now: Date; force?: boolean }): Promise<Task[]>;
+  /** Take a task to run it, in one atomic step: one runner at a time; a claim older than two minutes may be taken again. Never one not due or given up on, unless `force`. */
+  claimTask(id: string, at: Date, force?: boolean): Promise<boolean>;
+  finishTask(id: string, outcome: TaskOutcome, at: Date): Promise<void>;
   attention(mode: StripeMode, at: Date): Promise<Attention>;
 }
 
@@ -154,6 +199,7 @@ export class MemoryBillingStore implements BillingStore {
   uses: { runId: string; purchaseId: string; userId: string; at: Date; returned: boolean }[] = [];
   prices: { mode: StripeMode; kind: "plan" | "report"; amountCents: number; stripeProductId: string; stripePriceId: string }[] = [];
   tasks: Task[] = [];
+  disputes: Dispute[] = [];
   portal: Partial<Record<StripeMode, string>> = {};
   private made = 0;
   /** One change at a time, as the database's transactions and locks make it. */
@@ -163,11 +209,11 @@ export class MemoryBillingStore implements BillingStore {
   constructor(private usage: { runs: RunView[] } = { runs: [] }) {}
 
   private snapshot() {
-    return JSON.stringify([this.customers, this.purchases, this.subs, this.uses, this.tasks]);
+    return JSON.stringify([this.customers, this.purchases, this.subs, this.uses, this.tasks, this.disputes]);
   }
   private restore(before: string) {
-    const [customers, purchases, subs, uses, tasks] = JSON.parse(before, (_key, value) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(value) : value));
-    Object.assign(this, { customers, purchases, subs, uses, tasks });
+    const [customers, purchases, subs, uses, tasks, disputes] = JSON.parse(before, (_key, value) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(value) : value));
+    Object.assign(this, { customers, purchases, subs, uses, tasks, disputes });
   }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const turn = this.queue.then(fn);
@@ -245,15 +291,19 @@ export class MemoryBillingStore implements BillingStore {
   async putSubscription(s: SubWrite): Promise<void> {
     const have = this.subs.find((x) => x.stripeSubscriptionId === s.stripeSubscriptionId);
     if (have) Object.assign(have, s);
-    else this.subs.push({ ...s, id: `sub_row_${++this.made}`, revokedAt: null, revokedFor: null, lastPaymentFailedAt: null, duplicateOf: null });
+    else this.subs.push({ ...s, id: `sub_row_${++this.made}`, revokedAt: null, revokedFor: null, paymentFailedAt: null, duplicateOf: null, paidPeriodStart: null, paidThrough: null });
   }
   async patchSubscription(stripeSubscriptionId: string, patch: SubPatch): Promise<void> {
     const have = this.subs.find((x) => x.stripeSubscriptionId === stripeSubscriptionId);
     if (have) Object.assign(have, patch);
   }
   async addTask(t: TaskWrite): Promise<void> {
-    if (this.tasks.some((x) => !x.doneAt && x.kind === t.kind && x.stripeSubscriptionId === t.stripeSubscriptionId && x.paymentIntent === t.paymentIntent)) return;
-    this.tasks.push({ ...t, id: `task_${++this.made}`, createdAt: new Date(), claimedAt: null, attempts: 0, lastError: null, doneAt: null });
+    if (this.tasks.some((x) => !x.doneAt && taskKey(x) === taskKey(t))) return;
+    this.tasks.push({ ...t, id: `task_${++this.made}`, createdAt: new Date(), claimedAt: null, attempts: 0, lastError: null, nextTryAt: null, gaveUpAt: null, doneAt: null });
+  }
+  async addDispute(d: DisputeWrite): Promise<void> {
+    if (this.disputes.some((x) => x.stripeDisputeId === d.stripeDisputeId)) return;
+    this.disputes.push({ ...d, id: `dispute_${++this.made}`, clearedAt: null, clearedBy: null });
   }
   async takeReversal(paymentIntent: string, at: Date) {
     const t = this.tasks.find((x) => x.kind === "reversal" && !x.doneAt && x.paymentIntent === paymentIntent);
@@ -271,7 +321,12 @@ export class MemoryBillingStore implements BillingStore {
     return this.open(q.userId, q.mode, q.at).reduce((n, p) => n + p.credits - p.used, 0);
   }
   async hasDispute(userId: string, mode: StripeMode) {
-    return this.purchases.some((p) => p.userId === userId && p.mode === mode && p.status === "disputed") || this.subs.some((s) => s.userId === userId && s.mode === mode && s.revokedFor === "dispute");
+    return this.disputes.some((d) => d.userId === userId && d.mode === mode && !d.clearedAt);
+  }
+  async clearDisputes(userId: string, mode: StripeMode, by: string, at: Date) {
+    const open = this.disputes.filter((d) => d.userId === userId && d.mode === mode && !d.clearedAt);
+    for (const d of open) Object.assign(d, { clearedAt: at, clearedBy: by });
+    return open.length;
   }
   private giveBack(runId: string) {
     const use = this.uses.find((u) => u.runId === runId && !u.returned);
@@ -329,38 +384,47 @@ export class MemoryBillingStore implements BillingStore {
     if (id) this.portal[mode] = id;
     else delete this.portal[mode];
   }
-  async pendingTasks(q: { userId?: string; limit: number }) {
-    return this.tasks.filter((t) => !t.doneAt && t.kind !== "reversal" && (!q.userId || t.userId === q.userId)).slice(0, q.limit);
+  private due(t: Task, at: Date, force = false) {
+    return !t.doneAt && t.kind !== "reversal" && (force || (!t.gaveUpAt && (!t.nextTryAt || t.nextTryAt.getTime() <= at.getTime())));
   }
-  async claimTask(id: string, at: Date) {
-    const t = this.tasks.find((x) => x.id === id && !x.doneAt && (!x.claimedAt || at.getTime() - x.claimedAt.getTime() > CLAIM_MS));
+  async pendingTasks(q: { mode: StripeMode; limit: number; now: Date; force?: boolean }) {
+    return this.tasks
+      .filter((t) => t.mode === q.mode && this.due(t, q.now, q.force))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .slice(0, q.limit);
+  }
+  async claimTask(id: string, at: Date, force = false) {
+    const t = this.tasks.find((x) => x.id === id && this.due(x, at, force) && (!x.claimedAt || at.getTime() - x.claimedAt.getTime() > CLAIM_MS));
     if (!t) return false;
     t.claimedAt = at;
     return true;
   }
-  async finishTask(id: string, outcome: { ok: true } | { ok: false; error: string }, at: Date) {
+  async finishTask(id: string, outcome: TaskOutcome, at: Date) {
     const t = this.tasks.find((x) => x.id === id);
     if (!t) return;
     t.attempts += 1;
     t.claimedAt = null;
-    if (outcome.ok) Object.assign(t, { doneAt: at, lastError: null });
-    else t.lastError = outcome.error.slice(0, 300);
+    if (outcome.ok) Object.assign(t, { doneAt: at, lastError: null, nextTryAt: null, gaveUpAt: null });
+    else Object.assign(t, { lastError: outcome.error.slice(0, 300), nextTryAt: outcome.nextTryAt, gaveUpAt: outcome.nextTryAt ? null : (t.gaveUpAt ?? at) });
   }
   async attention(mode: StripeMode, at: Date): Promise<Attention> {
-    const disputed = [
-      ...this.purchases.filter((p) => p.mode === mode && p.status === "disputed").map((p) => ({ userId: p.userId, at: p.endedAt ?? p.createdAt, what: "a report" })),
-      ...this.subs.filter((s) => s.mode === mode && s.revokedFor === "dispute").map((s) => ({ userId: s.userId, at: s.revokedAt ?? s.eventAt, what: "the monthly plan" })),
-    ];
+    const newest = (a: Dispute, b: Dispute) => b.at.getTime() - a.at.getTime();
+    const disputed = this.disputes.filter((d) => d.mode === mode && !d.clearedAt).sort(newest);
+    const cleared = this.disputes.filter((d) => d.mode === mode && d.clearedAt).sort(newest);
     const duplicates = this.subs
       .filter((s) => s.mode === mode && s.duplicateOf)
       .map((s) => {
         const task = this.tasks.find((t) => t.kind === "cancel_duplicate" && t.stripeSubscriptionId === s.stripeSubscriptionId);
         return { userId: s.userId, stripeSubscriptionId: s.stripeSubscriptionId, duplicateOf: s.duplicateOf as string, done: Boolean(task?.doneAt), lastError: task?.lastError ?? null };
       });
+    const open = (t: Task) => !t.doneAt && t.kind !== "reversal";
     return {
       disputed,
+      cleared,
       duplicates,
-      failing: this.tasks.filter((t) => t.mode === mode && !t.doneAt && t.kind !== "reversal" && t.attempts > 0),
+      failing: this.tasks.filter((t) => t.mode === mode && open(t) && !t.gaveUpAt && t.attempts > 0),
+      gaveUp: this.tasks.filter((t) => open(t) && t.gaveUpAt),
+      otherMode: this.tasks.filter((t) => t.mode !== mode && open(t) && !t.gaveUpAt),
       strayReversals: this.tasks.filter((t) => t.mode === mode && !t.doneAt && t.kind === "reversal" && at.getTime() - t.createdAt.getTime() > STRAY_REVERSAL_MS),
     };
   }

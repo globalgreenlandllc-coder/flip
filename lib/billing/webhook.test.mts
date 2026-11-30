@@ -1,17 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBillingStore } from "./store.ts";
-import { APP_MARK, handleEvent, type StripeEvent, type WebhookDeps } from "./webhook.ts";
+import { APP_MARK, handleEvent as handle, type StripeEvent, type WebhookDeps } from "./webhook.ts";
 import { activeSubscription } from "./rules.ts";
+import { runTasks, type TaskGateway } from "./tasks.ts";
 
 const NOW = Math.floor(new Date("2026-12-01T10:00:00Z").getTime() / 1000);
 const DAY = 86_400;
 let made = 0;
 const ev = (type: string, object: unknown, created = NOW, livemode = false): StripeEvent => ({ id: `evt_${++made}`, type, created, livemode, data: { object } });
-const deps = (over: Partial<WebhookDeps> = {}): WebhookDeps & { cancelled: string[] } => {
+type Deps = WebhookDeps & TaskGateway & { cancelled: string[]; steps: string[] };
+const deps = (over: Partial<WebhookDeps & TaskGateway> = {}): Deps => {
   const cancelled: string[] = [];
-  return { cancelled, cancelSubscription: async (id) => void cancelled.push(id), refundFirstInvoice: async () => {}, ...over };
+  const steps: string[] = [];
+  return { cancelled, steps, cancelSubscription: async (id) => void (cancelled.push(id), steps.push(`cancel ${id}`)), refundFirstInvoice: async (id) => void steps.push(`refund ${id}`), ...over };
 };
+/** As the route does it: the event handled and answered, then the tasks of its mode run (on the event's own clock). */
+async function handleEvent(store: MemoryBillingStore, event: StripeEvent, d: Deps) {
+  const done = await handle(store, event, d);
+  await runTasks(store, d, { mode: event.livemode ? "live" : "test", limit: 5, now: () => new Date(event.created * 1000) });
+  return done;
+}
 /** A payment of the plan's month starting at `start` (seconds), as Stripe places it. */
 const planPayment = (start: number, sub = "sub_1") => async () => ({ customer: "cus_ann", paymentIntent: "pi_plan", subscription: sub, periodStart: new Date(start * 1000), periodEnd: new Date((start + 30 * DAY) * 1000) });
 const reportSession = (over: Record<string, unknown> = {}) => ({ id: "cs_test_report1", mode: "payment", payment_status: "paid", payment_intent: "pi_1", customer: "cus_ann", client_reference_id: "ann", amount_total: 900, metadata: { app: APP_MARK, userId: "ann", kind: "report", credits: "1" }, ...over });
@@ -104,11 +113,11 @@ test("the plan follows its subscription: on, renewed, payment failed and retried
   // A renewal that fails: noted, and access stays while Stripe retries (past_due).
   await handleEvent(store, ev("invoice.payment_failed", { id: "in_2", subscription: "sub_1" }, NOW + 30 * DAY), deps());
   await handleEvent(store, ev("customer.subscription.updated", subscription({ status: "past_due" }), NOW + 30 * DAY + 1), deps());
-  assert.equal(store.subs[0].lastPaymentFailedAt?.getTime(), (NOW + 30 * DAY) * 1000);
+  assert.equal(store.subs[0].paymentFailedAt?.getTime(), (NOW + 30 * DAY) * 1000);
   assert.ok(activeSubscription(store.subs, at(NOW + 30 * DAY + 3600)));
   // The retry is paid: the month moves on from the invoice's own line, even before the subscription's event says so.
   await handleEvent(store, ev("invoice.paid", { id: "in_2", parent: { subscription_details: { subscription: "sub_1" } }, lines: { data: [{ period: { start: NOW + 30 * DAY, end: NOW + 60 * DAY } }] } }, NOW + 31 * DAY), deps());
-  assert.deepEqual([store.subs[0].periodStart.getTime(), store.subs[0].periodEnd.getTime(), store.subs[0].lastPaymentFailedAt], [(NOW + 30 * DAY) * 1000, (NOW + 60 * DAY) * 1000, null]);
+  assert.deepEqual([store.subs[0].periodStart.getTime(), store.subs[0].periodEnd.getTime(), store.subs[0].paymentFailedAt, store.subs[0].paidThrough?.getTime()], [(NOW + 30 * DAY) * 1000, (NOW + 60 * DAY) * 1000, null, (NOW + 60 * DAY) * 1000]);
   // Stripe gives up on a later renewal: unpaid, then deleted. Access ends.
   await handleEvent(store, ev("customer.subscription.updated", subscription({ status: "unpaid" }), NOW + 62 * DAY), deps());
   assert.equal(activeSubscription(store.subs, at(NOW + 62 * DAY)), null);
@@ -291,7 +300,7 @@ test("S4: a task that fails is kept and tried again on the next event until it i
   assert.equal(store.tasks[0].attempts, 2);
   // The person with a dispute is listed and may not buy again.
   assert.equal(await store.hasDispute("ann", "test"), true);
-  assert.deepEqual((await store.attention("test", at(NOW + 2 * DAY))).disputed.map((x) => [x.userId, x.what]), [["ann", "the monthly plan"]]);
+  assert.deepEqual((await store.attention("test", at(NOW + 2 * DAY))).disputed.map((x) => [x.userId, x.what, x.stripeDisputeId]), [["ann", "plan", "dp_1"]]);
 });
 
 test("S6: a full refund of an older month changes nothing now; of the month it is in, ends that month", async () => {
@@ -331,4 +340,145 @@ test("a report checkout that cost nothing (a 100% code) grants nothing", async (
   const store = new MemoryBillingStore();
   assert.equal((await handleEvent(store, ev("checkout.session.completed", reportSession({ payment_status: "no_payment_required", amount_total: 0 })), deps())).outcome, "ignored");
   assert.equal(store.purchases.length, 0);
+});
+
+// ---- the re-check of 2026-11-30 ----
+
+/** A Stripe whose subscriptions can be changed between events: the webhook asks it, as in production. */
+function stripeNow() {
+  const subs = new Map<string, Record<string, unknown>>();
+  let clock = NOW * 1000;
+  const d = deps({ subscription: async (id) => subs.get(id) ?? null, now: () => clock });
+  return { subs, d, at: (s: number) => (clock = s * 1000) };
+}
+const planAt = (id: string, created: number, start: number, over: Record<string, unknown> = {}) =>
+  subscription({ id, created, items: { data: [{ current_period_start: start, current_period_end: start + 30 * DAY, price: { id: "price_plan", unit_amount: 3900 } }] }, ...over });
+
+test("S3-a (the reviewer's probe): a plan past due beyond its grace blocks a second plan; if one is bought all the same and the first recovers, the newer is the duplicate", async () => {
+  const { startCheckout } = await import("./checkout.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const store = new MemoryBillingStore();
+  const w = stripeNow();
+  // Plan 1, made a month ago; at NOW it renews and the payment fails.
+  w.subs.set("sub_1", planAt("sub_1", NOW - 30 * DAY, NOW - 30 * DAY));
+  w.at(NOW - 30 * DAY + 5);
+  await handleEvent(store, ev("customer.subscription.created", { id: "sub_1" }, NOW - 30 * DAY + 5), w.d);
+  w.subs.set("sub_1", planAt("sub_1", NOW - 30 * DAY, NOW, { status: "past_due" }));
+  w.at(NOW + 3600);
+  await handleEvent(store, ev("invoice.payment_failed", { id: "in_2", subscription: "sub_1" }, NOW + 3600), w.d);
+  // Four days on the grace is over: nothing is given, and the plan is NOT sold again (Stripe's retry may still go through).
+  const t4 = at(NOW + 4 * DAY);
+  assert.equal(activeSubscription(store.subs, t4), null);
+  const gateway = { createCustomer: async () => "cus_ann", createProduct: async () => "prod", createPrice: async () => "price_plan", createCheckout: async () => ({ id: "cs_test_x", url: "https://checkout.stripe.test/x" }), createPortalConfiguration: async () => "bpc", createPortal: async () => "https://portal", account: async () => ({ name: null, chargesEnabled: true, detailsSubmitted: true }), paymentContext: async () => null, cancelSubscription: async () => {}, refundFirstInvoice: async () => {}, subscription: async () => null };
+  const refused = await startCheckout({ store, gateway, mode: "test", missing: () => false }, { userId: "ann", email: null, kind: "plan", origin: "https://www.renoflip.app", settings: resolveSettings({}, {}), now: t4 });
+  assert.deepEqual([refused.ok, !refused.ok && refused.status, !refused.ok && refused.portal], [false, 409, true]);
+  // A second plan is paid all the same (a checkout page opened before the block), and then Stripe's retry of plan 1 succeeds.
+  w.subs.set("sub_2", planAt("sub_2", NOW + 4 * DAY, NOW + 4 * DAY));
+  w.at(NOW + 4 * DAY + 60);
+  await handleEvent(store, ev("customer.subscription.created", { id: "sub_2" }, NOW + 4 * DAY + 60), { ...w.d, subscription: async () => w.subs.get("sub_2") ?? null });
+  w.subs.set("sub_1", planAt("sub_1", NOW - 30 * DAY, NOW));
+  w.at(NOW + 5 * DAY);
+  await handleEvent(store, ev("invoice.paid", { id: "in_2", subscription: "sub_1", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } }, NOW + 5 * DAY), w.d);
+  // One plan gives access, the older; the newer is marked, cancelled at Stripe FIRST, then its own payment refunded.
+  const t5 = at(NOW + 5 * DAY + 60);
+  assert.deepEqual(store.subs.filter((s) => activeSubscription([s], t5)).map((s) => s.stripeSubscriptionId), ["sub_1"]);
+  assert.equal(store.subs.find((s) => s.stripeSubscriptionId === "sub_2")?.duplicateOf, "sub_1");
+  assert.deepEqual(w.d.steps, ["cancel sub_2", "refund sub_2"]);
+});
+
+test("S3-b (the reviewer's probe): the duplicate is the newer plan by when Stripe made it, whatever order the events are handled in", async () => {
+  for (const order of ["newer first", "older first"]) {
+    const store = new MemoryBillingStore();
+    const w = stripeNow();
+    w.subs.set("sub_old", planAt("sub_old", NOW, NOW));
+    w.subs.set("sub_new", planAt("sub_new", NOW + 60, NOW + 60));
+    const ids = order === "newer first" ? ["sub_new", "sub_old"] : ["sub_old", "sub_new"];
+    for (const id of ids) {
+      w.at(NOW + 600);
+      await handleEvent(store, ev("customer.subscription.updated", { id }, NOW + 61), { ...w.d, subscription: async () => w.subs.get(id) ?? null });
+    }
+    assert.deepEqual(store.subs.map((s) => [s.stripeSubscriptionId, s.duplicateOf]).sort(), [["sub_new", "sub_old"], ["sub_old", null]], order);
+    assert.deepEqual(w.d.steps, ["cancel sub_new", "refund sub_new"], order);
+  }
+  // Made in the same second: the one Stripe named first is kept, whichever arrives first.
+  const tie = new MemoryBillingStore();
+  await handleEvent(tie, ev("customer.subscription.created", planAt("sub_b", NOW, NOW)), deps());
+  await handleEvent(tie, ev("customer.subscription.created", planAt("sub_a", NOW, NOW)), deps());
+  assert.deepEqual(tie.subs.map((s) => [s.stripeSubscriptionId, s.duplicateOf]), [["sub_b", "sub_a"], ["sub_a", null]]);
+});
+
+test("a new billing month opens only once it is paid: Stripe moves the plan on an hour before it takes the money", async () => {
+  const { personPlan } = await import("./allowance.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const { buying } = await import("./rules.ts");
+  const settings = resolveSettings({}, {});
+  const open = buying({ mode: "test", selling: false, admin: false });
+  const store = new MemoryBillingStore();
+  const w = stripeNow();
+  // A month ago: made and paid.
+  w.subs.set("sub_1", planAt("sub_1", NOW - 30 * DAY, NOW - 30 * DAY, { latest_invoice: { id: "in_1", status: "paid", lines: { data: [{ period: { start: NOW - 30 * DAY, end: NOW } }] } } }));
+  w.at(NOW - 30 * DAY + 5);
+  await handleEvent(store, ev("customer.subscription.created", { id: "sub_1" }, NOW - 30 * DAY + 5), w.d);
+  assert.equal(store.subs[0].paidThrough?.getTime(), NOW * 1000);
+  // The renewal: Stripe has moved the plan to the new month, still "active"; its invoice is open, not paid.
+  w.subs.set("sub_1", planAt("sub_1", NOW - 30 * DAY, NOW, { latest_invoice: { id: "in_2", status: "open", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } } }));
+  w.at(NOW + 5);
+  await handleEvent(store, ev("customer.subscription.updated", { id: "sub_1" }, NOW + 5), w.d);
+  const p = personPlan({ settings, subs: store.subs, admin: false, now: at(NOW + 60), buying: open, env: {} });
+  // Still on the plan, but counted over the month that WAS paid for, and marked as waiting for the payment.
+  assert.deepEqual([p.plan, p.usage.period?.start.getTime(), p.usage.renewing], ["plan", (NOW - 30 * DAY) * 1000, true]);
+  // An hour on, the payment goes through: the new month is the one counted.
+  w.subs.set("sub_1", planAt("sub_1", NOW - 30 * DAY, NOW, { latest_invoice: { id: "in_2", status: "paid", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } } }));
+  w.at(NOW + 3600);
+  await handleEvent(store, ev("invoice.paid", { id: "in_2", subscription: "sub_1", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } }, NOW + 3600), w.d);
+  const q = personPlan({ settings, subs: store.subs, admin: false, now: at(NOW + 3700), buying: open, env: {} });
+  assert.deepEqual([q.usage.period?.start.getTime(), q.usage.renewing], [NOW * 1000, undefined]);
+  // Without asking Stripe at all (its events alone), the invoice.paid opens the month just the same.
+  const bare = new MemoryBillingStore();
+  await handleEvent(bare, ev("customer.subscription.created", planAt("sub_1", NOW - 30 * DAY, NOW - 30 * DAY), NOW - 30 * DAY), deps());
+  await handleEvent(bare, ev("customer.subscription.updated", planAt("sub_1", NOW - 30 * DAY, NOW), NOW + 5), deps());
+  assert.equal(personPlan({ settings, subs: bare.subs, admin: false, now: at(NOW + 60), buying: open, env: {} }).usage.renewing, true);
+  await handleEvent(bare, ev("invoice.paid", { id: "in_2", subscription: "sub_1", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } }, NOW + 3600), deps());
+  assert.equal(personPlan({ settings, subs: bare.subs, admin: false, now: at(NOW + 3700), buying: open, env: {} }).usage.renewing, undefined);
+});
+
+test("the days of grace count from the FIRST failed payment of the month: Stripe's later retries do not start them again", async () => {
+  const store = new MemoryBillingStore();
+  await handleEvent(store, ev("customer.subscription.created", planAt("sub_1", NOW - 30 * DAY, NOW - 30 * DAY), NOW - 30 * DAY), deps());
+  await handleEvent(store, ev("customer.subscription.updated", planAt("sub_1", NOW - 30 * DAY, NOW, { status: "past_due" }), NOW + 5), deps());
+  for (const day of [0, 2, 4]) await handleEvent(store, ev("invoice.payment_failed", { id: "in_2", subscription: "sub_1" }, NOW + 3600 + day * DAY), deps());
+  assert.equal(store.subs[0].paymentFailedAt?.getTime(), (NOW + 3600) * 1000);
+  assert.equal(activeSubscription(store.subs, at(NOW + 3600 + 3 * DAY + 1)), null);
+  // A failure that arrives late but happened earlier still counts as the first.
+  await handleEvent(store, ev("invoice.payment_failed", { id: "in_2", subscription: "sub_1" }, NOW + 1800), deps());
+  assert.equal(store.subs[0].paymentFailedAt?.getTime(), (NOW + 1800) * 1000);
+  // Paid: cleared, and the next month's first failure counts afresh.
+  await handleEvent(store, ev("invoice.paid", { id: "in_2", subscription: "sub_1", lines: { data: [{ period: { start: NOW, end: NOW + 30 * DAY } }] } }, NOW + 5 * DAY), deps());
+  assert.equal(store.subs[0].paymentFailedAt, null);
+});
+
+test("S4-a (the reviewer's probe): a dispute is its own record: a full refund of a later month does not clear it; only an admin does, and it stays on record", async () => {
+  const store = new MemoryBillingStore();
+  await handleEvent(store, ev("customer.subscription.created", planAt("sub_1", NOW, NOW)), deps());
+  const old = deps({ paymentContext: async () => ({ customer: "cus_ann", paymentIntent: "pi_old", subscription: "sub_1", periodStart: at(NOW - 60 * DAY), periodEnd: at(NOW - 30 * DAY) }) });
+  await handleEvent(store, ev("charge.dispute.created", { id: "dp_old", charge: "ch_old", payment_intent: "pi_old" }, NOW + DAY), old);
+  assert.equal(await store.hasDispute("ann", "test"), true);
+  const current = deps({ paymentContext: planPayment(NOW) });
+  await handleEvent(store, ev("charge.refunded", { id: "ch_cur", refunded: true, payment_intent: "pi_cur", customer: "cus_ann" }, NOW + 2 * DAY), current);
+  assert.deepEqual([store.subs[0].revokedFor, await store.hasDispute("ann", "test")], ["refund", true]);
+  // The same dispute's event again is the same record.
+  await handleEvent(store, ev("charge.dispute.created", { id: "dp_old", charge: "ch_old", payment_intent: "pi_old" }, NOW + DAY), old);
+  assert.equal(store.disputes.length, 1);
+  assert.equal(await store.clearDisputes("ann", "test", "Owner", at(NOW + 3 * DAY)), 1);
+  assert.equal(await store.hasDispute("ann", "test"), false);
+  const seen = await store.attention("test", at(NOW + 3 * DAY));
+  assert.deepEqual([seen.disputed.length, seen.cleared.map((d) => [d.stripeDisputeId, d.what, d.clearedBy])], [0, [["dp_old", "plan", "Owner"]]]);
+});
+
+test("a refund and a dispute of the same payment not recorded yet make one reversal; the dispute is recorded all the same", async () => {
+  const store = new MemoryBillingStore();
+  await store.linkCustomer("ann", "test", "cus_ann");
+  const ctx = deps({ paymentContext: async () => ({ customer: "cus_ann", paymentIntent: "pi_9", subscription: null, periodStart: null, periodEnd: null }) });
+  await Promise.all([handleEvent(store, ev("charge.refunded", { id: "ch_9", refunded: true, payment_intent: "pi_9", customer: "cus_ann" }), ctx), handleEvent(store, ev("charge.dispute.created", { id: "dp_9", charge: "ch_9", payment_intent: "pi_9" }), ctx)]);
+  assert.deepEqual([store.tasks.filter((t) => t.kind === "reversal").length, store.disputes.map((d) => d.what)], [1, ["payment"]]);
 });

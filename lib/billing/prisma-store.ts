@@ -9,12 +9,12 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { subscriptionActive, type StripeMode, type Sub } from "./rules";
-import { CLAIM_MS, STRAY_REVERSAL_MS, type Attention, type BillingStore, type BillingTx, type EventRecord, type Purchase, type SubWrite, type Task, type TaskKind } from "./store";
+import { CLAIM_MS, STRAY_REVERSAL_MS, taskKey, type Attention, type BillingStore, type BillingTx, type Dispute, type EventRecord, type Purchase, type SubWrite, type Task, type TaskKind } from "./store";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 
 const asMode = (mode: string): StripeMode => (mode === "live" ? "live" : "test");
-type SubRow = { id: string; userId: string; mode: string; stripeSubscriptionId: string; stripeCustomerId: string; status: string; stripePriceId: string | null; priceCents: number | null; periodStart: Date; periodEnd: Date; cancelAtPeriodEnd: boolean; revokedAt: Date | null; revokedFor: string | null; lastPaymentFailedAt: Date | null; duplicateOf: string | null; eventAt: Date };
+type SubRow = { id: string; userId: string; mode: string; stripeSubscriptionId: string; stripeCustomerId: string; status: string; stripePriceId: string | null; priceCents: number | null; periodStart: Date; periodEnd: Date; cancelAtPeriodEnd: boolean; revokedAt: Date | null; revokedFor: string | null; paymentFailedAt: Date | null; duplicateOf: string | null; stripeCreatedAt: Date; paidPeriodStart: Date | null; paidThrough: Date | null; eventAt: Date };
 const asSub = (r: SubRow): Sub => ({
   id: r.id,
   userId: r.userId,
@@ -29,8 +29,11 @@ const asSub = (r: SubRow): Sub => ({
   cancelAtPeriodEnd: r.cancelAtPeriodEnd,
   revokedAt: r.revokedAt,
   revokedFor: r.revokedFor,
-  lastPaymentFailedAt: r.lastPaymentFailedAt,
+  paymentFailedAt: r.paymentFailedAt,
   duplicateOf: r.duplicateOf,
+  stripeCreatedAt: r.stripeCreatedAt,
+  paidPeriodStart: r.paidPeriodStart,
+  paidThrough: r.paidThrough,
   eventAt: r.eventAt,
 });
 const asPurchase = (r: { id: string; userId: string; mode: string; kind: string; credits: number; used: number; amountCents: number; status: string; stripeSessionId: string; stripePaymentIntentId: string | null; createdAt: Date; expiresAt: Date; endedAt: Date | null }): Purchase => ({
@@ -39,8 +42,25 @@ const asPurchase = (r: { id: string; userId: string; mode: string; kind: string;
   kind: "report",
   status: r.status === "refunded" || r.status === "disputed" ? r.status : "paid",
 });
-type TaskRow = { id: string; kind: string; userId: string; mode: string; stripeSubscriptionId: string | null; paymentIntent: string | null; reason: string; createdAt: Date; claimedAt: Date | null; attempts: number; lastError: string | null; doneAt: Date | null };
-const asTask = (r: TaskRow): Task => ({ ...r, kind: r.kind as TaskKind, mode: asMode(r.mode), reason: r.reason === "dispute" ? "dispute" : r.reason === "duplicate" ? "duplicate" : "refund" });
+type TaskRow = { id: string; kind: string; userId: string; mode: string; stripeSubscriptionId: string | null; paymentIntent: string | null; reason: string; createdAt: Date; claimedAt: Date | null; attempts: number; lastError: string | null; nextTryAt: Date | null; gaveUpAt: Date | null; doneAt: Date | null };
+const asTask = (r: TaskRow): Task => ({
+  id: r.id,
+  kind: r.kind as TaskKind,
+  userId: r.userId,
+  mode: asMode(r.mode),
+  stripeSubscriptionId: r.stripeSubscriptionId,
+  paymentIntent: r.paymentIntent,
+  reason: r.reason === "dispute" ? "dispute" : r.reason === "duplicate" ? "duplicate" : "refund",
+  createdAt: r.createdAt,
+  claimedAt: r.claimedAt,
+  attempts: r.attempts,
+  lastError: r.lastError,
+  nextTryAt: r.nextTryAt,
+  gaveUpAt: r.gaveUpAt,
+  doneAt: r.doneAt,
+});
+type DisputeRow = { id: string; userId: string; mode: string; stripeDisputeId: string; paymentIntent: string | null; what: string; at: Date; clearedAt: Date | null; clearedBy: string | null };
+const asDispute = (r: DisputeRow): Dispute => ({ id: r.id, userId: r.userId, mode: asMode(r.mode), stripeDisputeId: r.stripeDisputeId, paymentIntent: r.paymentIntent, what: r.what === "report" ? "report" : r.what === "plan" ? "plan" : "payment", at: r.at, clearedAt: r.clearedAt, clearedBy: r.clearedBy });
 
 /** Paid for: finished or failed after the AI answered, or still in flight and recent (lib/usage/limits.ts paidFor). */
 const paid = (startedSince: Date): Prisma.UsageRunWhereInput => ({ OR: [{ status: { in: ["ok", "failed"] } }, { status: "started", createdAt: { gte: startedSince } }] });
@@ -94,14 +114,17 @@ function ops(c: Client): BillingTx {
       await c.billingSubscription.updateMany({ where: { stripeSubscriptionId }, data: { ...patch, updatedAt: new Date() } });
     },
     async addTask(t) {
-      // One open task of a kind per subscription or payment: asking twice is asking once.
-      const open = await c.billingTask.findFirst({ where: { kind: t.kind, stripeSubscriptionId: t.stripeSubscriptionId, paymentIntent: t.paymentIntent, doneAt: null }, select: { id: true } });
-      if (!open) await c.billingTask.create({ data: t });
+      // One open task of a kind per subscription or payment, held so by the unique open key (the re-check of
+      // 2026-11-30): a refund and a dispute of one payment arriving at once make one task, not two. Done, the key is let go.
+      await c.billingTask.createMany({ data: [{ ...t, openKey: taskKey(t) }], skipDuplicates: true });
+    },
+    async addDispute(d) {
+      await c.billingDispute.createMany({ data: [d], skipDuplicates: true });
     },
     async takeReversal(paymentIntent, at) {
       const t = await c.billingTask.findFirst({ where: { kind: "reversal", paymentIntent, doneAt: null }, orderBy: { createdAt: "asc" } });
       if (!t) return null;
-      const took = await c.billingTask.updateMany({ where: { id: t.id, doneAt: null }, data: { doneAt: at } });
+      const took = await c.billingTask.updateMany({ where: { id: t.id, doneAt: null }, data: { doneAt: at, openKey: null } });
       if (took.count !== 1) return null;
       return t.reason === "dispute" ? ("dispute" as const) : ("refund" as const);
     },
@@ -156,8 +179,10 @@ export const prismaBillingStore: BillingStore = {
     return rows.reduce((n, r) => n + Math.max(0, r.credits - r.used), 0);
   },
   async hasDispute(userId, mode) {
-    const [purchases, subs] = await Promise.all([db.billingPurchase.count({ where: { userId, mode, status: "disputed" } }), db.billingSubscription.count({ where: { userId, mode, revokedFor: "dispute" } })]);
-    return purchases + subs > 0;
+    return (await db.billingDispute.count({ where: { userId, mode, clearedAt: null } })) > 0;
+  },
+  async clearDisputes(userId, mode, by, at) {
+    return (await db.billingDispute.updateMany({ where: { userId, mode, clearedAt: null }, data: { clearedAt: at, clearedBy: by.slice(0, 120) } })).count;
   },
 
   async settle(q) {
@@ -222,32 +247,48 @@ export const prismaBillingStore: BillingStore = {
   },
 
   async pendingTasks(q) {
-    return (await db.billingTask.findMany({ where: { doneAt: null, kind: { not: "reversal" }, ...(q.userId ? { userId: q.userId } : {}) }, orderBy: { createdAt: "asc" }, take: q.limit })).map(asTask);
+    const open: Prisma.BillingTaskWhereInput = { mode: q.mode, doneAt: null, kind: { not: "reversal" } };
+    const due: Prisma.BillingTaskWhereInput = q.force ? open : { ...open, gaveUpAt: null, OR: [{ nextTryAt: null }, { nextTryAt: { lte: q.now } }] };
+    return (await db.billingTask.findMany({ where: due, orderBy: { createdAt: "asc" }, take: q.limit })).map(asTask);
   },
-  async claimTask(id, at) {
+  async claimTask(id, at, force = false) {
+    // One step: only a task that is open, due (or forced) and not held by a runner in the last two minutes is taken.
     const stale = new Date(at.getTime() - CLAIM_MS);
-    const took = await db.billingTask.updateMany({ where: { id, doneAt: null, OR: [{ claimedAt: null }, { claimedAt: { lt: stale } }] }, data: { claimedAt: at } });
+    const due: Prisma.BillingTaskWhereInput = force ? {} : { gaveUpAt: null, OR: [{ nextTryAt: null }, { nextTryAt: { lte: at } }] };
+    const took = await db.billingTask.updateMany({ where: { id, doneAt: null, AND: [due, { OR: [{ claimedAt: null }, { claimedAt: { lt: stale } }] }] }, data: { claimedAt: at } });
     return took.count === 1;
   },
   async finishTask(id, outcome, at) {
-    await db.billingTask.update({ where: { id }, data: { attempts: { increment: 1 }, claimedAt: null, ...(outcome.ok ? { doneAt: at, lastError: null } : { lastError: outcome.error.slice(0, 300) }) } });
+    if (outcome.ok) {
+      await db.billingTask.update({ where: { id }, data: { attempts: { increment: 1 }, claimedAt: null, doneAt: at, lastError: null, nextTryAt: null, gaveUpAt: null, openKey: null } });
+      return;
+    }
+    const was = await db.billingTask.findUnique({ where: { id }, select: { gaveUpAt: true } });
+    await db.billingTask.update({ where: { id }, data: { attempts: { increment: 1 }, claimedAt: null, lastError: outcome.error.slice(0, 300), nextTryAt: outcome.nextTryAt, gaveUpAt: outcome.nextTryAt ? null : (was?.gaveUpAt ?? at) } });
   },
   async attention(mode, at): Promise<Attention> {
-    const [purchases, disputedSubs, dupes, failing, stray] = await Promise.all([
-      db.billingPurchase.findMany({ where: { mode, status: "disputed" }, select: { userId: true, endedAt: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 50 }),
-      db.billingSubscription.findMany({ where: { mode, revokedFor: "dispute" }, select: { userId: true, revokedAt: true, eventAt: true }, take: 50 }),
+    const openTask: Prisma.BillingTaskWhereInput = { doneAt: null, kind: { not: "reversal" } };
+    const [disputed, cleared, dupes, failing, gaveUp, otherMode, stray] = await Promise.all([
+      db.billingDispute.findMany({ where: { mode, clearedAt: null }, orderBy: { at: "desc" }, take: 50 }),
+      db.billingDispute.findMany({ where: { mode, clearedAt: { not: null } }, orderBy: { at: "desc" }, take: 50 }),
       db.billingSubscription.findMany({ where: { mode, duplicateOf: { not: null } }, select: { userId: true, stripeSubscriptionId: true, duplicateOf: true }, take: 50 }),
-      db.billingTask.findMany({ where: { mode, doneAt: null, kind: { not: "reversal" }, attempts: { gt: 0 } }, orderBy: { createdAt: "asc" }, take: 50 }),
+      db.billingTask.findMany({ where: { ...openTask, mode, gaveUpAt: null, attempts: { gt: 0 } }, orderBy: { createdAt: "asc" }, take: 50 }),
+      // Given up on, in either mode: they need a person whichever key is connected.
+      db.billingTask.findMany({ where: { ...openTask, gaveUpAt: { not: null } }, orderBy: { createdAt: "asc" }, take: 50 }),
+      db.billingTask.findMany({ where: { ...openTask, mode: { not: mode }, gaveUpAt: null }, orderBy: { createdAt: "asc" }, take: 50 }),
       db.billingTask.findMany({ where: { mode, doneAt: null, kind: "reversal", createdAt: { lt: new Date(at.getTime() - STRAY_REVERSAL_MS) } }, take: 50 }),
     ]);
     const dupTasks = dupes.length ? await db.billingTask.findMany({ where: { kind: "cancel_duplicate", stripeSubscriptionId: { in: dupes.map((d) => d.stripeSubscriptionId) } } }) : [];
     return {
-      disputed: [...purchases.map((p) => ({ userId: p.userId, at: p.endedAt ?? p.createdAt, what: "a report" })), ...disputedSubs.map((s) => ({ userId: s.userId, at: s.revokedAt ?? s.eventAt, what: "the monthly plan" }))],
+      disputed: disputed.map(asDispute),
+      cleared: cleared.map(asDispute),
       duplicates: dupes.map((d) => {
         const task = dupTasks.find((t) => t.stripeSubscriptionId === d.stripeSubscriptionId);
         return { userId: d.userId, stripeSubscriptionId: d.stripeSubscriptionId, duplicateOf: d.duplicateOf ?? "", done: Boolean(task?.doneAt), lastError: task?.lastError ?? null };
       }),
       failing: failing.map(asTask),
+      gaveUp: gaveUp.map(asTask),
+      otherMode: otherMode.map(asTask),
       strayReversals: stray.map(asTask),
     };
   },
@@ -280,7 +321,7 @@ export async function billingFigures(mode: StripeMode, now: Date): Promise<{ las
   const [last, events, subs, reportsSold, reportsThisMonth] = await Promise.all([
     db.billingEvent.findFirst({ where: { mode }, orderBy: { processedAt: "desc" }, select: { type: true, processedAt: true, outcome: true } }),
     db.billingEvent.count({ where: { mode } }),
-    db.billingSubscription.findMany({ where: { mode, status: { in: ["active", "trialing", "past_due"] }, duplicateOf: null }, select: { status: true, periodStart: true, periodEnd: true, revokedAt: true, cancelAtPeriodEnd: true, lastPaymentFailedAt: true, duplicateOf: true } }),
+    db.billingSubscription.findMany({ where: { mode, status: { in: ["active", "trialing", "past_due"] }, duplicateOf: null }, select: { status: true, periodStart: true, periodEnd: true, revokedAt: true, cancelAtPeriodEnd: true, paymentFailedAt: true, duplicateOf: true } }),
     db.billingPurchase.count({ where: { mode, kind: "report", status: "paid" } }),
     db.billingPurchase.count({ where: { mode, kind: "report", status: "paid", createdAt: { gte: monthStart } } }),
   ]);

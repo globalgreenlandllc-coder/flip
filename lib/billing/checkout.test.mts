@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveSettings } from "../plans/settings.ts";
-import { openPortal, startCheckout, type CheckoutDeps } from "./checkout.ts";
+import { BLOCKED_WORDS, CHECKOUT_LIFE_S, openPortal, startCheckout, type CheckoutDeps } from "./checkout.ts";
 import { MemoryBillingStore } from "./store.ts";
 import type { CheckoutAsk, Gateway } from "./stripe.ts";
 
@@ -66,7 +66,7 @@ test("a report: one customer, one product, one price for the amount, and a check
   const started = await startCheckout(deps(store, gateway), ask("report"));
   assert.deepEqual(started, { ok: true, url: "https://checkout.stripe.test/pay/1" });
   const minute = Math.floor(T.getTime() / 60_000);
-  assert.deepEqual(made.sessions[0], { kind: "report", customerId: "cus_ann", priceId: "price_report_900_0", userId: "ann", credits: 1, successUrl: "https://www.example-flip.app/app/billing/done?kind=report&session_id={CHECKOUT_SESSION_ID}", cancelUrl: "https://www.example-flip.app/app/billing?canceled=1", expiresAt: minute * 60 + 31 * 60, idempotencyKey: `renoflip:checkout:test:ann:report:price_report_900_0:cus_ann:${minute}` });
+  assert.deepEqual(made.sessions[0], { kind: "report", customerId: "cus_ann", priceId: "price_report_900_0", userId: "ann", credits: 1, successUrl: "https://www.example-flip.app/app/billing/done?kind=report&session_id={CHECKOUT_SESSION_ID}", cancelUrl: "https://www.example-flip.app/app/billing?canceled=1", expiresAt: minute * 60 + 32 * 60, idempotencyKey: `renoflip:checkout:test:ann:report:price_report_900_0:cus_ann:${minute}` });
   // Again a minute later: nothing is made twice but the page.
   await startCheckout(deps(store, gateway), { ...ask("report"), now: new Date(T.getTime() + 60_000) });
   assert.deepEqual([made.customers.length, made.products.length, made.prices.length, made.sessions.length], [1, 1, 1, 2]);
@@ -113,7 +113,7 @@ test("a price Stripe no longer has is forgotten, made again and asked once more"
 test("someone already on the plan is not sold it twice; they may still buy a report", async () => {
   const store = new MemoryBillingStore();
   const { gateway, made } = fakeStripe();
-  await store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: "price_x", priceCents: 3900, periodStart: new Date(T.getTime() - DAY), periodEnd: new Date(T.getTime() + 29 * DAY), cancelAtPeriodEnd: false, eventAt: T });
+  await store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: "price_x", priceCents: 3900, periodStart: new Date(T.getTime() - DAY), periodEnd: new Date(T.getTime() + 29 * DAY), cancelAtPeriodEnd: false, stripeCreatedAt: T, eventAt: T });
   assert.deepEqual(await startCheckout(deps(store, gateway), ask("plan")), { ok: false, status: 409, error: "You already have the monthly plan. Manage it under Plan & billing." });
   assert.equal(made.sessions.length, 0);
   assert.equal((await startCheckout(deps(store, gateway), ask("report"))).ok, true);
@@ -146,8 +146,13 @@ test("S4: a person with a disputed payment may not buy again, and is told to get
   const { gateway, made } = fakeStripe();
   await store.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_1", stripePaymentIntentId: "pi_1", createdAt: T, expiresAt: new Date(T.getTime() + 365 * DAY) });
   await store.endPurchase(store.purchases[0].id, "disputed", T);
+  await store.addDispute({ userId: "ann", mode: "test", stripeDisputeId: "dp_1", paymentIntent: "pi_1", what: "report", at: T });
   for (const kind of ["report", "plan"] as const) assert.deepEqual(await startCheckout(deps(store, gateway), ask(kind)), { ok: false, status: 403, error: "A payment on your account was disputed, so buying is paused for now. Please contact RenoFlip to sort it out." });
   assert.equal(made.sessions.length, 0);
+  // Only an admin clears it; then buying is open again, and the dispute stays on record.
+  assert.equal(await store.clearDisputes("ann", "test", "Owner", T), 1);
+  assert.equal((await startCheckout(deps(store, gateway), ask("report"))).ok, true);
+  assert.deepEqual(store.disputes.map((d) => [d.stripeDisputeId, d.clearedBy]), [["dp_1", "Owner"]]);
 });
 
 test("S3: the plan is not sold while an earlier plan payment is still open; the way out is the billing portal", async () => {
@@ -155,7 +160,7 @@ test("S3: the plan is not sold while an earlier plan payment is still open; the 
   const { gateway, made } = fakeStripe();
   for (const status of ["incomplete", "unpaid"]) {
     store.subs = [];
-    await store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_open", stripeCustomerId: "cus_ann", status, stripePriceId: null, priceCents: 3900, periodStart: T, periodEnd: new Date(T.getTime() + 30 * DAY), cancelAtPeriodEnd: false, eventAt: T });
+    await store.putSubscription({ userId: "ann", mode: "test", stripeSubscriptionId: "sub_open", stripeCustomerId: "cus_ann", status, stripePriceId: null, priceCents: 3900, periodStart: T, periodEnd: new Date(T.getTime() + 30 * DAY), cancelAtPeriodEnd: false, stripeCreatedAt: T, eventAt: T });
     const r = await startCheckout(deps(store, gateway), ask("plan"));
     assert.deepEqual(r, { ok: false, status: 409, portal: true, error: "A payment for your monthly plan is still open. Finish it or cancel it under Manage billing, then try again." }, status);
   }
@@ -196,4 +201,34 @@ test("the billing portal uses RenoFlip's own configuration: made once per mode, 
   goneConfigs.add("bpc_1");
   assert.equal((await openPortal(deps(store, gateway), { userId: "ann", origin: "https://www.example-flip.app" })).ok, true);
   assert.deepEqual([made.configs, made.portals.at(-1)?.configuration, store.portal.test], [["bpc_1", "bpc_2"], "bpc_2", "bpc_2"]);
+});
+
+// ---- the re-check of 2026-11-30 ----
+
+test("S3 (re-check): a plan past due beyond its days of grace, or being stopped at Stripe, still blocks a new plan; the way out is Manage billing", async () => {
+  const { gateway, made } = fakeStripe();
+  const plan = (over: Record<string, unknown>) => ({ userId: "ann", mode: "test" as const, stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: null, priceCents: 3900, periodStart: new Date(T.getTime() - 10 * DAY), periodEnd: new Date(T.getTime() + 20 * DAY), cancelAtPeriodEnd: false, stripeCreatedAt: new Date(T.getTime() - 40 * DAY), eventAt: T, ...over });
+  // Past due, the failure five days ago: it gives nothing now, and Stripe may still take the retry.
+  const late = new MemoryBillingStore();
+  await late.putSubscription(plan({ status: "past_due" }));
+  await late.patchSubscription("sub_1", { paymentFailedAt: new Date(T.getTime() - 5 * DAY) });
+  assert.deepEqual(await startCheckout(deps(late, gateway), ask("plan")), { ok: false, status: 409, portal: true, error: BLOCKED_WORDS.past_due });
+  // Refunded this month and not yet stopped at Stripe (its task is waiting).
+  const closing = new MemoryBillingStore();
+  await closing.putSubscription(plan({}));
+  await closing.patchSubscription("sub_1", { revokedAt: new Date(T.getTime() - DAY), revokedFor: "refund" });
+  assert.deepEqual(await startCheckout(deps(closing, gateway), ask("plan")), { ok: false, status: 409, portal: true, error: BLOCKED_WORDS.closing });
+  // A report is still for sale to both; nothing was opened for the plan.
+  assert.equal((await startCheckout(deps(late, gateway), ask("report"))).ok, true);
+  assert.deepEqual(made.sessions.map((x) => x.kind), ["report"]);
+});
+
+test("the checkout page closes more than thirty minutes on, however late in the minute it is asked", async () => {
+  const { gateway, made } = fakeStripe();
+  for (const second of [0, 30, 59.999]) {
+    const now = new Date(Math.floor(T.getTime() / 60_000) * 60_000 + second * 1000);
+    await startCheckout(deps(new MemoryBillingStore(), gateway), { ...ask("report"), now });
+    const left = made.sessions.at(-1)!.expiresAt - now.getTime() / 1000;
+    assert.ok(left > 31 * 60 && left <= CHECKOUT_LIFE_S, `${second}: ${left}`);
+  }
 });

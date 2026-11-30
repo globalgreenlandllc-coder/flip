@@ -10,15 +10,26 @@
  *                                              newer, under a lock on that subscription, so two events handled at the
  *                                              same moment cannot leave the older state (the review of 2026-11-30, B1).
  *   invoice.paid / invoice.payment_failed      the plan asked of Stripe again (a plan stuck "incomplete" heals here),
- *                                              then the paid month moves on, or the failure is noted.
+ *                                              then the month it paid for is recorded as paid (a new month's quota
+ *                                              opens only then: rules.ts periodPaid), or the failure is noted (the
+ *                                              first one of the month: the days of grace count from it).
  *   charge.refunded (in full)                  a report: its unused credit is taken back. A plan: only if the payment
  *   charge.dispute.created                     paid for the month it is in now, that month ends at once and the plan is
  *                                              stopped at Stripe (a task, tried until done). A refund of an older month
- *                                              changes nothing. A dispute also stops the person buying again.
+ *                                              changes nothing. A dispute is also kept as its own
+ *                                              record, which stops the person buying until an admin clears it.
  *
- * A second plan of the same person (two checkouts paid) gives nothing: it is marked as a duplicate and a task cancels
- * it at Stripe and refunds its first payment. A full refund or dispute of a payment whose purchase is not recorded yet
- * is kept as a "reversal" and applied the moment the purchase is.
+ * Two plans of the same person that both give access (two checkouts paid, or an old plan whose retry went through
+ * after a new one was bought): the NEWER one, by when Stripe made it, gives nothing. It is marked as a duplicate and a
+ * task cancels it at Stripe and refunds its own first payment. This is checked on every change that leaves a plan
+ * giving access, whatever order the events come in (the re-check of 2026-11-30). A full refund or dispute of a payment
+ * whose purchase is not recorded yet is kept as a "reversal" and applied the moment the purchase is.
+ *
+ * Locks: a change takes the subscription's lock, then the person's, BEFORE it writes anything about either; every
+ * write of a subscription's row happens under its person's lock. So no two changes ever wait on each other in a
+ * circle.
+ *
+ * What is to be done at Stripe (tasks.ts) is not done here: the route runs the tasks after it has answered.
  *
  * Whose event it is: every checkout RenoFlip starts carries `app: "renoflip"` and the person's account in its
  * metadata (checkout.ts), on the session, on the subscription and on the payment. A Stripe account shared with
@@ -28,9 +39,8 @@
  * Pure with respect to Stripe: the event arrives already verified (the route checks the signature against the raw
  * body), and what needs Stripe itself is handed in. Stripe is asked before the transaction, never inside it.
  */
-import { creditExpiry, isActiveStatus, isEndedStatus, subscriptionActive, type StripeMode } from "./rules";
+import { creditExpiry, isEndedStatus, subscriptionActive, type StripeMode, type Sub } from "./rules";
 import type { BillingStore, BillingTx } from "./store";
-import { runTasks, type TaskGateway } from "./tasks";
 import { REPORT_CREDIT_MONTHS } from "../plans/settings";
 
 export const APP_MARK = "renoflip";
@@ -78,7 +88,7 @@ export interface PaymentContext {
   periodEnd: Date | null;
 }
 
-export interface WebhookDeps extends TaskGateway {
+export interface WebhookDeps {
   /**
    * What Stripe says of this subscription now, as the plain object its events carry. Null: Stripe has no such
    * subscription. Throws when Stripe cannot be asked: the event is then answered 500, and Stripe sends it again.
@@ -91,10 +101,20 @@ export interface WebhookDeps extends TaskGateway {
   now?(): number;
 }
 
+/** The billing month an invoice's (first) line is for. */
+function linePeriod(invoice: Obj | null): { start: Date; end: Date } | null {
+  const period = obj(obj((obj(invoice?.lines)?.data as unknown[] | undefined)?.[0])?.period);
+  const start = seconds(period?.start);
+  const end = seconds(period?.end);
+  return start && end && end.getTime() > start.getTime() ? { start, end } : null;
+}
+
 /** The parts of a subscription this keeps, read from whichever place the API version puts them. */
 function readSubscription(o: Obj) {
   const item = obj((obj(o.items)?.data as unknown[] | undefined)?.[0]);
   const price = obj(item?.price) ?? obj(obj(o.plan));
+  // Its latest invoice, when Stripe was asked with it (stripe.ts subscription): the month it is for, if it is paid.
+  const latest = obj(o.latest_invoice);
   return {
     id: str(o.id),
     customer: idOf(o.customer),
@@ -102,11 +122,38 @@ function readSubscription(o: Obj) {
     periodStart: seconds(o.current_period_start) ?? seconds(item?.current_period_start),
     periodEnd: seconds(o.current_period_end) ?? seconds(item?.current_period_end),
     startedAt: seconds(o.start_date) ?? seconds(o.created),
+    created: seconds(o.created) ?? seconds(o.start_date),
     cancelAtPeriodEnd: o.cancel_at_period_end === true || num(o.cancel_at) !== null,
     priceId: str(price?.id),
     priceCents: num(price?.unit_amount) ?? num(price?.amount),
+    paidPeriod: latest && latest.status === "paid" ? linePeriod(latest) : null,
     metadata: obj(o.metadata) ?? {},
   };
+}
+
+/** Record a month as paid, if it is later than the last one recorded; a payment for the month the plan is in clears its failure. */
+async function recordPaid(tx: BillingTx, held: Sub, period: { start: Date; end: Date }): Promise<void> {
+  const later = !held.paidThrough || period.end.getTime() > held.paidThrough.getTime();
+  const current = period.end.getTime() >= held.periodEnd.getTime() - 60_000;
+  if (!later && !(current && held.paymentFailedAt)) return;
+  await tx.patchSubscription(held.stripeSubscriptionId, { ...(later ? { paidPeriodStart: period.start, paidThrough: period.end } : {}), ...(current ? { paymentFailedAt: null } : {}) });
+}
+
+/** Of two plans, the older: the one Stripe made first (by its id when they were made in the same second). */
+const older = (a: Sub, b: Sub) => a.stripeCreatedAt.getTime() - b.stripeCreatedAt.getTime() || (a.stripeSubscriptionId < b.stripeSubscriptionId ? -1 : 1);
+
+/**
+ * Two or more of the person's plans give access now: all but the oldest are duplicates. Each gives nothing from now
+ * on, and a task cancels it at Stripe and refunds its own first payment. Run after every change of a subscription
+ * that leaves it giving access, under the person's lock (which the caller holds).
+ */
+async function settleDuplicates(tx: BillingTx, mode: StripeMode, userId: string, at: Date): Promise<void> {
+  const giving = (await tx.subscriptionsOf(userId, mode)).filter((x) => subscriptionActive(x, at)).sort(older);
+  for (const extra of giving.slice(1)) {
+    await tx.patchSubscription(extra.stripeSubscriptionId, { duplicateOf: giving[0].stripeSubscriptionId });
+    await tx.addTask({ kind: "cancel_duplicate", userId, mode, stripeSubscriptionId: extra.stripeSubscriptionId, paymentIntent: null, reason: "duplicate" });
+    console.warn("[billing] a second plan of the same person: the newer is cancelled and refunded", { mode });
+  }
 }
 
 const MONTH_MS = 31 * 86_400_000;
@@ -122,19 +169,22 @@ export interface SubscriptionState {
 }
 
 /**
- * Keep what Stripe says of a subscription, if it is newer than what is kept. Under a lock on the subscription (and,
- * for the duplicate check, on the person's plans), so read, compare and write are one step.
+ * Keep what Stripe says of a subscription, if it is newer than what is kept. Under the subscription's lock and then
+ * the person's (taken before anything is written), so read, compare, write and the duplicate check are one step.
  */
 export async function applySubscription(tx: BillingTx, mode: StripeMode, state: SubscriptionState): Promise<"applied" | "ignored"> {
   const o = obj(state.object);
   const s = o && readSubscription(o);
   if (!s?.id || !s.customer || !s.status) return "ignored";
   await tx.lock(`sub:${s.id}`);
-  const held = await tx.subscriptionByStripeId(s.id);
+  const before = await tx.subscriptionByStripeId(s.id);
   // Whose it is: a subscription RenoFlip already holds, one its own checkout made, or one of a customer it knows.
   const marked = s.metadata.app === APP_MARK ? str(s.metadata.userId) : null;
-  const userId = held?.userId ?? marked ?? (await tx.userOfCustomer(s.customer))?.userId ?? null;
+  const userId = before?.userId ?? marked ?? (await tx.userOfCustomer(s.customer))?.userId ?? null;
   if (!userId) return "ignored";
+  await tx.lock(`person:${mode}:${userId}`);
+  // Read again under the person's lock: a duplicate check of another plan may have just marked this one.
+  const held = before && (await tx.subscriptionByStripeId(s.id));
   const at = state.at.getTime();
   if (held) {
     const heldAt = held.eventAt.getTime();
@@ -164,20 +214,13 @@ export async function applySubscription(tx: BillingTx, mode: StripeMode, state: 
     periodStart,
     periodEnd,
     cancelAtPeriodEnd: s.cancelAtPeriodEnd,
+    stripeCreatedAt: s.created ?? held?.stripeCreatedAt ?? s.startedAt ?? state.at,
     eventAt: state.at,
   });
-  // A second plan: this one becomes active while another of the person's already gives the plan (two checkouts paid).
-  // It gives nothing, and is cancelled and refunded at Stripe. The person's plans are held while this is decided.
-  const wasActive = held !== null && isActiveStatus(held.status) && !held.duplicateOf;
-  if (isActiveStatus(status) && !wasActive && !held?.duplicateOf) {
-    await tx.lock(`person:${mode}:${userId}`);
-    const other = (await tx.subscriptionsOf(userId, mode)).find((x) => x.stripeSubscriptionId !== s.id && subscriptionActive(x, state.at));
-    if (other) {
-      await tx.patchSubscription(s.id, { duplicateOf: other.stripeSubscriptionId });
-      await tx.addTask({ kind: "cancel_duplicate", userId, mode, stripeSubscriptionId: s.id, paymentIntent: null, reason: "duplicate" });
-      console.warn("[billing] a second plan of the same person: it will be cancelled and refunded", { mode });
-    }
-  }
+  const now = await tx.subscriptionByStripeId(s.id);
+  // Its latest invoice paid (Stripe was asked with it): that month is paid for.
+  if (now && s.paidPeriod) await recordPaid(tx, now, s.paidPeriod);
+  await settleDuplicates(tx, mode, userId, state.at);
   return "applied";
 }
 
@@ -227,42 +270,50 @@ async function onInvoice(tx: BillingTx, event: StripeEvent, mode: StripeMode, fr
   // What Stripe says of the plan now, first: a plan left "incomplete" by events that crossed heals here.
   if (fresh) await applySubscription(tx, mode, fresh);
   await tx.lock(`sub:${subId}`);
-  const held = await tx.subscriptionByStripeId(subId);
-  if (!held) return "ignored";
+  const first = await tx.subscriptionByStripeId(subId);
+  if (!first) return "ignored";
+  await tx.lock(`person:${mode}:${first.userId}`);
+  const held = (await tx.subscriptionByStripeId(subId)) ?? first;
   const at = new Date(event.created * 1000);
   if (event.type === "invoice.payment_failed") {
-    await tx.patchSubscription(held.stripeSubscriptionId, { lastPaymentFailedAt: at });
+    // The first failure of the month not yet paid: Stripe's later retries do not start the days of grace again.
+    const kept = held.paymentFailedAt && held.paymentFailedAt.getTime() >= held.periodStart.getTime() ? held.paymentFailedAt : null;
+    if (!kept || at.getTime() < kept.getTime()) await tx.patchSubscription(held.stripeSubscriptionId, { paymentFailedAt: at });
     return "applied";
   }
-  // Paid: the month it pays for, from the invoice's own line, moves the period on if it is a later one. (Stripe's own
-  // word on the plan says the same; this holds when it could not be asked.)
-  const period = obj(obj((obj(o.lines)?.data as unknown[] | undefined)?.[0])?.period);
-  const start = seconds(period?.start);
-  const end = seconds(period?.end);
-  const later = start !== null && end !== null && end.getTime() > held.periodEnd.getTime() && !isEndedStatus(held.status);
-  await tx.patchSubscription(held.stripeSubscriptionId, { lastPaymentFailedAt: null, ...(later ? { periodStart: start, periodEnd: end } : {}) });
+  // Paid: the month it pays for, from the invoice's own line, is recorded as paid, and moves the period on if it is a
+  // later one. (Stripe's own word on the plan says the same; this holds when it could not be asked.)
+  const period = linePeriod(o);
+  if (period && period.end.getTime() > held.periodEnd.getTime() && !isEndedStatus(held.status)) await tx.patchSubscription(held.stripeSubscriptionId, { periodStart: period.start, periodEnd: period.end });
+  const moved = (await tx.subscriptionByStripeId(subId)) ?? held;
+  if (period) await recordPaid(tx, moved, period);
+  else if (moved.paymentFailedAt) await tx.patchSubscription(moved.stripeSubscriptionId, { paymentFailedAt: null });
+  // A plan its payment brought back may now be the second one giving access.
+  await settleDuplicates(tx, mode, held.userId, fresh?.at ?? at);
   return "applied";
 }
 
-/** Take back what a refunded or disputed payment bought. */
-async function takeBack(tx: BillingTx, mode: StripeMode, why: "refund" | "dispute", at: Date, paymentIntent: string | null, eventCustomer: string | null, ctx: PaymentContext | null): Promise<"applied" | "ignored"> {
+/** Take back what a refunded or disputed payment bought. A dispute is also kept as its own record (`disputeId`). */
+async function takeBack(tx: BillingTx, mode: StripeMode, why: "refund" | "dispute", at: Date, paymentIntent: string | null, eventCustomer: string | null, ctx: PaymentContext | null, disputeId: string | null): Promise<"applied" | "ignored"> {
+  const disputed = (userId: string, what: "report" | "plan" | "payment") => (why === "dispute" && disputeId ? tx.addDispute({ userId, mode, stripeDisputeId: disputeId, paymentIntent, what, at }) : Promise.resolve());
   const purchase = paymentIntent ? await tx.purchaseByPaymentIntent(paymentIntent) : null;
   if (purchase) {
     await tx.endPurchase(purchase.id, why === "refund" ? "refunded" : "disputed", at);
+    await disputed(purchase.userId, "report");
     return "applied";
   }
   if (ctx?.subscription) {
     await tx.lock(`sub:${ctx.subscription}`);
-    const held = await tx.subscriptionByStripeId(ctx.subscription);
-    if (!held) return "ignored";
+    const first = await tx.subscriptionByStripeId(ctx.subscription);
+    if (!first) return "ignored";
+    await tx.lock(`person:${mode}:${first.userId}`);
+    const held = (await tx.subscriptionByStripeId(ctx.subscription)) ?? first;
     // Only the billing month this payment paid for. A refund of an older month changes nothing now (the review of
-    // 2026-11-30, S6); a dispute of one still stops the person buying again.
+    // 2026-11-30, S6); a dispute of one still stops the person buying again (its own record, which nothing but an
+    // admin clears: a refund of the month after cannot undo it).
     const current = !ctx.periodEnd || ctx.periodEnd.getTime() > at.getTime();
-    if (!current) {
-      if (why !== "dispute") return "ignored";
-      await tx.patchSubscription(held.stripeSubscriptionId, { revokedFor: "dispute" });
-      return "applied";
-    }
+    await disputed(held.userId, "plan");
+    if (!current) return why === "dispute" ? "applied" : "ignored";
     await tx.patchSubscription(held.stripeSubscriptionId, { revokedAt: at, revokedFor: why });
     // Stopped at Stripe so it is not billed again: a task, written with this change and tried until it is done.
     if (!isEndedStatus(held.status)) await tx.addTask({ kind: "cancel_subscription", userId: held.userId, mode, stripeSubscriptionId: held.stripeSubscriptionId, paymentIntent: null, reason: why });
@@ -272,7 +323,9 @@ async function takeBack(tx: BillingTx, mode: StripeMode, why: "refund" | "disput
   // not arrived yet: kept, and applied when it does (onCheckout).
   const customer = ctx?.customer ?? eventCustomer;
   const owner = customer ? await tx.userOfCustomer(customer) : null;
-  if (!paymentIntent || !owner) return "ignored";
+  if (!owner) return "ignored";
+  await disputed(owner.userId, "payment");
+  if (!paymentIntent) return why === "dispute" && disputeId ? "applied" : "ignored";
   await tx.addTask({ kind: "reversal", userId: owner.userId, mode, stripeSubscriptionId: null, paymentIntent, reason: why });
   return "applied";
 }
@@ -284,8 +337,8 @@ const SUBSCRIPTION_EVENTS = new Set(["customer.subscription.created", "customer.
 /**
  * Handle one verified event. Stripe is asked what it needs first (outside any transaction); then everything the event
  * changes is one transaction with the note that it was handled (store.once), so two deliveries at the same moment
- * change things once, and a failure changes nothing. Then the tasks at Stripe are run: this event's, and a few that
- * are waiting.
+ * change things once, and a failure changes nothing. The tasks at Stripe it wrote are run by the caller, after it has
+ * answered (lib/api/billing.ts).
  */
 export async function handleEvent(store: BillingStore, event: StripeEvent, deps: WebhookDeps): Promise<Handled> {
   const mode: StripeMode = event.livemode ? "live" : "test";
@@ -326,16 +379,13 @@ export async function handleEvent(store: BillingStore, event: StripeEvent, deps:
       case "charge.refunded":
         // A part refund is the owner's goodwill, not the end of what was bought: only a refund in full takes it back.
         if (!o || o.refunded !== true) return "ignored";
-        return takeBack(tx, mode, "refund", eventAt, idOf(o.payment_intent), idOf(o.customer), ctx);
+        return takeBack(tx, mode, "refund", eventAt, idOf(o.payment_intent), idOf(o.customer), ctx, null);
       case "charge.dispute.created":
         if (!o) return "ignored";
-        return takeBack(tx, mode, "dispute", eventAt, idOf(o.payment_intent), ctx?.customer ?? null, ctx);
+        return takeBack(tx, mode, "dispute", eventAt, idOf(o.payment_intent), ctx?.customer ?? null, ctx, str(o.id) ?? `dispute:${event.id}`);
       default:
         return "ignored";
     }
   });
-  // What is to be done at Stripe (a plan to stop, a duplicate to cancel and refund) is run now, and so are a few tasks
-  // still waiting from before. A failure is kept on the task and tried again; it never undoes what was recorded.
-  await runTasks(store, deps, { limit: 3, now: () => new Date(clock()) }).catch((err) => console.error("[billing] tasks could not be run", err instanceof Error ? err.name : err));
   return { outcome };
 }

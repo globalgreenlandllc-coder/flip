@@ -1,4 +1,5 @@
 /** The billing API's real surroundings: the session, the database, Stripe. (lib/api/billing.ts has the rules.) */
+import { after } from "next/server";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { isAdminId } from "@/lib/admin/who";
 import type { BillingApiDeps, WebhookRouteDeps } from "@/lib/api/billing";
@@ -39,4 +40,6 @@ export const webhookDeps: WebhookRouteDeps = {
   },
   store: prismaBillingStore,
   gateway: (config) => stripeGateway(config),
+  // Next runs this once the response has been sent (the webhook route's maxDuration still bounds it).
+  after: (work) => after(work),
 };

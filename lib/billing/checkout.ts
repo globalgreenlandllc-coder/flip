@@ -5,13 +5,15 @@
  * checkout page. Nothing is granted here or on the page they come back to: only Stripe's signed event grants
  * (webhook.ts).
  *
- * Refused (the review of 2026-11-30): a person with a disputed payment (S4); the plan to someone who has it, or whose
- * earlier plan payment is still open at Stripe (S3: two open checkouts would make two plans, both billed).
+ * Refused (the review of 2026-11-30 and its re-check): a person with a disputed payment not cleared by an admin (S4);
+ * the plan to someone who has it, or who has another plan still open at Stripe that gives nothing now: past due (even
+ * beyond its days of grace: Stripe's next retry may still bring it back), its first payment open, unpaid, or being
+ * stopped by RenoFlip (S3: two plans, both billed). They are sent to Manage billing, where they can pay or cancel it.
  *
  * Pure with respect to Stripe and the database: both are handed in.
  */
 import type { PlanSettings } from "../plans/settings";
-import { activeSubscription, type StripeMode } from "./rules";
+import { planBlocker, type PlanBlock, type StripeMode } from "./rules";
 import type { BillingStore } from "./store";
 import type { Gateway } from "./stripe";
 
@@ -29,10 +31,22 @@ export interface CheckoutDeps {
   pause?(ms: number): Promise<void>;
 }
 
-/** A checkout page takes payment for half an hour (Stripe's shortest): long enough to pay, too short to pay a day later. */
-export const CHECKOUT_LIFE_S = 31 * 60;
+/**
+ * A checkout page takes payment for a little over half an hour: long enough to pay, too short to pay a day later.
+ * Thirty-two minutes from the start of the minute, so it is never under Stripe's shortest (thirty minutes) however late
+ * in the minute it is asked, or asked again (the re-check of 2026-11-30).
+ */
+export const CHECKOUT_LIFE_S = 32 * 60;
 
 export const DISPUTED_WORDS = "A payment on your account was disputed, so buying is paused for now. Please contact RenoFlip to sort it out.";
+
+/** Why a new plan cannot be started, in the person's words (Plan & billing says the same). */
+export const BLOCKED_WORDS: Record<PlanBlock, string> = {
+  active: "You already have the monthly plan. Manage it under Plan & billing.",
+  past_due: "The last payment for your monthly plan did not go through, and Stripe may still take it. Pay it or cancel that plan under Manage billing, then try again.",
+  unpaid: "A payment for your monthly plan is still open. Finish it or cancel it under Manage billing, then try again.",
+  closing: "Your earlier monthly plan is still open at Stripe while RenoFlip stops it. Cancel it under Manage billing, or try again in a few minutes.",
+};
 
 /** The person's customer at Stripe, made once. */
 export async function customerFor(deps: CheckoutDeps, userId: string, email: string | null, fresh?: string): Promise<string> {
@@ -67,13 +81,10 @@ async function patiently<T>(deps: CheckoutDeps, ask: () => Promise<T>): Promise<
 export async function startCheckout(deps: CheckoutDeps, p: { userId: string; email: string | null; kind: "plan" | "report"; origin: string; settings: PlanSettings; now: Date }): Promise<Started> {
   if (await deps.store.hasDispute(p.userId, deps.mode)) return { ok: false, status: 403, error: DISPUTED_WORDS };
   if (p.kind === "plan") {
-    const subs = await deps.store.subscriptionsOf(p.userId, deps.mode);
-    if (activeSubscription(subs, p.now)) return { ok: false, status: 409, error: "You already have the monthly plan. Manage it under Plan & billing." };
-    // A plan whose first payment is still open (needs the card confirmed), or that Stripe stopped billing: finished or
-    // cancelled first, in the billing portal, so a second checkout cannot make a second plan.
-    if (subs.some((s) => (s.status === "incomplete" || s.status === "unpaid") && !s.duplicateOf)) {
-      return { ok: false, status: 409, portal: true, error: "A payment for your monthly plan is still open. Finish it or cancel it under Manage billing, then try again." };
-    }
+    // Any plan of theirs still open at Stripe: finished, paid or cancelled first (in the billing portal), so a second
+    // checkout cannot make a second plan.
+    const blocker = planBlocker(await deps.store.subscriptionsOf(p.userId, deps.mode), p.now);
+    if (blocker) return { ok: false, status: 409, error: BLOCKED_WORDS[blocker.why], ...(blocker.why === "active" ? {} : { portal: true as const }) };
   }
   const amountCents = p.kind === "plan" ? p.settings.plan.priceCents : p.settings.report.priceCents;
   // The same person pressing Buy twice in the same minute gets the same checkout page (its idempotency key and its

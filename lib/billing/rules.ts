@@ -7,13 +7,23 @@
 
 export type StripeMode = "test" | "live";
 
-/** The mode a secret key works in, read from its own prefix. Null: not a Stripe secret key. */
+/**
+ * The mode a secret key works in, read from its own prefix. Null: not a standard Stripe secret key.
+ *
+ * Restricted keys (rk_) are refused (the re-check of 2026-11-30): the webhook must read and change subscriptions,
+ * invoices, charges and refunds, and a restricted key without one of those permissions would take payments and then
+ * fail every event that needs it, for days, with nothing on Admin → Payments to say why. A check of the reads alone
+ * could not prove the writes either. Admin → Payments says what to use instead (stripe.ts keyProblem).
+ */
 export function keyMode(key: string | undefined | null): StripeMode | null {
   const k = key?.trim() ?? "";
-  if (/^(sk|rk)_live_/.test(k)) return "live";
-  if (/^(sk|rk)_test_/.test(k)) return "test";
+  if (/^sk_live_/.test(k)) return "live";
+  if (/^sk_test_/.test(k)) return "test";
   return null;
 }
+
+/** A restricted key (rk_live_ / rk_test_): refused, and said so. */
+export const isRestrictedKey = (key: string | undefined | null) => /^rk_(live|test)_/.test(key?.trim() ?? "");
 
 /**
  * The statuses of a subscription that give the plan:
@@ -38,8 +48,14 @@ export const isEndedStatus = (status: string) => (ENDED_STATUSES as readonly str
  * record gone stale does not give the plan away for long.
  */
 export const RENEWAL_GRACE_MS = 3 * 86_400_000;
-/** How long after a failed renewal (or, when no failure is on record, after the unpaid month began) a past-due plan still gives what was left of the paid month. */
+/**
+ * How long after the FIRST failed payment of a renewal (or, when no failure is on record, after the unpaid month
+ * began) a past-due plan still gives what was left of the paid month. Stripe's later retries do not start it again.
+ */
 export const PAST_DUE_GRACE_MS = 3 * 86_400_000;
+const DAY_MS = 86_400_000;
+/** A paid period's end and the period's own end are the same second at Stripe; a minute either way is the same period. */
+const SAME_PERIOD_MS = 60_000;
 
 export interface Sub {
   id: string;
@@ -55,16 +71,22 @@ export interface Sub {
   cancelAtPeriodEnd: boolean;
   revokedAt: Date | null;
   revokedFor: string | null;
-  lastPaymentFailedAt: Date | null;
+  /** The first failed payment of the period not yet paid: the days of grace count from it. Cleared when it is paid. */
+  paymentFailedAt: Date | null;
   /** A second plan of the same person: it gives nothing (webhook.ts), and is cancelled and refunded at Stripe. */
   duplicateOf: string | null;
+  /** When Stripe made this subscription: of two plans of one person, the newer is the duplicate. */
+  stripeCreatedAt: Date;
+  /** The last billing month RenoFlip has seen paid (invoice.paid, or the plan's latest invoice when Stripe was asked). */
+  paidPeriodStart: Date | null;
+  paidThrough: Date | null;
   eventAt: Date;
 }
 
 /** Access taken back holds for the period it happened in: a later period, paid for again, is a new one. */
 export const revoked = (s: Pick<Sub, "revokedAt" | "periodStart">) => s.revokedAt !== null && s.revokedAt.getTime() >= s.periodStart.getTime();
 
-type Access = Pick<Sub, "status" | "periodStart" | "periodEnd" | "revokedAt"> & Partial<Pick<Sub, "cancelAtPeriodEnd" | "lastPaymentFailedAt" | "duplicateOf">>;
+type Access = Pick<Sub, "status" | "periodStart" | "periodEnd" | "revokedAt"> & Partial<Pick<Sub, "cancelAtPeriodEnd" | "paymentFailedAt" | "duplicateOf">>;
 
 /**
  * Until when this subscription gives the plan, as far as what is kept says (ms). Past the paid month there are days
@@ -74,7 +96,7 @@ type Access = Pick<Sub, "status" | "periodStart" | "periodEnd" | "revokedAt"> & 
 export function accessEnds(s: Access): number {
   // A few days after the failed payment (or, with no failure on record, after the unpaid month began), wherever the
   // billing month stands: the unpaid month itself gives nothing new (allowance.ts periodOf).
-  if (s.status === "past_due") return (s.lastPaymentFailedAt ?? s.periodStart).getTime() + PAST_DUE_GRACE_MS;
+  if (s.status === "past_due") return (s.paymentFailedAt ?? s.periodStart).getTime() + PAST_DUE_GRACE_MS;
   return s.periodEnd.getTime() + (s.cancelAtPeriodEnd ? 0 : RENEWAL_GRACE_MS);
 }
 
@@ -86,6 +108,43 @@ export function subscriptionActive(s: Access, now: Date): boolean {
 /** The one that counts among a person's subscriptions: an active one, the one whose period ends last. */
 export function activeSubscription<S extends Access>(subs: S[], now: Date): S | null {
   return subs.filter((s) => subscriptionActive(s, now)).sort((a, b) => b.periodEnd.getTime() - a.periodEnd.getTime())[0] ?? null;
+}
+
+/**
+ * Is the billing month the plan is in now paid for? At a renewal Stripe moves the plan to the new month while it is
+ * still "active", and takes the payment about an hour later: until that payment is recorded the new month gives
+ * nothing new (the re-check of 2026-11-30), and the person keeps what was left of the month before (allowance.ts).
+ * Paid: an invoice.paid for this month was recorded, or the plan's latest invoice for it was paid when Stripe was
+ * asked; or this is the plan's first month (Stripe makes a plan "active" only once its first payment went through);
+ * or a trial (given by hand in Stripe: nothing is to be paid).
+ */
+export function periodPaid(s: Pick<Sub, "status" | "periodStart" | "periodEnd" | "stripeCreatedAt" | "paidThrough">): boolean {
+  if (s.status === "trialing") return true;
+  if (s.paidThrough && s.paidThrough.getTime() >= s.periodEnd.getTime() - SAME_PERIOD_MS) return true;
+  return s.periodStart.getTime() - s.stripeCreatedAt.getTime() < DAY_MS;
+}
+
+/**
+ * What stands in the way of starting a (new) monthly plan: the person's own plan at Stripe that is not over and not a
+ * duplicate. A second checkout while one of these is open could make a second plan, both billed (the review of
+ * 2026-11-30, S3, and its re-check: a plan past due beyond its days of grace gives nothing, but Stripe's next retry
+ * may still bring it back). The way out is the billing portal (pay it, or cancel it), or waiting while RenoFlip
+ * stops one that was refunded.
+ *   active    it gives the plan now;
+ *   past_due  its renewal failed, and Stripe is still retrying it;
+ *   unpaid    its first payment is still open ("incomplete"), or Stripe stopped retrying ("unpaid");
+ *   closing   anything else still open at Stripe: a plan refunded or disputed that is being stopped there, one past
+ *             the end of a cancelled month whose last word has not come, a paused one.
+ */
+export type PlanBlock = "active" | "past_due" | "unpaid" | "closing";
+
+export function planBlocker<S extends Access & Pick<Sub, "stripeSubscriptionId">>(subs: S[], now: Date): { sub: S; why: PlanBlock } | null {
+  const open = subs.filter((s) => !s.duplicateOf && !isEndedStatus(s.status));
+  const giving = open.find((s) => subscriptionActive(s, now));
+  if (giving) return { sub: giving, why: "active" };
+  const first = open.find((s) => s.status === "past_due") ?? open.find((s) => s.status === "incomplete" || s.status === "unpaid") ?? open[0];
+  if (!first) return null;
+  return { sub: first, why: first.status === "past_due" ? "past_due" : first.status === "incomplete" || first.status === "unpaid" ? "unpaid" : "closing" };
 }
 
 /**
@@ -143,12 +202,15 @@ export function siteOrigins(env: Record<string, string | undefined> = process.en
 }
 
 /**
- * The address Stripe is to send its events to: on the site's main origin (FLIP_SITE_ORIGIN first). It must be the
- * exact address people's browsers end up on, because Stripe does not follow a redirect.
+ * The address Stripe is to send its events to: on FLIP_SITE_ORIGIN, and on nothing else (the re-check of 2026-11-30).
+ * It must be the exact address people's browsers end up on, because Stripe does not follow a redirect; without the
+ * setting the best guess would be Vercel's production name, which Vercel picks as the shortest custom domain (the bare
+ * renoflip.app, which redirects). Null until FLIP_SITE_ORIGIN is set: Admin → Payments then says to set it first.
  */
 export function webhookAddress(env: Record<string, string | undefined> = process.env): string | null {
-  const main = siteOrigins(env)[0];
-  return main ? `${main}/api/billing/stripe-webhook` : null;
+  const site = originOf(env.FLIP_SITE_ORIGIN);
+  if (!site || !(site.startsWith("https://") || LOOPBACK.has(new URL(site).hostname))) return null;
+  return `${site}/api/billing/stripe-webhook`;
 }
 
 /**

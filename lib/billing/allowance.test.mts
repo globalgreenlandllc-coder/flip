@@ -13,7 +13,11 @@ const T = new Date("2026-12-10T12:00:00Z");
 const settings = resolveSettings({}, {});
 const open = buying({ mode: "live", selling: true, admin: false });
 const closed = buying({ mode: null, selling: false, admin: false });
-const sub = (over: Partial<Sub> = {}): Sub => ({ id: "row1", userId: "ann", mode: "live", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: "price_1", priceCents: 3900, periodStart: new Date(T.getTime() - 5 * DAY), periodEnd: new Date(T.getTime() + 25 * DAY), cancelAtPeriodEnd: false, revokedAt: null, revokedFor: null, lastPaymentFailedAt: null, duplicateOf: null, eventAt: T, ...over });
+/** A plan in its first month (made when that month began) unless the test says otherwise. */
+const sub = (over: Partial<Sub> = {}): Sub => {
+  const periodStart = over.periodStart ?? new Date(T.getTime() - 5 * DAY);
+  return { id: "row1", userId: "ann", mode: "live", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", stripePriceId: "price_1", priceCents: 3900, periodStart, periodEnd: new Date(T.getTime() + 25 * DAY), cancelAtPeriodEnd: false, revokedAt: null, revokedFor: null, paymentFailedAt: null, duplicateOf: null, stripeCreatedAt: periodStart, paidPeriodStart: null, paidThrough: null, eventAt: T, ...over };
+};
 
 function stores() {
   const usage = new MemoryUsageStore();
@@ -49,9 +53,10 @@ test("a subscriber: the plan's numbers over their own billing month, and only a 
   assert.deepEqual([more.usage.monthlyAnalyses, more.pictures.monthlyPictures], [30, 60]);
   // A plan that gives no access (cancelled, unpaid, refunded for this period) is the free plan.
   for (const over of [{ status: "canceled" }, { status: "unpaid" }, { revokedAt: new Date(T.getTime() - DAY) }]) assert.equal(personPlan({ settings, subs: [sub(over)], admin: false, now: T, buying: open, env: {} }).plan, "free");
-  // Past the paid month with no word of the renewal yet: the next month is counted, not the old one again.
+  // Past the paid month with no word of the renewal yet: the same month goes on being counted, through its days of
+  // grace. A new month opens only once it is paid for (the re-check of 2026-11-30).
   const late = sub({ periodStart: new Date(T.getTime() - 31 * DAY), periodEnd: new Date(T.getTime() - DAY) });
-  assert.deepEqual(periodOf(late, T), { start: late.periodEnd, end: new Date(late.periodEnd.getTime() + 30 * DAY) });
+  assert.deepEqual(periodOf(late, T), { start: late.periodStart, end: new Date(late.periodEnd.getTime() + 3 * DAY), unpaid: false });
 });
 
 test("an admin never has less than the admin's own month, whatever they bought", () => {
@@ -194,7 +199,7 @@ test("S2: past due, no fresh month: what was left of the paid month, the refusal
   const { usage, store } = stores();
   const failedAt = new Date(T.getTime() - DAY);
   // Stripe moved the month on (the unpaid one began two days ago); the paid one before it had 12 runs.
-  const s = sub({ status: "past_due", periodStart: new Date(T.getTime() - 2 * DAY), periodEnd: new Date(T.getTime() + 28 * DAY), lastPaymentFailedAt: failedAt });
+  const s = sub({ status: "past_due", periodStart: new Date(T.getTime() - 2 * DAY), periodEnd: new Date(T.getTime() + 28 * DAY), paymentFailedAt: failedAt, stripeCreatedAt: new Date(T.getTime() - 32 * DAY) });
   for (let i = 0; i < 12; i++) usage.runs.push({ id: `paid_month_${i}`, userId: "ann", kind: "analyze", source: null, at: new Date(T.getTime() - (10 + i) * DAY / 2), outcome: { status: "ok" } });
   const p = personPlan({ settings, subs: [s], admin: false, now: T, buying: open, env: {} });
   assert.deepEqual([p.plan, p.usage.monthlyAnalyses, p.usage.pastDue], ["plan", 20, true]);

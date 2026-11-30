@@ -1,16 +1,17 @@
-import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { AdminSwitch } from "@/components/admin/admin-switch";
-import { CheckButton, SellingSwitch } from "@/components/admin/payments-controls";
+import { CheckButton, ClearDisputeButton, SellingSwitch } from "@/components/admin/payments-controls";
 import { adminUser } from "@/lib/admin/me";
 import { billingFigures, prismaBillingStore } from "@/lib/billing/prisma-store";
 import { webhookAddress } from "@/lib/billing/rules";
 import { squareConfig } from "@/lib/billing/square";
-import { keyLooksWrong, stripeConfig } from "@/lib/billing/stripe";
+import { keyProblem, stripeConfig } from "@/lib/billing/stripe";
+import type { Task } from "@/lib/billing/store";
+import { MAX_ATTEMPTS } from "@/lib/billing/tasks";
 import { HANDLED_EVENTS } from "@/lib/billing/webhook";
 import { effectWords } from "@/lib/plans/settings";
 import { planSettings } from "@/lib/plans/store";
-import { checkSquareAction, checkStripeAction, retryTasksAction, setSellingAction } from "./actions";
+import { checkSquareAction, checkStripeAction, clearDisputeAction, retryTasksAction, setSellingAction } from "./actions";
 
 export const metadata = { title: "Admin · Payments" };
 export const dynamic = "force-dynamic";
@@ -24,6 +25,18 @@ function Row({ label, value, tone = "plain", name }: { label: string; value: str
     </div>
   );
 }
+
+const taskWords = (t: Task) => (t.kind === "cancel_duplicate" ? "Cancel a second plan, then refund its first payment" : "Stop a refunded or disputed plan");
+const disputeWords = { report: "a report", plan: "the monthly plan", payment: "a payment not recorded yet" } as const;
+
+/** "in 5 minutes", "in 2 hours", "now": when something comes. */
+const until = (at: Date, now: Date) => {
+  const minutes = Math.round((at.getTime() - now.getTime()) / 60_000);
+  if (minutes < 1) return "with the next event";
+  if (minutes < 60) return `in ${minutes} minute${minutes === 1 ? "" : "s"}, with the next event after that`;
+  const hours = Math.round(minutes / 60);
+  return `in ${hours} hour${hours === 1 ? "" : "s"}, with the next event after that`;
+};
 
 const ago = (at: Date, now: Date) => {
   const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
@@ -42,8 +55,9 @@ const ago = (at: Date, now: Date) => {
 export default async function PaymentsAdminPage() {
   if (!(await adminUser())) notFound();
   const now = new Date();
-  const [settings, h] = await Promise.all([planSettings({ fresh: true }), headers()]);
+  const settings = await planSettings({ fresh: true });
   const stripe = stripeConfig();
+  const badKey = keyProblem();
   const attention = stripe ? await prismaBillingStore.attention(stripe.mode, now).catch(() => null) : null;
   const square = squareConfig();
   const figures = stripe
@@ -52,10 +66,10 @@ export default async function PaymentsAdminPage() {
         return null;
       })
     : null;
-  // Where Stripe is to send its events: the site's own main address, FLIP_SITE_ORIGIN first (never taken from the
-  // request when the site knows its own). Stripe does not follow a redirect, so it must be the address people end on.
-  const host = h.get("host");
-  const webhook = webhookAddress() ?? `${host?.startsWith("localhost") || host?.startsWith("127.0.0.1") ? "http" : "https"}://${host ?? "your-site"}/api/billing/stripe-webhook`;
+  // Where Stripe is to send its events: on FLIP_SITE_ORIGIN only, and shown only once it is set (the re-check of
+  // 2026-11-30). Stripe does not follow a redirect, so it must be the address people end on; any guess without the
+  // setting (Vercel's production name, the request's own host) may be the bare domain that redirects.
+  const webhook = webhookAddress();
   const siteSet = Boolean(process.env.FLIP_SITE_ORIGIN?.trim());
   const who = !stripe
     ? "Nothing can be bought: no Stripe key is connected."
@@ -86,24 +100,44 @@ export default async function PaymentsAdminPage() {
         <SellingSwitch on={settings.selling} set={setSellingAction} turnOn={`${effectWords("selling", false, true)} Before you do, with a live key: the Terms, Privacy and refund pages must exist, and the landing page must still say the resale estimate has not been measured against completed flips.`} turnOff={effectWords("selling", true, false)} />
       </section>
 
-      {attention && (attention.disputed.length > 0 || attention.duplicates.length > 0 || attention.failing.length > 0 || attention.strayReversals.length > 0) && (
+      {attention && (attention.disputed.length > 0 || attention.cleared.length > 0 || attention.duplicates.length > 0 || attention.failing.length > 0 || attention.gaveUp.length > 0 || attention.otherMode.length > 0 || attention.strayReversals.length > 0) && (
         <section className="card flex flex-col gap-4 border-thin-line p-5 sm:p-7" data-attention>
           <h2 className="text-[17px] font-bold tracking-tight text-ink-900">Needs your attention</h2>
           {attention.disputed.length > 0 && (
             <div data-attention-disputed>
-              <p className="text-sm font-semibold text-ink-900">Disputed payments: buying is paused for these people</p>
-              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
-                {attention.disputed.map((d, i) => (
-                  <li key={i}>
-                    {d.userId}: {d.what}, {d.at.toISOString().slice(0, 10)}
+              <p className="text-sm font-semibold text-ink-900">Disputed payments: buying is paused for these people until you clear it</p>
+              <p className="mt-0.5 text-xs text-ink-500">Settle it with the person and their bank first. Clearing lets them buy again; the dispute stays on record.</p>
+              <ul className="mt-2 flex flex-col gap-2 text-sm text-ink-700">
+                {[...new Set(attention.disputed.map((d) => d.userId))].map((userId) => (
+                  <li key={userId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1" data-dispute-person={userId}>
+                    <span>
+                      {userId}:{" "}
+                      {attention.disputed
+                        .filter((d) => d.userId === userId)
+                        .map((d) => `${disputeWords[d.what]}, ${d.at.toISOString().slice(0, 10)}`)
+                        .join("; ")}
+                    </span>
+                    <ClearDisputeButton userId={userId} clear={clearDisputeAction} />
                   </li>
                 ))}
               </ul>
             </div>
           )}
+          {attention.cleared.length > 0 && (
+            <details className="text-sm text-ink-700" data-attention-cleared>
+              <summary className="cursor-pointer font-semibold text-ink-900">Disputes cleared ({attention.cleared.length})</summary>
+              <ul className="mt-1 list-disc pl-5">
+                {attention.cleared.map((d) => (
+                  <li key={d.id}>
+                    {d.userId}: {disputeWords[d.what]}, {d.at.toISOString().slice(0, 10)} · cleared {d.clearedAt?.toISOString().slice(0, 10)} by {d.clearedBy ?? "an admin"}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {attention.duplicates.length > 0 && (
             <div data-attention-duplicates>
-              <p className="text-sm font-semibold text-ink-900">A second plan of the same person (two checkouts paid): cancelled and its first payment refunded</p>
+              <p className="text-sm font-semibold text-ink-900">A second plan of the same person (the newer of two): cancelled and its first payment refunded</p>
               <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
                 {attention.duplicates.map((d) => (
                   <li key={d.stripeSubscriptionId}>
@@ -113,13 +147,38 @@ export default async function PaymentsAdminPage() {
               </ul>
             </div>
           )}
+          {attention.gaveUp.length > 0 && (
+            <div data-attention-gave-up>
+              <p className="text-sm font-semibold text-bad">Given up on after {MAX_ATTEMPTS} tries: do these by hand in Stripe, or press Try again now once the reason is fixed</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
+                {attention.gaveUp.map((t) => (
+                  <li key={t.id}>
+                    {t.mode === "live" ? "LIVE" : "TEST"} · {taskWords(t)} {t.stripeSubscriptionId} · {t.attempts} tries · {t.lastError ?? "no reason given"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {attention.failing.length > 0 && (
             <div data-attention-failing>
-              <p className="text-sm font-semibold text-ink-900">Things to do at Stripe that failed (they are tried again on every event and every visit of the person)</p>
+              <p className="text-sm font-semibold text-ink-900">Things to do at Stripe that failed: tried again after Stripe&apos;s next events, waiting longer each time ({MAX_ATTEMPTS} tries at most)</p>
               <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
                 {attention.failing.map((t) => (
                   <li key={t.id}>
-                    {t.kind === "cancel_duplicate" ? "Cancel and refund a second plan" : "Stop a refunded or disputed plan"} {t.stripeSubscriptionId} · {t.attempts} tries · {t.lastError ?? "no reason given"}
+                    {taskWords(t)} {t.stripeSubscriptionId} · {t.attempts} tries · {t.lastError ?? "no reason given"}
+                    {t.nextTryAt ? ` · next try ${until(t.nextTryAt, now)}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {attention.otherMode.length > 0 && (
+            <div data-attention-other-mode>
+              <p className="text-sm font-semibold text-ink-900">Waiting for a {stripe?.mode === "live" ? "TEST" : "LIVE"} key: written while that key was connected, they can be done only with it (they never hold up this key&apos;s)</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-700">
+                {attention.otherMode.map((t) => (
+                  <li key={t.id}>
+                    {taskWords(t)} {t.stripeSubscriptionId} · {t.attempts} tries{t.lastError ? ` · ${t.lastError}` : ""}
                   </li>
                 ))}
               </ul>
@@ -137,6 +196,7 @@ export default async function PaymentsAdminPage() {
               </ul>
             </div>
           )}
+          {/* Always here while the box is: its own answer must outlive the list it empties. */}
           <CheckButton name="tasks" check={retryTasksAction} label="Try again now" />
         </section>
       )}
@@ -160,7 +220,7 @@ export default async function PaymentsAdminPage() {
             </p>
           )}
           <dl className="divide-y divide-ink-100">
-            <Row name="key" label="Secret key (STRIPE_SECRET_KEY)" value={stripe ? `Set, a ${stripe.mode} key` : keyLooksWrong() ? "Set, but it is not a Stripe secret key (it starts with sk_test_ or sk_live_)" : "Not set"} tone={stripe ? "good" : keyLooksWrong() ? "bad" : "plain"} />
+            <Row name="key" label="Secret key (STRIPE_SECRET_KEY)" value={stripe ? `Set, a ${stripe.mode} key` : (badKey ?? "Not set")} tone={stripe ? "good" : badKey ? "bad" : "plain"} />
             <Row name="webhook" label="Webhook signing secret (STRIPE_WEBHOOK_SECRET)" value={stripe?.webhookSecret ? "Set" : "Not set"} tone={stripe?.webhookSecret ? "good" : stripe ? "bad" : "plain"} />
             <Row name="last-event" label="Last event from Stripe" value={!stripe ? "—" : figures === null ? "Could not be read" : figures.lastEvent ? `${figures.lastEvent.type}, ${ago(figures.lastEvent.at, now)} (${figures.lastEvent.outcome})` : "None yet"} tone={stripe && figures && !figures.lastEvent ? "thin" : "plain"} />
             <Row name="subscribers" label="On the monthly plan now" value={figures ? String(figures.subscribers) : "—"} />
@@ -174,10 +234,20 @@ export default async function PaymentsAdminPage() {
                 In Vercel, project → Settings → Environment Variables, add <code>FLIP_SITE_ORIGIN</code> with the value <code>https://www.renoflip.app</code> (the address people use), Production only.{siteSet ? " (It is set.)" : " (Not set yet.)"}
               </li>
               <li>Sign in at dashboard.stripe.com. Use an account for RenoFlip alone, or make a new one under your login (the account menu, top left, then New account): a Stripe account shared with another product sends that product&apos;s events here too (they are ignored, but it is cleaner apart).</li>
-              <li>Switch the dashboard to <b>Test mode</b> (a sandbox). Open Developers → API keys and copy the <b>Secret key</b> (it starts with sk_test_).</li>
+              <li>Switch the dashboard to <b>Test mode</b> (a sandbox). Open Developers → API keys and copy the standard <b>Secret key</b> (it starts with sk_test_). A restricted key (rk_) is not accepted.</li>
               <li>In Vercel, open the project → Settings → Environment Variables → Add: name <code>STRIPE_SECRET_KEY</code>, the key as its value, for <b>Production</b> only.</li>
               <li>
-                Back in Stripe: Developers → Webhooks → Add endpoint. The endpoint URL is <code className="break-all" data-webhook-url>{webhook}</code>. It must be exactly this address: it must not redirect (Stripe does not follow a redirect, so renoflip.app without www would not do). Tick these events:
+                Back in Stripe: Developers → Webhooks → Add endpoint.{" "}
+                {webhook ? (
+                  <>
+                    The endpoint URL is <code className="break-all" data-webhook-url>{webhook}</code>. It must be exactly this address: it must not redirect (Stripe does not follow a redirect, so renoflip.app without www would not do).
+                  </>
+                ) : (
+                  <b className="text-bad" data-webhook-url-missing>
+                    The endpoint URL is shown here once FLIP_SITE_ORIGIN is set (step 1) and the site redeployed: it must be the exact address people end on, and any guess without it may be one that redirects.
+                  </b>
+                )}{" "}
+                Tick these events:
                 <span className="mt-1 block break-words font-mono text-xs" data-webhook-events>{HANDLED_EVENTS.join(", ")}</span>
               </li>
               <li>Open the endpoint you just made and reveal its <b>Signing secret</b> (it starts with whsec_). In Vercel add <code>STRIPE_WEBHOOK_SECRET</code> with that value, Production only.</li>

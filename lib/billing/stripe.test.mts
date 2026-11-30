@@ -1,13 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkSquare, squareConfig } from "./square.ts";
-import { Stripe, keyLooksWrong, stripeConfig, stripeProblem, withoutKeys } from "./stripe.ts";
+import { Stripe, keyLooksWrong, keyProblem, stripeConfig, stripeProblem, withoutKeys } from "./stripe.ts";
 
 test("Stripe's settings: the mode from the key, the webhook secret, and nothing for a key that is not one", () => {
   assert.equal(stripeConfig({}), null);
   assert.equal(stripeConfig({ STRIPE_SECRET_KEY: "pk_test_abc" }), null);
   assert.equal(keyLooksWrong({ STRIPE_SECRET_KEY: "pk_test_abc" }), true);
   assert.equal(keyLooksWrong({}), false);
+  // A restricted key is refused (the re-check of 2026-11-30), and Admin → Payments says what to use instead.
+  assert.equal(stripeConfig({ STRIPE_SECRET_KEY: "rk_live_abc" }), null);
+  assert.match(keyProblem({ STRIPE_SECRET_KEY: "rk_live_abc" }) ?? "", /^Set, but it is a restricted key \(rk_\)\. RenoFlip needs the standard secret key/);
+  assert.match(keyProblem({ STRIPE_SECRET_KEY: "pk_live_abc" }) ?? "", /not a Stripe secret key/);
+  assert.equal(keyProblem({ STRIPE_SECRET_KEY: "sk_live_abc" }), null);
   assert.deepEqual(stripeConfig({ STRIPE_SECRET_KEY: " sk_test_abc ", STRIPE_WEBHOOK_SECRET: " whsec_x " }), { key: "sk_test_abc", mode: "test", webhookSecret: "whsec_x", standIn: null, baseIgnored: false });
   assert.equal(stripeConfig({ STRIPE_SECRET_KEY: "sk_live_abc" })?.mode, "live");
   assert.equal(stripeConfig({ STRIPE_SECRET_KEY: "sk_live_abc" })?.webhookSecret, null);
