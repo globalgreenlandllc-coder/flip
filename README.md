@@ -81,20 +81,26 @@ Top to bottom:
 1. One line of what RenoFlip is. A site without sold prices connected says "check", not "find".
 2. For someone with a saved deal, that deal first: "Continue where you left off" (`components/app/mini-deal.tsx`),
    with three of the deal line's numbers (for sale at, offer up to, you make about), where it stands in words, and
-   its DEMO or UNTESTED mark. They are the analysis' numbers, as the Deal table keeps them.
+   its DEMO or UNTESTED mark. They are the analysis' numbers, as the Deal table keeps them. No banners: where a demo
+   deal is shown, one small line says what DEMO means; the marks stay on each figure.
 3. "Start here": the two ways in, side by side (`components/app/home-start.tsx`). ZIP codes open Find deals with them
    filled in (`?zips=`), and nothing is searched until its own button is pressed. A listing link opens Check a house
    and starts the analysis, once: that press is the run (`lib/finder/hand-off.ts`), and the button says so.
 4. The four steps a deal goes through (`lib/usage/progress.ts` `pathSteps`): find or bring a house, read the deal
    line, tune the plan (and see it renovated, where AI pictures are set up), save and compare. Each is marked from
-   rows the app already keeps (`lib/usage/progress-store.ts`): a deal-finder search that reached the sold-price
-   service, a finished analysis or Quick numbers run, a deal that holds a scenario or a picture made, a saved deal.
+   rows the app already keeps (`lib/usage/progress-store.ts`): a search of theirs in Find deals that was answered
+   (noted per person when it is, `noteSearched`, whether the answer came from the provider or from what was kept;
+   never for an estimate or a search where no zip code could be read), a finished analysis or Quick numbers run, a
+   deal that holds a scenario or a picture made, a saved deal.
    The first step not done is the next one. Someone who has done all four gets them as one short row.
 5. Their other deals, best first, up to three (`bestDeals`): real sold prices before demo, on target before thin
    before a loss, then by profit. A demo's made-up profit never outranks a deal on real sold prices.
 6. Their month in plain words with a bar (`monthWords`): the numbers the limits enforce, an admin's own included.
-7. "Needs a look", only when there is something: a saved deal with a verdict of CHECK FIRST, or one whose scenario
-   changed the work and has not had its resale confirmed.
+7. "To check", a plain list, only when there is something: a saved deal with a verdict of CHECK FIRST, one whose own
+   scenario comes to CHECK FIRST, or one whose scenario changed the work and has not had its resale confirmed.
+
+The scenarios are read in one bounded question (`scenarioFacts`): the latest 40 deals, three small values picked out
+of each payload by the database (a payload can be about 900,000 characters; none of it is read into the app).
 
 Opening Home runs nothing: no analysis, no lookup, no call to the app's API. What could not be read is said as
 that, never as a zero. The sidebar follows the same order (`components/app/nav.tsx`): Home, Find deals, Check a
@@ -107,18 +113,31 @@ Both admin maps (`components/admin/traffic-map.tsx`, `visit-map.tsx`) share `com
 - **They stay where they are put.** The Traffic map fits to its pins when it opens and when the time or the filter
   changes, and follows new visitors only until the owner drags or zooms it. After that a refresh adds and removes
   pins and never moves the map; "Show everyone" fits it again, and the line over the map says how many visitors are
-  outside the view. Choosing a person in the list takes the map to their pin; choosing a pin marks the person in the
-  list and moves nothing.
+  outside the view. Choosing a person in the list takes the map to their pin (after an eased zoom, if one is under
+  way). Pressing a pin marks the person in the list; the little Leaflet moves the map to show the pin's card is not
+  taken for the owner's move, and while a card is open the map is not fitted again under it (the line says so).
+- **The background by value.** A map is made again only when its background's address or credit changes, not when
+  the page is rendered again with an equal object; a map that is made again gets its pins. (With a background on, as
+  in production, the Statistics map once came back empty after a range link: `walk-maps` checks it with the tiles
+  answered by the walk itself.)
+- **Every string from the data is text.** Names, places and sources reach a tooltip or a card through an element
+  builder, never as a string, which Leaflet would make markup of.
 - **A refresh touches only what changed.** A pin that arrives eases in; the others, an open popup and a tooltip are
   left as they are.
 - **The wheel zooms only with ⌘ or Ctrl held** (a trackpad pinch arrives that way by itself); without it the page
-  scrolls and the map says how to zoom. On a phone one finger scrolls the page and two move the map.
-- **Smooth zooming is on.** It was off since PR #9 because leaving the page while a zoom was easing threw; `removeMap`
-  marks the zoom as finished before the map is removed, and a drag has no glide.
-- **A city's visitors are laid out by the map**: up to six in a ring around the city's middle, seven or more behind
-  one badge with their number, which opens when pressed (`lib/admin/map-spread.ts`).
+  scrolls and the map says how to zoom. On a phone one finger scrolls the page and two move the map. In full screen
+  there is no page under the map: the wheel and one finger move it, Tab stays inside, Escape leaves.
+- **Smooth zooming is on, except under reduced motion.** It was off since PR #9 because leaving the page while a zoom
+  was easing threw. `removeMap` marks an eased zoom as finished, clears the wheel's own timer and cancels a pinch in
+  flight before the map is removed, and a drag has no glide. Leaving either map up to 260 ms after a +, a double
+  click or a Ctrl-wheel zoom was tried in a test harness and by `walk-maps` with no error; that is what is proven.
+- **Pins that stand on one spot are laid out by the map**, grouped by where they stand (not by the place's name):
+  up to six in a ring, seven or more behind one badge with their number, which opens when pressed
+  (`lib/admin/map-spread.ts`).
+- **Visitors who left are given back** to the map's layer group, so it holds no more after 150 came and went.
 - A pin says who it is when pointed at or reached with the keyboard: a name only for someone signed in (the names
-  come from the list the page already has), the stage, the city, and whether they are on the site now.
+  come from the list the page already has), the stage, the city, and whether they are on the site now. The pins are
+  one tab stop; the arrow keys, Home and End go from pin to pin, and one out of view is brought into it.
 
 The Find deals map (`components/finder/deal-map.tsx`) is not on these rules yet: it still fits to the homes whenever
 they change, so "Check the hot ones" takes back a map that was dragged.
@@ -722,8 +741,12 @@ belongs to the link it was made with. When the form moves on to another house
 (another link, or a pasted page with another address, or failing an address
 another price, bedroom count or size), the reading goes, the photo links it
 filled in go with it, and so does the asking price, typed or not. Photos the
-person added themselves stay, the form says so, and a pasted link does not
-start by itself while they or a typed price are in the form. The API refuses
+person added themselves stay, the form says so when a link is pasted beside
+them. A pasted link starts nothing (2026-11-30): it fills the form, the
+extension reads its page through the person's own browser at once where it is
+installed, and the Analyze button starts every run. Only a press elsewhere
+that is itself the run starts one by itself: Home's "Analyze this house" and
+the deal finder's "Full analysis", once each (`lib/finder/hand-off.ts`). The API refuses
 a `listing` whose own link is a different page from `listingUrl`, and one
 whose address is a different house from what the server read at the link.
 When the site turns the server away the reply says `blocked: true`, also when
