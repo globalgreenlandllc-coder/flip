@@ -1,4 +1,5 @@
 import type { Heat } from "@/lib/engine/screen";
+import type { Standing } from "@/lib/engine/deal-line";
 
 /** A home for sale as the map and the list show it. */
 export interface MapHome {
@@ -13,6 +14,8 @@ export interface MapHome {
   listingType: string | null;
   heat: Heat;
   profit: number | null;
+  /** Where it stands at the asking price, by the one rule (lib/engine/deal-line.ts screenStanding). Null: not valued. */
+  standing: Standing | null;
   maxOffer: number | null;
   /** What similar homes sold for around it, how sure, and from how many sales. */
   value: { point: number; confidence: string; sales: number } | null;

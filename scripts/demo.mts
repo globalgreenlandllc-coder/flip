@@ -1,7 +1,7 @@
 /**
  * End-to-end demo on synthetic data:  npm run demo [askingPrice]
  */
-import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, fmt } from "../lib/engine/index.ts";
+import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, fmt, wholeOffer } from "../lib/engine/index.ts";
 import { generateMarketData } from "../lib/engine/synthetic.ts";
 
 const askingPrice = Number(process.argv[2] ?? 749_000);
@@ -50,7 +50,7 @@ line(`  Financing     $${fmt(deal.financingCost)}`);
 line(`  Closing       $${fmt(deal.closingBuy + deal.closingSell)}`);
 line(`  All-in        $${fmt(deal.totalCost)}`);
 line(`  Profit        $${fmt(deal.profit)}   ROI on cash ${Number.isNaN(deal.roi) ? "n/a" : (deal.roi * 100).toFixed(0) + "%"}`);
-line(`  Max offer     $${fmt(deal.maxAllowableOffer)} at $${fmt(DEFAULT_DEAL_TERMS.targetProfit)} target`);
+line(`  Max offer     $${fmt(wholeOffer(deal.maxAllowableOffer))} at $${fmt(DEFAULT_DEAL_TERMS.targetProfit)} target`);
 line();
 line(`SENSITIVITY (profit)`);
 line(`               rehab +0%     +10%      +20%`);

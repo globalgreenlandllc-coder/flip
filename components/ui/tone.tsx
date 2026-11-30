@@ -36,5 +36,5 @@ export function ToneChip({ tone, words, title, standing, onDark = false, classNa
  * "Loss"), for the places with no room for the sentence: a card, a tile, a table's row. The full words are its title.
  */
 export function StandingChip({ standing, onDark = false, className = "" }: { standing: Standing; onDark?: boolean; className?: string }) {
-  return <ToneChip tone={toneOf(standing)} words={TONE_SHORT[standing]} title={toneWords(standing, false)} standing={standing} onDark={onDark} className={className} />;
+  return <ToneChip tone={toneOf(standing)} words={TONE_SHORT[standing]} title={toneWords(standing, false)} standing={standing} onDark={onDark} className={`whitespace-nowrap ${className}`} />;
 }

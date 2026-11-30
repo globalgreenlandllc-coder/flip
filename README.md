@@ -441,7 +441,15 @@ profit* without, and *can't value* when its listing gives no living area,
 no home of similar size sold within a mile of it, or the homes that did all
 differ from it too much (each said as that). A home's own last sale is not
 one of its comps. Hot homes are bigger, orange pins on the map; every pin
-says what similar homes sold for, from how many sales and how sure. Nothing
+says what similar homes sold for, from how many sales and how sure. The
+profit's colour and words in the list, on a phone's cards and in a pin's
+popup are the full analysis's own rule (`lib/engine/deal-line.ts`
+screenStanding, see "What a colour means" under Deal Studio), on the figures
+the first look worked out, the downside among them: a hot home that loses
+with the value 10% lower and the repair 20% higher is amber, "Thin
+downside", never green for its heat alone, so it is not green here and amber
+in its full analysis for that. "Most to pay" is the offer in whole dollars,
+rounded down, as everywhere. Nothing
 here is a verdict: the page opens with "A first look, not a verdict", the
 API answers `untested: true` and no GO, and a home that needs more than the
 repair chosen looks better here than it is. The first look does not list
@@ -763,9 +771,12 @@ The colour is never the only thing that says it: the line says the words, and ev
 (the approach cards, the comps tab's profit tile, the full deal math, the bar at the bottom, a room view, a deal's
 card) carries the short form with its icon. The price is "at the offer", "under" or "above" it by the same comparison,
 so the gap and the colour cannot disagree (a price 60 cents over the offer shows a profit a dollar short, and is
-amber). The offer itself is shown in whole dollars, rounded down (`wholeOffer`), on the line, in the lab, on the
-approach cards and on the comps tile: a person types whole dollars, and the price typed from what is shown must make
-the target (rounded to the nearest dollar it could be up to 50 cents too much, which the engine calls TIGHT). It is
+amber). The offer itself is shown in whole dollars, rounded down (`lib/engine/deal.ts` wholeOffer), wherever it is
+named: the line, the lab, the approach cards, the comps tile, a deal's card, the deal finder's "Most to pay" and its
+pins, and the engine's own sentences ("Offer $X or walk", "ABOVE your max offer of $X", "Max allowable offer at …
+target profit: $X"), so one deal never shows two offers a dollar apart. A person types whole dollars, and the price
+typed from what is shown must make the target (rounded to the nearest dollar it could be up to 50 cents too much,
+which the engine calls TIGHT). The verdict is decided on the exact figures, as before. It is
 the arithmetic, not the verdict shown: the verdict stays the pill, a result on real sold prices is still
 never a GO, and a coloured figure on made-up sales is hatched and keeps its DEMO mark. A deal's card keeps neither the
 target nor the downside figure: it tells the first from the asking price against the offer and the second from the

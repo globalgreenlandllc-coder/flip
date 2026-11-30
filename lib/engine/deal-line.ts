@@ -10,12 +10,13 @@
  * never the verdict shown: a deal on made-up or untested numbers can make its target on paper (the shown verdict is
  * then CHECK FIRST, or carries DEMO), and the sentence says which numbers those are before it says anything else.
  *
- * The offer is shown in whole dollars, rounded down (wholeOffer): a person types whole dollars, and the price typed
- * from what is shown must make the target. Rounded to the nearest dollar it could be up to 50 cents too much, and
- * typing it left the deal a few cents short, which the engine calls TIGHT.
+ * The offer is shown in whole dollars, rounded down (lib/engine/deal.ts wholeOffer): a person types whole dollars,
+ * and the price typed from what is shown must make the target.
  *
  * Pure: no React, no network.
  */
+
+import { wholeOffer } from "./deal";
 
 /** Green, amber, red. */
 export type DealTone = "good" | "thin" | "bad";
@@ -70,6 +71,17 @@ export const toneOf = (s: Standing): DealTone => (s === "makes" ? "good" : s ===
 /** The colour of a deal's profit: one rule, wherever a profit is shown. */
 export const dealTone = (d: ToneInput): DealTone => toneOf(dealStanding(d));
 
+/**
+ * Where a home of the deal finder's first look stands at its asking price (lib/engine/screen.ts ScreenResult): the
+ * same rule as a deal's, on the same figures the screen worked out (its profit, its downside, its most to pay), so a
+ * home is never green in Find deals and amber in its full analysis for the downside alone. Null: nothing to value it
+ * against. (The first look guesses the repair; the full analysis prices it from the photos and may come out lower.)
+ */
+export function screenStanding(screen: { profit: number | null; worstCaseProfit: number | null; maxOffer: number | null }, askingPrice: number, targetProfit: number): Standing | null {
+  if (screen.profit === null || screen.maxOffer === null) return null;
+  return dealStanding({ profit: screen.profit, targetProfit, purchasePrice: askingPrice, maxAllowableOffer: screen.maxOffer, worstCaseProfit: screen.worstCaseProfit ?? undefined });
+}
+
 /** The words that go with the colour, so the colour is never the only thing that says it. */
 export function toneWords(standing: Standing, targetIsYours: boolean): string {
   const target = targetIsYours ? "your target" : "the target";
@@ -82,11 +94,7 @@ export function toneWords(standing: Standing, targetIsYours: boolean): string {
 /** The same in a word or two, where there is no room for the sentence (a card's corner, a table's row). */
 export const TONE_SHORT: Record<Standing, string> = { makes: "On target", downside: "Thin downside", short: "Under target", none: "No profit", loss: "Loss" };
 
-/**
- * The most to offer as it is shown and typed: in whole dollars, rounded down, so that paying what is shown makes the
- * target. (Below zero there is no offer: the screens say "None".)
- */
-export const wholeOffer = (maxOffer: number): number => Math.floor(maxOffer);
+export { wholeOffer };
 
 /** How the price stands against the most to offer. `by` is whole dollars, never zero. */
 export type OfferGap = { kind: "none" } | { kind: "at" } | { kind: "above"; by: number } | { kind: "below"; by: number };

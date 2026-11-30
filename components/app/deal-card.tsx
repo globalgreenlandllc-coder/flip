@@ -5,7 +5,7 @@ import { VerdictBadge } from "@/components/ui/verdict";
 import { Icon } from "@/components/ui/icon";
 import { hostName, moneyShort, shortDay } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
-import { dealStanding, toneOf } from "@/lib/engine/deal-line";
+import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
 
 /** A saved deal as a list shows it: the summary columns only, never its full payload. */
 export interface DealSummary {
@@ -63,7 +63,7 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
         <div className="mt-auto grid grid-cols-2 gap-3 border-t border-ink-200 pt-4">
           <div>
             <p className="text-xs text-ink-500">Offer up to</p>
-            <p className="tabular mt-1 text-xl font-bold tracking-tight text-ink-900">{d.maxOffer < 0 ? "None" : moneyShort(d.maxOffer)}</p>
+            <p className="tabular mt-1 text-xl font-bold tracking-tight text-ink-900">{d.maxOffer < 0 ? "None" : moneyShort(wholeOffer(d.maxOffer))}</p>
             {d.maxOffer < 0 && <p className="text-xs text-ink-500">No price reaches the target</p>}
           </div>
           <div>

@@ -7,6 +7,8 @@ import { parseMoney } from "@/lib/finder/money";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { DealMap, type MapTiles } from "./deal-map";
 import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
+import { StandingChip, TONE } from "@/components/ui/tone";
+import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
 
 type Answer = DealSearchAnswer & { untested: true; search: DealSearch };
 
@@ -100,6 +102,8 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
   }
 
   const homes = useMemo(() => answer?.homes ?? [], [answer]);
+  // The profit the search asked for: what a home's standing is told against (lib/engine/deal-line.ts screenStanding).
+  const searchTarget = answer?.search.targetProfit ?? 0;
   const toCheck = homes.filter((h) => h.screen.heat === "hot" && h.checked?.status !== "ok").slice(0, MAX_CHECK);
   const left = answer?.lookups ? Math.max(0, Math.min(answer.lookups.of - answer.lookups.used, answer.lookups.myShare - answer.lookups.mine)) : null;
 
@@ -121,9 +125,9 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
     () =>
       homes.map((h) => {
         const s = shownScreen(h);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat: s.heat, profit: s.profit, maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, why: h.why };
+        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat: s.heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, why: h.why };
       }),
-    [homes],
+    [homes, searchTarget],
   );
   const count = (heat: MapHome["heat"]) => mapHomes.filter((h) => h.heat === heat).length;
 
@@ -282,6 +286,7 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
                     {homes.map((h) => {
                       const s = shownScreen(h);
                       const l = h.listing;
+                      const standing = screenStanding(s, l.price, searchTarget);
                       return (
                         <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={s.heat} onClick={() => setSelected(l.id)}>
                           <td className="px-3 py-2">
@@ -303,8 +308,15 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
                             )}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums">{s.arv ? money(s.rehab.likely) : "—"}</td>
-                          <td className={`px-3 py-2 text-right font-semibold tabular-nums ${profitTone(s)}`}>{s.profit !== null ? money(s.profit) : "—"}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{s.maxOffer !== null ? money(s.maxOffer) : "—"}</td>
+                          <td className={`px-3 py-2 text-right font-semibold tabular-nums ${profitTone(standing)}`} data-finder-profit data-standing={standing ?? undefined}>
+                            {s.profit !== null ? money(s.profit) : "—"}
+                            {standing && (
+                              <div className="mt-1">
+                                <StandingChip standing={standing} />
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums" data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-xs">
                             <HomeLinks home={h} attr="data-finder-analyze" />
                           </td>
@@ -319,6 +331,7 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
                 {homes.map((h) => {
                   const s = shownScreen(h);
                   const l = h.listing;
+                  const standing = screenStanding(s, l.price, searchTarget);
                   return (
                     <li key={l.id} className={`card p-4 text-sm ${selected === l.id ? "ring-2 ring-ink-950" : ""}`} data-finder-card={s.heat} onClick={() => setSelected(l.id)}>
                       <div className="flex items-start justify-between gap-3">
@@ -332,8 +345,8 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
                         <CardFigure label="Asking" value={money(l.price)} />
                         <CardFigure label="Similar homes sold for" value={s.arv ? money(s.arv.point) : "—"} note={s.arv ? `${s.arv.confidence.toLowerCase()} confidence · ${s.arv.comps} sale${s.arv.comps === 1 ? "" : "s"}` : undefined} />
                         <CardFigure label="Repair" value={s.arv ? money(s.rehab.likely) : "—"} />
-                        <CardFigure label="Profit at asking" value={s.profit !== null ? money(s.profit) : "—"} tone={profitTone(s)} />
-                        <CardFigure label="Most to pay" value={s.maxOffer !== null ? money(s.maxOffer) : "—"} />
+                        <CardFigure label="Profit at asking" value={s.profit !== null ? money(s.profit) : "—"} tone={profitTone(standing)} chip={standing} />
+                        <CardFigure label="Most to pay" value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
                       </dl>
                       <div className="mt-3 text-xs">
                         <HomeLinks home={h} attr="data-finder-card-analyze" />
@@ -352,9 +365,12 @@ export function Finder({ connected, tiles }: { connected: boolean; tiles: MapTil
   );
 }
 
-/** The colour of a home's profit, as everywhere (components/ui/tone.tsx): green = the target is reached at the asking
- *  price (a hot pin), amber = a profit short of it, red = a loss. */
-const profitTone = (s: ScreenResult) => (s.profit === null ? "" : s.heat === "hot" ? "text-good" : Math.round(s.profit) < 0 ? "text-bad" : "text-thin");
+/** The colour of a home's profit: the one rule (lib/engine/deal-line.ts). Green only where the target is reached and
+ *  the downside still leaves a profit; a hot pin that loses on the downside is amber here, as in its full analysis. */
+const profitTone = (standing: Standing | null) => (standing ? TONE[toneOf(standing)].text : "");
+
+/** The most to pay as every screen shows the offer: whole dollars, rounded down; none below zero. */
+const offerWords = (maxOffer: number) => (maxOffer < 0 ? "None" : money(wholeOffer(maxOffer)));
 
 function HeatBadge({ heat }: { heat: MapHome["heat"] }) {
   return <span className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat]}`}>{HEAT_WORDS[heat]}</span>;
@@ -408,12 +424,13 @@ function HomeLinks({ home: h, attr }: { home: FoundHome; attr: "data-finder-anal
   );
 }
 
-function CardFigure({ label, value, note, tone = "" }: { label: string; value: string; note?: string; tone?: string }) {
+function CardFigure({ label, value, note, tone = "", chip }: { label: string; value: string; note?: string; tone?: string; chip?: Standing | null }) {
   return (
     <div>
       <dt className="text-[11px] uppercase tracking-wide text-ink-500">{label}</dt>
       <dd className={`font-medium tabular-nums ${tone}`}>
         {value}
+        {chip && <StandingChip standing={chip} className="ml-2 align-middle" />}
         {note && <span className="block text-[11px] font-normal text-ink-500">{note}</span>}
       </dd>
     </div>

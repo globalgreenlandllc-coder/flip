@@ -45,6 +45,14 @@ export function maxAllowableOffer(arv: number, rehab: number, d: DealInputs): nu
 }
 
 /**
+ * The most to offer as it is shown and typed: in whole dollars, rounded down, so that paying what is shown makes the
+ * target. Rounded to the nearest dollar it could be up to 50 cents too much, and the price typed from it would fall a
+ * few cents short of the target (a TIGHT below). Every screen and every sentence that names the offer names this one,
+ * so a deal never shows two offers a dollar apart. (Below zero there is no offer: the screens say "None".)
+ */
+export const wholeOffer = (maxOffer: number): number => Math.floor(maxOffer);
+
+/**
  * `opts.price`: what the price is called in the deciding sentence. "Asking" (the default) when it is the listing's
  * asking price; Deal Studio passes "Your price" once the person has changed it (lib/engine/studio.ts), so the sentence
  * never calls their own price the asking price.
@@ -73,18 +81,23 @@ export function evaluateDeal(arv: number, d: DealInputs, opts: { price?: string 
   let verdict: Verdict;
   let decidingFactor: string;
   const gap = d.askingPrice - mao;
+  // The sentences name the offer as the screens show it (wholeOffer), and the gap as the difference of the two
+  // prices shown. The verdict itself is decided on the exact figures, as before.
+  const offer = wholeOffer(mao);
+  const over = Math.round(d.askingPrice) - offer;
   if (base.profit >= d.targetProfit && worstCaseProfit > 0) {
     verdict = "GO";
-    decidingFactor = `${Price} is $${fmt(-gap)} under your max offer and the deal survives resale -10% with rehab +20%.`;
+    decidingFactor = `${Price} is $${fmt(offer - Math.round(d.askingPrice))} under your max offer and the deal survives resale -10% with rehab +20%.`;
   } else if (base.profit >= d.targetProfit) {
     verdict = "TIGHT";
     decidingFactor = `Hits target at base case but loses $${fmt(-worstCaseProfit)} if the resale drops 10% and rehab runs 20% over.`;
   } else if (base.profit > 0) {
     verdict = "TIGHT";
-    decidingFactor = `Profitable but $${fmt(d.targetProfit - base.profit)} short of the $${fmt(d.targetProfit)} target. Offer $${fmt(mao)} or walk.`;
+    decidingFactor = `Profitable but $${fmt(d.targetProfit - base.profit)} short of the $${fmt(d.targetProfit)} target. Offer $${fmt(offer)} or walk.`;
   } else {
     verdict = "PASS";
-    decidingFactor = `${Price} is $${fmt(gap)} ABOVE your max offer of $${fmt(mao)}. Projected loss $${fmt(-base.profit)}.`;
+    // No profit means the price is above the offer: by a dollar at least, as the dollars are shown.
+    decidingFactor = `${Price} is $${fmt(Math.max(1, over))} ABOVE your max offer of $${fmt(offer)}. Projected loss $${fmt(-base.profit)}.`;
   }
 
   return {
