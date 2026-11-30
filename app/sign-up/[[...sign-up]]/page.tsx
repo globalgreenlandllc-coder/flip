@@ -1,20 +1,35 @@
 import { headers } from "next/headers";
-import { SignUp } from "@clerk/nextjs";
-import { AuthShell, CLERK_IN_SHELL } from "@/components/app/auth-shell";
-import { returnTo, withReturn } from "@/lib/auth/return-to";
+import { redirect } from "next/navigation";
+import { auth } from "@clerk/nextjs/server";
+import { AuthShell } from "@/components/app/auth-shell";
+import { arrival, arrivalWords } from "@/lib/auth/arrival";
+import { signUpSteps, signUpWords } from "@/lib/auth/copy";
+import { afterSignIn, returnTo, withReturn } from "@/lib/auth/return-to";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 import { limitsFromEnv } from "@/lib/usage/limits";
 
 export const metadata = { title: "Create account" };
 
-export default async function SignUpPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const [params, h] = await Promise.all([searchParams, headers()]);
-  // Where the visitor was going: "Sign in" keeps it too (lib/auth/return-to.ts).
-  const to = returnTo(Array.isArray(params.redirect_url) ? params.redirect_url[0] : params.redirect_url, h.get("host"));
-  // The number on the page is the number that is enforced.
-  const { monthlyAnalyses } = limitsFromEnv();
+export default async function SignUpPage({ params, searchParams }: { params: Promise<{ "sign-up"?: string[] }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const [{ userId }, path, query, h] = await Promise.all([auth(), params, searchParams, headers()]);
+  // Where the visitor was going: "Sign in" keeps it too, and the page says what opens after signing up
+  // (lib/auth/return-to.ts, lib/auth/arrival.ts).
+  const to = returnTo(Array.isArray(query.redirect_url) ? query.redirect_url[0] : query.redirect_url, h.get("host"));
+  // Someone already signed in has nothing to do here: on to where they were going, before any of the page is sent.
+  // Only on the page's own address: a step under it ("/sign-up/verify-email-address") is Clerk's to finish.
+  if (userId && !path["sign-up"]?.length) redirect(afterSignIn(to));
+  const finder = rentcastFromEnv() !== null;
+  // The number on the page is the number that is enforced (the same words are Clerk's header for this step:
+  // lib/auth/copy.ts authLocalization, on the ClerkProvider).
+  const words = signUpWords(limitsFromEnv().monthlyAnalyses);
   return (
-    <AuthShell title="Create your account" subtitle={`Free plan: ${monthlyAnalyses} full analys${monthlyAnalyses === 1 ? "is" : "es"} a month. No card needed.`} swap={{ text: "Already have an account?", href: withReturn("/sign-in", to), label: "Sign in" }}>
-      <SignUp routing="path" path="/sign-up" signInUrl="/sign-in" fallbackRedirectUrl="/app" appearance={CLERK_IN_SHELL} />
-    </AuthShell>
+    <AuthShell
+      page="sign-up"
+      title={words.title}
+      subtitle={words.subtitle}
+      arrival={arrivalWords(arrival(to), "sign-up", finder)}
+      steps={signUpSteps({ finder })}
+      swap={{ text: "Already have an account?", href: withReturn("/sign-in", to), label: "Sign in" }}
+    />
   );
 }

@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { ClerkProvider } from "@clerk/nextjs";
 import { VisitBeacon } from "@/components/visit-beacon";
+import { authLocalization } from "@/lib/auth/copy";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { siteWords } from "@/lib/site";
+import { limitsFromEnv } from "@/lib/usage/limits";
 import "./globals.css";
 
 // Plus Jakarta Sans, kept with the app (SIL Open Font License, app/fonts/OFL.txt): nothing is fetched to build or show it.
@@ -54,6 +56,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${jakarta.variable} h-full`}>
       <body className="flex min-h-full flex-col">
         <ClerkProvider
+          // The first step of the sign-in and sign-up forms says RenoFlip's words, with the free plan's number that is
+          // enforced; every other step keeps Clerk's own (lib/auth/copy.ts).
+          localization={authLocalization(limitsFromEnv().monthlyAnalyses)}
           appearance={{
             variables: {
               // The sign-in button in the design's orange with ink letters, set by Clerk's own colour settings (a
