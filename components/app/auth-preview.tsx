@@ -39,9 +39,10 @@ const BIG = "tabular block text-[21px] font-semibold leading-tight tracking-[-0.
  * sample-deal.tsx sampleAtStart: the asking price, the market-ready level), worked out by the engine a result uses; the
  * offer is the whole-dollar offer a result shows (lib/engine/deal.ts wholeOffer); where the deal stands, its colour and
  * its words are lib/engine/deal-line.ts's. So this card cannot say a thing the landing page's sample does not, and it
- * is labelled SAMPLE DATA like it.
+ * is labelled SAMPLE DATA like it. `real`: the one line on what a result on a real house is (lib/auth/copy.ts
+ * realResultLine).
  */
-export function AuthPreview() {
+export function AuthPreview({ real }: { real: string }) {
   const { asking, target, months, deal, standing } = sampleAtStart();
   const tone = toneOf(standing);
   const t = TONE[tone];
@@ -80,7 +81,9 @@ export function AuthPreview() {
           </span>
         </Row>
       </dl>
-      <p className="border-t border-white/10 px-4 py-2.5 text-[11.5px] leading-relaxed text-[#8f98a8] sm:px-5">Sample inputs, worked out by RenoFlip&apos;s own engine: no real listing or market data.</p>
+      <p className="border-t border-white/10 px-4 py-2.5 text-[11.5px] leading-relaxed text-[#8f98a8] sm:px-5">
+        Sample inputs, worked out by RenoFlip&apos;s own engine: no real listing or market data. <span data-auth-sample-real>{real}</span>
+      </p>
     </section>
   );
 }

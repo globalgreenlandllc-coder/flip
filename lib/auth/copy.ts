@@ -41,6 +41,31 @@ export function signUpSteps(d: Pick<Deployment, "finder">): [string, string, str
   return ["Create your account", d.finder ? "Paste a listing or pick ZIP codes" : "Paste a listing or add photos", "See the numbers"];
 }
 
+/**
+ * The heading of each page's first step. They are given to Clerk as its own words for that step (authLocalization,
+ * on the ClerkProvider in app/layout.tsx), so the form's own header says them, and the pages show the same words in
+ * the same place while the form loads (components/app/auth-panel.tsx): one heading, never two, and never none.
+ */
+export const SIGN_IN_WORDS = { title: "Welcome back", subtitle: "Sign in to your workspace and your deals." } as const;
+export const signUpWords = (monthlyAnalyses: number) => ({ title: "Create your account", subtitle: freePlanLine(monthlyAnalyses) });
+
+/**
+ * Clerk's words for the first step of its sign-in and sign-up forms, replaced by RenoFlip's. Only those four lines:
+ * every other step, and what Clerk shows when sign-ups are restricted or on a waitlist, keeps Clerk's own words.
+ */
+export function authLocalization(monthlyAnalyses: number) {
+  return { signIn: { start: { ...SIGN_IN_WORDS } }, signUp: { start: signUpWords(monthlyAnalyses) } };
+}
+
+/**
+ * One line under the sample on the sign pages: what a result on a real house is. Kept short and in one place, because
+ * how a real result is marked is being reworded (the landing page says the same at more length under its own sample,
+ * components/landing/sample-deal.tsx): it says only what stays true either way.
+ */
+export function realResultLine(d: Pick<Deployment, "finder">): string {
+  return d.finder ? "A result on a real house is an estimate, built on real sold prices near it where they can be found." : "A result on a real house is an estimate; on this site its resale numbers rest on demo sales.";
+}
+
 /** The line at the foot of the preview. */
 export const ESTIMATES_LINE = "Estimates, not appraisals. Free to start, no card.";
 

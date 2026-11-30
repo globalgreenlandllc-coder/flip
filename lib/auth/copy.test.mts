@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ESTIMATES_LINE, LEGAL_PAGES, authPoints, freePlanLine, signUpSteps } from "./copy.ts";
+import { ESTIMATES_LINE, LEGAL_PAGES, SIGN_IN_WORDS, authLocalization, authPoints, freePlanLine, realResultLine, signUpSteps, signUpWords } from "./copy.ts";
 import { DEFAULT_LIMITS, limitsFromEnv } from "../usage/limits.ts";
 
 test("the free plan's number is the number that is enforced", () => {
@@ -36,4 +36,27 @@ test("the three steps after signing up", () => {
 test("the estimates line stays, and no Terms or Privacy page is linked before it exists", () => {
   assert.match(ESTIMATES_LINE, /^Estimates, not appraisals\./);
   assert.equal(LEGAL_PAGES, null);
+});
+
+test("the first step's heading is given to Clerk as its own words, with the free plan's number that is enforced", () => {
+  const n = limitsFromEnv({ FLIP_MONTHLY_ANALYSES: "3" }).monthlyAnalyses;
+  const words = authLocalization(n);
+  assert.deepEqual(words.signIn.start, { title: "Welcome back", subtitle: "Sign in to your workspace and your deals." });
+  assert.deepEqual(words.signUp.start, { title: "Create your account", subtitle: "Free plan: 3 full analyses a month. No card needed." });
+  // The page shows the same words while the form loads: one source for both.
+  assert.deepEqual(words.signIn.start, { ...SIGN_IN_WORDS });
+  assert.deepEqual(words.signUp.start, signUpWords(n));
+  // Only the first step's two lines of each form are replaced: every other step, and what Clerk shows when sign-ups
+  // are restricted or on a waitlist, keeps Clerk's own words.
+  assert.deepEqual(Object.keys(words).sort(), ["signIn", "signUp"]);
+  for (const form of [words.signIn, words.signUp]) {
+    assert.deepEqual(Object.keys(form), ["start"]);
+    assert.deepEqual(Object.keys(form.start).sort(), ["subtitle", "title"]);
+  }
+});
+
+test("the line on what a real result is promises no more than an estimate", () => {
+  assert.match(realResultLine({ finder: true }), /^A result on a real house is an estimate, built on real sold prices/);
+  assert.match(realResultLine({ finder: false }), /^A result on a real house is an estimate; on this site its resale numbers rest on demo sales\.$/);
+  for (const finder of [true, false]) assert.doesNotMatch(realResultLine({ finder }), /accurate|guarantee|appraisal|\bGO\b/i);
 });

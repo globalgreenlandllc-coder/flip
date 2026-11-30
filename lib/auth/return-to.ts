@@ -34,3 +34,13 @@ export function returnTo(raw: unknown, host: string | null): string | null {
 export function withReturn(page: "/sign-in" | "/sign-up", to: string | null): string {
   return to ? `${page}?redirect_url=${encodeURIComponent(to)}` : page;
 }
+
+/**
+ * Where someone who is already signed in goes from a sign page: the place they were on the way to (already validated
+ * by returnTo), or the workspace. Never a sign page: sent back to one, they would go round in a circle.
+ */
+export function afterSignIn(to: string | null): string {
+  if (!to) return "/app";
+  const path = to.split(/[?#]/)[0].replace(/\/+$/, "");
+  return /^\/sign-(in|up)(\/|$)/.test(path) ? "/app" : to;
+}

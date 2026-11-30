@@ -16,16 +16,24 @@ import type { SignIn } from "@clerk/nextjs";
  *   - `elevation: "flush"` is Clerk's own setting for a form that sits flat on its page: no card border, shadow,
  *     radius or outer padding, no footer background. The card's styles below say the same, so a version of Clerk's
  *     script that does not know the setting still gives no heavy shadow.
- *   - On the first step the header (Clerk's title and subtitle) is not shown: the page has its own, and hiding only
- *     the two lines left an empty band at the top of the card. On the later steps (a password, a code sent by email)
- *     Clerk's header IS shown, set like the page's own heading, because it is what tells the person what to do there;
- *     the page then leaves its own heading out (components/app/auth-panel.tsx tells the steps apart by the address).
- *   - Clerk's own "Already have an account? Sign in" is not shown: the page's link under the form is the one, and it
- *     carries the place the visitor was going (lib/auth/return-to.ts).
+ *   - Clerk's header (its title and subtitle) is ALWAYS shown, set like a page heading: left, large, ink. It is the
+ *     page's one heading. On the first step its words are RenoFlip's (lib/auth/copy.ts authLocalization, given to
+ *     the ClerkProvider), and on every other step and state they are Clerk's own, which is what tells a person what
+ *     to do there: type the code, or that sign-ups are closed. The page shows no heading of its own beside it, so
+ *     there are never two, and since nothing of Clerk's header is hidden there is never an empty box either (the
+ *     review of 2026-11-30: hiding it by the page's address blanked the sign-up page when sign-ups are restricted
+ *     or on a waitlist, because that message lives in the header).
+ *   - Of the lines in Clerk's footer only two are not shown: "Don't have an account? Sign up" and "Already have an
+ *     account? Sign in" (`footerAction__signUp`, `footerAction__signIn`). The page has its own link to the other
+ *     page, which carries the place the visitor was going (lib/auth/return-to.ts). Every other footer line stays:
+ *     "Use another method", "Get help", the passkey, waitlist and sign-out lines.
  *   - Fields and buttons take the landing page's shapes: 9px corners, 46-48px high, 16px type in a field (a phone
- *     does not zoom into it), a border a person can see (3:1 on white), and a focus ring of ink with an orange halo.
+ *     does not zoom into it), a border a person can see (3:1 on white). Focus is the site's own solid ring on fields
+ *     and buttons alike (3px, 5.5:1 on white round a field or a bordered button, ink round the orange button).
  *   - "Continue with Google" comes first, as a full-width button with a border.
- *   - An error is dark red text on a soft red ground, not thin red on white.
+ *   - A message is coloured by its kind: an error dark red on soft red, a warning brown on soft amber, a note in ink
+ *     on grey. An error under a field is dark red, not thin red.
+ *   - The CAPTCHA, when Clerk shows one, takes the form's width (`captcha.size: "flexible"`), so it fits a 320px phone.
  *
  * What it leaves alone, on purpose: "Secured by Clerk" and the "Development mode" strip. Neither is hidden with a
  * style. Development mode goes when the site uses a production Clerk instance; "Secured by Clerk" can be switched
@@ -48,16 +56,28 @@ export const AUTH_COLORS = {
   orange: "#ff6a3d",
   orangeHover: "#ff7f58",
   onOrange: "#111416",
-  halo: "rgba(255, 106, 61, 0.35)",
   danger: "#a3271a",
   dangerSoft: "#fbe9e5",
   dangerLine: "#e2a195",
+  warning: "#5f4307",
+  warningSoft: "#fdf5e3",
+  warningLine: "#e6cf96",
 } as const;
 
 const C = AUTH_COLORS;
 const RADIUS = "9px";
-/** The ring on a focused control: an ink edge and an orange halo, as on the landing page's own fields. */
-const FOCUS = { borderColor: C.ink, boxShadow: `0 0 0 3px ${C.halo}`, outline: "none" } as const;
+/**
+ * The ring on a focused field or bordered button: the site's own (app/globals.css :focus-visible), a solid 3px line in
+ * the link colour, 5.5:1 on white, with the control's edge turned to ink. Solid, because a soft halo alone (1.45:1)
+ * cannot be seen by everyone.
+ */
+const RING = `3px solid ${C.link}`;
+const FOCUS = { borderColor: C.ink, outline: RING, outlineOffset: "2px", boxShadow: "none" } as const;
+/**
+ * The size of the page's heading. Clerk's header is set to it, and so are the same words the page shows in the same
+ * place while the form loads (components/app/auth-panel.tsx), so the heading does not change when the form arrives.
+ */
+export const HEADING = { titleSize: "30px", subtitleSize: "15px" } as const;
 /** A full-width button with a border: Google, and "use another method". */
 const BLOCK_BUTTON = {
   minHeight: "46px",
@@ -69,7 +89,7 @@ const BLOCK_BUTTON = {
   fontSize: "15px",
   fontWeight: 600,
   "&:hover": { background: C.hover, borderColor: C.borderHover },
-  "&:focus-visible": { outline: `3px solid ${C.link}`, outlineOffset: "2px", boxShadow: "none" },
+  "&:focus-visible": { outline: RING, outlineOffset: "2px", boxShadow: "none" },
 } as const;
 
 type FormAppearance = NonNullable<ComponentProps<typeof SignIn>["appearance"]>;
@@ -99,12 +119,18 @@ export const AUTH_FORM_APPEARANCE = {
     colorDanger: C.danger,
     borderRadius: RADIUS,
   },
+  captcha: { size: "flexible" },
   elements: {
     rootBox: { width: "100%" },
     cardBox: { width: "100%", maxWidth: "100%", border: "0", borderRadius: "0", boxShadow: "none", background: "transparent" },
     card: { border: "0", borderRadius: "0", boxShadow: "none", background: "transparent", padding: "0" },
-    header: { display: "none" },
-    footerAction: { display: "none" },
+    // The page's one heading, on every step and in every state: never hidden (see the note above).
+    header: { alignItems: "flex-start", textAlign: "left" },
+    headerTitle: { color: C.ink, fontSize: HEADING.titleSize, fontWeight: 700, letterSpacing: "-0.045em", lineHeight: 1.1, textAlign: "left" },
+    headerSubtitle: { color: C.muted, fontSize: HEADING.subtitleSize, lineHeight: 1.6, textAlign: "left" },
+    // Only the two lines that lead to the other sign page; the page has its own link. Every other footer line stays.
+    footerAction__signIn: { display: "none" },
+    footerAction__signUp: { display: "none" },
     socialButtonsBlockButton: BLOCK_BUTTON,
     socialButtonsBlockButtonText: { fontSize: "15px", fontWeight: 600, color: C.ink },
     alternativeMethodsBlockButton: BLOCK_BUTTON,
@@ -141,37 +167,29 @@ export const AUTH_FORM_APPEARANCE = {
       "&:hover": { background: C.orangeHover, borderColor: C.orangeHover },
       "&:focus-visible": { outline: `3px solid ${C.ink}`, outlineOffset: "2px", boxShadow: "none" },
     },
-    otpCodeFieldInput: { border: `1px solid ${C.border}`, borderRadius: RADIUS, color: C.ink, fontSize: "18px", "&:focus": FOCUS },
+    otpCodeFieldInput: { border: `1px solid ${C.border}`, borderRadius: RADIUS, color: C.ink, fontSize: "18px", "&:focus": FOCUS, "&:focus-visible": FOCUS },
     identityPreview: { border: `1px solid ${C.hair}`, borderRadius: RADIUS, background: C.hover },
     identityPreviewText: { color: C.ink },
-    alert: { border: `1px solid ${C.dangerLine}`, borderRadius: RADIUS, background: C.dangerSoft, boxShadow: "none" },
-    alertText: { color: C.danger, fontSize: "14px", fontWeight: 600 },
+    // A message by its kind: a note in ink on grey, a warning in brown on soft amber, an error in dark red on soft red.
+    alert: { border: `1px solid ${C.hair}`, borderRadius: RADIUS, background: C.hover, boxShadow: "none" },
+    alertText: { color: C.ink, fontSize: "14px" },
+    alert__warning: { borderColor: C.warningLine, background: C.warningSoft },
+    alertText__warning: { color: C.warning },
+    alert__danger: { borderColor: C.dangerLine, background: C.dangerSoft },
+    alertText__danger: { color: C.danger, fontWeight: 600 },
   } satisfies KnownElements,
 } satisfies FormAppearance;
 
 /**
- * The same form on a later step ("/sign-in/factor-one", "/sign-up/verify-email-address"): Clerk's header is shown,
- * set like the page's own heading (left, large, ink), because there it says what to do next.
+ * Which step of the form an address is: the first is the page's own address ("/sign-in", "/sign-in/"), anything
+ * under it a later one ("/sign-in/factor-one" for a password or a code, "/sign-up/verify-email-address"). This is
+ * true only because the forms are given routing="path" (components/app/auth-panel.tsx): with hash or virtual routing
+ * Clerk's steps would all be at the page's own address. It decides nothing about Clerk's form, only what the page
+ * shows around it (its note and steps, and which shapes stand in while the form loads).
  */
-export const AUTH_STEP_APPEARANCE = {
-  ...AUTH_FORM_APPEARANCE,
-  elements: {
-    ...AUTH_FORM_APPEARANCE.elements,
-    header: { alignItems: "flex-start", textAlign: "left" },
-    headerTitle: { color: C.ink, fontSize: "26px", fontWeight: 700, letterSpacing: "-0.04em", lineHeight: 1.15, textAlign: "left" },
-    headerSubtitle: { color: C.muted, fontSize: "15px", lineHeight: 1.5, textAlign: "left" },
-  } satisfies KnownElements,
-} satisfies FormAppearance;
-
-/** Which of the two a page's address calls for: the first step is the page's own address, anything under it is a later step. */
-export function authAppearance(step: "start" | "later") {
-  return step === "start" ? AUTH_FORM_APPEARANCE : AUTH_STEP_APPEARANCE;
-}
-
-/** Is this address the first step of the sign-in or sign-up page ("/sign-in", "/sign-in/"), not a step under it? */
 export function authStep(pathname: string | null, page: "/sign-in" | "/sign-up"): "start" | "later" {
   return (pathname ?? page).replace(/\/+$/, "") === page ? "start" : "later";
 }
 
 /** The elements styled above, by Clerk's own names: what to look for on the real form. */
-export const AUTH_STYLED_ELEMENTS = [...new Set([...Object.keys(AUTH_FORM_APPEARANCE.elements), ...Object.keys(AUTH_STEP_APPEARANCE.elements)])];
+export const AUTH_STYLED_ELEMENTS = Object.keys(AUTH_FORM_APPEARANCE.elements);
