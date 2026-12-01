@@ -83,7 +83,28 @@ function popupContent(home: MapHome, repair?: RepairLevel): HTMLElement {
   if (home.profit !== null && home.standing) line(`${POPUP_WORDS[home.standing]}: ${money(home.profit)} left at asking`, POPUP_TONE[home.standing]);
   else line(home.why ?? "Cannot be valued.", "text-ink-500");
   if (home.maxOffer !== null) line(`Most you could pay for your target, on that value: ${home.maxOffer < 0 ? "none" : money(wholeOffer(home.maxOffer))}`);
-  line("A first look: the value, the profit and the most to pay are estimates (est.) from real sold prices; the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.", "text-[11px] text-ink-500");
+  // Where to open, and why (lib/engine/offer-advice.ts): each signal with its own figures, a rule of thumb.
+  if (home.offer) {
+    const o = home.offer;
+    const under = Math.round(o.under * 100);
+    const marketUnder = Math.round((1 - o.marketOpen / home.price) * 100);
+    if (o.beyond) line(`Your target needs ${under}% off: no realistic offer reaches it. The signals support about ${money(o.marketOpen)} (${marketUnder}% under asking):`, "pt-1 font-semibold text-bad");
+    else if (o.longShot) line(`Your target needs ${money(o.open)} or less (${under}% under asking): a long shot. The signals support about ${money(o.marketOpen)} (${marketUnder}% under asking):`, "pt-1 font-semibold text-thin");
+    else line(`Open at ${money(o.open)}${under > 0 ? ` (${under}% under asking)` : ""}, because:`, "pt-1 font-semibold text-ink-950");
+    const list = document.createElement("ul");
+    list.className = "list-disc space-y-0.5 pl-4 text-[12px] text-ink-700";
+    list.setAttribute("data-deal-popup-why", "");
+    // On a long shot the person's own target is the heading already: the list is what the signals say.
+    for (const r of o.longShot || o.beyond ? o.reasons.filter((x) => x.code !== "target") : o.reasons) {
+      const li = document.createElement("li");
+      li.textContent = `${r.words}.`;
+      li.setAttribute("data-reason", r.code);
+      list.appendChild(li);
+    }
+    box.appendChild(list);
+    if (o.unknown.length) line(`Not known for this home: ${o.unknown.join("; ")}.`, "text-[11px] text-ink-500");
+  }
+  line(`A first look: the value, the profit and the most to pay are estimates (est.) from real sold prices; the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.${home.offer ? " Where to open is a rule of thumb from the signals above, not a promise: the seller decides." : ""}`, "text-[11px] text-ink-500");
   const links = document.createElement("div");
   links.className = "flex gap-3 pt-1";
   // Both in a new tab: the search stays where it is. Full analysis's click leaves the note that starts the analysis
@@ -142,7 +163,7 @@ function addDots(m: MapLibreMap, homes: MapHome[], selected: string | null) {
 }
 
 /** The chosen home goes below the middle of the map, so its card opens above it with room to show whole. */
-const easeToHome = (m: MapLibreMap, home: MapHome) => m.easeTo({ center: [home.lng, home.lat], offset: [0, Math.round(m.getContainer().clientHeight * 0.3)], duration: 400 });
+const easeToHome = (m: MapLibreMap, home: MapHome) => m.easeTo({ center: [home.lng, home.lat], offset: [0, Math.round(m.getContainer().clientHeight * 0.36)], duration: 400 });
 
 /** The Map / Satellite switch, as one of the map's own controls: it stays on the map in full screen. */
 class LookControl implements IControl {

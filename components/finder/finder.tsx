@@ -10,7 +10,8 @@ import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { keepEarlierChecks } from "@/lib/finder/checked";
 import { DealMap, type MapLooks } from "./deal-map";
-import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
+import { HEAT_WORDS, adviceFor, analyzeHref, money, zillowHref, type MapHome } from "./shared";
+import { OpenAt } from "./open-at";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
 
@@ -168,7 +169,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
       homes.map((h) => {
         const s = shownScreen(h);
         const heat = heatShown(s);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
+        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
       }),
     [homes, searchTarget],
   );
@@ -421,7 +422,10 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
                               </div>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums" data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            <span data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</span>
+                            <OpenAt advice={adviceFor(h, s)} />
+                          </td>
                           <td className="whitespace-nowrap px-3 py-2 text-xs">
                             <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" sources={sourcesCheck} />
                           </td>
@@ -454,6 +458,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
                         <CardFigure label="Profit at asking" est value={s.profit !== null ? money(s.profit) : "—"} tone={profitTone(standing)} chip={standing} />
                         <CardFigure label="Most to pay" est value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
                       </dl>
+                      <OpenAt advice={adviceFor(h, s)} inCard />
                       <div className="mt-3 text-xs">
                         <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" sources={sourcesCheck} />
                       </div>

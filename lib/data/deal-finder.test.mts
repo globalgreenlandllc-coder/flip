@@ -475,3 +475,34 @@ test("a home that reaches the target only on few sales nearby is 'Check the comp
   assert.ok(looked.screen!.profit! < 0, `worked from the low end of the wider search, it loses money: ${looked.screen!.profit}`);
   assert.equal(looked.screen!.heat, "cold");
 });
+
+test("each home carries its market for how low to open: days against the other homes in its zip code, its listing periods in the year before (no extra lookup)", async () => {
+  const { records, forSale } = area();
+  // 501 has been on the market 120 days, after two listings that ended this year, and one years ago (not counted).
+  const relisted = forSale.map((l) =>
+    l.id === listing(501, { asking: 250_000, north: 0.1 }).id
+      ? {
+          ...l,
+          daysOnMarket: 120,
+          history: {
+            "2019-02-01": { event: "Sale Listing", price: 200_000, listedDate: "2019-02-01", removedDate: "2019-03-15", daysOnMarket: 42 },
+            "2026-01-05": { event: "Sale Listing", price: 289_000, listedDate: "2026-01-05", removedDate: "2026-03-01", daysOnMarket: 55 },
+            "2026-04-10": { event: "Sale Listing", price: 270_000, listedDate: "2026-04-10", removedDate: "2026-06-02", daysOnMarket: 53 },
+            [String(l.listedDate).slice(0, 10)]: { event: "Sale Listing", price: 250_000, listedDate: l.listedDate, removedDate: null, daysOnMarket: 120 },
+          },
+        }
+      : l,
+  );
+  const t = finder(records, relisted);
+  const answer = await t.f.find(SEARCH, "ann");
+  assert.deepEqual(t.asked(), ["listings", "area-sales"], "no lookup beyond the search's own two");
+  const home = answer.homes.find((h) => h.listing.id === listing(501).id)!;
+  assert.equal(home.listing.periods?.length, 4);
+  assert.equal(home.market?.relisted, 2);
+  // The other homes for sale in its zip code, every one read (in the range or not), itself left out.
+  const others = forSale.filter((l) => l.id !== home.listing.id).map((l) => Number(l.daysOnMarket)).sort((a, b) => a - b);
+  const mid = others.length % 2 ? others[(others.length - 1) / 2] : (others[others.length / 2 - 1] + others[others.length / 2]) / 2;
+  assert.deepEqual(home.market?.areaDays, { homes: others.length, median: mid });
+  // Every home has a market, the one with no living area too.
+  assert.ok(answer.homes.every((h) => h.market));
+});
