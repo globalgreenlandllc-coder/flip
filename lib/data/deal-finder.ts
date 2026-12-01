@@ -75,11 +75,11 @@ export interface DealSearch {
 }
 
 /**
- * ok: read. budget / your-share: the lookups are used up. unavailable: RentCast did not answer in time.
+ * ok: read. budget / your-share / admins: the lookups are used up (everyone's, this person's share, the admins' pool). unavailable: RentCast did not answer in time.
  * refused: RentCast turned flip away. late: the search ran out of time before the zip code was read in full.
  * not-kept: a closer look works from the search as it was kept, and nothing was kept for the zip code.
  */
-export type AreaStatus = "ok" | "budget" | "your-share" | "unavailable" | "refused" | "late" | "not-kept";
+export type AreaStatus = "ok" | "budget" | "your-share" | "admins" | "unavailable" | "refused" | "late" | "not-kept";
 
 export interface AreaRead {
   zip: string;
@@ -118,8 +118,8 @@ export interface DealSearchAnswer {
   inRange: number;
   /** Homes for sale that were read and are outside the price range. */
   outOfRange: number;
-  /** The lookups of the last 31 days: everyone's and this person's. Null when they could not be counted. */
-  lookups: { used: number; of: number; mine: number; myShare: number } | null;
+  /** The lookups of the last 31 days: everyone's (the admins' own pool's, for an admin) and this person's. Null when they could not be counted. */
+  lookups: { used: number; of: number; mine: number; myShare: number; admins?: boolean } | null;
   /** The day the homes were valued on (YYYY-MM-DD). */
   asOf: string;
   /** For a closer look: the homes chosen that are not in the search as it was kept. */
@@ -190,6 +190,8 @@ function areaMessage(status: AreaStatus, zip: string, opensAt?: Date): string | 
       return `RenoFlip's real sold-price lookups are used up for now${opens}, so ${zip} could not be searched.`;
     case "your-share":
       return `You have used your share of real sold-price lookups for now${opens}, so ${zip} could not be searched.`;
+    case "admins":
+      return `The admins' testing lookups are used up for now${opens}, so ${zip} could not be searched. Customers' lookups are not touched.`;
     case "unavailable":
       return `The service RenoFlip reads homes for sale from did not answer for ${zip} just now. Search again in a few minutes.`;
     case "refused":
@@ -319,8 +321,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
   async function lookups(settings: RentcastSettings, userId: string): Promise<DealSearchAnswer["lookups"]> {
     try {
       const since = new Date(deps.now().getTime() - settings.budget.windowDays * DAY_MS);
-      const counts = await within(deps.store.counted({ provider: PROVIDER, since, userId }), COUNT_LIMIT_MS);
-      return { used: counts.all, of: settings.budget.requests, mine: counts.mine, myShare: settings.budget.perPerson };
+      const counts = await within(deps.store.counted({ provider: PROVIDER, since, userId, pool: settings.budget.pool }), COUNT_LIMIT_MS);
+      return { used: counts.all, of: settings.budget.requests, mine: counts.mine, myShare: settings.budget.perPerson, ...(settings.budget.pool?.name === "admins" ? { admins: true } : {}) };
     } catch (err) {
       console.error("[deals] the lookups could not be counted", kind(err));
       return null;

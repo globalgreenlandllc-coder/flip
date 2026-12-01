@@ -36,7 +36,7 @@ export const TOO_LATE_MS = 1_000;
 /** Why a question got no answer: the budget, this person's share of it, or the service or the database not answering in time. */
 export class NotAnswered extends Error {
   constructor(
-    readonly code: "budget" | "your-share" | "unavailable",
+    readonly code: "budget" | "your-share" | "admins" | "unavailable",
     readonly opensAt?: Date,
   ) {
     super(code);
@@ -184,7 +184,7 @@ export function createAsker(deps: AskerDeps): Asker {
         try {
           id = await reserve(deps.store, settings.budget, { provider: PROVIDER, kind: q.what, userId, at: deps.now() });
         } catch (err) {
-          if (err instanceof BudgetExhausted) throw new NotAnswered(err.scope === "all" ? "budget" : "your-share", err.opensAt);
+          if (err instanceof BudgetExhausted) throw new NotAnswered(err.scope === "all" ? "budget" : err.scope === "admins" ? "admins" : "your-share", err.opensAt);
           // No count, no request: what cannot be counted is not spent.
           console.error("[rentcast] the request budget could not be checked", kind(err));
           throw new NotAnswered("unavailable");

@@ -19,6 +19,16 @@
  * Each person also has a share, so that one account cannot use up what
  * everyone's results depend on.
  *
+ * The admins test the site with a pool of their own (2026-11-30, the owner:
+ * "Get unlimited for admin for testing", with a ceiling of 300): their lookups
+ * are written down under the admins' pool (FLIP_RENTCAST_ADMIN_REQUESTS, 300
+ * in any 31 days) and counted only there, everyone else's under the
+ * customers' 40 (Pool). So testing never uses up what customers' results
+ * depend on. On RentCast's free plan every request past its 50 a month costs
+ * 20 cents, so the admins' pool may cost up to about $60 a month. 0 turns it
+ * off: from then on an admin's lookups go into the customers' 40 (with no
+ * share of their own); what the admins spent before stays in their pool.
+ *
  * Pure: the rules and the words. Where the rows are kept is a DataStore
  * (prisma-data-store.ts in the app, MemoryDataStore in tests and scripts).
  */
@@ -29,6 +39,29 @@ export interface DataBudget {
   /** Of those, the most one person may cause. */
   perPerson: number;
   windowDays: number;
+  /** Whose requests this budget counts; absent, everyone's. */
+  pool?: Pool;
+}
+
+export type PoolName = "customers" | "admins";
+
+/**
+ * Whose requests a budget counts. A request is written down under the pool of the budget that let it through, and
+ * stays in it: an admin who is no longer one, or an account made an admin, moves none of what was spent from one pool
+ * to the other. A request written down before pools were kept (no pool on it, before 2026-11-30) is told by its
+ * account: an admin's (`admins`, the accounts known now) is the admins', anyone else's or a script's the customers'.
+ */
+export interface Pool {
+  name: PoolName;
+  admins: readonly string[];
+}
+
+/** Whether a request is in the pool (no pool: every request is). */
+export function inPool(pool: Pool | undefined, row: { userId: string | null; pool?: string | null }): boolean {
+  if (!pool) return true;
+  if (row.pool) return row.pool === pool.name;
+  const admin = row.userId !== null && pool.admins.includes(row.userId);
+  return pool.name === "admins" ? admin : !admin;
 }
 
 /**
@@ -44,6 +77,15 @@ export interface DataBudget {
  * deployment gets by itself.
  */
 export const DEFAULT_DATA_BUDGET: DataBudget = { requests: 40, perPerson: 30, windowDays: 31 };
+
+/** The admins' own pool for testing, in any 31 days, all admins together (the owner's ceiling of 2026-11-30). */
+export const DEFAULT_ADMIN_REQUESTS = 300;
+
+/**
+ * The admins' pool in force: FLIP_RENTCAST_ADMIN_REQUESTS, else 300; 0 means none (an admin's lookups go into the
+ * customers' 40). A value that is not a whole number is ignored (300), as every setting here.
+ */
+export const adminRequestsFromEnv = (env: Record<string, string | undefined> = process.env): number => whole(env.FLIP_RENTCAST_ADMIN_REQUESTS, DEFAULT_ADMIN_REQUESTS);
 
 /**
  * The budget for someone with no share of their own: bounded by everyone's budget only. An admin's (rentcast-for.ts):
@@ -92,6 +134,8 @@ export interface DataRequestRow {
   /** Who caused it. Null for a script. */
   userId: string | null;
   at: Date;
+  /** The pool it is written down under (reserve sets it from the budget); none when the budget has no pool. */
+  pool?: PoolName | null;
 }
 
 export interface BudgetCounts {
@@ -107,8 +151,8 @@ export interface BudgetCounts {
 export interface DataStore {
   /** Write a request down as about to be sent; its id. */
   start(row: DataRequestRow): Promise<string>;
-  /** What counts against the budget since `since`, the request just started included. */
-  counted(query: { provider: string; since: Date; userId: string | null }): Promise<BudgetCounts>;
+  /** What counts against the budget since `since`, the request just started included; only the pool's requests, if one is given. */
+  counted(query: { provider: string; since: Date; userId: string | null; pool?: Pool }): Promise<BudgetCounts>;
   finish(id: string, outcome: RequestOutcome): Promise<void>;
   /** Take a request back off the record: it was never sent (the budget refused it, or the run it was for had been given up on by the time it was counted). */
   discard(id: string): Promise<void>;
@@ -120,12 +164,12 @@ export interface DataStore {
 /** The budget does not allow one more request. */
 export class BudgetExhausted extends Error {
   constructor(
-    /** "all": the provider's budget is used up. "person": this person's share of it is. */
-    readonly scope: "all" | "person",
+    /** "all": the provider's budget is used up. "person": this person's share of it is. "admins": the admins' pool is. */
+    readonly scope: "all" | "person" | "admins",
     /** When one more request opens up. */
     readonly opensAt: Date,
   ) {
-    super(scope === "all" ? "The data budget is used up." : "This person's share of the data budget is used up.");
+    super(scope === "all" ? "The data budget is used up." : scope === "admins" ? "The admins' data budget is used up." : "This person's share of the data budget is used up.");
     this.name = "BudgetExhausted";
   }
 }
@@ -140,16 +184,16 @@ const DAY_MS = 86_400_000;
  */
 export async function reserve(store: DataStore, budget: DataBudget, row: DataRequestRow): Promise<string> {
   const since = new Date(row.at.getTime() - budget.windowDays * DAY_MS);
-  const id = await store.start(row);
+  const id = await store.start({ ...row, pool: budget.pool?.name ?? null });
   let counts: BudgetCounts;
   try {
-    counts = await store.counted({ provider: row.provider, since, userId: row.userId });
+    counts = await store.counted({ provider: row.provider, since, userId: row.userId, pool: budget.pool });
   } catch (err) {
     await store.discard(id).catch(() => {});
     throw err;
   }
   const opens = (oldest: Date | null) => new Date((oldest ?? row.at).getTime() + budget.windowDays * DAY_MS);
-  const refused = counts.all > budget.requests ? new BudgetExhausted("all", opens(counts.oldestAt)) : row.userId !== null && counts.mine > budget.perPerson ? new BudgetExhausted("person", opens(counts.myOldestAt)) : null;
+  const refused = counts.all > budget.requests ? new BudgetExhausted(budget.pool?.name === "admins" ? "admins" : "all", opens(counts.oldestAt)) : row.userId !== null && counts.mine > budget.perPerson ? new BudgetExhausted("person", opens(counts.myOldestAt)) : null;
   if (!refused) return id;
   // If it cannot be taken back it stays "started" and goes on counting: the safe side of a budget.
   await store.discard(id).catch(() => {});
@@ -158,7 +202,7 @@ export async function reserve(store: DataStore, budget: DataBudget, row: DataReq
 
 /** How the budget stands, without asking for anything. */
 export async function budgetUsed(store: DataStore, budget: DataBudget, provider: string, at: Date): Promise<{ used: number; of: number }> {
-  const counts = await store.counted({ provider, since: new Date(at.getTime() - budget.windowDays * DAY_MS), userId: null });
+  const counts = await store.counted({ provider, since: new Date(at.getTime() - budget.windowDays * DAY_MS), userId: null, pool: budget.pool });
   return { used: counts.all, of: budget.requests };
 }
 
@@ -174,8 +218,8 @@ export class MemoryDataStore implements DataStore {
     return id;
   }
 
-  async counted(q: { provider: string; since: Date; userId: string | null }): Promise<BudgetCounts> {
-    const counting = this.requests.filter((r) => r.provider === q.provider && r.at >= q.since && countsAgainstBudget(r.outcome.status));
+  async counted(q: { provider: string; since: Date; userId: string | null; pool?: Pool }): Promise<BudgetCounts> {
+    const counting = this.requests.filter((r) => r.provider === q.provider && r.at >= q.since && countsAgainstBudget(r.outcome.status) && inPool(q.pool, r));
     const mine = q.userId === null ? [] : counting.filter((r) => r.userId === q.userId);
     const oldest = (rows: typeof counting) => (rows.length ? new Date(Math.min(...rows.map((r) => r.at.getTime()))) : null);
     return { all: counting.length, mine: mine.length, oldestAt: oldest(counting), myOldestAt: oldest(mine) };

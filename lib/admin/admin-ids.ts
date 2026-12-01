@@ -14,6 +14,10 @@
  * "Could not be asked" is null, and it means nobody is known to be an admin: an admin is then treated as anyone else,
  * never anyone else as an admin.
  *
+ * `lastKnown()` is the last list that was read, whenever (null before the first): for the one thing that must not
+ * change with a minute of "could not be asked", whose pool a sold-price lookup is written down under
+ * (lib/data/rentcast-for.ts). Nothing else is given more by it.
+ *
  * Pure: the asking itself is handed in (the app's is in lib/visits/keep.ts), so this can be tested without the service.
  */
 import { kind, within } from "@/lib/data/asker";
@@ -28,7 +32,9 @@ export interface AdminIdsOptions {
 
 export const ADMIN_LOOKUP_MS = 3_000;
 
-export function rememberedAdminIds(read: () => Promise<Set<string>>, o: AdminIdsOptions = {}): () => Promise<Set<string> | null> {
+export type RememberedAdminIds = (() => Promise<Set<string> | null>) & { lastKnown: () => Set<string> | null };
+
+export function rememberedAdminIds(read: () => Promise<Set<string>>, o: AdminIdsOptions = {}): RememberedAdminIds {
   const knownFor = o.knownForMs ?? 10 * 60_000;
   const unknownFor = o.unknownForMs ?? 60_000;
   const timeout = o.timeoutMs ?? ADMIN_LOOKUP_MS;
@@ -37,9 +43,11 @@ export function rememberedAdminIds(read: () => Promise<Set<string>>, o: AdminIds
   let known: { at: number; ids: Set<string> | null; asking: number } | null = null;
   let waiting: Promise<Set<string> | null> | null = null;
   let started = 0;
+  /** The newest list read, and which asking read it. */
+  let lastGood: { ids: Set<string>; asking: number } | null = null;
   /** An answer (not a "could not be asked") that is still within its ten minutes. */
   const freshAnswer = () => (known !== null && known.ids !== null && now() - known.at < knownFor ? known.ids : null);
-  return () => {
+  const ask = () => {
     if (known && now() - known.at < (known.ids ? knownFor : unknownFor)) return Promise.resolve(known.ids);
     if (waiting) return waiting;
     const mine = ++started;
@@ -50,6 +58,7 @@ export function rememberedAdminIds(read: () => Promise<Set<string>>, o: AdminIds
     reading.then(
       (ids) => {
         if (!known || known.ids === null || known.asking <= mine) known = { at: now(), ids, asking: mine };
+        if (!lastGood || lastGood.asking <= mine) lastGood = { ids, asking: mine };
       },
       () => {},
     );
@@ -70,4 +79,5 @@ export function rememberedAdminIds(read: () => Promise<Set<string>>, o: AdminIds
       });
     return waiting;
   };
+  return Object.assign(ask, { lastKnown: () => lastGood?.ids ?? null });
 }

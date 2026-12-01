@@ -625,8 +625,27 @@ chose for going live (2026-11-29), **set `FLIP_RENTCAST_REQUESTS=900` and
 `FLIP_RENTCAST_PER_PERSON=50` on the project after the plan is upgraded**,
 and redeploy. A person's 50 cover a month on RenoFlip's free plan: five
 analyses of at most five requests each, and a deal-finder session beside
-them. An admin has no share of their own, only the whole budget
-(`lib/data/rentcast-for.ts`). A request is written down before it is sent and
+them. The admins test with a pool of their own (2026-11-30, the owner: "Get
+unlimited for admin for testing", with a ceiling of 300):
+`FLIP_RENTCAST_ADMIN_REQUESTS` (default 300) in any 31 days, all admins
+together, no share of their own. Each request is written down under its pool
+(`DataRequest.pool`, "customers" or "admins") and counted only there, so
+testing never uses up what customers' results depend on, and an admin who is
+no longer one (or an account made one) moves nothing already spent; a request
+from before pools were kept is told by its account (`lib/data/rentcast-for.ts`;
+Find deals and Admin → Statistics show the two counts apart). On the free plan
+that pool may cost up to about $60 a month (20 cents each past the plan's 50);
+within the Foundation plan's 1,000 it costs nothing more.
+`FLIP_RENTCAST_ADMIN_REQUESTS=0` turns it off: from then on an admin's lookups
+go into the customers' 40, with no share of their own; what the admins spent
+before stays in their pool. When the admins cannot be read just now, the last
+list read decides the pool; with none read yet, nobody is an admin and the
+lookups go into the customers' 40 (the safe side for money). Requests made
+before pools were kept (no pool on the row) are sorted by whether their account
+is an admin's now, until they leave the 31 days. **Do not roll back past this
+change** once the admins have used more than 40: the older code counts every
+row in one budget, and customers would be refused until those rows age out;
+fix forward instead. A request is written down before it is sent and
 counted after, so a burst can be refused too eagerly, never let past the
 budget; one that got no answer counts, because it may have been billed; one
 answered with another status (an address that is not on record) does not.

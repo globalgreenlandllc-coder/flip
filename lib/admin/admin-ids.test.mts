@@ -154,3 +154,26 @@ test("a sign-in service that fails, or an asking that throws at once, is the sam
   assert.deepEqual(await quiet(() => isAdminId("user_boss", throws)), { value: false, said: 1 });
   assert.equal(threw, 1);
 });
+
+test("the last list read stays known through a minute of \"could not be asked\", for the lookups' pool only", async () => {
+  const clock = { now: 0 };
+  let fail = false;
+  const ids = rememberedAdminIds(async () => {
+    if (fail) throw new Error("down");
+    return new Set(["user_boss"]);
+  }, { now: () => clock.now });
+  assert.equal(ids.lastKnown(), null, "nothing read yet");
+  assert.deepEqual(await ids(), new Set(["user_boss"]));
+  assert.deepEqual(ids.lastKnown(), new Set(["user_boss"]));
+  // Eleven minutes on the service is down: the asking says "could not be asked", the last list stays known.
+  clock.now = 11 * 60_000;
+  fail = true;
+  const error = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(await ids(), null);
+  } finally {
+    console.error = error;
+  }
+  assert.deepEqual(ids.lastKnown(), new Set(["user_boss"]));
+});
