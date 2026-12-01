@@ -71,7 +71,8 @@ test("the ways to pay settle at once: no bank debit or transfer; the plan gets n
   for (const kind of ["plan", "report"] as const) {
     const ways = instantWays(kind);
     assert.ok(ways.includes("card"), `${kind}: cards (and Apple Pay / Google Pay) always`);
-    assert.ok(ways.includes("link") && ways.includes("cashapp") && ways.includes("amazon_pay"), `${kind}: the US wallets`);
+    assert.ok(ways.includes("cashapp") && ways.includes("amazon_pay"), `${kind}: the US wallets`);
+    assert.ok(!(ways as readonly string[]).includes("link"), `${kind}: no Link (its text code comes before the card form)`);
     for (const w of late) assert.ok(!(ways as readonly string[]).includes(w), `${kind}: ${w} settles later`);
   }
   assert.ok(instantWays("report").includes("klarna") && instantWays("report").includes("affirm"));
