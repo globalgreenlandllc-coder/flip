@@ -1734,6 +1734,16 @@ test("analyze: Find deals' market of a home is kept only with its seal for this 
   assert.equal(await kept(sealed(market, "bob")), undefined);
   assert.equal(await kept(sealed(market, "ann", "1 Other Rd, Graham, WA 98338")), undefined);
   assert.equal(await kept(market), undefined);
+  // Who listed it is sealed with the rest: another phone number on it is not the search's.
+  const fresh = rig({ sealKey: async () => KEY });
+  const keptBy = async (m: unknown) => {
+    const res = await fresh.analyze({ photos: HOUSE.photos, listing: { ...READ_LISTING, market: m } });
+    assert.equal(res.status, 200);
+    return res.body.listing?.market as { agent?: unknown } | undefined;
+  };
+  const withAgent = { ...market, agent: { name: "Robin Madeup", phone: "5550100", email: null } };
+  assert.deepEqual((await keptBy(sealed(withAgent as typeof market)))?.agent, withAgent.agent);
+  assert.equal(await keptBy({ ...sealed(withAgent as typeof market), agent: { ...withAgent.agent, phone: "5559999" } }), undefined);
   // A search more than a week before the analysis (clock: 2026-11-10), or after it: another week's market.
   assert.equal(await kept(sealed({ ...market, at: "2026-11-01" })), undefined);
   assert.equal(await kept(sealed({ ...market, at: "2026-11-12" })), undefined);

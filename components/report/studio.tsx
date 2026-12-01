@@ -39,6 +39,7 @@ import { TONE, lossText } from "@/components/ui/tone";
 import { dealTone, meetsTarget, offerGap, wholeOffer } from "@/lib/engine/deal-line";
 import { resaleWords } from "./resale";
 import { OpenAt } from "@/components/finder/open-at";
+import { ListedBy } from "@/components/finder/listed-by";
 import { offerAdvice } from "@/lib/engine/offer-advice";
 import { listingOffer } from "@/lib/listing/listing-offer";
 import type { ListingInfo } from "@/lib/listing/fetch-listing";
@@ -492,6 +493,10 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
             </p>
           ) : (
             <OpenAt advice={openAdvice} look="lab" notes={openNotes} footer={openFooter} />
+          )}
+          {/* Who listed it, to call about an offer: from the Find deals search, sealed with its market (lib/listing/contact.ts). */}
+          {listing?.market && !demo && (listing.market.agent || listing.market.office) && (
+            <ListedBy agent={listing.market.agent} office={listing.market.office} look="lab" note="(from your Find deals search)" />
           )}
         </div>
 

@@ -15,7 +15,10 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
  *     Blob, private (lib/pictures/storage.ts); unsaved ones older than KEEP_UNSAVED_DAYS deleted only when that person
  *     next makes a picture (lib/api/pictures.ts, lib/pictures/cleanup.ts: no scheduled job);
  *   - RentCast asked by address and by area (lib/data/rentcast.ts, house-data.ts, deal-finder.ts): its answers kept
- *     1 to 30 days, shared, with no person on them; the owner's name in a record is never read or kept; each request
+ *     1 to 30 days, shared, with no account on them; a listing's agent and office (name, phone, email) as the listing
+ *     publishes them, shown on the home (lib/listing/contact.ts), carried in a full analysis' link sealed with its market
+ *     (lib/listing/listing-market.ts) and kept in a saved deal (lib/api/save-deal.ts); the owner's name in a record is
+ *     never read or kept; each request
  *     counted against the person who caused it (model DataRequest: no address);
  *   - listing pages fetched by RenoFlip's server from the link given (lib/listing, lib/net/safe-fetch.ts), Estately by
  *     address (lib/listing/resolve.ts), listing photos fetched through RenoFlip (lib/api/listing-photo.ts) and loaded
@@ -162,7 +165,7 @@ const sections: LegalSection[] = [
               <strong>Neon</strong>: the database that keeps your account&apos;s records, deals, settings and the records above.
             </>,
             <>
-              <strong>RentCast</strong>: public records of properties and sales. RenoFlip sends it the address of a house you analyze, the area around it, and the ZIP codes you search, never who you are.
+              <strong>RentCast</strong>: public records of properties and sales, and homes for sale. RenoFlip sends it the address of a house you analyze, the area around it, and the ZIP codes you search, never who you are. Its homes for sale name the agent and office that listed each one, with the phone and email the listing publishes: Find deals shows them, and a deal you save from it keeps them. The owner of a property is never read.
             </>,
             <>
               <strong>Stripe</strong>: payments. It gets your email and an account number from us, and takes your card itself.

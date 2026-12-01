@@ -20,6 +20,7 @@
  * or two fingers, move it. The + and −, the compass, full screen, the Map / Satellite switch and the scale (miles, on a
  * wide map) are its own controls. With no map looks (the local stand) the homes are on a plain background.
  */
+import { listedBy, phoneWords, telHref } from "@/lib/listing/contact";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import type { GeoJSONSource, IControl, Map as MapLibreMap, MapLayerMouseEvent, Marker, Popup, StyleSpecification } from "maplibre-gl";
@@ -105,6 +106,31 @@ function popupContent(home: MapHome, repair?: RepairLevel): HTMLElement {
     if (o.unknown.length) line(`Not known for this home: ${o.unknown.join("; ")}.`, "text-[11px] text-ink-500");
   }
   line(`A first look: the value, the profit and the most to pay are estimates (est.) from real sold prices; the repair is your guess, no photos read. A full analysis may come out lower once its renovation plan is priced.${home.offer ? " Where to open is a rule of thumb from the signals above, not a promise: the seller decides." : ""}`, "text-[11px] text-ink-500");
+  // Who listed it, to call about an offer (lib/listing/contact.ts): the phone a link a phone dials. Text only, never markup.
+  const said = listedBy(home.agent, home.office);
+  if (said) {
+    const who = document.createElement("div");
+    who.setAttribute("data-deal-popup-listed-by", "");
+    who.appendChild(document.createTextNode("Listed by "));
+    // The name isolated from the numbers beside it (a name written right to left never turns them around).
+    const name = document.createElement("bdi");
+    name.textContent = said.who;
+    who.appendChild(name);
+    const whose = (of: "agent" | "office") => (of === "office" && said.agentNamed ? "office " : "");
+    const parts: [string, string, string][] = [];
+    if (said.phone) parts.push([telHref(said.phone.number), phoneWords(said.phone.number), whose(said.phone.of)]);
+    if (said.email) parts.push([`mailto:${said.email.address}`, said.email.address, whose(said.email.of)]);
+    for (const [href, text, label] of parts) {
+      who.appendChild(document.createTextNode(` · ${label}`));
+      const a = document.createElement("a");
+      a.href = href;
+      a.textContent = text;
+      a.dir = "ltr";
+      a.className = "underline";
+      who.appendChild(a);
+    }
+    box.appendChild(who);
+  }
   const links = document.createElement("div");
   links.className = "flex gap-3 pt-1";
   // Both in a new tab: the search stays where it is. Full analysis's click leaves the note that starts the analysis

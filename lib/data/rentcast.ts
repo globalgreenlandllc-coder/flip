@@ -1,3 +1,4 @@
+import { cleanContact, type ListingContact } from "../listing/contact";
 import type { Sale } from "@/lib/engine/types";
 
 /**
@@ -233,6 +234,9 @@ export interface ListingRecord {
   mlsNumber: string | null;
   /** The monthly association fee the listing gives (`hoa.fee`), 0 when it gives 0; null when it gives none; absent on a listing kept before. */
   hoaMonthly?: number | null;
+  /** Who listed it (RentCast's `listingAgent`, `listingOffice`), held to sane values; null when it gives none; absent on a listing kept before. */
+  agent?: ListingContact | null;
+  office?: ListingContact | null;
   /**
    * Its listing periods, oldest first (RentCast's `history`, keyed by the day each was listed: one entry a period, the
    * price the last one it was listed at; it records no price cuts and no "pending", by its own docs, read 2026-12-01).
@@ -321,8 +325,13 @@ export function listingFrom(raw: unknown): ListingRecord | null {
     mlsNumber: text(r.mlsNumber, 40),
     hoaMonthly: hoaFee(r.hoa),
     periods: periodsFrom(r.history),
+    agent: contactFrom(r.listingAgent),
+    office: contactFrom(r.listingOffice),
   };
 }
+
+/** A listing agent or office (lib/listing/contact.ts). */
+export const contactFrom = cleanContact;
 
 /**
  * The homes for sale in one zip code, of one kind. Asked for whatever their
