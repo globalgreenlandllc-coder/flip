@@ -38,14 +38,15 @@ test("the estimates line stays, and the sign pages link the policy pages that ex
   assert.deepEqual(LEGAL_PAGES, { terms: "/terms", privacy: "/privacy", refunds: "/refunds" });
 });
 
-test("the first step's heading is given to Clerk as its own words, with the free plan's number that is enforced", () => {
-  const n = limitsFromEnv({ FLIP_MONTHLY_ANALYSES: "3" }).monthlyAnalyses;
-  const words = authLocalization(n);
+test("the first step's heading is given to Clerk as its own words: sign-up offers one listing free, no card", () => {
+  const words = authLocalization();
   assert.deepEqual(words.signIn.start, { title: "Welcome back", subtitle: "Sign in to your workspace and your deals." });
-  assert.deepEqual(words.signUp.start, { title: "Create your account", subtitle: "Free plan: 3 full analyses a month. No card needed." });
+  assert.deepEqual(words.signUp.start, { title: "Analyze your first listing free.", subtitle: "Create your account to analyze one property listing. No credit card required." });
+  // Nothing about a month's number: true today and under the launch pricing.
+  assert.doesNotMatch(JSON.stringify(words.signUp.start), /month|\d/);
   // The page shows the same words while the form loads: one source for both.
   assert.deepEqual(words.signIn.start, { ...SIGN_IN_WORDS });
-  assert.deepEqual(words.signUp.start, signUpWords(n));
+  assert.deepEqual(words.signUp.start, signUpWords());
   // Only the first step's two lines of each form are replaced: every other step, and what Clerk shows when sign-ups
   // are restricted or on a waitlist, keeps Clerk's own words.
   assert.deepEqual(Object.keys(words).sort(), ["signIn", "signUp"]);

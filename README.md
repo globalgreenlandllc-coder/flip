@@ -70,6 +70,7 @@ returns a JSON 401.
 | `/app/billing`, `/app/billing/done` | Plan & billing: the plan, what is used, report credits, buying; the page Stripe's checkout returns to (it grants nothing) |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
+| `/app/admin/signups` | Admins only: Sign-ups. Every account with where it came from, its first analysis, analyses, deals, plan and last visit, sortable; and the funnel (visitors → reached sign-up → signed up → first analysis → saved a deal → paying) by source and by ad campaign, for 7, 30 or 90 days (see "Sign-ups"). The third tab of the same switch |
 | `/app/admin/payments`, `/app/admin/plans` | Admins only: Stripe and Square connection and the Selling switch; prices and quotas. The third and fourth tabs of the same switch |
 | `/app/admin/sources` | Admins only: Listing sources. Which listing sites besides Estately RenoFlip's own server can read a home's listing from, by its address (see "Listing sources"). The last tab of the same switch |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
@@ -1732,6 +1733,26 @@ researched value. The copy of the server that saved a change takes it up at once
 kept); the other copies read the list at most once a minute, so a change reaches every new analysis within a minute.
 If the list cannot be read, an analysis runs on the list read last, or the researched one, and its result says which
 list it used. Quick numbers keeps the list it priced a renovation from (`Report.rehabPrices`) and says so.
+
+**Sign-ups** (`/app/admin/signups`, admins only, "not found" to everyone else; 2026-12-01, for advertising). Where each
+account came from is kept with it once (model `SignupSource`, `lib/visits/signup-source.ts`): the account's first page
+counted while signed in, within a day of the account being made, names that device's visit of the day, and the visit's
+source is read by the Traffic view's own rule (its first page with campaign tags or an ad's click id, else the site that
+sent it, else Direct). The visit route writes it the first time a signed-in page of the account is counted (one ask of
+the sign-in service for when the account was made); the Sign-ups page writes it for accounts that have none yet. It is
+never changed. An account with no such page is "not seen yet" while it is two days old or less, then kept as "unknown".
+Kept: the source's name, the campaign tags, which network's click id the link carried and whether it was a paid one
+(never the id), the other site's host, the first page and its time; no internet address, no code of the day. A return
+from Clerk's or Google's sign-in pages is not "another site" (`lib/visits/visit.ts isSignInHost`). The funnel
+(`lib/admin/signups.ts`): visitors and reached sign-up count visits that began signed out (a device's day); signed up,
+first analysis (a full analysis that gave a result), saved a deal and paying (a monthly plan now, or a single report
+bought) count the accounts made on the days. The owner's accounts and devices are left out. The Traffic view's sign-ups
+say "From …" where the fact is kept, "Probably from …" where it is not yet.
+
+**Landing link box** (`components/landing/start-box.tsx`, 2026-12-01). The press is the run: it leaves this browser a
+note (`lib/finder/hand-off.ts`) that the analysis page takes once, then opens the analysis; for someone not signed in it
+opens the sign-up page first, and the note waits 30 minutes (`SIGN_UP_NOTE_MS`) for the account to be made. A reload,
+Back, a second tab or the same address from anywhere else finds no note and waits for the button.
 
 **Listing sources** (`/app/admin/sources`, admins only, "not found" to everyone else; 2026-11-30, step 1 of the
 owner's "Test, then add"). Zillow, Redfin, Realtor.com and Trulia turn the server away, and the only backup is Estately

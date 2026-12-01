@@ -49,14 +49,20 @@ export function signUpSteps(d: Pick<Deployment, "finder">): [string, string, str
  * the same place while the form loads (components/app/auth-panel.tsx): one heading, never two, and never none.
  */
 export const SIGN_IN_WORDS = { title: "Welcome back", subtitle: "Sign in to your workspace and your deals." } as const;
-export const signUpWords = (monthlyAnalyses: number) => ({ title: "Create your account", subtitle: freePlanLine(monthlyAnalyses) });
+/**
+ * The sign-up form's first step (2026-12-01, for people who come from an ad; the design's own words): what the account
+ * is for, one listing analyzed free, with no card. True of the free plan as it is today (a month's analyses) and of the
+ * launch pricing being decided (one free analysis): it promises one listing, not a monthly number.
+ */
+export const SIGN_UP_WORDS = { title: "Analyze your first listing free.", subtitle: "Create your account to analyze one property listing. No credit card required." } as const;
+export const signUpWords = () => ({ ...SIGN_UP_WORDS });
 
 /**
  * Clerk's words for the first step of its sign-in and sign-up forms, replaced by RenoFlip's. Only those four lines:
  * every other step, and what Clerk shows when sign-ups are restricted or on a waitlist, keeps Clerk's own words.
  */
-export function authLocalization(monthlyAnalyses: number) {
-  return { signIn: { start: { ...SIGN_IN_WORDS } }, signUp: { start: signUpWords(monthlyAnalyses) } };
+export function authLocalization() {
+  return { signIn: { start: { ...SIGN_IN_WORDS } }, signUp: { start: signUpWords() } };
 }
 
 /**

@@ -28,6 +28,10 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
  *     day (address and browser; address alone), the city centre to about a kilometre, which network's click id (never
  *     the id), the account when signed in, kept VISIT_KEEP_DAYS; the route reads the address to make the codes
  *     (app/api/visit/route.ts);
+ *   - where an account first came from (lib/visits/signup-source.ts, prisma/schema.prisma SignupSource, 2026-12-01): read
+ *     once from the visit the account was made on and kept with the account: the source's name, the campaign tags,
+ *     which network's click id (never the id), the site that sent it, the first page and its time; no address, no code
+ *     of the day; deleted with the account's data on request;
  *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time;
  *   - Stripe: the card stays at Stripe; RenoFlip keeps the Stripe customer id, plans and purchases (lib/billing,
  *     prisma/schema.prisma Billing*);
@@ -99,6 +103,12 @@ const sections: LegalSection[] = [
         />
         <p>
           Counting visits never stores your internet address and sets no cookie. Our host and our sign-in provider see your internet address in their own logs, as on any site.
+        </p>
+        <p data-privacy-signup-source>
+          <strong>Where you first came from.</strong> When you create an account, RenoFlip keeps with it where the visit you signed up on came from: the site that sent you, the campaign tags of the
+          link you came by (the ad campaign&apos;s name, for example), which ad network&apos;s click id the link carried (never the id itself), and the first page of that visit and its time. It is read
+          once from that visit&apos;s pages and not changed after. It keeps no internet address and none of the day&apos;s codes. We use it to know which of our ads and posts bring people who find
+          RenoFlip useful. It is kept with your account and deleted with your account&apos;s data when you ask us.
         </p>
         <p>
           <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single reports you bought,
@@ -221,6 +231,7 @@ const sections: LegalSection[] = [
           "Other photos you upload are read and not kept. A saved deal keeps the addresses of a listing's photos, not the photos.",
           "Public-record answers from our data provider: from one day to 30 days, shared by everyone and kept with no account on them.",
           `Visits: ${VISIT_KEEP_DAYS} days (about ${months(VISIT_KEEP_DAYS)} months), then deleted.`,
+          "Where you first came from: with your account, until you delete your account's data.",
           `Records of use and of payments: as long as we need them to count allowances and report credits (a report credit lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
           "Backups made by our providers can keep a copy for a short time after something is deleted.",
         ]}

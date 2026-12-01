@@ -7,6 +7,8 @@ import Link from "next/link";
 const VIEWS = [
   { key: "traffic", label: "Traffic", href: "/app/admin/traffic" },
   { key: "statistics", label: "Statistics", href: "/app/admin" },
+  // Beside the numbers it reads from (2026-12-01): who signed up, where from, and the funnel per ad campaign.
+  { key: "signups", label: "Sign-ups", href: "/app/admin/signups" },
   { key: "prices", label: "Renovation prices", href: "/app/admin/prices" },
   { key: "payments", label: "Payments", href: "/app/admin/payments" },
   { key: "plans", label: "Plans & limits", href: "/app/admin/plans" },

@@ -25,8 +25,14 @@ export const LEGAL_TITLES: Record<LegalPage, string> = {
 /** How long after buying an unused single report is refunded on request (the owner's "Standard" refund rules, 2026-11-30). */
 export const CREDIT_REFUND_DAYS = 14;
 
-/** The day the three pages were last changed, as each page says it at its top. */
+/** The day the three pages were first published. */
 export const LEGAL_UPDATED = "November 30, 2026";
+
+/**
+ * The day each page was last changed, as it says at its top. The Privacy Policy on 2026-12-01: where an account first
+ * came from is kept with it (lib/visits/signup-source.ts).
+ */
+export const LEGAL_UPDATED_ON: Record<LegalPage, string> = { terms: LEGAL_UPDATED, privacy: "December 1, 2026", refunds: LEGAL_UPDATED };
 
 /** A plain email address: one @, a dot in the domain, no spaces or angle brackets, at most 254 characters. */
 const EMAIL = /^[^\s@<>"'(),;:]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;

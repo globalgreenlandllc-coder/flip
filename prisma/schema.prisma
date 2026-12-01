@@ -134,6 +134,40 @@ model Visit {
   @@index([userId])
 }
 
+/// Where an account first came from (lib/visits/signup-source.ts has the rules): the campaign and the site that brought
+/// the person on the day they signed up, read from that day's visit rows and kept here as one fact, so it outlives the
+/// day's fingerprint and the 400 days visits are kept. Written once (the first time a signed-in page of theirs is
+/// counted, or later from the visits still kept) and never changed. No internet address, no fingerprint, and never an
+/// ad's click id: only which network's id the link carried. Deleted with the account's data on request.
+model SignupSource {
+  /// The account (Clerk user id).
+  userId      String    @id
+  createdAt   DateTime  @default(now())
+  /// "visit": read from the pages of the visit the account was made on. "unknown": that visit was not counted, or the
+  /// account is older than the visits kept, so nothing can be said.
+  how         String
+  /// The source's key and name as the Traffic view has them (lib/admin/traffic.ts sourceOf): "facebook", "google",
+  /// "direct", another site's host. Null when unknown.
+  platform    String?
+  label       String?
+  /// From an ad: a paid medium tag, or a paid-only click id.
+  ad          Boolean   @default(false)
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  utmContent  String?
+  /// The network whose click id the link carried; never the id.
+  clickFrom   String?
+  adClick     Boolean   @default(false)
+  /// Host of the site they came from, when it was another site.
+  referrer    String?
+  /// The first page of that visit (its path as Visit keeps it: no query string), and when it was seen.
+  landingPath String?
+  firstSeenAt DateTime?
+
+  @@index([createdAt])
+}
+
 /// What a data provider answered, kept so the same question is not paid for
 /// twice. `payload` is already reduced to the fields flip uses (lib/data/rentcast.ts
 /// PropertyRecord): never an owner's name or mailing address.

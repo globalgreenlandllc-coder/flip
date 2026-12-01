@@ -272,6 +272,7 @@ const PAGE_NAMES: Record<string, string> = {
   "/app/extension": "Browser button",
   "/app/admin": "Admin · Statistics",
   "/app/admin/traffic": "Admin · Traffic",
+  "/app/admin/signups": "Admin · Sign-ups",
 };
 
 export function pageName(path: string): string {

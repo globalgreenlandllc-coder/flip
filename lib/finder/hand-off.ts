@@ -19,6 +19,12 @@ export type NoteLocks = Pick<LockManager, "request">;
 export const NOTE_PREFIX = "flip:full-analysis:";
 /** How long a click's note waits for its tab: time to open it, and to sign in again if asked to. */
 export const NOTE_MS = 2 * 60_000;
+/**
+ * The landing page's link box, pressed by someone who is not signed in yet (2026-12-01, for people who come from an
+ * ad): the note waits while they create their account, an email code included, then starts the analysis once.
+ * The longest a note may wait.
+ */
+export const SIGN_UP_NOTE_MS = 30 * 60_000;
 
 /** A short fingerprint of a whole string (FNV-1a, twice over): for telling two long links apart, not for secrecy. */
 function fingerprint(s: string): string {
@@ -44,22 +50,32 @@ const noteKey = (given: string) => {
   return `${NOTE_PREFIX}${s.slice(0, 96).toLowerCase()}#${fingerprint(s)}`;
 };
 
-/** A note's time, if it is one from the last two minutes. */
+/**
+ * A note's time, if it is still waiting: "<when>" waits two minutes (NOTE_MS), "<when>:<how long>" as long as it says,
+ * never more than SIGN_UP_NOTE_MS.
+ */
 function fresh(kept: string | null, now: number): boolean {
-  if (kept === null || !/^\d{1,16}$/.test(kept)) return false;
-  const at = Number(kept);
-  return now >= at && now - at < NOTE_MS;
+  const m = kept === null ? null : /^(\d{1,16})(?::(\d{1,8}))?$/.exec(kept);
+  if (!m) return false;
+  const at = Number(m[1]);
+  const wait = m[2] === undefined ? NOTE_MS : Math.min(Number(m[2]), SIGN_UP_NOTE_MS);
+  return now >= at && now - at < wait;
 }
 
-/** The finder: this home's "Full analysis" was clicked. Notes older than two minutes are cleared on the way. */
-export function noteFullAnalysis(store: NoteStore | null, address: string, now: number): void {
+/**
+ * The finder: this home's "Full analysis" was clicked (or Home's box, or the landing page's: the address is then the
+ * listing link). Notes no longer waiting are cleared on the way. `waitMs`: how long the note waits for its tab, two
+ * minutes unless said; the landing page's box, for someone who has yet to sign up, says SIGN_UP_NOTE_MS.
+ */
+export function noteFullAnalysis(store: NoteStore | null, address: string, now: number, waitMs: number = NOTE_MS): void {
   if (!store || !address.trim()) return;
   try {
     for (let i = store.length - 1; i >= 0; i--) {
       const key = store.key(i);
       if (key?.startsWith(NOTE_PREFIX) && !fresh(store.getItem(key), now)) store.removeItem(key);
     }
-    store.setItem(noteKey(address), String(now));
+    const wait = Math.max(1, Math.min(Math.round(waitMs), SIGN_UP_NOTE_MS));
+    store.setItem(noteKey(address), wait === NOTE_MS ? String(now) : `${now}:${wait}`);
   } catch {
     /* storage refused: the page will wait for the button */
   }

@@ -3,13 +3,18 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
+import { NOTE_MS, SIGN_UP_NOTE_MS, browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 
 /**
- * The hero's two ways in, as real ways in. "Check one house": a listing link, handed to the analysis form filled in
- * (/app/analyze?link=); nothing is read until the button there is pressed. "Find deals by ZIP code": zip codes, handed
- * to the deal finder filled in (/app/find?zips=); nothing is searched until the search is run there, and the finder
- * says what a search will use first. Both are plain GET forms: a signed-out visitor is sent to sign in and arrives
- * where they were going (lib/auth/return-to.ts).
+ * The hero's two ways in, as real ways in. "Check one house": a listing link, handed to the analysis (/app/analyze?link=)
+ * and started there, once (2026-12-01, for people who come from an ad): the press here is the run, as Home's box has
+ * it. This browser keeps a note of the press (lib/finder/hand-off.ts) that the analysis page takes once; for someone
+ * not signed in yet it waits half an hour, while they create their account. A reload, Back, a second tab, or the
+ * same address opened from anywhere else finds no note, and the form waits for its button. "Find deals by ZIP code":
+ * zip codes, handed to the deal finder filled in (/app/find?zips=); nothing is searched until the search is run there,
+ * and the finder says what a search will use first. Both are GET forms underneath (they work without JavaScript, the
+ * link then waiting for its button): a signed-out visitor is sent to sign in and arrives where they were going
+ * (lib/auth/return-to.ts).
  *
  * `finder`: whether the deal finder can search on this deployment (it needs real sold prices). Without it the box is
  * the link form alone.
@@ -22,6 +27,16 @@ const ZIPS_PATTERN = "\\s*\\d{5}(?:[\\s,;]+\\d{5}){0,4}[\\s,;]*";
 export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: boolean }) {
   const [way, setWay] = useState<Way>("house");
   const id = useId();
+  /** The press is the run: the note that starts it on the analysis page, then the page (a whole load: signing in may come first). */
+  function startHouse(e: React.FormEvent<HTMLFormElement>) {
+    const link = String(new FormData(e.currentTarget).get("link") ?? "").trim();
+    if (!link || link.length > 2_000 || !/^https?:\/\/\S+$/i.test(link)) return;
+    e.preventDefault();
+    noteFullAnalysis(browserNotes(), link, Date.now(), signedIn ? NOTE_MS : SIGN_UP_NOTE_MS);
+    const analysis = `/app/analyze?link=${encodeURIComponent(link)}`;
+    // Someone new goes to the sign-up form, not "Welcome back": the account comes first, then the analysis.
+    window.location.assign(signedIn ? analysis : `/sign-up?redirect_url=${encodeURIComponent(analysis)}`);
+  }
   /** `short`: the label where the two tabs share little room: a narrow phone, and a small laptop (the box stands beside the picture there). */
   const tab = (w: Way, label: string, short: string, icon: "link" | "map") => (
     <button
@@ -58,18 +73,18 @@ export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: bool
       )}
 
       <div hidden={way !== "house"} role={finder ? "tabpanel" : undefined} id={`${id}-panel-house`} aria-labelledby={finder ? `${id}-tab-house` : undefined}>
-        <form action="/app/analyze" method="get" data-hero-link>
+        <form action="/app/analyze" method="get" onSubmit={startHouse} data-hero-link>
           <label htmlFor="hero-link" className="block px-1 text-sm font-semibold text-[#2a303b]">
             Paste the listing&apos;s link
           </label>
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
             <input id="hero-link" name="link" type="url" required inputMode="url" placeholder="A Zillow, Redfin or Realtor.com link" className="min-w-0 rounded-[9px] border border-[#d5dae1] bg-white px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#626a77] focus:border-[#141820]" />
-            <button type="submit" className="btn-accent">
-              Analyze this listing
+            <button type="submit" className="btn-accent" data-hero-start>
+              {signedIn ? "Analyze this listing" : "Analyze one listing free"}
             </button>
           </div>
-          <p className="mt-2.5 px-1 text-xs leading-relaxed text-[#626a77]">
-            {signedIn ? "It opens the analysis with the link filled in. Nothing runs until you press Analyze there." : "Sign in or create a free account; the analysis then opens with your link filled in. Nothing runs until you press Analyze there."}{" "}
+          <p className="mt-2.5 px-1 text-xs leading-relaxed text-[#626a77]" data-hero-link-note>
+            {signedIn ? "It opens the analysis of this listing and starts it, once: it uses one full analysis." : "Create your free account and the analysis of this listing starts by itself, once. No credit card required."}{" "}
             <Link href="/app/analyze" className="font-semibold text-[#2a303b] underline underline-offset-2 hover:text-[#141820]">
               No link? Use the photos and the asking price.
             </Link>
