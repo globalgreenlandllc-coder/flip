@@ -241,6 +241,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         body: JSON.stringify({
           listingUrl: listingUrl || undefined,
           listing,
+          // The photo links the listing reading filled in: the server says they are the listing's own (markListingLinks).
+          listingPhotos: form.filled.photos.length ? form.filled.photos : undefined,
           photos: photos.length ? photos.slice(0, MAX_PHOTOS) : undefined,
           deal: askingPrice ? { askingPrice } : undefined,
           // The finder's repair choice, for its own home only: what the work is if no photo of it can be had.

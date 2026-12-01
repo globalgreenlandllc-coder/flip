@@ -40,5 +40,6 @@ export const POST = createAnalyzeHandler({
   // The renovation is priced from the price list as the owner has it now (Admin → Renovation prices).
   prices: () => prices.current(),
   // A run on the person's free analysis keeps its report in My deals by itself, the Save button's way (lib/api/save-deal.ts).
-  keepFree: (userId, payload) => storeDeal(userId, payload),
+  // The deal, the free analysis marked used and the run marked "ok" are written in one transaction (lib/api/deal-row.ts).
+  keepFree: (userId, payload, runId) => storeDeal(userId, payload, undefined, { freeRun: runId }),
 });

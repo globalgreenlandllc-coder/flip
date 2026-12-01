@@ -24,6 +24,7 @@ import { isResultId } from "@/lib/pictures/result-id";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
 import { verifiedPhotoSources } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
+import { keepDealRow } from "@/lib/api/deal-row";
 
 export const MAX_PAYLOAD_CHARS = 900_000;
 
@@ -87,9 +88,11 @@ export type SaveDealResult = { ok: true; id: string } | { ok: false; error: stri
 /**
  * Save a result as one of this person's deals. `scenario`: the person's Deal Studio inputs, when they changed any; the
  * server works their numbers out again and keeps those with the deal (lib/api/scenario.ts). The deal's columns stay the
- * analysis'. The caller has made sure who `userId` is.
+ * analysis'. The caller has made sure who `userId` is. A result already saved (its result id) is that deal, never a
+ * second copy. `freeRun`: the analysis keeping the report of a run on the free analysis; the deal, that free analysis
+ * marked used and the run marked "ok" are written together, or none of them (lib/api/deal-row.ts).
  */
-export async function storeDeal(userId: string, payload: DealPayload, scenario?: unknown): Promise<SaveDealResult> {
+export async function storeDeal(userId: string, payload: DealPayload, scenario?: unknown, opts: { freeRun?: string } = {}): Promise<SaveDealResult> {
   // The payload comes from the browser: hold it to the shape of a report before it is stored. A result with no sold
   // prices behind it sends no report at all: it is worked out here, from its base and the resale value the person
   // entered (lib/deals.ts dealReport), so its figures are the engine's whatever the browser showed.
@@ -160,11 +163,14 @@ export async function storeDeal(userId: string, payload: DealPayload, scenario?:
   }
   const stored = JSON.stringify(toStore);
   if (stored.length > MAX_PAYLOAD_CHARS) return { ok: false, error: "That result is too large to save." };
-  if ((await db.deal.count({ where: { userId } })) >= MAX_SAVED_DEALS) return { ok: false, error: `You have ${MAX_SAVED_DEALS} saved deals, the most an account keeps. Delete some to save more.` };
 
-  const row = await db.deal.create({
-    data: {
-      userId,
+  const kept = await keepDealRow(db, {
+    userId,
+    resultId,
+    maxDeals: MAX_SAVED_DEALS,
+    full: `You have ${MAX_SAVED_DEALS} saved deals, the most an account keeps. Delete some to save more.`,
+    freeRun: opts.freeRun,
+    row: {
       title: dealTitle(base).slice(0, 300),
       source: typeof payload.listing?.url === "string" ? payload.listing.url.slice(0, 2_000) : null,
       askingPrice: columns.askingPrice,
@@ -177,6 +183,7 @@ export async function storeDeal(userId: string, payload: DealPayload, scenario?:
       payload: stored,
     },
   });
-  revalidatePath("/app/deals");
-  return { ok: true, id: row.id };
+  if (!kept.ok) return { ok: false, error: kept.error };
+  if (!kept.existed) revalidatePath("/app/deals");
+  return { ok: true, id: kept.id };
 }

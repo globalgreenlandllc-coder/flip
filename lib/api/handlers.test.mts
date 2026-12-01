@@ -162,13 +162,16 @@ const NO_PLAN: Partial<UsageLimits> = { monthlyAnalyses: 0, first: 1 };
 
 test("analyze: a run on the free analysis keeps its report as a deal before it answers, with what the Save button sends; the answer names the deal", async () => {
   const kept: { userId: string; payload: Record<string, unknown> }[] = [];
-  const r = rig({ limits: NO_PLAN, keepFree: async (userId, payload) => (kept.push({ userId, payload: payload as unknown as Record<string, unknown> }), { ok: true, id: "deal_free_1" }) });
+  const runIds: string[] = [];
+  const r = rig({ limits: NO_PLAN, keepFree: async (userId, payload, runId) => (kept.push({ userId, payload: payload as unknown as Record<string, unknown> }), runIds.push(runId), { ok: true, id: "deal_free_1" }) });
   const res = await r.analyze(HOUSE);
   assert.equal(res.status, 200);
   assert.equal(res.body.usage.usedFirst, true);
   assert.deepEqual(res.body.saved, { dealId: "deal_free_1" });
   assert.equal(kept.length, 1);
   assert.equal(kept[0].userId, "ann");
+  // The run it was kept for: the store marks that run's free analysis used in the same transaction (lib/api/deal-row.ts).
+  assert.deepEqual(runIds, [r.store.runs[0].id]);
   // The payload is the one the analyzer's Save button sends (components/analyzer.tsx), as the browser would have it.
   const p = kept[0].payload;
   // (A demo has no data source and no seal: those come with a result on real sold prices, as on a Save.)
@@ -199,6 +202,23 @@ test("analyze: a free report that cannot be kept ends the run without a result: 
   assert.equal(thrown.status, 500);
   assert.match(thrown.body.error, /^Your report could not be kept in My deals just now\. This run did not use your free analysis: run it again\.$/);
   assert.deepEqual(t.store.firsts, []);
+});
+
+test("analyze: photo links the listing reading filled in are said to be the listing's, in the answer and in the report kept by itself (as the browser marks them)", async () => {
+  const photo: PhotoInput = { base64: JPEG, mediaType: "image/jpeg" };
+  const kept: { photoSources?: { from: string; url?: string }[] }[] = [];
+  const r = rig({ limits: NO_PLAN, fetchPhotos: async (urls) => ({ photos: urls.map(() => photo), failed: [] }), keepFree: async (_u, payload) => (kept.push(payload as never), { ok: true, id: "deal_marked" }) });
+  const fromListing = "https://photos.example.com/listing/1.jpg";
+  const ownLink = "https://photos.example.com/mine/2.jpg";
+  const res = await r.analyze({ photos: [{ url: fromListing }, { url: ownLink }], listingPhotos: [fromListing], deal: { askingPrice: 640_000 } });
+  assert.equal(res.status, 200);
+  const said = (list: { from: string; url?: string }[] | undefined) => (list ?? []).map((x) => `${x.from} ${x.url}`);
+  assert.deepEqual(said(res.body.photoSources), [`listing ${fromListing}`, `link ${ownLink}`]);
+  // The kept deal holds the same marks the browser's Save would have sent (components/analyzer.tsx markListingLinks).
+  assert.deepEqual(said(kept[0].photoSources), said(res.body.photoSources));
+  // Anything but a list of links is refused before a run starts.
+  const bad = await r.analyze({ photos: [{ url: ownLink }], listingPhotos: "all of them", deal: { askingPrice: 640_000 } });
+  assert.equal(bad.status, 400);
 });
 
 test("analyze: a run not on the free analysis (a plan's, an admin's) keeps nothing by itself: Save is the person's", async () => {

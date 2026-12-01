@@ -122,7 +122,7 @@ test("the database store's free first analysis (2026-12-01): taken once however 
   }
 });
 
-test("the database store (review of 2026-12-01): a run's end and its free analysis in one transaction; a hold whose run gave a result is used and never cleared; an earlier result on record means the free one is used; a hold lasts 3 minutes", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false }, async () => {
+test("the database store (review of 2026-12-01): a run's end and its free analysis in one transaction; a hold whose run gave a result is used and never cleared; only free analyses on record count, the page and Analyze agreeing; a hold lasts 3 minutes", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false }, async () => {
   process.env.DATABASE_URL = url;
   process.env.DATABASE_URL_UNPOOLED = url;
   const { prismaUsageStore: store } = (await import("./prisma-store.ts")) as { prismaUsageStore: UsageStore };
@@ -155,13 +155,13 @@ test("the database store (review of 2026-12-01): a run's end and its free analys
     assert.equal(!again.ok && again.reason, "monthly");
     assert.deepEqual(await db.freeAnalysisUse.findMany({ where: { userId: bob }, select: { runId: true, status: true } }), [{ runId: h.ok ? h.runId : "", status: "reserved" }]);
 
-    // A result on record from before the pricing (or between its migration and its code), and nothing on record of the
-    // free analysis: it was the free one. Written down when the person next asks, as "used".
-    const old = await db.usageRun.create({ data: { userId: cy, kind: "analyze", status: "ok", createdAt: new Date(at.getTime() - 3 * 86_400_000) } });
+    // A result that took no free analysis (a run on a plan, or a single analysis bought): only the free analyses on record
+    // count. The page says "available", and Analyze runs on it (the reviewer's case: a plan run, the plan ended).
+    await db.usageRun.create({ data: { userId: cy, kind: "analyze", status: "ok", createdAt: new Date(at.getTime() - 3 * 86_400_000) } });
+    assert.deepEqual((await usageSummary(store, noPlan, cy, at)).first, { allowance: 1, used: 0 });
     const cyGate = await admit(store, noPlan, { userId: cy, kind: "analyze", at });
-    assert.equal(!cyGate.ok && cyGate.reason, "monthly");
-    assert.match(!cyGate.ok ? cyGate.message : "", /^Your free analysis is used\./);
-    assert.deepEqual(await db.freeAnalysisUse.findMany({ where: { userId: cy }, select: { runId: true, status: true } }), [{ runId: old.id, status: "used" }]);
+    assert.equal(cyGate.ok && cyGate.usage.usedFirst, true);
+    assert.deepEqual((await db.freeAnalysisUse.findMany({ where: { userId: cy }, select: { runId: true } })).map((r) => r.runId), [cyGate.ok ? cyGate.runId : ""]);
 
     // A run still going holds it: another tab is told it is running. One that died lets go after FIRST_HOLD_MINUTES.
     const first = await admit(store, noPlan, { userId: dee, kind: "analyze", at });

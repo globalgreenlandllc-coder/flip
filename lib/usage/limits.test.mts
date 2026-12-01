@@ -138,7 +138,7 @@ test("while the free analysis is held by a run still going, another tab is told 
   assert.deepEqual(store.firsts.filter((f) => f.userId === "bob").map((f) => f.runId), [after.ok ? after.runId : ""]);
 });
 
-test("a hold whose run is recorded 'ok' is a used free analysis, never cleared; an account with a result and nothing on record has used its free one", async () => {
+test("a hold whose run is recorded 'ok' is a used free analysis, never cleared; only the free analyses on record count, and the page and Analyze agree", async () => {
   const store = new MemoryUsageStore();
   const t0 = at("2026-12-02T10:00:00Z");
   const later = new Date(t0.getTime() + 10 * 60_000);
@@ -150,17 +150,14 @@ test("a hold whose run is recorded 'ok' is a used free analysis, never cleared; 
   assert.deepEqual((await usageSummary(store, noPlan(), "ann", later)).first, { allowance: 1, used: 1 });
   assert.equal((await admit(store, noPlan(), { userId: "ann", kind: "analyze", at: later })).ok, false);
   assert.deepEqual(store.firsts.filter((f) => f.userId === "ann").map((f) => f.runId), [run.id]);
-  // A result from before the pricing (or between its migration and its code going live), and no free analysis on
-  // record: it was the free one. Written down when the person next asks.
-  store.runs.push({ id: "old_ok", userId: "bob", kind: "analyze", source: null, at: at("2026-11-20T10:00:00Z"), outcome: { status: "ok" } });
+  // A result that took no free analysis (on a plan, or a single analysis bought) is not one: only the free analyses on
+  // record count (the accounts with a result from before the pricing were marked by its migration). The page says
+  // "available", and Analyze runs on it.
+  store.runs.push({ id: "on_plan", userId: "bob", kind: "analyze", source: null, at: at("2026-11-20T10:00:00Z"), outcome: { status: "ok" } });
+  assert.deepEqual((await usageSummary(store, noPlan(), "bob", t0)).first, { allowance: 1, used: 0 });
   const bob = await admit(store, noPlan(), { userId: "bob", kind: "analyze", at: t0 });
-  assert.equal(!bob.ok && bob.reason, "monthly");
-  assert.match(!bob.ok ? bob.message : "", /^Your free analysis is used\./);
-  assert.deepEqual(store.firsts.filter((f) => f.userId === "bob").map((f) => [f.runId, f.status]), [["old_ok", "used"]]);
-  // A run that failed gave no result: it used nothing.
-  store.runs.push({ id: "old_failed", userId: "cy", kind: "analyze", source: null, at: at("2026-11-20T10:00:00Z"), outcome: { status: "failed" } });
-  const cy = await admit(store, noPlan(), { userId: "cy", kind: "analyze", at: t0 });
-  assert.equal(cy.ok && cy.usage.usedFirst, true);
+  assert.equal(bob.ok && bob.usage.usedFirst, true);
+  assert.deepEqual(store.firsts.filter((f) => f.userId === "bob").map((f) => f.runId), [bob.ok ? bob.runId : ""]);
 });
 
 test("what the next run uses, and the allowance in a few words", () => {

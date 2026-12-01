@@ -10,7 +10,7 @@ test("the action that saves a deal asks the rule what it may be saved as, and st
   const action = readFileSync(new URL("../../app/app/deals/actions.ts", import.meta.url), "utf8");
   assert.match(action, /const \{ userId \} = await auth\(\);\n\s+if \(!userId\) return \{ ok: false, error: "Sign in to save deals\." \};\n\s+return storeDeal\(userId, payload, scenario\);/);
   const route = readFileSync(new URL("../../app/api/v1/analyze/route.ts", import.meta.url), "utf8");
-  assert.match(route, /keepFree: \(userId, payload\) => storeDeal\(userId, payload\),/);
+  assert.match(route, /keepFree: \(userId, payload, runId\) => storeDeal\(userId, payload, undefined, \{ freeRun: runId \}\),/);
   const source = readFileSync(new URL("../api/save-deal.ts", import.meta.url), "utf8");
   // The result is worked out here: a report as sent, or (no sold prices) the one the engine works from the saved base
   // and the person's resale value, never a report a browser sent for it (lib/deals.ts dealReport).
@@ -25,7 +25,11 @@ test("the action that saves a deal asks the rule what it may be saved as, and st
   assert.doesNotMatch(source.slice(source.indexOf("const worked = { ...sent, report: storedReport };")), /sent\.report/);
   // The seal is checked, not kept.
   assert.match(source, /seal: _seal, \.\.\.noPictures \} = rest;/);
-  const create = source.slice(source.indexOf("db.deal.create("), source.indexOf("revalidatePath("));
+  // The row it writes (lib/api/deal-row.ts writes it as given, in one transaction).
+  const create = source.slice(source.indexOf("    row: {"), source.lastIndexOf("if (!kept.ok)"));
+  assert.ok(create.length > 100, "the row storeDeal writes");
+  const rowWriter = readFileSync(new URL("../api/deal-row.ts", import.meta.url), "utf8");
+  assert.match(rowWriter, /tx\.deal\.create\(\{ data: \{ userId: q\.userId, \.\.\.q\.row \}/);
   assert.match(create, /\n\s+provider,\n/);
   assert.doesNotMatch(create, /provider:/);
   // The verdict stored is the one the rule saw (or, with no resale value yet, that there is none).

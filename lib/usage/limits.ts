@@ -218,9 +218,9 @@ export interface UsageStore {
   /**
    * The free first analyses (lib/usage, 2026-12-01): take one for this run if the person has one left of `allowance`
    * (used ones, and ones held by a run still in flight since `heldSince`). One person's are taken one at a time, so two
-   * tabs or two devices never take the same free analysis twice. A person with no free analysis on record who already
-   * has a full analysis that gave a result has used theirs (as the migration of 2026-12-02 marks it): it is written down
-   * then. True: this run has it.
+   * tabs or two devices never take the same free analysis twice. Only the free analyses on record count: runs on a plan
+   * or a single analysis never take one (the accounts with a result from before the pricing were marked by its
+   * migration). It goes by exactly what firstCount says. True: this run has it.
    */
   takeFirst?(q: { userId: string; runId: string; at: Date; allowance: number; heldSince: Date }): Promise<boolean>;
   /**
@@ -541,11 +541,6 @@ export class MemoryUsageStore implements UsageStore {
 
   takeFirst(q: { userId: string; runId: string; at: Date; allowance: number; heldSince: Date }): Promise<boolean> {
     const turn = this.queue.then(async () => {
-      // No free analysis on record, and a full analysis that gave a result: theirs is used (the migration's rule).
-      if (!this.firsts.some((f) => f.userId === q.userId)) {
-        const earlier = this.runs.filter((r) => r.userId === q.userId && r.kind === "analyze" && r.outcome.status === "ok").sort((a, b) => a.at.getTime() - b.at.getTime())[0];
-        if (earlier) this.firsts.push({ runId: earlier.id, userId: q.userId, at: earlier.at, status: "used" });
-      }
       const { used, held } = this.count(q.userId, q.heldSince);
       if (used + held >= q.allowance) return false;
       // A hold left by a run that died is cleared first; one whose run gave a result is never cleared.

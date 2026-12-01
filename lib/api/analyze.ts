@@ -21,7 +21,7 @@ import { mergeListings, sourcesOf, subjectFromListing } from "@/lib/listing/subj
 import { UnsafeUrlError, checkUrl } from "@/lib/net/safe-fetch";
 import { admit, type Admission, type RunOutcome, type UsageLimits, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
 import { MAX_PHOTOS, isPhotoReadError, type PhotoContext, type PhotoInput, type PhotoReading } from "@/lib/vision/analyze-photos";
-import type { PhotoSource } from "@/lib/pictures/listing-photo";
+import { markListingLinks, type PhotoSource } from "@/lib/pictures/listing-photo";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import { withSignatures } from "@/lib/pictures/listing-photo-sign";
 import { sealResult } from "./result-seal";
@@ -87,9 +87,10 @@ export interface AnalyzeDeps {
   prices?: () => Promise<PriceList>;
   /**
    * Keep the report of a run that used the person's free analysis as one of their deals, the way the Save button does
-   * (lib/api/save-deal.ts storeDeal), before the answer goes out (2026-12-01). Absent: nothing is kept by itself.
+   * (lib/api/save-deal.ts storeDeal), before the answer goes out (2026-12-01): the deal, the free analysis marked used and
+   * the run (`runId`) marked "ok", in one transaction. Absent: nothing is kept by itself.
    */
-  keepFree?: (userId: string, payload: DealPayload) => Promise<{ ok: true; id: string } | { ok: false; error: string }>;
+  keepFree?: (userId: string, payload: DealPayload, runId: string) => Promise<{ ok: true; id: string } | { ok: false; error: string }>;
 }
 
 interface AnalyzeInput {
@@ -101,6 +102,8 @@ interface AnalyzeInput {
   asOf?: string;
   /** A deal finder home's repair choice: what its work is taken to be when no photos can be had for it. */
   repair?: FinderRepair;
+  /** The photo links the caller's listing reading filled in (`listingPhotos`): the listing's own, though sent as links. */
+  listingPhotos: string[];
 }
 
 export const json = (data: unknown, status = 200, headers?: Record<string, string>) => Response.json(data, { status, headers });
@@ -132,7 +135,19 @@ function readInput(body: Record<string, unknown>, now: Date): AnalyzeInput {
     deal: readDeal(body.deal),
     asOf: readAsOf(body.asOf),
     repair: readRepair(body.repair),
+    listingPhotos: readListingPhotos(body.listingPhotos),
   };
+}
+
+/**
+ * The photo links a listing reading filled into the caller's form (components/analyzer.tsx sends form.filled.photos):
+ * those are the listing's own photos, though they come as links, and are said so (lib/pictures/listing-photo.ts
+ * markListingLinks), in the answer and in a report kept by itself alike.
+ */
+function readListingPhotos(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > 64 || !value.every((v) => typeof v === "string" && v.length <= 2_000)) throw new InputError("`listingPhotos` must be the list of photo links the listing reading filled in.");
+  return value as string[];
 }
 
 /** The deal finder's repair choice, when one is sent: one of its three levels, nothing else. */
@@ -232,7 +247,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
   }
 
   /** The analysis itself. `outcome` is filled in as it goes so the run is recorded truthfully however it ends. */
-  async function analyze(input: AnalyzeInput, outcome: RunOutcome, usage: UsageSummary, userId: string): Promise<Response> {
+  async function analyze(input: AnalyzeInput, outcome: RunOutcome, usage: UsageSummary, userId: string, runId: string): Promise<Response> {
     // What the person's browser read of the listing, if it read it. The server reads the link
     // itself only for what is still missing: when there is no such reading, or it came without
     // photos and none were sent beside it.
@@ -508,10 +523,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       };
       outcome.status = "ok";
       const warning = [data.fallback?.message, NO_SALES_NOTE.analysis].filter(Boolean).join(" ");
-      const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
+      const photoSources = markListingLinks(await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId), input.listingPhotos) ?? [];
       const resultId = randomUUID();
       // The free analysis' report, kept as the Save button keeps one with no sold prices (components/report/own-result.tsx).
-      const kept = await keptFree(usage, userId, outcome, { plan, assessment, listing, subjectSources, photoSources, resultId, provider: "none", noSales: { why: data.fallback ? { code: data.fallback.code, message: data.fallback.message } : null, base } }, listing);
+      const kept = await keptFree(usage, userId, runId, outcome, { plan, assessment, listing, subjectSources, photoSources, resultId, provider: "none", noSales: { why: data.fallback ? { code: data.fallback.code, message: data.fallback.message } : null, base } }, listing);
       if (kept instanceof Response) return kept;
       return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage, ...noPhotosSaid, resultId, ...kept });
     }
@@ -573,7 +588,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     outcome.status = "ok";
     // A demo (no data provider on this deployment) says it is one; a real result says what it is not yet.
     const warning = demo ? DEMO_WARNING.analysis : UNTESTED_WARNING.analysis;
-    const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
+    const photoSources = markListingLinks(await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId), input.listingPhotos) ?? [];
     // resultId: this result's own id, which its AI pictures keep (lib/pictures/result-id.ts).
     // A result on real sold prices is sealed for this person (lib/api/result-seal.ts): a GO is stored only where the
     // seal checks out when it is saved. Without the key the result goes unsealed, and is stored no higher than CHECK
@@ -582,7 +597,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const resultId = randomUUID();
     // The free analysis' report, kept as the Save button keeps it (components/analyzer.tsx): the seal goes with it, so a
     // GO is kept only where it checks out, as on any save.
-    const kept = await keptFree(usage, userId, outcome, { report, plan, assessment, listing, provider: data.provider, subjectSources, data: data.source, photoSources, ...(seal ? { seal } : {}), resultId }, listing);
+    const kept = await keptFree(usage, userId, runId, outcome, { report, plan, assessment, listing, provider: data.provider, subjectSources, data: data.source, photoSources, ...(seal ? { seal } : {}), resultId }, listing);
     if (kept instanceof Response) return kept;
     return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), ...noPhotosSaid, resultId, ...kept });
   }
@@ -594,12 +609,13 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
    * says so instead of offering Save. Not kept: the run ends without a result, so the free analysis is given back (the
    * store's finish), and the person is told.
    */
-  async function keptFree(usage: UsageSummary | undefined, userId: string, outcome: RunOutcome, payload: DealPayload, listing: ListingInfo | null): Promise<{ saved?: { dealId: string } } | Response> {
+  async function keptFree(usage: UsageSummary | undefined, userId: string, runId: string, outcome: RunOutcome, payload: DealPayload, listing: ListingInfo | null): Promise<{ saved?: { dealId: string } } | Response> {
     if (!usage?.usedFirst || !deps.keepFree) return {};
     let kept: { ok: true; id: string } | { ok: false; error: string };
     try {
-      // As the browser would send it back: the answer's own JSON.
-      kept = await deps.keepFree(userId, JSON.parse(JSON.stringify(payload)) as DealPayload);
+      // As the browser would send it back: the answer's own JSON. The deal and the free analysis marked used (with the
+      // run "ok") are written together: a deal is never kept while the free analysis could still come back.
+      kept = await deps.keepFree(userId, JSON.parse(JSON.stringify(payload)) as DealPayload, runId);
     } catch (err) {
       console.error("[analyze] the free report could not be kept", err);
       kept = { ok: false, error: "" };
@@ -644,7 +660,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
 
     const outcome: RunOutcome = { status: "free" };
     try {
-      return await analyze(input, outcome, gate.usage, userId);
+      return await analyze(input, outcome, gate.usage, userId, gate.runId);
     } catch (err) {
       console.error("[analyze] failed", err);
       return json({ error: "The analysis failed on our side. Try again in a minute." }, 500);

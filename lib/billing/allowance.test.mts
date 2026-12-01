@@ -222,7 +222,7 @@ test("S2: past due, no fresh month: what was left of the paid month, the refusal
   assert.equal(personPlan({ settings, subs: [s], admin: false, now: new Date(failedAt.getTime() + 3 * DAY + 1), buying: open, env: {} }).plan, "free");
 });
 
-test("after a plan ended this month, its pictures count from when it ended; analyses go to single analyses (results on the plan mean the free one is used)", async () => {
+test("after a plan ended this month, its pictures count from when it ended; analyses go to the free first one (runs on the plan took none), then single analyses", async () => {
   const { usage, billing, store } = stores();
   const ended = new Date("2026-12-15T00:00:00Z");
   const now = new Date("2026-12-20T12:00:00Z");
@@ -233,12 +233,19 @@ test("after a plan ended this month, its pictures count from when it ended; anal
   await report(billing, 1, now);
   const free = personPlan({ settings, subs: [gone], admin: false, now, buying: open, env: {} });
   assert.deepEqual([free.plan, free.usage.period, free.pictures.period?.start.toISOString(), free.pictures.period?.end.toISOString()], ["free", undefined, ended.toISOString(), "2027-01-01T00:00:00.000Z"]);
-  // An account with a full analysis that gave a result has used its free one (2026-12-01, the migration's rule, kept
-  // by the store for an account with nothing on record): runs on the plan count, so the run goes to the single analysis.
+  // Runs on a plan never take the free analysis (d6520f5's rule; the runtime marking of the review of 2026-12-01 is
+  // gone): what the page says and what Analyze does agree. The reviewer's case: a plan run, the plan ended, the page says
+  // "available", and Analyze runs on the free analysis.
+  const page = await usageSummary(store, free.usage, "ann", now);
+  assert.deepEqual(page.first, { allowance: 1, used: 0 });
   const g = await run(store, free.usage, now);
-  assert.deepEqual([g.ok, g.ok && g.usage.usedFirst, g.ok && g.usage.usedCredit], [true, undefined, true]);
-  assert.equal(await billing.creditsLeft({ userId: "ann", mode: "live", at: now }), 0);
-  assert.deepEqual(usage.firsts.map((f) => [f.runId, f.status]), [["on_plan_0", "used"]]);
+  assert.deepEqual([g.ok, g.ok && g.usage.usedFirst, g.ok && g.usage.usedCredit], [true, true, undefined]);
+  assert.equal(await billing.creditsLeft({ userId: "ann", mode: "live", at: now }), 1);
+  assert.deepEqual(usage.firsts.map((f) => f.status), ["used"]);
+  const after = await usageSummary(store, free.usage, "ann", now);
+  assert.deepEqual(after.first, { allowance: 1, used: 1 });
+  const h = await run(store, free.usage, new Date(now.getTime() + 1000));
+  assert.equal(h.ok && h.usage.usedCredit, true);
   // A plan that never gave anything (never paid, a duplicate) changes nothing; nor does one that ended last month.
   assert.equal(planEndedAt([sub({ status: "incomplete_expired", eventAt: ended })], now), null);
   assert.equal(planEndedAt([sub({ duplicateOf: "x", status: "canceled", eventAt: ended })], now), null);
@@ -250,4 +257,22 @@ test("pictures without a plan set above the paid plan's (by a project setting) a
   assert.deepEqual([s.free.pictures, s.plan.pictures], [60, 60]);
   const p = personPlan({ settings: s, subs: [sub()], admin: false, now: T, buying: open, env: { FLIP_MONTHLY_PICTURES: "60" } });
   assert.equal(p.pictures.monthlyPictures, 60);
+});
+
+test("two tabs (the review of 2026-12-01): A holds the free analysis, B runs on a single analysis bought, A fails: the free one comes back, and B's paid run takes nothing of it", async () => {
+  const s = stores();
+  await report(s.billing, 1, T);
+  const free = personPlan({ settings, subs: [], admin: false, now: T, buying: open, env: {} });
+  const a = await admit(s.store, free.usage, { userId: "ann", kind: "analyze", at: T });
+  assert.equal(a.ok && a.usage.usedFirst, true);
+  const b = await admit(s.store, free.usage, { userId: "ann", kind: "analyze", at: new Date(T.getTime() + 1000) });
+  assert.deepEqual([b.ok, b.ok && b.usage.usedCredit, b.ok && b.usage.usedFirst], [true, true, undefined]);
+  if (b.ok) await s.store.finish(b.runId, { status: "ok" });
+  if (a.ok) await s.store.finish(a.runId, { status: "failed" });
+  // The page and Analyze agree: the free analysis is the person's again.
+  const later = new Date(T.getTime() + 60_000);
+  assert.deepEqual((await usageSummary(s.store, free.usage, "ann", later)).first, { allowance: 1, used: 0 });
+  const c = await admit(s.store, free.usage, { userId: "ann", kind: "analyze", at: later });
+  assert.equal(c.ok && c.usage.usedFirst, true);
+  assert.equal(await s.billing.creditsLeft({ userId: "ann", mode: "live", at: later }), 0);
 });

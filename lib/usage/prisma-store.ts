@@ -70,12 +70,6 @@ export const prismaUsageStore: UsageStore = {
         // One person's free analyses are taken one at a time (the lock is let go when this transaction ends): two tabs
         // or two devices never take the same one.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`renoflip:first:${q.userId}`}, 0))`;
-        // No free analysis on record, and a full analysis that gave a result: theirs is used (the migration's rule, for a
-        // first result that came after the migration ran and before this code was live). Written down now.
-        if ((await tx.freeAnalysisUse.count({ where: { userId: q.userId } })) === 0) {
-          const earlier = await tx.usageRun.findFirst({ where: { userId: q.userId, kind: "analyze", status: "ok" }, orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } });
-          if (earlier) await tx.freeAnalysisUse.create({ data: { runId: earlier.id, userId: q.userId, at: earlier.createdAt, status: "used", usedAt: earlier.createdAt } });
-        }
         const used = await tx.freeAnalysisUse.count({ where: firstUsedWhere(q.userId) });
         const held = await tx.freeAnalysisUse.count({ where: firstHeldWhere(q.userId, q.heldSince) });
         if (used + held >= q.allowance) return false;
