@@ -2,7 +2,7 @@
 
 import { listDay, pricesWords } from "@/lib/pricing/words";
 import { REPAIR_RECIPES } from "@/lib/engine/prices";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -138,6 +138,38 @@ export interface ResultViewProps {
 export type ConditionFrom = "photos" | "record" | "choice";
 
 type TabKey = "overview" | "plan" | "comps" | "risk";
+
+/** The address of each step and part of a result (2026-12-01): a plain `#name`, so a reload or a link opens on it. */
+const STEP_HASH: Record<1 | 2 | 3, string> = { 1: "check-the-deal", 2: "plan-the-renovation", 3: "review-and-save" };
+const TAB_HASH: Record<TabKey, string> = { plan: "renovation-budget", comps: "resale-and-comps", overview: "deal-math", risk: "property-checks" };
+/** The rooms ("See the renovation", above the tabs) and the stress test under Deal math. */
+const ROOMS_HASH = "see-the-renovation";
+const DOWNSIDE_HASH = "test-the-downside";
+const ourHash = (name: string) => Object.values(STEP_HASH).includes(name) || Object.values(TAB_HASH).includes(name) || name === ROOMS_HASH || name === DOWNSIDE_HASH;
+
+/**
+ * The names this page has written into the address or already followed ("path#name"), for as long as it is loaded: a
+ * result opened later on the same page (a second analysis, a new Quick numbers run) is never sent to the step the last
+ * one was left on. A reload starts afresh, and so follows the address it opens on.
+ */
+const usedHashes = new Set<string>();
+
+/**
+ * Puts `#name` in the address, or takes it out (null), without a jump or a new history entry (the page scrolls itself).
+ * The history state is left to Next (null): it then takes the address as its own, so a router.refresh() (the stage
+ * control) keeps it, instead of putting back the address the page was opened on.
+ */
+function keepHash(name: string | null) {
+  try {
+    const url = new URL(window.location.href);
+    url.hash = name ?? "";
+    if (name) usedHashes.add(`${url.pathname}#${name}`);
+    if (url.href === window.location.href) return;
+    window.history.replaceState(null, "", url);
+  } catch {
+    /* an address that cannot be rewritten: the page works the same without it */
+  }
+}
 
 const area = (submarket: string) => (/^\d{5}$/.test(submarket) ? `zip code ${submarket}` : submarket);
 
@@ -305,7 +337,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
     <div className="scroll-mt-36 rounded-[14px] border border-ink-200 bg-white p-5 outline-none sm:p-7" data-verdict-card tabIndex={-1}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500" data-card-eyebrow>{changed ? "Your scenario" : "Your purchase decision"}</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500" data-card-eyebrow>{changed ? "Your scenario at a glance" : "Your deal at a glance"}</p>
           <p className="mt-2 text-[22px] font-bold leading-snug tracking-[-0.035em] text-ink-950 sm:text-[26px]" data-decision-heading>
             {decisionHeading(deal, demo, targetSet)}
           </p>
@@ -325,6 +357,26 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
           </dt>
           <dd className={`tabular font-bold ${lossText(deal.worstCaseProfit)}`}>{money(deal.worstCaseProfit)}</dd>
         </div>
+        {/* The design's line under the deal (2026-12-01): what one more month does to that cushion, with the way to test
+            it. The month's cost is the engine's own (lib/engine/studio.ts liveNumbers: oneMoreMonth.cost). */}
+        {studio.live && studio.live.oneMoreMonth.cost > 0 && (
+          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-ink-700 sm:col-span-2" data-card-row="One more month">
+            <span data-card-month-line>
+              {deal.worstCaseProfit > 0 && studio.live.downsideWithMonth < 0
+                ? `One extra month could erase the downside cushion: it costs about ${money(studio.live.oneMoreMonth.cost)}.`
+                : `One extra month costs about ${money(studio.live.oneMoreMonth.cost)} in holding costs and interest.`}
+              {demo ? <DemoTag className="ml-1.5 align-middle" /> : null}
+            </span>
+            <button type="button" className="inline-flex items-center gap-1 text-sm font-semibold text-ink-950 underline decoration-ink-300 underline-offset-2 hover:decoration-ink-950" onClick={() => go("price")} data-card-test-timeline>
+              Test timeline and costs
+              <Icon name="chevron-right" className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" className="inline-flex items-center gap-1 text-sm font-semibold text-ink-950 underline decoration-ink-300 underline-offset-2 hover:decoration-ink-950" onClick={() => go("risk")} data-card-see-checks>
+              See the property checks
+              <Icon name="chevron-right" className="h-3.5 w-3.5" />
+            </button>
+          </p>
+        )}
         {/* Deal Studio's lab, right under the card, shows the returns; a deal that cannot be worked again has no lab. */}
         {!studio.live && !Number.isNaN(deal.roi) && (
           <div className="flex flex-wrap items-baseline gap-x-2" data-card-row="Return on cash">
@@ -379,14 +431,21 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
  * out here.
  */
 function ResultSteps({ at, saved, unsaved, onGo }: { at: 1 | 2 | 3; saved: boolean; unsaved: boolean; onGo: (step: 1 | 2 | 3) => void }) {
-  const steps: { n: 1 | 2 | 3; label: string; note: string }[] = [
-    { n: 1, label: "Check the deal", note: "The price, the offer and what you make" },
-    { n: 2, label: "Plan the renovation", note: "What to do, room by room, and its cost" },
-    { n: 3, label: "Review & save", note: unsaved ? "Saved: your changes are not" : saved ? "Saved to My deals" : "Keep it in My deals" },
+  // The design's "Your next 3 steps" (2026-12-01): each step says what it is for and what pressing it does.
+  const steps: { n: 1 | 2 | 3; label: string; copy: string; action: string; note: string | null }[] = [
+    { n: 1, label: "Check the deal", copy: "Confirm the price, the resale and the financing.", action: "See the deal card", note: null },
+    { n: 2, label: "Plan the renovation", copy: "Choose a plan, then adjust the scope and costs.", action: "Open renovation budget", note: null },
+    { n: 3, label: "Review & save", copy: "Check the resale, the downside and open issues.", action: "Review the scenario", note: unsaved ? "Saved: your changes are not" : saved ? "Saved to My deals" : "Keep it in My deals" },
   ];
   return (
-    <nav aria-label="Steps through this result" className="print:hidden" data-result-steps>
-      <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+    <nav aria-labelledby="result-steps-title" className="rounded-[14px] border border-ink-200 bg-white p-4 sm:p-5 print:hidden" data-result-steps>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="result-steps-title" className="text-[17px] font-bold tracking-tight text-ink-950">
+          Your next 3 steps
+        </h2>
+        <p className="text-xs text-ink-500">Start anywhere. Your numbers stay with you.</p>
+      </div>
+      <ol className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         {steps.map((s) => {
           const current = s.n === at;
           const done = s.n === 3 && saved && !unsaved;
@@ -397,27 +456,55 @@ function ResultSteps({ at, saved, unsaved, onGo }: { at: 1 | 2 | 3; saved: boole
                 type="button"
                 onClick={() => onGo(s.n)}
                 aria-current={current ? "step" : undefined}
-                className={`flex w-full items-center gap-3 rounded-[12px] border px-3.5 py-2.5 text-left transition-colors duration-200 motion-reduce:transition-none ${current ? "border-ink-950 bg-white" : "border-ink-200 bg-white/60 hover:border-ink-400"}`}
+                aria-label={`Step ${s.n}: ${s.label}. ${s.action}.${s.note ? ` ${s.note}.` : ""}`}
+                className={`group flex h-full w-full items-start gap-3 rounded-[12px] border px-3.5 py-3 text-left transition-colors duration-200 motion-reduce:transition-none ${current ? "border-ink-950 bg-[#fbfcfb]" : "border-ink-200 bg-white hover:border-ink-400"}`}
                 data-result-step={s.n}
                 data-result-step-saved={s.n === 3 ? (changes ? "changes" : saved ? "saved" : "no") : undefined}
               >
                 <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? "bg-good text-white" : current ? "bg-ink-950 text-white" : "bg-[#eef2ef] text-ink-700"}`}
+                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? "bg-good text-white" : current ? "bg-ink-950 text-white" : "bg-[#eef2ef] text-ink-700"}`}
                   aria-hidden
+                  data-result-step-tick={done ? "" : undefined}
                 >
                   {done ? <Icon name="check" className="h-3.5 w-3.5" strokeWidth={3} /> : s.n}
                 </span>
-                <span className="min-w-0">
+                <span className="min-w-0 flex-1">
                   <span className="block text-sm font-bold text-ink-950">{s.label}</span>
-                  <span className={`block truncate text-xs ${changes ? "font-semibold text-thin" : "text-ink-500"}`} data-result-step-note>
-                    {s.note}
+                  <span className="mt-0.5 block text-xs leading-snug text-ink-500">{s.copy}</span>
+                  <span className="mt-1.5 block text-xs font-semibold text-ink-950 underline decoration-ink-300 underline-offset-2 group-hover:decoration-ink-950" data-result-step-action>
+                    {s.action}
                   </span>
+                  {s.note && (
+                    <span className={`mt-1 block truncate text-xs ${changes ? "font-semibold text-thin" : done ? "font-semibold text-good" : "text-ink-500"}`} data-result-step-note>
+                      {s.note}
+                    </span>
+                  )}
                 </span>
+                <Icon name="chevron-right" className="mt-1 h-4 w-4 shrink-0 text-ink-400" />
               </button>
             </li>
           );
         })}
       </ol>
+    </nav>
+  );
+}
+
+/**
+ * Where to go from the end of a part of the result (the design's follow-on links, 2026-12-01): back a step and on to
+ * the next, so the three steps can be walked through without scrolling back to the top.
+ */
+function GuideFollowup({ back, next }: { back: { label: string; go: () => void }; next: { label: string; go: () => void } }) {
+  return (
+    <nav aria-label="Continue the deal review" className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-200 pt-5 print:hidden" data-guide-followup>
+      <button type="button" onClick={back.go} className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-700 hover:text-ink-950" data-guide-back>
+        <Icon name="chevron-left" className="h-4 w-4" />
+        {back.label}
+      </button>
+      <button type="button" onClick={next.go} className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm" data-guide-next>
+        {next.label}
+        <Icon name="chevron-right" className="h-4 w-4" />
+      </button>
     </nav>
   );
 }
@@ -583,20 +670,27 @@ export function ResultView(p: ResultViewProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  // The three steps' jumps: the deal, the renovation budget, and where the deal is saved (the scenario bar at the foot of
-  // the result, or the Save button at its top where there is no bar).
+  // The three steps' jumps: the deal, the renovation budget, and "Review & save your deal" at the foot of the result
+  // (with the scenario bar in it; the Save button at the top where there is none). The step is kept in the address
+  // (#check-the-deal, #plan-the-renovation, #review-and-save), so a reload opens on it; replaced, not pushed: Back
+  // leaves the page as before.
   const goStep = useCallback(
     (step: 1 | 2 | 3) => {
       setStepAt(step);
+      keepHash(STEP_HASH[step]);
       if (step === 1) return goSection("deal");
       if (step === 2) return go("plan");
+      const review = document.querySelector<HTMLElement>("[data-review-section]");
       const bar = document.querySelector<HTMLElement>("[data-scenario-bar]");
-      const target = bar ?? document.querySelector<HTMLElement>("[data-result-title]");
-      target?.scrollIntoView({ block: bar ? "center" : "start" });
-      if (bar) {
-        bar.classList.remove("rf-land");
-        void bar.offsetWidth;
-        bar.classList.add("rf-land");
+      const target = review ?? bar ?? document.querySelector<HTMLElement>("[data-result-title]");
+      target?.scrollIntoView({ block: "start" });
+      // The focus goes with it, as steps 1 and 2 take it to the deal and to the tab.
+      review?.focus({ preventScroll: true });
+      const ring = bar ?? review;
+      if (ring) {
+        ring.classList.remove("rf-land");
+        void ring.offsetWidth;
+        ring.classList.add("rf-land");
       }
       // Where nothing scrolls (the bar in view already), no scroll comes to move the bar above: it is read once here,
       // so it names the panel shown.
@@ -604,6 +698,98 @@ export function ResultView(p: ResultViewProps) {
     },
     [go, goSection, readSection],
   );
+  // "Test the downside" (the design's follow-on link): the deal math, at its stress test.
+  const goDownside = useCallback(() => {
+    keepHash(DOWNSIDE_HASH);
+    go("overview");
+    requestAnimationFrame(() => {
+      const grid = document.querySelector<HTMLElement>("[data-sensitivity]");
+      grid?.scrollIntoView({ block: "center" });
+      if (grid) {
+        grid.classList.remove("rf-land");
+        void grid.offsetWidth;
+        grid.classList.add("rf-land");
+      }
+    });
+  }, [go]);
+  // A tab chosen by a follow-on link, kept in the address like the steps.
+  const goTab = useCallback(
+    (to: TabKey) => {
+      keepHash(TAB_HASH[to]);
+      go(to);
+    },
+    [go],
+  );
+  // Every other way to a part keeps the address in step too: the tabs themselves, the bar above, and the deal card's
+  // and the comps' links (the price and the resale are step 1's).
+  const chooseTab = useCallback((to: TabKey) => {
+    keepHash(TAB_HASH[to]);
+    setTab(to);
+  }, []);
+  const barGo = useCallback(
+    (key: SectionKey) => {
+      keepHash(key === "deal" ? STEP_HASH[1] : key === "rooms" ? ROOMS_HASH : TAB_HASH[key]);
+      goSection(key);
+    },
+    [goSection],
+  );
+  const jump = useCallback(
+    (to: LineJump) => {
+      keepHash(to === "price" || to === "resale" ? STEP_HASH[1] : TAB_HASH[to]);
+      go(to);
+    },
+    [go],
+  );
+  // An address that names a step, a part or the downside goes there: when the page is opened on it (a reload, a link),
+  // once the page is drawn, and when only the name changes on the open page (a link to another step pasted into the
+  // same tab). Each is followed once per page load (usedHashes): a result opened later on the same page starts at its
+  // own top. The page's own jumps replace the name without a hashchange, so they are not followed twice.
+  const follow = useCallback(
+    (name: string) => {
+      usedHashes.add(`${window.location.pathname}#${name}`);
+      const step = (Object.keys(STEP_HASH) as unknown as ("1" | "2" | "3")[]).find((k) => STEP_HASH[Number(k) as 1 | 2 | 3] === name);
+      if (step) return goStep(Number(step) as 1 | 2 | 3);
+      const part = (Object.keys(TAB_HASH) as TabKey[]).find((k) => TAB_HASH[k] === name);
+      if (part) return go(part);
+      if (name === ROOMS_HASH) return goSection("rooms");
+      if (name === DOWNSIDE_HASH) goDownside();
+    },
+    [goStep, go, goSection, goDownside],
+  );
+  useEffect(() => {
+    const onHash = () => {
+      const name = window.location.hash.slice(1);
+      if (ourHash(name)) follow(name);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [follow]);
+  // The address this result was opened on, read once: kept here, so the development double mount (which runs the
+  // clean-up below in between) still goes there.
+  const arrival = useRef<string | null>(null);
+  useEffect(() => {
+    if (arrival.current === null) arrival.current = window.location.hash.slice(1);
+    const name = arrival.current;
+    if (!ourHash(name)) return;
+    // Already followed or written on this page load (the last result's step, or Back to a deal left on a step): the
+    // result opens at its top, and the address says so.
+    if (usedHashes.has(`${window.location.pathname}#${name}`)) {
+      if (window.location.hash.slice(1) === name) keepHash(null);
+      return;
+    }
+    const frame = requestAnimationFrame(() => follow(name));
+    return () => cancelAnimationFrame(frame);
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A result that goes (a new analysis, a new run) takes its step out of the address with it. Only on the same page:
+  // when the page itself is left, the address is already the next page's.
+  useEffect(() => {
+    const path = window.location.pathname;
+    return () => {
+      if (window.location.pathname === path && ourHash(window.location.hash.slice(1))) keepHash(null);
+    };
+  }, []);
   // The rooms' AI pictures: those the deal keeps, and those made on this screen (kept with the deal when it is saved).
   const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
   const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(p.pictures?.allowance ?? null);
@@ -687,11 +873,11 @@ export function ResultView(p: ResultViewProps) {
     ? [
         { key: "plan", label: "Renovation budget" },
         { key: "comps", label: "Resale & comps" },
-        { key: "overview", label: "Full deal math" },
+        { key: "overview", label: "Deal math" },
         { key: "risk", label: "Property checks", count: report.riskFlags.length },
       ]
     : [
-        { key: "overview", label: "Full deal math" },
+        { key: "overview", label: "Deal math" },
         { key: "plan", label: "Renovation budget" },
         { key: "comps", label: "Resale & comps" },
         { key: "risk", label: "Property checks", count: report.riskFlags.length },
@@ -726,7 +912,7 @@ export function ResultView(p: ResultViewProps) {
       {p.beneath}
 
       {/* The parts of the result, in view while the page scrolls (2026-11-30): the comps and the rest are one press away. */}
-      <SectionBar current={section} onGo={goSection} />
+      <SectionBar current={section} onGo={barGo} />
 
       {/* What the numbers are, said once at the top. Made-up sales (a deployment with no data provider): DEMO. No sold
           prices for this house: that, and why. A result on real sold prices has no note here (2026-11-30): how solid
@@ -734,14 +920,17 @@ export function ResultView(p: ResultViewProps) {
       {demo ? <DemoBanner kind={p.conditionFrom === "record" ? "quick" : "analysis"} why={p.fallbackWhy} /> : own ? <NoSalesNote why={own.why} quick={own.quick} worked={!pending} /> : null}
       <OlderCopyNote listing={p.listing} priceUsed={report.deal.purchasePrice} canChangePrice={studio.editable} />
 
-      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={go} />
+      {/* The design's "Your next 3 steps" (2026-12-01), first under the house: where to start, and where each step is. */}
+      <ResultSteps at={stepAt} saved={!!savedId} unsaved={unsavedChanges} onGo={goStep} />
+
+      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={jump} />
 
       {/* Right under the deal: the sold homes its resale rests on (the owner, 2026-11-30: "dont see comps that use to be
           there"); where there are none, that, why, and the field for the person's own resale value. */}
       {own ? (
         <OwnResaleCard resale={own.resale} why={own.why} quick={own.quick} saving={own.saving} onSet={(value) => own.set(value, p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null))} />
       ) : (
-        <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => go("comps")} />
+        <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => jump("comps")} />
       )}
 
       {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} listing={p.priceWhat ? null : p.listing} />}
@@ -777,12 +966,10 @@ export function ResultView(p: ResultViewProps) {
         )}
       </section>
 
-      <ResultSteps at={stepAt} saved={!!savedId} unsaved={unsavedChanges} onGo={goStep} />
-
-      <Tabs id={tabsId} tabs={tabs} active={tab} onChange={setTab} />
+      <Tabs id={tabsId} tabs={tabs} active={tab} onChange={chooseTab} />
 
       <div {...panel("overview")} className="space-y-8">
-        <h3 className="hidden text-xl font-bold text-ink-950 print:block">Full deal math</h3>
+        <h3 className="hidden text-xl font-bold text-ink-950 print:block">Deal math</h3>
         <div className="flex gap-4 rounded-[14px] border border-[#f4d9cd] bg-[#fff1ea] p-5">
           <Icon name="sparkle" className="mt-0.5 h-6 w-6 text-[#b9411d]" />
           <div>
@@ -824,6 +1011,7 @@ export function ResultView(p: ResultViewProps) {
             {p.photosUsed.leftOut ? ` · ${p.photosUsed.leftOut} left out to stay under the size the photo reading takes` : ""}.
           </p>
         )}
+        <GuideFollowup back={{ label: "Back to review", go: () => goStep(3) }} next={{ label: "Next: property checks", go: () => goTab("risk") }} />
       </div>
 
       <div {...panel("plan")} className="space-y-8">
@@ -859,6 +1047,7 @@ export function ResultView(p: ResultViewProps) {
             {demo && <DemoTag className="ml-2" />}
           </div>
         )}
+        <GuideFollowup back={{ label: "Back: check the deal", go: () => goStep(1) }} next={{ label: "Next: review & save", go: () => goStep(3) }} />
       </div>
 
       <div {...panel("comps")} className="space-y-8">
@@ -889,6 +1078,7 @@ export function ResultView(p: ResultViewProps) {
             <CompsTable report={report} demo={demo} untested={untested} />
           </>
         )}
+        <GuideFollowup back={{ label: "Back to review", go: () => goStep(3) }} next={{ label: "Next: test the downside", go: goDownside }} />
       </div>
 
       <div {...panel("risk")} className="space-y-5">
@@ -898,34 +1088,70 @@ export function ResultView(p: ResultViewProps) {
           <p className="mt-1 text-sm text-ink-500">What came up in the listing, the photos and the record. Each one is worth an answer before you offer.</p>
         </div>
         <RiskFlags report={report} demo={demo} />
+        <GuideFollowup back={{ label: "Back: test the downside", go: goDownside }} next={{ label: "Next: review & save", go: () => goStep(3) }} />
       </div>
 
-      {studio.editable && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[14px] border border-ink-200 bg-white px-5 py-4 print:hidden" data-scenario-bar>
+      {/* Step 3, the design's "Review & save your deal" (2026-12-01): the last look (the evidence for the resale, the
+          downside, the property checks) and, where the deal can be worked again, its numbers and the save. */}
+      <section className="scroll-mt-36 rounded-[14px] border border-ink-200 bg-white p-5 outline-none sm:p-7 print:hidden" data-review-section tabIndex={-1} aria-labelledby="review-title">
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-950 text-sm font-bold text-white" aria-hidden>
+            3
+          </span>
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">Potential net profit{studio.changed ? " · your scenario" : ""}</p>
-            <p className={`tabular text-2xl font-bold tracking-tight ${TONE[toneOf(dealStanding(shown.deal))].text}`} data-bar-profit>
-              {money(shown.deal.profit)}
-              {demo ? <DemoTag className="ml-2 align-middle" /> : untested && shown.deal.resaleChoice !== "mine" ? <EstMark className="ml-2" /> : null}
-            </p>
-            <StandingChip standing={dealStanding(shown.deal)} className="mt-1" />
-          </div>
-          <p className="text-sm text-ink-500 sm:max-w-sm" data-bar-note>
-            {studio.advisor
-              ? `Your price, your scope, your timeline and assumptions, in one place. ${own ? "The resale value is the one you entered." : studio.advisor.state.resale.basis === "analysis" ? "The resale value stays the analysis'." : "The resale is the one set under Renovation budget."}`
-              : `Your price, your timeline, your assumptions, in one place. ${own ? "The resale value is the one you entered." : "The resale value stays the analysis'."}`}
-          </p>
-          <div className="sm:ml-auto">
-            {p.save?.kind === "saved" ? (
-              <SaveScenarioButton dealId={p.save.dealId} studio={studio} kept={p.scenario ?? null} onHeld={setBarHeld} />
-            ) : savedAs ? (
-              <SaveScenarioButton key={savedAs.id} dealId={savedAs.id} studio={studio} kept={savedAs.kept} onHeld={setBarHeld} />
-            ) : p.save?.kind === "new" ? (
-              <p className="text-sm text-ink-500" data-bar-save-hint>{studio.changed ? "Save the deal (top right) to keep this scenario." : "Save the deal (top right) to keep it."}</p>
-            ) : null}
+            <h2 id="review-title" className="text-[22px] font-bold tracking-[-0.03em] text-ink-950">
+              Review &amp; save your deal
+            </h2>
+            <p className="mt-0.5 text-sm text-ink-500">Take one last look at the assumptions and risks.</p>
           </div>
         </div>
-      )}
+        <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {[
+            { key: "comps", icon: "home" as const, title: "Resale & comps", copy: own ? "Your resale value, and why there are no sold homes behind it." : "Check the evidence for your resale value.", onClick: () => goTab("comps") },
+            { key: "downside", icon: "chart" as const, title: "Test the downside", copy: "Try a lower sale or higher costs.", onClick: goDownside },
+            { key: "risk", icon: "shield" as const, title: "Property checks", copy: report.riskFlags.length ? `${report.riskFlags.length} to answer before you offer.` : "Nothing came up in the listing, the photos or the record.", onClick: () => goTab("risk") },
+          ].map((c) => (
+            <button key={c.key} type="button" onClick={c.onClick} className="group flex items-start gap-3 rounded-[12px] border border-ink-200 px-3.5 py-3 text-left transition-colors hover:border-ink-400" data-review-link={c.key}>
+              <Icon name={c.icon} className="mt-0.5 h-5 w-5 shrink-0 text-ink-700" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold text-ink-950">{c.title}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-ink-500">{c.copy}</span>
+              </span>
+              <Icon name="chevron-right" className="mt-0.5 h-4 w-4 shrink-0 text-ink-400 group-hover:text-ink-950" />
+            </button>
+          ))}
+        </div>
+        {studio.editable ? (
+          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[12px] bg-[#f6f8f5] px-5 py-4" data-scenario-bar>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">Potential net profit{studio.changed ? " · your scenario" : ""}</p>
+              <p className={`tabular text-2xl font-bold tracking-tight ${TONE[toneOf(dealStanding(shown.deal))].text}`} data-bar-profit>
+                {money(shown.deal.profit)}
+                {demo ? <DemoTag className="ml-2 align-middle" /> : untested && shown.deal.resaleChoice !== "mine" ? <EstMark className="ml-2" /> : null}
+              </p>
+              <StandingChip standing={dealStanding(shown.deal)} className="mt-1" />
+            </div>
+            <p className="text-sm text-ink-500 sm:max-w-sm" data-bar-note>
+              {studio.advisor
+                ? `Your price, your scope, your timeline and assumptions, in one place. ${own ? "The resale value is the one you entered." : studio.advisor.state.resale.basis === "analysis" ? "The resale value stays the analysis'." : "The resale is the one set under Renovation budget."}`
+                : `Your price, your timeline, your assumptions, in one place. ${own ? "The resale value is the one you entered." : "The resale value stays the analysis'."}`}
+            </p>
+            <div className="sm:ml-auto">
+              {p.save?.kind === "saved" ? (
+                <SaveScenarioButton dealId={p.save.dealId} studio={studio} kept={p.scenario ?? null} onHeld={setBarHeld} />
+              ) : savedAs ? (
+                <SaveScenarioButton key={savedAs.id} dealId={savedAs.id} studio={studio} kept={savedAs.kept} onHeld={setBarHeld} />
+              ) : p.save?.kind === "new" ? (
+                <p className="text-sm text-ink-500" data-bar-save-hint>{studio.changed ? "Save the deal (top right) to keep this scenario." : "Save the deal (top right) to keep it."}</p>
+              ) : null}
+            </div>
+          </div>
+        ) : p.save?.kind === "new" && !savedAs ? (
+          <p className="mt-5 text-sm text-ink-500" data-review-save-hint>
+            Save the deal (top right) to keep it in My deals.
+          </p>
+        ) : null}
+      </section>
     </section>
   );
 }

@@ -362,7 +362,7 @@ function Figure({ label, value, sub, tag, est, data }: { label: string; value: s
 }
 
 /**
- * The offer lab (the design's "Your purchase price" panel): the price paid, with a slider and "Use the most to offer";
+ * The offer lab (the design's "Your purchase price" panel): the price paid, with a slider and "Use maximum offer";
  * the resale it is worked against (never moved by these numbers), the cash it needs, the return on cost and on cash;
  * the timeline, and what one more month costs; the target and every assumption, to change. All worked in the browser:
  * nothing here asks the server.
@@ -471,10 +471,10 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" className="btn-accent text-sm" disabled={maxOffer < 0} onClick={() => studio.set("purchase", wholeOffer(maxOffer))} data-use-max-offer>
-              Use the most to offer
+              Use maximum offer
             </button>
             <button type="button" className="btn-secondary text-sm" aria-expanded={open} aria-controls="studio-assumptions" onClick={() => setOpen((v) => !v)} data-studio-assumptions-toggle>
-              {open ? "Hide target & assumptions" : "Edit target & assumptions"}
+              {open ? "Hide all assumptions" : "Edit all assumptions"}
             </button>
           </div>
           {opening && "notFor" in opening ? (

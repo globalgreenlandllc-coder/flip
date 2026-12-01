@@ -188,12 +188,19 @@ Font License, `app/fonts/OFL.txt`) so nothing is fetched to build or show it. Th
 are `components/ui/icon.tsx`. The landing and sign-in photos are Unsplash photos (`public/brand/CREDITS.md`). A
 result reads the same wherever it is shown (`components/report/result-view.tsx`): the house, its photos (the
 person's own uploads; the listing's are shown room by room, see "Room by room"), the decision card with the deal in one
-line (see "Deal Studio"), the price to work with, then Renovation budget, Resale & comps, Full deal math and Property checks. Every mark (DEMO on made-up sales, est. on an
+line (see "Deal Studio"), the price to work with, then Renovation budget, Resale & comps, Deal math and Property checks. Every mark (DEMO on made-up sales, est. on an
 estimate from real sold prices) and every line saying where a fact came from is where the report had it. Under the title a
-bar of the result's parts stays in view while the page scrolls (Deal · Comps · Renovation · Rooms & pictures · Full math ·
+bar of the result's parts stays in view while the page scrolls (Deal · Comps · Renovation · Rooms & pictures · Deal math ·
 Checks: `components/report/comps-summary.tsx` SectionBar; four of them open the result's own tabs, which stay the one
 system), and right under the deal stand the comparable sales its resale rests on (CompsSummary: how many, how near, how
 recent, what they sold for, how solid that makes the resale value (the confidence mark: High, Medium or Low, the reason, the range), the three nearest, and a button to the full list; where there are none, that and why).
+The way through a result is the design's three steps (2026-12-01): "Your next 3 steps" above the deal card (Check the
+deal, Plan the renovation, Review & save), Back / Next at the foot of each tab, and "Review & save your deal" at the
+foot of the page (Resale & comps, Test the downside, Property checks, then the scenario bar and its save). The step or
+part on screen is kept in the address (#check-the-deal, #plan-the-renovation, #review-and-save, #renovation-budget,
+#resale-and-comps, #deal-math, #test-the-downside, #property-checks, #see-the-renovation), replaced rather than pushed
+and handed to Next's router, so a reload or a link opens there and a router.refresh() keeps it. Each name is followed
+once per page load: a second result on the same page (a new analysis, a new Quick numbers run) opens at its own top.
 
 ### The landing page
 
@@ -1436,7 +1443,7 @@ price, the plan and the timeline; nothing is worked out a second time. Under it 
 that is, or that no price works; the work, the resale and the months (the low end of the range, called that, where
 the comparable sales are weak); on real sold prices how solid those sales are (the confidence and its reason); and
 always "An estimate, not advice." A step is a button that goes to what it is about (the price field,
-Renovation budget, Resale & comps, Full deal math); on paper it is a plain figure.
+Renovation budget, Resale & comps, Deal math); on paper it is a plain figure.
 
 **What a colour means.** One rule, everywhere a profit is shown (`lib/engine/deal-line.ts` dealStanding, the tokens
 `good` / `thin` / `bad` in `app/globals.css`, `components/ui/tone.tsx`), told by the engine's own comparisons for its
@@ -1488,7 +1495,7 @@ the resale the analysis found: an estimate is "by the estimate for this plan", a
 
 | Change | Changes | Never changes |
 |---|---|---|
-| Purchase price (field, slider, "Use the most to offer") | profit, margin, returns, cash needed, verdict | the resale value, the most to offer |
+| Purchase price (field, slider, "Use maximum offer") | profit, margin, returns, cash needed, verdict | the resale value, the most to offer |
 | Timeline (months) | holding and loan cost, profit, one more month | the resale value |
 | Target profit, the reserve, and each line of the deal's money (how it is paid for, the lender's terms, buying, selling and holding costs: see "My numbers"); on a deal worked out before 2026-11-30, the rate, loan-to-cost, points, holding, buying and selling percentages | the costs, the most to offer (it is solved for the target), profit | the resale value |
 | A line's cost, "my crew is cheaper by __%" (up to 50%) | the renovation, profit | the resale value |
