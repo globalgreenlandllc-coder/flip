@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma migrate deploy && next build",
+    "build": "prisma migrate deploy && node scripts/maplibre-worker.mjs --strict && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
@@ -12,7 +12,7 @@
     "demo": "tsx scripts/demo.mts",
     "backtest": "tsx scripts/backtest.mts",
     "rentcast:check": "tsx scripts/rentcast-check.mts",
-    "postinstall": "prisma generate",
+    "postinstall": "prisma generate && node scripts/maplibre-worker.mjs",
     "db:migrate": "dotenv -e .env.local -- prisma migrate dev",
     "db:studio": "dotenv -e .env.local -- prisma studio",
     "db:deploy": "dotenv -e .env.local -- prisma migrate deploy"
@@ -24,6 +24,7 @@
     "@vercel/blob": "^2.9.0",
     "jpeg-js": "^0.4.4",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "^6.18.0",
     "next": "16.3.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",

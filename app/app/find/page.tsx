@@ -4,7 +4,7 @@ import { Finder } from "@/components/finder/finder";
 import { numbersOf } from "@/lib/numbers/store";
 import { usesMoney } from "@/lib/numbers/terms";
 import { rentcastFromEnv } from "@/lib/data/house-data";
-import { mapTiles } from "@/lib/map-tiles";
+import { mapLooks } from "@/lib/map-tiles";
 import { zipsFromParams } from "@/lib/finder/start";
 
 export const metadata = { title: "Find deals" };
@@ -30,7 +30,7 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
         <h1 className="page-title">Find deals</h1>
         <p className="page-lede max-w-3xl">The homes for sale in an area, each given a first look: what homes like it have sold for around it, what the repair you expect would cost, and what that leaves you at the asking price.</p>
       </div>
-      <Finder connected={rentcastFromEnv() !== null} tiles={mapTiles()} startZips={startZips} target={target} sourcesCheck={admin} />
+      <Finder connected={rentcastFromEnv() !== null} looks={mapLooks()} startZips={startZips} target={target} sourcesCheck={admin} />
     </div>
   );
 }

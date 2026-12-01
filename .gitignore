@@ -46,3 +46,6 @@ next-env.d.ts
 
 # local sqlite
 prisma/dev.db*
+
+# The Find deals map's worker, copied from maplibre-gl after every install (scripts/maplibre-worker.mjs)
+/public/maplibre/
