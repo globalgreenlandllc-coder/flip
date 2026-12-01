@@ -957,8 +957,14 @@ lookups used up, the service not answering or refusing flip, or the search
 running out of time before it was read in full (nothing was sent for it).
 Of a listing, flip keeps where the home is, its size, rooms, year, lot,
 price, kind of sale (Standard, Foreclosure, Short Sale, New Construction),
-days listed and MLS number. The listing agent's and office's names, phones
-and e-mails are in RentCast's answer and are never read.
+days listed and MLS number, and who listed it: the listing agent's and
+office's names, phones and e-mails as the listing publishes them, held to
+sane values (`lib/listing/contact.ts`: whole characters, no hidden or
+direction-changing ones, nothing cut into another value, plain email
+characters only, extensions kept; 2026-12-01, the owner's
+"Agent's name + phone": "Listed by …" with a phone link on each home, its map
+card and its full analysis). A property record's owner (name, mailing
+address) is never read.
 
 **The first look** (`screenListing`). The full analysis's own valuation and
 deal math, against the sold homes of its kind within a mile and twelve

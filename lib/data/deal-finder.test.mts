@@ -131,12 +131,19 @@ test("asked again within the day, a search costs nothing; a day on, the homes fo
   assert.deepEqual(t.asked(), ["listings", "area-sales", "listings", "listings", "area-sales"]);
 });
 
-test("what is kept never holds the listing agent's or the owner's name, phone or e-mail", async () => {
+test("what is kept and answered never holds a home's owner (name, mailing address); the listing agent and office, as the listing publishes them, are read to call about an offer", async () => {
   const { records, forSale } = area();
   const t = finder(records, forSale);
   const answer = await t.f.find(SEARCH, "ann");
-  for (const kept of t.store.cache.values()) assert.doesNotMatch(kept.payload, /Robin|Madeup|madeup\.invalid|5550100|agent|office|PO Box/i);
-  assert.doesNotMatch(JSON.stringify(answer), /Robin|Madeup|madeup\.invalid|5550100|PO Box/i);
+  // The property owner of a record: never read, never kept, never answered.
+  for (const kept of t.store.cache.values()) assert.doesNotMatch(kept.payload, /Pat Madeup|PO Box/i);
+  assert.doesNotMatch(JSON.stringify(answer), /Pat Madeup|PO Box/i);
+  // The listing's own agent and office (2026-12-01, the owner's "Agent's name + phone"): read, held to sane values.
+  const listed = answer.homes[0].listing;
+  assert.deepEqual([listed.agent, listed.office], [
+    { name: "Robin Madeup", phone: "5550100", email: "robin@madeup.invalid" },
+    { name: "Madeup Realty", phone: "5550101", email: "office@madeup.invalid" },
+  ]);
 });
 
 test("a home's own last sale is not one of its comps, whatever id its record has", async () => {

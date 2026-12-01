@@ -1,4 +1,5 @@
 import { marketOfHome, marketParams, type ListingMarket } from "@/lib/listing/listing-market";
+import type { ListingContact } from "@/lib/listing/contact";
 import type { Heat } from "@/lib/engine/heat";
 import type { RepairLevel } from "@/lib/engine/screen";
 import { zillowSearchUrl } from "@/lib/finder/zillow-link";
@@ -27,6 +28,9 @@ export interface MapHome {
   offer?: OfferAdvice | null;
   /** Its zip code's market as the search read it, for its full analysis' link. */
   market?: ListingMarket;
+  /** Who listed it (lib/listing/contact.ts). */
+  agent?: ListingContact | null;
+  office?: ListingContact | null;
   /** What similar homes sold for around it, how sure, and from how many sales. */
   /** `low`, `careful`: the low end of what similar homes sold for, and whether the first look is worked from it (weak comparable sales). */
   value: { point: number; low?: number; careful?: boolean; confidence: string; sales: number } | null;

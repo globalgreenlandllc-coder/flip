@@ -13,6 +13,7 @@ import { homePicture, type CoverByAddress } from "@/lib/finder/home-picture";
 import { DealMap, type MapLooks } from "./deal-map";
 import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, zillowHref, type MapHome } from "./shared";
 import { OpenAt } from "./open-at";
+import { ListedBy } from "./listed-by";
 import { HomePicture } from "./home-picture";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { Icon } from "@/components/ui/icon";
@@ -230,7 +231,7 @@ export function Finder({
       homes.map((h) => {
         const s = shownScreen(h);
         const heat = heatShown(s);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), market: answer ? listingMarketOf(h, answer.asOf) : undefined, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
+        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), market: answer ? listingMarketOf(h, answer.asOf) : undefined, agent: h.listing.agent, office: h.listing.office, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
       }),
     [homes, searchTarget, answer],
   );
@@ -811,6 +812,7 @@ function HomeCard({
         <div onClick={stop}>
           <OpenAt advice={adviceFor(h, s)} inCard />
         </div>
+        <ListedBy agent={l.agent} office={l.office} />
 
         <div className="mt-auto pt-4">
           <FullAnalysisLink home={h} repair={repair} asOf={asOf} attr="data-finder-card-analyze" className="btn-primary w-full" />
@@ -935,6 +937,7 @@ function HomesTable({ homes, selected, onChoose, target, repair, asOf, sources }
                   </a>
                   <FullAnalysisLink home={h} repair={repair} asOf={asOf} attr="data-finder-analyze" className="ml-3 font-medium underline" />
                   {sources ? <SourcesLink listing={l} className="ml-3" /> : null}
+                  <ListedBy agent={l.agent} office={l.office} look="row" />
                 </td>
               </tr>
             );

@@ -13,6 +13,8 @@
  * Pure.
  */
 
+import { cleanContact, type ListingContact } from "./contact";
+
 export interface ListingMarket {
   /** The day Find deals searched: YYYY-MM-DD. */
   at: string;
@@ -29,6 +31,12 @@ export interface ListingMarket {
   trend: { change: number; sales: number; clear: boolean } | null;
   /** Why the trend is not known. */
   trendMissing?: "few" | "zip";
+  /**
+   * Who listed it (lib/listing/contact.ts), as the search read it: the agent's name, phone and email, the office's name,
+   * phone and email. Sealed with the rest, so a link cannot put another phone number on it. Absent: none given.
+   */
+  agent?: ListingContact | null;
+  office?: ListingContact | null;
   /** The server's seal on it, for the person who searched (lib/listing/market-seal.ts). */
   seal?: string;
 }
@@ -91,8 +99,16 @@ export function cleanMarket(value: unknown): ListingMarket | undefined {
     relisted: whole(m.relisted, 0, 20),
     trend,
     ...(trend === null && (m.trendMissing === "few" || m.trendMissing === "zip") ? { trendMissing: m.trendMissing } : {}),
+    ...contacts(m.agent, m.office),
     ...(typeof m.seal === "string" && MARKET_SEAL_PATTERN.test(m.seal) ? { seal: m.seal } : {}),
   };
+}
+
+/** The agent's and the office's name, phone and email, where they read as such (lib/listing/contact.ts). */
+function contacts(agentRaw: unknown, officeRaw: unknown): Pick<ListingMarket, "agent" | "office"> {
+  const agent = cleanContact(agentRaw);
+  const office = cleanContact(officeRaw);
+  return { ...(agent ? { agent } : {}), ...(office ? { office } : {}) };
 }
 
 /**
@@ -101,7 +117,7 @@ export function cleanMarket(value: unknown): ListingMarket | undefined {
  * seals it and by the page that puts it in a link, so both have the same figures.
  */
 export function marketOfHome(
-  listing: { zip: string | null; daysOnMarket: number | null; listingType?: string | null },
+  listing: { zip: string | null; daysOnMarket: number | null; listingType?: string | null; agent?: ListingContact | null; office?: ListingContact | null },
   market: { areaDays: { homes: number; median: number } | null; relisted: number | null; trend: { change: number; sales: number; clear: boolean } | null; trendMissing?: "few" | "zip" } | undefined,
   at: string,
 ): ListingMarket | undefined {
@@ -116,10 +132,12 @@ export function marketOfHome(
     relisted,
     trend: trend ? { change: trend.change, sales: trend.sales, clear: trend.clear } : null,
     ...(trend === null && trendMissing ? { trendMissing } : {}),
+    agent: listing.agent ?? null,
+    office: listing.office ?? null,
   });
 }
 
-/** The market as the link's parameters, each short: mAt, mZip, mDom, mType, mDays ("homes:median"), mRel, mTrend ("change:sales:1|0"), mTm, mSeal. */
+/** The market as the link's parameters, each short: mAt, mZip, mDom, mType, mDays ("homes:median"), mRel, mTrend ("change:sales:1|0"), mTm, who listed it (mAgN, mAgP, mAgE, mOfN, mOfP, mOfE), mSeal. */
 export function marketParams(m: ListingMarket): Record<string, string> {
   const out: Record<string, string> = { mAt: m.at };
   if (m.zip) out.mZip = m.zip;
@@ -129,6 +147,13 @@ export function marketParams(m: ListingMarket): Record<string, string> {
   if (m.relisted !== null) out.mRel = String(m.relisted);
   if (m.trend) out.mTrend = `${Math.round(m.trend.change * 10_000) / 10_000}:${m.trend.sales}:${m.trend.clear ? 1 : 0}`;
   else if (m.trendMissing) out.mTm = m.trendMissing;
+  // Who listed it: short parameters, sealed with the rest.
+  if (m.agent?.name) out.mAgN = m.agent.name;
+  if (m.agent?.phone) out.mAgP = m.agent.phone;
+  if (m.agent?.email) out.mAgE = m.agent.email;
+  if (m.office?.name) out.mOfN = m.office.name;
+  if (m.office?.phone) out.mOfP = m.office.phone;
+  if (m.office?.email) out.mOfE = m.office.email;
   if (m.seal) out.mSeal = m.seal;
   return out;
 }
@@ -149,6 +174,8 @@ export function marketFromParams(one: (k: string) => string | undefined): Listin
     relisted: num(one("mRel")),
     trend: change !== undefined && sales !== undefined && (clear === "1" || clear === "0") ? { change: num(change), sales: num(sales), clear: clear === "1" } : null,
     trendMissing: one("mTm"),
+    agent: { name: one("mAgN"), phone: one("mAgP"), email: one("mAgE") },
+    office: { name: one("mOfN"), phone: one("mOfP"), email: one("mOfE") },
     seal: one("mSeal"),
   });
 }
