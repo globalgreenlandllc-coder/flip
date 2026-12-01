@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/icon";
 import { TONE, ToneChip } from "@/components/ui/tone";
 import { HERO_PICTURE_SIZES } from "./hero-band";
 import { sampleAtStart, useSampleNow } from "./sample-deal";
+import { Roll } from "./roll";
 
 /*
  * The first screen's picture: "a sample of what RenoFlip points out". A made-up rambler (public/brand/concept-exterior.jpg:
@@ -28,8 +29,11 @@ import { sampleAtStart, useSampleNow } from "./sample-deal";
  * prefers-reduced-motion. A screen reader gets every spot's card as a list.
  */
 
-/** Where the line rests, in per cent of the picture from its left edge: nearly all "before", a sliver of "after" on the right. */
-const REST = 88;
+/**
+ * Where the line rests, in per cent of the picture from its left edge: half "before", half "after" (the redesign of
+ * 2026-12-01), so the house after the work, and what the sample leaves, are there from the first second.
+ */
+const REST = 50;
 /** From this much "after" showing, the line under the picture says what the work leaves. */
 const SHOWN_FROM = 25;
 /** How far down the picture the line's handle stands: below the house's windows and door, above the yard's spot. */
@@ -147,15 +151,15 @@ export function HeroHouse() {
   return (
     <figure id="see-house" className="fade-up mx-auto w-full min-w-0 max-w-[760px] scroll-mt-6 lg:max-w-none" data-hero-house onKeyDown={(e) => e.key === "Escape" && close()}>
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-0.5">
-        <p className="text-sm font-bold text-[#141820]">A sample of what RenoFlip points out</p>
-        <span className="rounded-[4px] border border-[#dfdce7] bg-[#f5f3f8] px-2 py-0.5 text-[11px] font-bold tracking-[0.05em] text-[#5f5871]" data-hero-sample-tag>
+        <p className="text-sm font-bold text-[#f3f3ed]">A sample of what RenoFlip points out</p>
+        <span className="rounded-[4px] border border-[#454d44] bg-[#1a201b] px-2 py-0.5 text-[11px] font-bold tracking-[0.05em] text-[#c9d2c3]" data-hero-sample-tag>
           SAMPLE DATA
         </span>
       </div>
 
       <div
         ref={box}
-        className="relative w-full select-none overflow-hidden rounded-[18px] bg-[#e9ecf0] shadow-[0_28px_60px_-34px_rgb(20_24_32_/_0.55)]"
+        className="relative w-full select-none overflow-hidden rounded-[20px] bg-[#1a201b] shadow-[0_40px_90px_-40px_rgb(0_0_0_/_0.85)] ring-1 ring-[#343b34]"
         style={{ aspectRatio: "4 / 3" }}
         // A press on the picture itself (not on a spot or the handle) puts an open card away. A click, not a touch:
         // a finger scrolling past over the picture leaves the card where it is.
@@ -263,19 +267,19 @@ export function HeroHouse() {
 
       {/* The card on a phone, or the invitation to open one. */}
       <div className="mt-3 sm:hidden" data-hero-card-slot>
-        {active && !wide ? <Card f={active} done={isDone(active)} id={cardId} /> : <p className="px-0.5 text-[13px] text-[#596170]">Tap a spot: a made-up reading on an illustration, priced by RenoFlip&apos;s engine.</p>}
+        {active && !wide ? <Card f={active} done={isDone(active)} id={cardId} /> : <p className="px-0.5 text-[13px] text-[#a6ada6]">Tap a spot: a made-up reading on an illustration, priced by RenoFlip&apos;s engine.</p>}
       </div>
 
       {/* Before and after: the slider a keyboard and a screen reader use. It stands where the line stands. */}
-      <div className="mt-3 flex items-center gap-3 text-[13px] font-semibold text-[#3d4452]">
-        <span className="shrink-0 font-normal text-[#596170]">Drag the line, or this slider</span>
+      <div className="mt-3 flex items-center gap-3 text-[13px] font-semibold text-[#e5e7e0]">
+        <span className="shrink-0 font-normal text-[#a6ada6]">Drag the line, or this slider</span>
         <input type="range" min={0} max={100} value={line} onChange={(e) => setLine(Number(e.target.value))} className="range min-w-0 flex-1" aria-label="Move the line between before and after" aria-valuetext={`${after}% of the picture shows the house after the work`} data-hero-slider />
       </div>
-      <div className="mt-1 flex justify-end gap-1 text-[13px] font-semibold text-[#3d4452]" role="group" aria-label="Show the whole house">
+      <div className="mt-1 flex justify-end gap-1 text-[13px] font-semibold text-[#e5e7e0]" role="group" aria-label="Show the whole house">
         <button type="button" onClick={() => setLine(100)} className="min-h-9 rounded-[7px] px-2 underline-offset-4 hover:underline">
           Before
         </button>
-        <span className="self-center text-[#c3c9d3]" aria-hidden>
+        <span className="self-center text-[#4a514a]" aria-hidden>
           ·
         </span>
         <button type="button" onClick={() => setLine(0)} className="min-h-9 rounded-[7px] px-2 underline-offset-4 hover:underline">
@@ -284,35 +288,35 @@ export function HeroHouse() {
       </div>
 
       {/* The sample deal's own line, as it stands now. What the work leaves shows once the "after" does. */}
-      <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-2 rounded-[12px] border border-[#e0e4e9] bg-white px-4 py-3 sm:grid-cols-[auto_1fr]" data-hero-line data-shown={shown}>
-        <p className="col-span-2 sm:col-span-1 sm:border-r sm:border-[#edf0f4] sm:pr-5">
-          <span className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">{now.price === now.asking ? "For sale at" : "Your price"}</span>
-          <strong className="tabular block text-[19px] font-semibold leading-tight tracking-[-0.03em] text-[#141820]" data-hero-price>
-            {money(now.price)}
+      <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-2 rounded-[14px] border border-[#343b34] bg-[#1a201b] px-4 py-3.5 sm:grid-cols-[auto_1fr]" data-hero-line data-shown={shown}>
+        <p className="col-span-2 sm:col-span-1 sm:border-r sm:border-[#343b34] sm:pr-5">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a6ada6]">{now.price === now.asking ? "For sale at" : "Your price"}</span>
+          <strong className="tabular block text-[19px] font-semibold leading-tight tracking-[-0.03em] text-[#f3f3ed] sm:text-[22px]" data-hero-price>
+            <Roll value={money(now.price)} />
           </strong>
         </p>
         <div className="relative col-span-2 min-w-0 sm:col-span-1">
           {/* Before the "after" shows: what dragging does. Never the only way to the numbers: they follow for a screen reader, and stand in the sample below. */}
-          <p className={`absolute inset-0 flex items-start text-[13px] leading-snug text-[#596170] motion-safe:transition-opacity motion-safe:duration-300 sm:items-center ${shown ? "pointer-events-none opacity-0" : "opacity-100"}`} aria-hidden>
+          <p className={`absolute inset-0 flex items-start text-[13px] leading-snug text-[#a6ada6] motion-safe:transition-opacity motion-safe:duration-300 sm:items-center ${shown ? "pointer-events-none opacity-0" : "opacity-100"}`} aria-hidden>
             Drag the line to the left: see the house after the work, and what the sample leaves.
           </p>
           <dl className={`grid grid-cols-3 gap-x-3 motion-safe:transition-opacity motion-safe:duration-300 ${shown ? "opacity-100" : "opacity-0"}`} data-hero-after>
             <div className="min-w-0">
-              <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">Put in</dt>
-              <dd className="tabular text-[15px] font-semibold leading-tight tracking-[-0.02em] text-[#141820] sm:text-[19px]" data-hero-putin>
-                {money(now.deal.rehabWithReserve)}
+              <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a6ada6]">Put in</dt>
+              <dd className="tabular text-[15px] font-semibold leading-tight tracking-[-0.02em] text-[#f3f3ed] sm:text-[22px]" data-hero-putin>
+                <Roll value={money(now.deal.rehabWithReserve)} />
               </dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">Sells for about</dt>
-              <dd className="tabular text-[15px] font-semibold leading-tight tracking-[-0.02em] text-[#141820] sm:text-[19px]" data-hero-resale>
-                {money(now.deal.arv)}
+              <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a6ada6]">Sells for about</dt>
+              <dd className="tabular text-[15px] font-semibold leading-tight tracking-[-0.02em] text-[#f3f3ed] sm:text-[22px]" data-hero-resale>
+                <Roll value={money(now.deal.arv)} />
               </dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5d6574]">You make about</dt>
-              <dd className={`tabular text-[15px] font-semibold leading-tight tracking-[-0.02em] sm:text-[19px] ${t.text}`} data-hero-profit data-tone={tone}>
-                {signed(now.deal.profit)}
+              <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a6ada6]">You make about</dt>
+              <dd className={`tabular text-[15px] font-semibold leading-tight tracking-[-0.02em] sm:text-[22px] ${t.tint}`} data-hero-profit data-tone={tone}>
+                <Roll value={signed(now.deal.profit)} />
               </dd>
               <dd className="mt-1">
                 <ToneChip tone={tone} standing={now.standing} words={toneWords(now.standing, false)} />
@@ -322,7 +326,7 @@ export function HeroHouse() {
         </div>
       </div>
 
-      <figcaption className="mt-2 px-0.5 text-xs leading-relaxed text-[#626a77]" data-hero-picture-note>
+      <figcaption className="mt-2 px-0.5 text-xs leading-relaxed text-[#a6ada6]" data-hero-picture-note>
         An AI-generated illustration, not a photo of a real house or of a finished project. What each spot says is sample data: the reading is made up, and the work and its cost are worked out by RenoFlip&apos;s own engine for the market-ready plan, at {SAMPLE_COST_WORDS}. The spots are the outside lines only; &ldquo;Put in&rdquo; is the {now.level.toLowerCase()} sample&apos;s whole renovation below, inside and out, with its reserve.
       </figcaption>
 

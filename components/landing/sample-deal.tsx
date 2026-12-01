@@ -12,6 +12,7 @@ import { RESEARCHED_LIST, rehabLaborFor } from "@/lib/engine/prices";
 import { Icon } from "@/components/ui/icon";
 import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
 import { StandingChip, TONE, ToneChip } from "@/components/ui/tone";
+import { Roll } from "./roll";
 
 /*
  * The landing page's sample deal ("SAMPLE DATA · Illustrative scenario"): one made-up house, three sample renovation
@@ -250,11 +251,13 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
             the asking price it is "Your price", and says under it what the listing asks. */}
         <Step hook="asking" label={price === ASKING ? "For sale at" : "Your price"} note={price === ASKING ? "What the sample's listing asks" : `The sample's listing asks ${money(ASKING)}`}>
           <strong className={`${BIG} text-[#141820]`} data-sample-price-shown>
-            {money(price)}
+            <Roll value={money(price)} />
           </strong>
         </Step>
         <Step hook="max" label="Offer up to" note={gap.kind === "none" ? `No price works for a ${money(target)} profit` : `For a ${money(target)} profit`}>
-          <strong className={`${BIG} text-[#141820]`}>{gap.kind === "none" ? "None" : money(offer)}</strong>
+          <strong className={`${BIG} text-[#141820]`}>
+            <Roll value={gap.kind === "none" ? "None" : money(offer)} />
+          </strong>
         </Step>
         <Step
           hook="putin"
@@ -265,16 +268,18 @@ export function SampleDealPanel({ cta, realSales }: { cta: { href: string; label
             </>
           }
         >
-          <strong className={`${BIG} text-[#141820]`}>{money(deal.rehabWithReserve)}</strong>
+          <strong className={`${BIG} text-[#141820]`}>
+            <Roll value={money(deal.rehabWithReserve)} />
+          </strong>
         </Step>
         <Step hook="resale" label="Sells for about" note={`After the work · ${s.strategy.months}-month hold`}>
           <strong className={`${BIG} text-[#141820]`} data-sample-arv>
-            {money(deal.arv)}
+            <Roll value={money(deal.arv)} />
           </strong>
         </Step>
         <Step hook="profit" label="You make about" note={`${price === ASKING ? "At the asking price" : `At your price of ${money(price)}`}, before tax`} last>
           <strong className={`${BIG} motion-safe:transition-colors motion-safe:duration-200 ${t.text}`} data-tone={tone} data-standing={standing}>
-            {signed(deal.profit)}
+            <Roll value={signed(deal.profit)} />
           </strong>
           {/* The result's own chip and words: the colour is never the only thing that says it. */}
           <span className="mt-1.5 block" data-sample-profit-word>
