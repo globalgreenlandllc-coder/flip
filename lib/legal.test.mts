@@ -7,8 +7,9 @@ test("the three policy pages and their names", () => {
   assert.deepEqual(LEGAL, { terms: "/terms", privacy: "/privacy", refunds: "/refunds" });
   assert.deepEqual(LEGAL_TITLES, { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" });
   assert.equal(LEGAL_UPDATED, "November 30, 2026");
-  // The Privacy Policy changed on 2026-12-01 (where an account first came from is kept); the other two did not.
-  assert.deepEqual(LEGAL_UPDATED_ON, { terms: "November 30, 2026", privacy: "December 1, 2026", refunds: "November 30, 2026" });
+  // All three changed on 2026-12-01: the owner's pricing; the Privacy Policy also says where an account first came from
+  // is kept.
+  assert.deepEqual(LEGAL_UPDATED_ON, { terms: "December 1, 2026", privacy: "December 1, 2026", refunds: "December 1, 2026" });
   // The owner's "Standard" refunds (2026-11-30).
   assert.equal(CREDIT_REFUND_DAYS, 14);
 });

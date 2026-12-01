@@ -142,7 +142,7 @@ export interface Gateway {
   subscription(stripeSubscriptionId: string): Promise<unknown | null>;
 }
 
-const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single report" } as const;
+const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single listing analysis" } as const;
 type O = Record<string, unknown>;
 const o = (v: unknown): O | null => (v && typeof v === "object" ? (v as O) : null);
 const id = (v: unknown): string | null => (typeof v === "string" ? v : typeof o(v)?.id === "string" ? (o(v)?.id as string) : null);

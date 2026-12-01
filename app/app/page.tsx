@@ -4,7 +4,7 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { isDemoProvider } from "@/lib/data/demo";
 import { rentcastFromEnv } from "@/lib/data/house-data";
-import type { UsageSummary } from "@/lib/usage/limits";
+import { analysesLeft, nextRunUses, type UsageSummary } from "@/lib/usage/limits";
 import { myUsage } from "@/lib/billing/me";
 import type { PictureAllowance } from "@/lib/usage/pictures";
 import { LOOK_WORDS, NOTHING_DONE, bestDeals, monthWords, needsALook, pathSteps } from "@/lib/usage/progress";
@@ -183,8 +183,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         </section>
       )}
 
-      {/* A report bought is one more the box can start: "turned away" is said only when there is none of either. */}
-      <HomeStart finder={finder} left={usage ? Math.max(0, usage.limit - usage.used) + (usage.credits ?? 0) : null} off={usage?.limit === 0} returning={returning} />
+      {/* The free analysis and a single analysis bought are ones the box can start too: "turned away" is said only when nothing is left. */}
+      <HomeStart finder={finder} left={usage ? analysesLeft(usage) : null} off={usage ? usage.limit === 0 && !usage.first && !usage.credits : false} next={usage ? nextRunUses(usage) : null} returning={returning} />
 
       {/* "Set my numbers", offered once to a person who has saved none (the analysis page offers it too; one skip hides both). */}
       <NumbersNudge saved={numbersSaved} className="mt-6" />
@@ -212,10 +212,10 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       <section aria-labelledby="month-title" className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-home-month>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="month-title" className="text-lg font-bold tracking-tight text-ink-900">
-            This month
+            {usage?.plan === "plan" ? "This billing cycle" : adminMonth ? "This month" : "Your analyses"}
           </h2>
           <span className="rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-700" data-home-plan>
-            {adminMonth ? "Admin" : usage?.plan === "plan" ? "Monthly plan" : "Free plan"}
+            {adminMonth ? "Admin" : usage?.plan === "plan" ? "Monthly plan" : "No plan"}
           </span>
         </div>
         <p className="mt-3 text-[15px] font-semibold leading-relaxed text-ink-900" data-home-month-sentence>
@@ -228,8 +228,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         )}
         <p className="mt-3 text-xs leading-relaxed text-ink-500" data-home-month-detail>
           {month.detail ? `${month.detail} ` : ""}
-          {usage?.credits ? `On top of that, ${usage.credits === 1 ? "1 report you bought is" : `${usage.credits} reports you bought are`} left. ` : ""}
-          Quick numbers, Find deals and your saved deals use none of your full analyses.
+          {usage?.credits && !usage.first ? `On top of that, ${usage.credits === 1 ? "1 single analysis you bought is" : `${usage.credits} single analyses you bought are`} left. ` : ""}
+          Quick numbers, Find deals, your saved reports and Deal Studio use none of your full analyses.
         </p>
       </section>
 

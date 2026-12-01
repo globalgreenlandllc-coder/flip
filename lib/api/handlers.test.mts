@@ -16,6 +16,12 @@ import { SUBJECT_ADDRESS, fakeRentcast, soldHomes, subjectRecord } from "../data
 import { DEFAULT_DEAL_TERMS, evaluateDeal } from "../engine/index.ts";
 import { studioBase } from "../engine/studio.ts";
 import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, limitsFor, usageSummary, type UsageLimits, type UsageStore } from "../usage/limits.ts";
+
+/**
+ * A person with room for a few analyses in a period (a plan's billing cycle): what most tests here run on. Since
+ * 2026-12-01 someone with no plan has no month at all, only the free first analysis (tested on its own below).
+ */
+const ROOM_LIMITS: UsageLimits = { ...DEFAULT_LIMITS, monthlyAnalyses: 5 };
 import { isAdminId } from "../admin/who.ts";
 import { rememberedAdminIds } from "../admin/admin-ids.ts";
 import { PhotoReadError, tidyAssessment, type PhotoContext, type PhotoInput, type PhotoReading } from "../vision/analyze-photos.ts";
@@ -98,7 +104,7 @@ function rig(
     userId: async () => clock.user,
     usage: over.usage ?? store,
     // Quick numbers' limits (no month, so nobody's is different).
-    limits: () => ({ ...DEFAULT_LIMITS, ...over.limits }),
+    limits: () => ({ ...ROOM_LIMITS, ...over.limits }),
     now: () => clock.now,
     providers: demoProviders,
     houseData: (ask) => house(ask),
@@ -164,7 +170,7 @@ test("analyze: a good request is analysed, marked as a demo, and the run is reco
   assert.match(res.body.warning, /^Demo numbers\./);
   assert.ok(["GO", "TIGHT", "PASS"].includes(res.body.report.deal.verdict));
   assert.equal(res.body.report.deal.purchasePrice, 640_000);
-  assert.deepEqual(res.body.usage, { used: 1, limit: DEFAULT_LIMITS.monthlyAnalyses, resetsOn: "2026-12-01" });
+  assert.deepEqual(res.body.usage, { used: 1, limit: ROOM_LIMITS.monthlyAnalyses, resetsOn: "2026-12-01" });
   assert.equal(r.seen.ai.length, 1);
   assert.equal(r.seen.ai[0].length, 1);
   assert.equal(r.store.runs.length, 1);
@@ -356,16 +362,20 @@ test("analyze: an attempt that ends before the AI is asked costs the person noth
   assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["free", "free"]);
   assert.equal(r.store.runs[0].source, "zillow.com");
   assert.equal(r.seen.ai.length, 0);
-  assert.equal((await usageSummary(r.store, DEFAULT_LIMITS, "ann", r.clock.now)).used, 0);
+  assert.equal((await usageSummary(r.store, ROOM_LIMITS, "ann", r.clock.now)).used, 0);
 });
 
-test("analyze: an answer that was generated and then unusable counts; a service that never answered does not", async () => {
+test("analyze: an answer that was generated and then unusable is RenoFlip's cost, not the person's (2026-12-01); a service that never answered costs nobody", async () => {
   const cutOff = rig({ readPhotos: async () => { throw new PhotoReadError("Assessment was cut off. Try fewer photos.", true); } });
   const a = await cutOff.analyze(HOUSE);
   assert.equal(a.status, 502);
   assert.equal(a.body.error, "Photo analysis failed: Assessment was cut off. Try fewer photos.");
   assert.equal(cutOff.store.runs[0].outcome.status, "failed");
-  assert.equal((await usageSummary(cutOff.store, DEFAULT_LIMITS, "ann", cutOff.clock.now)).used, 1);
+  // Not against the person's allowance: trying again is not a second charge.
+  assert.equal((await usageSummary(cutOff.store, ROOM_LIMITS, "ann", cutOff.clock.now)).used, 0);
+  // Still counted where RenoFlip's own bill is bounded: the day's ceiling for everyone.
+  const now = cutOff.clock.now;
+  assert.equal((await cutOff.store.counts({ userId: "ann", kind: "analyze", monthStart: new Date(0), windowStart: new Date(now.getTime() - 600_000), dayStart: new Date(now.getTime() - 86_400_000), startedSince: new Date(now.getTime() - 900_000) })).dayAll, 1);
 
   const down = rig({ readPhotos: async () => { throw new PhotoReadError("The photo reading service did not answer. Try again in a minute.", false, new Error('401 {"error":{"message":"invalid x-api-key sk-secret"}}')); } });
   const b = await down.analyze(HOUSE);
@@ -373,7 +383,7 @@ test("analyze: an answer that was generated and then unusable counts; a service 
   // The service's own words stay in the log.
   assert.doesNotMatch(JSON.stringify(b.body), /x-api-key|sk-secret|401/);
   assert.equal(down.store.runs[0].outcome.status, "free");
-  assert.equal((await usageSummary(down.store, DEFAULT_LIMITS, "ann", down.clock.now)).used, 0);
+  assert.equal((await usageSummary(down.store, ROOM_LIMITS, "ann", down.clock.now)).used, 0);
 
   const odd = rig({ readPhotos: async () => { throw new Error("socket hang up at 10.0.0.12"); } });
   const c = await odd.analyze(HOUSE);
@@ -542,7 +552,7 @@ test("analyze: a house nothing can be compared to ends before the AI is asked, a
   assert.match(res.body.error, /No usable comps/);
   assert.equal(r.seen.ai.length, 0);
   assert.equal(r.store.runs[0].outcome.status, "free");
-  assert.equal((await usageSummary(r.store, DEFAULT_LIMITS, "ann", r.clock.now)).used, 0);
+  assert.equal((await usageSummary(r.store, ROOM_LIMITS, "ann", r.clock.now)).used, 0);
 });
 
 test("analyze: when the site turns the server away, that is said even if the person's browser had read the page", async () => {
@@ -954,7 +964,7 @@ test("analyze: when real sold prices cannot be had for a house, nothing is made 
   // No address at all (photos dragged in, a price typed): no size either, so nothing can be priced. It ends free, before the AI.
   const bare = await r.analyze(HOUSE);
   assert.equal(bare.status, 422);
-  assert.match(bare.body.error, /^No address came with this listing, so real sold prices could not be looked up\. .+The listing does not give the living area either, so the renovation could not be priced\. .+The photos were not read, and this run does not count against your month\.$/);
+  assert.match(bare.body.error, /^No address came with this listing, so real sold prices could not be looked up\. .+The listing does not give the living area either, so the renovation could not be priced\. .+The photos were not read, and this run uses no analysis\.$/);
   assert.equal(r.seen.ai.length, 1, "the photos of the house without a size were not read");
   assert.equal(r.store.runs[1].outcome.status, "free");
 
@@ -1039,7 +1049,7 @@ test("analyze with real sold prices: land or a multi-family property ends before
   const r = withRentcast([{ ...subjectRecord(), propertyType: "Land", squareFootage: undefined, bedrooms: undefined, bathrooms: undefined }]);
   const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });
   assert.equal(res.status, 422);
-  assert.match(res.body.error, /^Public records list .+ as land, and RenoFlip values single homes only\. The photos were not read, and this run does not count against your month\.$/);
+  assert.match(res.body.error, /^Public records list .+ as land, and RenoFlip values single homes only\. The photos were not read, and this run uses no analysis\.$/);
   assert.equal(r.seen.ai.length, 0);
   assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["free"]);
 });
@@ -1478,7 +1488,7 @@ test("analysis: the renovation is priced from the price list in force, and the p
 
   // The owner's own price: the next analysis uses it; the one above is as it was.
   const owners = priceList([{ id: "kitchen.replace", price: 26_000, low: 20_000, high: 45_000, labor: 0.3 }], { version: 4, updatedAt: "2026-12-01T20:00:00.000Z" });
-  const withOwners = createAnalyzeHandler({ ...t.deps, limits: async () => DEFAULT_LIMITS, prices: async () => owners });
+  const withOwners = createAnalyzeHandler({ ...t.deps, limits: async () => ROOM_LIMITS, prices: async () => owners });
   const again = (await (await withOwners(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(HOUSE) }))).json()) as { plan: Plan };
   assert.deepEqual([again.plan.items.find((i) => i.key === "kitchen")!.costLikely, again.plan.basis.priceList?.version], [26_000, 4]);
   assert.equal(plan.items.find((i) => i.key === "kitchen")!.costLikely, 40_000);

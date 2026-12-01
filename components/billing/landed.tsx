@@ -1,13 +1,23 @@
 "use client";
 
+import { allowanceWords } from "@/lib/usage/limits";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+
+/** When a single analysis bought is used: after what the person has first (a plan's cycle, an admin's month, the free one). */
+function usedWhen(u: Status["usage"]): string {
+  if (!u) return "when you run one";
+  if (u.plan === "plan") return "after your billing cycle's own are spent";
+  if (u.limit > 0) return "after your own month's are spent";
+  if (u.first && u.first.used < u.first.allowance) return "after your free one";
+  return "the next time you run one";
+}
 
 interface Status {
   landed: boolean;
   report: { credits: number; status: string } | null;
   plan: { until: string } | null;
-  usage: { used: number; limit: number; credits?: number } | null;
+  usage: { used: number; limit: number; credits?: number; first?: { allowance: number; used: number }; resetsOn: string; plan?: "free" | "plan" } | null;
   test: boolean;
 }
 
@@ -52,9 +62,9 @@ export function Landed({ sessionId, kind }: { sessionId: string; kind: "plan" | 
       <div className="card flex flex-col gap-3 p-6 sm:p-8" data-landed="yes" role="status">
         <h2 className="text-xl font-bold tracking-tight text-ink-950">Recorded. Thank you.</h2>
         <p className="text-sm leading-relaxed text-ink-700" data-landed-what>
-          {status.report ? `Your report is paid for: ${status.report.credits} more full analys${status.report.credits === 1 ? "is" : "es"}, used after your month's own are spent.` : null}
+          {status.report ? `Your single analysis is paid for: ${status.report.credits === 1 ? "one more full analysis" : `${status.report.credits} more full analyses`}, used ${usedWhen(status.usage)}.` : null}
           {!status.report && status.plan ? `Your monthly plan is on, paid until ${new Date(`${status.plan.until}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })}.` : null}
-          {status.usage ? ` You have used ${status.usage.used} of ${status.usage.limit} analyses${status.usage.credits ? `, with ${status.usage.credits} report credit${status.usage.credits === 1 ? "" : "s"} left` : ""}.` : ""}
+          {status.usage ? ` ${allowanceWords(status.usage)}.` : ""}
         </p>
         {status.test && <p className="text-xs font-semibold text-amber-900">TEST MODE: no real money moved.</p>}
         <div className="mt-2 flex flex-wrap gap-3">

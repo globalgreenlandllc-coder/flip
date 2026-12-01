@@ -6,7 +6,8 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
 import { legalName } from "@/lib/legal";
 
 /*
- * The Terms of Service (2026-11-30; lib/legal.ts). Every promise in it is what RenoFlip does today: what counts as a
+ * The Terms of Service (2026-11-30, reworded for the pricing of 2026-12-01; lib/legal.ts). Every promise in it is what
+ * RenoFlip does today: what counts as a
  * used analysis is the counting rule of lib/api/analyze.ts and lib/billing/usage.ts (a run that gives a result, a Find
  * deals home with no photos worked from the repair choice included); a monthly plan is cancelled at the end of its
  * month (lib/billing/stripe.ts portal: at_period_end, no proration); a past-due plan stops 3 days after the first failed
@@ -124,17 +125,18 @@ const sectionsFor = (operator: string | null): LegalSection[] => [
     body: (
       <>
         <p>
-          RenoFlip has a free plan with a monthly allowance of full analyses (and, where AI pictures are offered, of pictures), and may offer a paid monthly plan and single reports, which give report
-          credits: full analyses for when your month&apos;s own are spent. What each gives and costs is shown on our Pricing section, in Plan &amp; billing, and at checkout.
+          A new account&apos;s first full analysis is free, once per account, with no card asked for. After that, full analyses are paid: a single listing analysis, bought once, or a paid monthly plan with
+          a number of full analyses in each billing cycle (and, where AI pictures are offered, of pictures). There is no free monthly allowance of full analyses. What each gives and costs is shown on our
+          Pricing section, in Plan &amp; billing, and at checkout.
         </p>
         <Points
           items={[
-            "A full analysis is used when a run gives a result, or once its photos have been read. A house from Find deals that has no photos counts too when it is worked out from the repair choice you picked. A run that ends before either gives the analysis back.",
-            "Quick numbers, Find deals searches and anything you change afterwards in Deal Studio do not use a full analysis.",
-            "A monthly allowance starts again each month and does not carry over.",
-            `A report credit is used only after your month's own analyses are spent, and an unused report credit expires ${REPORT_CREDIT_MONTHS} months after you bought it.`,
+            "A full analysis is used only when a run gives a result. A house from Find deals that has no photos counts too when it is worked out from the repair choice you picked. A run that fails or ends without a result gives the analysis back, so trying it again is not a second charge.",
+            "Quick numbers, Find deals searches, reopening a saved report and anything you change afterwards in Deal Studio do not use a full analysis.",
+            "The monthly plan's analyses are counted over each billing cycle, start again when it renews, and do not carry over.",
+            `A single listing analysis you bought is used one per full analysis, after a plan's own analyses are spent, and an unused one expires ${REPORT_CREDIT_MONTHS} months after you bought it.`,
             "RenoFlip has one daily limit for everyone together. On a very busy day analyses can pause until the next day, paid ones included.",
-            "We may change the free plan's allowance and what the monthly plan and a single report give at any time. A change to the monthly plan's allowances applies to subscribers from the moment it is made. A price change applies only to new subscriptions, and report credits already bought keep what they gave.",
+            "We may change the free first analysis, and what the monthly plan and a single listing analysis give, at any time. A change to the monthly plan's allowances applies to subscribers from the moment it is made. A price change applies only to new subscriptions and purchases, and single analyses already bought keep what they gave.",
           ]}
         />
       </>
@@ -148,18 +150,18 @@ const sectionsFor = (operator: string | null): LegalSection[] => [
         <Points
           items={[
             "Payments are taken by Stripe. RenoFlip never sees or stores your full card number. Prices are in US dollars, and the price you pay is the one shown at checkout.",
-            "The monthly plan renews automatically each month, on the day you subscribed, and charges your card until you cancel it.",
+            "The monthly plan renews automatically each billing cycle (a month, from the day you subscribed), and charges your card until you cancel it.",
             <>
               You can cancel the monthly plan at any time in <Link href="/app/billing" className="font-semibold text-[#b9411d] underline underline-offset-2">Plan &amp; billing</Link>. It then runs to the end of the
-              month you paid for and does not renew.
+              billing cycle you paid for and does not renew.
             </>,
             "If a renewal cannot be charged, the plan stops working 3 days after the first failed payment, even while Stripe tries the card again. It works again once the renewal is paid, and if all of Stripe's retries fail, the plan ends.",
             "If we change the price of the plan, the new price applies only to new subscriptions: your own subscription keeps the price you subscribed at.",
             <>
-              We refund through Stripe, as the <PolicyLink page="refunds" /> says. A refund of a single report in full takes back its unused report credits; a full refund of the plan&apos;s current month
-              ends that month at once and stops the plan; a refund of an earlier month, or of part of a payment, changes nothing in RenoFlip.
+              We refund through Stripe, as the <PolicyLink page="refunds" /> says. A refund of a single listing analysis in full takes back what of it is unused; a full refund of the plan&apos;s current
+              billing cycle ends that cycle at once and stops the plan; a refund of an earlier cycle, or of part of a payment, changes nothing in RenoFlip.
             </>,
-            "If you dispute a charge with your bank, what that payment bought is taken back for good (for the plan's current month, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: most problems are quicker to fix that way.",
+            "If you dispute a charge with your bank, what that payment bought is taken back for good (for the plan's current billing cycle, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: most problems are quicker to fix that way.",
           ]}
         />
       </>

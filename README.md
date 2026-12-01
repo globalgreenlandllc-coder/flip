@@ -57,7 +57,7 @@ returns a JSON 401.
 
 | Route | What |
 |---|---|
-| `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the free plan (see "The landing page") |
+| `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the pricing (see "The landing page") |
 | `/sign-in`, `/sign-up` | Clerk, inside flip's own panel |
 | `/terms`, `/privacy`, `/refunds` | The Terms of Service, Privacy Policy and Refund Policy, public (see "The policy pages") |
 | `/app` | Home: the two ways to bring a house in, the four steps with the person's own progress, their deals, their month (see "Home") |
@@ -67,7 +67,7 @@ returns a JSON 401.
 | `/app/quick` | Deal math without photos |
 | `/app/numbers` | My numbers: how the person pays for a flip and what buying, holding and selling cost them (see "My numbers") |
 | `/app/extension` | The Chrome extension and the bookmark |
-| `/app/billing`, `/app/billing/done` | Plan & billing: the plan, what is used, report credits, buying; the page Stripe's checkout returns to (it grants nothing) |
+| `/app/billing`, `/app/billing/done` | Plan & billing: the plan, the free first analysis, single analyses bought, buying ("Choose how to continue"); the page Stripe's checkout returns to (it grants nothing) |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
 | `/app/admin/signups` | Admins only: Sign-ups. Every account with where it came from, its first analysis, analyses, deals, plan and last visit, sortable; and the funnel (visitors → reached sign-up → signed up → first analysis → saved a deal → paying) by source and by ad campaign, for 7, 30 or 90 days (see "Sign-ups"). The third tab of the same switch |
@@ -233,9 +233,9 @@ what to offer, what to renovate, how much you put in and what you would make. Th
   before-and-after of the AI-made kitchen concept (labelled as an illustration; the line can be dragged on the
   picture), with what the same planner prices that kitchen at on the sample house, a refresh and a full replace in
   the same layout, and which one it picks (`kitchenOptions`); then which level of work pays, what each verdict means.
-- **Pricing**: the Free plan first, with the number of full analyses the server enforces, then the single report and
-  the monthly plan with their prices and what they give, all read from the plan settings (`lib/plans`, see "Payments
-  and plans"). The two paid ones say "coming soon" and cannot be bought unless a live Stripe key is connected and the
+- **Pricing** (2026-12-01): the first full analysis free, once per account, with the number the server enforces, then
+  the single listing analysis and the monthly plan with their prices and what they give, all read from the plan
+  settings (`lib/plans`, see "Payments and plans"). The two paid ones say "coming soon" and cannot be bought unless a live Stripe key is connected and the
   owner's Selling switch is on; only then do they carry a way to buy, and a line saying the estimate has not been
   measured against completed flips.
 
@@ -243,7 +243,7 @@ The page says only what this deployment does: the deal finder and "real sold pri
 (without it the headline is "Check the flip", not "Find the flip": `lib/site.ts`, which the sign-in pages, the page
 title and the share card use too), AI pictures only when they are set up (`picturesSetUp`) and as what they are (on
 request, one room at a time, within the month's allowance), and what is not measured yet (a result on real sold prices
-says it is an estimate and how solid its own comparable sales are; where no sold prices are found, nothing is made up). The free plan's card states the sold-price lookups from the budget the server enforces
+says it is an estimate and how solid its own comparable sales are; where no sold prices are found, nothing is made up). The free analysis card states the sold-price lookups from the budget the server enforces
 (`lib/data/lookup-words.ts`): what everyone shares, one person's share of it where that is smaller (never more for one
 person than for everyone), what an analysis, a search and a closer look use (from the code's own limits), and what
 happens when they run out (an analysis makes nothing up: it shows the photo reading and the renovation's cost and asks
@@ -293,31 +293,41 @@ use up anyone's allowance.
 
 | Setting | Default | What it limits |
 |---|---|---|
-| `FLIP_MONTHLY_ANALYSES` | 5 | full analyses per person per calendar month (UTC): the free plan (it was 40 while the site was a closed beta, until 2026-11-29) |
-| `FLIP_ADMIN_MONTHLY_ANALYSES` | 200 | the same for an admin (`FLIP_ADMIN_EMAILS`), who is not on the free plan |
+| `FLIP_FREE_ANALYSES` | 1 | full analyses free for life, once per account, for someone with no plan (2026-12-01). `FLIP_MONTHLY_ANALYSES`, the free month until then (5; 40 while the site was a closed beta), is no longer read: there is no free month |
+| `FLIP_ADMIN_MONTHLY_ANALYSES` | 200 | full analyses per calendar month (UTC) for an admin (`FLIP_ADMIN_EMAILS`), who has no free first analysis and never less than a plan's number |
 | `FLIP_ANALYSES_PER_10_MIN` | 6 | analyses that reach the AI, per person per 10 minutes |
 | `FLIP_ATTEMPTS_PER_10_MIN` | 30 | tries at an analysis of any kind, per person per 10 minutes |
 | `FLIP_QUICK_PER_10_MIN` | 60 | Quick Numbers runs per person per 10 minutes |
 | `FLIP_DAILY_ANALYSES_ALL` | 60 | full analyses per day (UTC), everyone together: with sign-ups open, this and the lookup budget are what bound a day's bill, however many accounts there are (150 until 2026-11-29) |
 
-The number the landing page, the sign-up page and the pricing state is this limit, read from the same place: the
-plan settings (`lib/plans`), in which what an admin saved on Admin → Plans & limits wins over these project settings,
-and these over the defaults (see "Payments and plans"). A subscriber of the monthly plan has the plan's numbers in
-their own billing month instead (`lib/billing/allowance.ts`). The people who run the site (`lib/admin/who.ts`: a verified address in `FLIP_ADMIN_EMAILS`) have a
+**What a full analysis runs on** (2026-12-01, the owner's "Use the design's pricing"), first that has room: the period's
+own allowance (a subscriber's billing cycle, an admin's month); for someone with no plan, their free first analysis
+(once per account, for life: the `FreeAnalysisUse` table, one row per run that took one, "reserved" while it runs,
+"used" once it gives a result, deleted otherwise and with its run, and taken one person at a time under a lock so two
+tabs never take it twice); then a single listing analysis bought (a report credit). With none of these, the run is
+turned away and the answer says how to continue, with the prices, open to this person or not yet. Only a run that gives
+a result uses any of it (`countsToward`: "ok", or still in flight): a run that fails after the AI answered is
+RenoFlip's cost, not the person's, and trying again is not a second charge. The short window and the day's ceiling
+still count every run that cost money (`paidFor`).
+
+The number the landing page, the sign-up page and the pricing state is the free first analyses, read from the same
+place: the plan settings (`lib/plans`), in which what an admin saved on Admin → Plans & limits wins over these project
+settings, and these over the defaults (see "Payments and plans"). A subscriber of the monthly plan has the plan's numbers
+in their own billing cycle instead (`lib/billing/allowance.ts`). The people who run the site (`lib/admin/who.ts`: a verified address in `FLIP_ADMIN_EMAILS`) have a
 month of their own (`limitsFor`) and no share of their own in the sold-price lookups (`lib/data/rentcast-for.ts`); the
 short-window limits and the daily ceiling are the same for them. Who the admins are is asked of the sign-in service at
 most every ten minutes, one asking however many requests arrive at once, and for three seconds at most
 (`lib/admin/admin-ids.ts`): when it cannot say, or not in time, an admin is treated as anyone else for a minute, and
 no analysis waits longer than that. An answer that comes after the three seconds is still kept for whoever asks next
-(a late failure is not), so a sign-in service that is only slow does not leave the owner on the free plan. The
+(a late failure is not), so a sign-in service that is only slow does not leave the owner without their own month. The
 workspace header's "Admin" comes from the same answer as the limits.
 
-"5 a month" is a number per account, and an account is easy to make: what bounds the bill is the daily ceiling
+"The first one free" is a number per account, and an account is easy to make: what bounds the bill is the daily ceiling
 (`FLIP_DAILY_ANALYSES_ALL`, and `FLIP_DAILY_PICTURES_ALL` for AI pictures, 200) and the lookup budget, which count
 everyone together.
 
-Setting `FLIP_MONTHLY_ANALYSES` or `FLIP_DAILY_ANALYSES_ALL` to `0` switches
-analyses off, for admins too. Set a spend limit in the Anthropic console as well: these
+Setting `FLIP_DAILY_ANALYSES_ALL` to `0` switches analyses off, for admins too (`FLIP_FREE_ANALYSES=0` only takes the
+free first analysis away). Set a spend limit in the Anthropic console as well: these
 limits bound the bill, that one stops it. If the count cannot be taken, a full
 analysis is refused (503) and Quick Numbers, which costs nothing, runs anyway.
 
@@ -362,25 +372,29 @@ demo's house; with one, on the person's own numbers (below).
 
 ## Payments and plans
 
-Since 2026-11-30 (the owner's choices: Stripe first, Square later; $39 a month for 20 analyses and 40 pictures; $9 for
-one more report; everything in TEST mode until he says go). Reviewed twice the same day; what both reviews changed is
-part of what follows.
+Since 2026-11-30 (the owner's choices: Stripe first, Square later; everything in TEST mode until he says go), repriced on
+2026-12-01 (the owner's "Use the design's pricing": the first full analysis free once per account, $12 a single listing
+analysis, $79 a month for 20 analyses each billing cycle; Browse by ZIP at $15 a search is a later part). Reviewed twice
+on 2026-11-30; what both reviews changed is part of what follows.
 
-**The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free plan's month and
-pictures, the monthly plan's price and what it gives, the single report's price and what it gives, the two ceilings on
-one day, and the Selling switch. Where a number comes from, first that has it: what an admin saved on Admin → Plans &
-limits (the `PlanSetting` table), else the project's setting that existed before (`FLIP_MONTHLY_ANALYSES`,
-`FLIP_MONTHLY_PICTURES`, `FLIP_MONTHLY_STAGING`, `FLIP_DAILY_ANALYSES_ALL`, `FLIP_DAILY_PICTURES_ALL`), else the
-default. Each copy of the server remembers the answer for half a minute (the Selling switch is read fresh when someone
+**The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free first analyses (once
+per account) and the monthly pictures without a plan, the monthly plan's price and what it gives, the single listing
+analysis's price and what it gives, the two ceilings on one day, and the Selling switch. Where a number comes from, first
+that has it: what an admin saved on Admin → Plans & limits (the `PlanSetting` table), else the project's setting
+(`FLIP_FREE_ANALYSES`, `FLIP_MONTHLY_PICTURES`, `FLIP_MONTHLY_STAGING`, `FLIP_DAILY_ANALYSES_ALL`,
+`FLIP_DAILY_PICTURES_ALL`), else the default. The migration of 2026-12-01 removed the saved `free.analyses` (the free
+month) and the two old prices where they were saved at exactly $39 and $9, each with a line of history; a price saved
+at any other amount was an admin's own choice and stays. Each copy of the server remembers the answer for half a minute (the Selling switch is read fresh when someone
 buys), so a change is in force everywhere within a minute. Every number has bounds (no negative, no free paid item, an
-upper end that stops a slip of the keyboard), a paid plan never gives less than the free one (checked on save, and
-enforced on read too: a project setting that raises the free plan lifts the paid one with it, and the admin page says
-so), and every change is written with who made it, when, what it was and what it became (`PlanSettingChange`). A quota
+upper end that stops a slip of the keyboard), the paid plan never gives fewer pictures than a person has without one
+(checked on save, and enforced on read too: a project setting that raises them lifts the paid plan with it, and the
+admin page says so), and every change is written with who made it, when, what it was and what it became (`PlanSettingChange`). A quota
 reaches everyone on the plan at once; a price reaches new purchases only. Admins keep their own allowance (`limitsFor`).
 
-**What is sold** (`lib/billing/`). A single report (one card payment) gives report credits: full analyses used only
-after the person's own month is spent, the oldest purchase first, good for twelve months. The monthly plan (a Stripe
-subscription) gives the plan's numbers in each billing month, the period Stripe bills, not the calendar month. Checkout
+**What is sold** (`lib/billing/`). A single listing analysis (one card payment; "report" in the code and the records)
+gives report credits: full analyses used after a plan's own are spent (or, without a plan, after the free first one),
+the oldest purchase first, good for twelve months. The monthly plan (a Stripe subscription) gives the plan's numbers in
+each billing cycle, the period Stripe bills, not the calendar month, with no rollover. Checkout
 takes cards only (Apple Pay and Google Pay are cards): a bank debit that settles days later could make a plan active
 before the money arrives. A checkout page stops taking payment a little over half an hour on (32 minutes from the
 start of the minute: never under Stripe's shortest, however late in the minute it is asked). A billing month opens
@@ -501,7 +515,7 @@ of Service and Privacy Policy"; sign-in: the three links), the foot of every wor
 Payments. The owner's choices: no company name yet (`FLIP_LEGAL_NAME` adds one), `info@renoflip.app` as the address to
 write to, there and as RenoFlip's general "Contact" address (the landing page's footer and FAQ, the workspace's foot, Plan
 & billing; `FLIP_CONTACT_EMAIL` overrides it), the "Standard" refunds (cancel any time, the plan runs to the end of the
-paid month, no refund for a started month; an unused single report refunded on request within 14 days; billing mistakes
+paid billing cycle, no refund for a started one; an unused single listing analysis refunded on request within 14 days; billing mistakes
 always refunded), and Washington law with King County courts.
 
 Every line says what the code does, and each page names where (a comment at its top): who processes what (Clerk,
@@ -625,8 +639,8 @@ on any plan: a larger budget is never something a deployment gets by itself.
 For RentCast's Foundation plan (1,000 requests a month, $74), which the owner
 chose for going live (2026-11-29), **set `FLIP_RENTCAST_REQUESTS=900` and
 `FLIP_RENTCAST_PER_PERSON=50` on the project after the plan is upgraded**,
-and redeploy. A person's 50 cover a month on RenoFlip's free plan: five
-analyses of at most five requests each, and a deal-finder session beside
+and redeploy. A person's 50 cover their free first analysis and several
+paid ones (at most five requests each), and a deal-finder session beside
 them. The admins test with a pool of their own (2026-11-30, the owner: "Get
 unlimited for admin for testing", with a ceiling of 300):
 `FLIP_RENTCAST_ADMIN_REQUESTS` (default 300) in any 31 days, all admins
@@ -1791,7 +1805,7 @@ sign-in pages is not "another site" (`lib/visits/visit.ts isSignInHost`), also o
 (`lib/admin/traffic.ts referrerOf`). The funnel
 (`lib/admin/signups.ts`): visitors and reached sign-up count visits that began signed out (a device's day); signed up,
 first analysis (a full analysis that gave a result), saved a deal and paying (a plan that is "active" with its current
-month paid, not a trial given by hand or a failed renewal; or a single report paid and not refunded) count the accounts
+billing cycle paid, not a trial given by hand or a failed renewal; or a single listing analysis paid and not refunded) count the accounts
 made on the days. The owner's accounts and devices are left out. The Traffic view's sign-ups
 say "From …" where the fact is kept, "Probably from …" where it is not yet.
 

@@ -6,6 +6,7 @@ import { arrival, arrivalWords } from "@/lib/auth/arrival";
 import { signUpSteps, signUpWords } from "@/lib/auth/copy";
 import { afterSignIn, returnTo, withReturn } from "@/lib/auth/return-to";
 import { rentcastFromEnv } from "@/lib/data/house-data";
+import { planSettings } from "@/lib/plans/store";
 
 export const metadata = { title: "Create account" };
 
@@ -18,8 +19,9 @@ export default async function SignUpPage({ params, searchParams }: { params: Pro
   // Only on the page's own address: a step under it ("/sign-up/verify-email-address") is Clerk's to finish.
   if (userId && !path["sign-up"]?.length) redirect(afterSignIn(to));
   const finder = rentcastFromEnv() !== null;
-  // The same words the ClerkProvider gives Clerk's form for this step (lib/auth/copy.ts authLocalization, in app/layout.tsx).
-  const words = signUpWords();
+  // The number on the page is the number that is enforced: the plan settings in force (lib/plans), which the
+  // ClerkProvider's words for this step read too (lib/auth/copy.ts authLocalization, in app/layout.tsx).
+  const words = signUpWords((await planSettings()).free.first);
   return (
     <AuthShell
       page="sign-up"

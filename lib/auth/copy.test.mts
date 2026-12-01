@@ -1,15 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ESTIMATES_LINE, LEGAL_PAGES, SIGN_IN_WORDS, authLocalization, authPoints, freePlanLine, realResultLine, signUpSteps, signUpWords } from "./copy.ts";
-import { DEFAULT_LIMITS, limitsFromEnv } from "../usage/limits.ts";
+import { DEFAULT_FIRST_ANALYSES, limitsFromEnv } from "../usage/limits.ts";
 
-test("the free plan's number is the number that is enforced", () => {
-  assert.equal(freePlanLine(limitsFromEnv({}).monthlyAnalyses), `Free plan: ${DEFAULT_LIMITS.monthlyAnalyses} full analyses a month. No card needed.`);
-  assert.equal(freePlanLine(limitsFromEnv({ FLIP_MONTHLY_ANALYSES: "3" }).monthlyAnalyses), "Free plan: 3 full analyses a month. No card needed.");
-  assert.equal(freePlanLine(1), "Free plan: 1 full analysis a month. No card needed.");
-  // Analyses switched off: no number is promised.
-  assert.equal(freePlanLine(limitsFromEnv({ FLIP_MONTHLY_ANALYSES: "0" }).monthlyAnalyses), "Free to start. No card needed.");
-  assert.doesNotMatch(freePlanLine(5), /beta/i);
+test("the sign-up words say the free first analysis that is enforced (2026-12-01)", () => {
+  assert.equal(limitsFromEnv({}).first, DEFAULT_FIRST_ANALYSES);
+  assert.equal(freePlanLine(limitsFromEnv({}).first!), "Create your account to analyze one property listing. No credit card required.");
+  assert.equal(freePlanLine(limitsFromEnv({ FLIP_FREE_ANALYSES: "3" }).first!), "Create your account to analyze 3 property listings. No credit card required.");
+  // None free: no analysis is promised.
+  assert.equal(freePlanLine(0), "Create your account. No credit card required.");
+  assert.deepEqual(signUpWords(1), { title: "Analyze your first listing free.", subtitle: "Create your account to analyze one property listing. No credit card required." });
+  assert.equal(signUpWords(0).title, "Create your account");
+  // There is no free month any more: never "a month", never a beta.
+  for (const n of [0, 1, 3]) assert.doesNotMatch(JSON.stringify(signUpWords(n)), /a month|beta|free plan/i);
 });
 
 test("the three points say only what the deployment does", () => {
@@ -38,15 +41,16 @@ test("the estimates line stays, and the sign pages link the policy pages that ex
   assert.deepEqual(LEGAL_PAGES, { terms: "/terms", privacy: "/privacy", refunds: "/refunds" });
 });
 
-test("the first step's heading is given to Clerk as its own words: sign-up offers one listing free, no card", () => {
-  const words = authLocalization();
+test("the first step's heading is given to Clerk as its own words, with the free analyses' number that is enforced: sign-up offers one listing free, no card", () => {
+  const n = limitsFromEnv({ FLIP_FREE_ANALYSES: "1" }).first!;
+  const words = authLocalization(n);
   assert.deepEqual(words.signIn.start, { title: "Welcome back", subtitle: "Sign in to your workspace and your deals." });
   assert.deepEqual(words.signUp.start, { title: "Analyze your first listing free.", subtitle: "Create your account to analyze one property listing. No credit card required." });
-  // Nothing about a month's number: true today and under the launch pricing.
-  assert.doesNotMatch(JSON.stringify(words.signUp.start), /month|\d/);
+  // Nothing about a month: there is no free month any more.
+  assert.doesNotMatch(JSON.stringify(words.signUp.start), /month/);
   // The page shows the same words while the form loads: one source for both.
   assert.deepEqual(words.signIn.start, { ...SIGN_IN_WORDS });
-  assert.deepEqual(words.signUp.start, signUpWords());
+  assert.deepEqual(words.signUp.start, signUpWords(n));
   // Only the first step's two lines of each form are replaced: every other step, and what Clerk shows when sign-ups
   // are restricted or on a waitlist, keeps Clerk's own words.
   assert.deepEqual(Object.keys(words).sort(), ["signIn", "signUp"]);

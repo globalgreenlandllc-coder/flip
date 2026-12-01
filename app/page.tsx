@@ -6,7 +6,7 @@ import { picturesSetUp } from "@/lib/pictures/enabled";
 import { KEEP_UNSAVED_DAYS } from "@/lib/pictures/cleanup";
 import type { PictureLimits } from "@/lib/usage/pictures";
 import { planSettings } from "@/lib/plans/store";
-import { analysesWords, money, pictureLimitsOf, type PlanSettings } from "@/lib/plans/settings";
+import { analysesWords, firstWords, money, pictureLimitsOf, type PlanSettings } from "@/lib/plans/settings";
 import { billingMode } from "@/lib/billing/me";
 import { buying } from "@/lib/billing/rules";
 import { PlanCards } from "@/components/billing/plan-cards";
@@ -41,12 +41,13 @@ import { legalContact } from "@/lib/legal";
  * DATA (worked out by RenoFlip's own engine), the concept pictures as AI-made illustrations, the paid plans as coming
  * soon. With real sold prices connected (lib/data/house-data.ts) it says so, says what has not been tested yet, and
  * offers the deal finder (which needs them); without, it says the numbers are a demo. It says AI pictures exist only
- * where they are set up. The free plan's number, and the paid plans' prices and what they give, are the settings the
- * server enforces (lib/plans): the paid plans say "coming soon" unless a live Stripe key is connected AND the owner's
- * Selling switch is on (lib/billing/rules.ts buying), and only then is there a way to buy.
+ * where they are set up. The free first analyses' number, and the paid offers' prices and what they give, are the
+ * settings the server enforces (lib/plans; the pricing of 2026-12-01: the first listing analysis free, once per
+ * account; a single listing analysis; the monthly plan): the paid offers say "coming soon" unless a live Stripe key is
+ * connected AND the owner's Selling switch is on (lib/billing/rules.ts buying), and only then is there a way to buy.
  */
 
-const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses: number, plans: PlanSettings, onSale: boolean) => [
+const faq = (realSales: boolean, pictures: PictureLimits | null, plans: PlanSettings, onSale: boolean) => [
   {
     q: "What does RenoFlip do?",
     a: `It helps you decide whether a house is worth buying to renovate and sell again. ${realSales ? "Find deals looks through the homes of one kind for sale in up to five ZIP codes, in your price range, and gives each one a first look. " : ""}A full analysis reads a house's photos room by room, prices the work, compares the house with homes sold around it, and works out the most you can offer, the cash you need and what is left after every cost. Then Deal Studio lets you change the price, the plan and the timeline, and every number follows.`,
@@ -54,7 +55,7 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
   { q: "Is this an appraisal?", a: "No. It is a decision tool built the way a good appraiser and a good flipper think: comparable sales with visible adjustments, a ceiling for the neighborhood, and deal math with every assumption on the page. Verify before you close. The sample deal on this page is made up: its house, values and costs are illustrations." },
   {
     q: "What counts as a full analysis?",
-    a: `A run that gives a result, or whose photos were read.${realSales ? " A house from Find deals with no photos counts too when it is worked from the repair choice you pick." : ""} The free plan gives each person ${monthlyAnalyses} a month. A run that ends before either (${realSales ? "no photos and no repair choice" : "no photos"}, no price, a listing site that would not give its page) does not count. Neither do Quick numbers${realSales ? ", Find deals searches" : ""} or anything you change in Deal Studio afterwards.`,
+    a: `A run that gives a result.${realSales ? " A house from Find deals with no photos counts too when it is worked from the repair choice you pick." : ""} ${plans.free.first > 0 ? `${firstWords(plans.free.first)}, once per account; after that each full analysis is a single analysis you buy or one of the monthly plan's.` : "Each full analysis is a single analysis you buy or one of the monthly plan's."} A run that ends without a result (${realSales ? "no photos and no repair choice" : "no photos"}, no price, a listing site that would not give its page, a failure on our side) uses nothing: trying it again is not a second charge. Neither do Quick numbers${realSales ? ", Find deals searches" : ""}, reopening a saved report, or anything you change in Deal Studio afterwards.`,
   },
   { q: "What happens when I change the sample's price?", a: "The buying costs, the loan interest and the profit are worked out again together, by the same engine a result runs on, and the profit turns green, amber or red by a result's own rule: green when it makes the target and still leaves a profit if the house sells for 10% less and the work costs 20% more, amber when it is a profit short of either, red when nothing is left. The most you can offer stays where it is: it comes from the resale value, the work and the target, not from the price, and the line on the slider shows where your price sits against it. Choosing more or less renovation changes the sample's work, its resale value and its hold together." },
   realSales
@@ -77,16 +78,19 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
   { q: "What if the listing site blocks the link?", a: "Some portals block automated reads some of the time. When that happens the page says so and you drop the photos in directly, or use the browser button on the listing's own page, which hands over the photos your browser already has. Everything else works the same." },
   onSale
     ? {
-        q: "Are the paid plans on sale?",
-        a: `Yes. Beside the free one: ${analysesWords(monthlyAnalyses)} a month for each person, with no card asked for, you can buy one more report for ${money(plans.report.priceCents)} (${analysesWords(plans.report.analyses)}, used after your month's own are spent) or the monthly plan for ${money(plans.plan.priceCents)} (${analysesWords(plans.plan.analyses)} in each billing month). Payments are taken by Stripe, and the plan can be cancelled any time. What is sold is more of the same analysis: its resale estimate has not been measured against completed flips yet.`,
+        q: "What does it cost?",
+        a: `${plans.free.first > 0 ? `${firstWords(plans.free.first)}, once per account, with no card asked for. After that, ` : ""}a single listing analysis is ${money(plans.report.priceCents)}${plans.report.analyses === 1 ? "" : ` for ${analysesWords(plans.report.analyses)}`}, or the monthly plan is ${money(plans.plan.priceCents)} for ${analysesWords(plans.plan.analyses)} in each billing cycle (no rollover; when they are used, a single analysis or the next cycle). Payments are taken by Stripe, and the plan can be cancelled any time. What is sold is more of the same analysis: its resale estimate has not been measured against completed flips yet.`,
       }
-    : { q: "Are the paid plans on sale?", a: `Not yet. Today there is one plan, the free one: ${analysesWords(monthlyAnalyses)} a month for each person, and no card is asked for. The plans shown under Pricing are what is planned: they are not on sale, and nothing there can be bought.` },
+    : {
+        q: "What does it cost?",
+        a: `${plans.free.first > 0 ? `${firstWords(plans.free.first)}, once per account, and no card is asked for. ` : ""}After that RenoFlip will sell a single listing analysis for ${money(plans.report.priceCents)} and a monthly plan, ${money(plans.plan.priceCents)} for ${analysesWords(plans.plan.analyses)} in each billing cycle. Buying is not open yet: nothing under Pricing can be bought today.`,
+      },
   pictures
     ? {
         q: "What else is coming?",
         a: onSale
-          ? "Planned: white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on (today staged pictures come within each plan's monthly allowance)."
-          : "Planned: white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on once paid plans exist (today it is free within a monthly allowance; nothing is for sale now).",
+          ? "Planned: browsing a ZIP code's homes for sale as a paid search, white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on (today staged pictures come within a monthly allowance)."
+          : "Planned: browsing a ZIP code's homes for sale as a paid search, white-label reports for agents, an API for platforms, a published accuracy number for your metro, and virtual staging as a paid add-on (today it is free within a monthly allowance; nothing is for sale now).",
       }
     : { q: "What else is coming?", a: "Planned: white-label reports for agents, an API for platforms, and a published accuracy number for your metro." },
   ...(pictures
@@ -212,8 +216,8 @@ export default async function Landing() {
   const primaryLabel = signedIn ? "Open workspace" : "Start free";
   // The number on the page is the number that is enforced.
   const plans = await planSettings();
-  const monthlyAnalyses = plans.free.analyses;
-  const analyses = `${monthlyAnalyses} full analys${monthlyAnalyses === 1 ? "is" : "es"} a month`;
+  // The free first analyses, once per account (2026-12-01): "Your first full analysis free".
+  const freeFirst = firstWords(plans.free.first);
   // On sale to everyone only with a live Stripe key connected and the owner's switch on; otherwise "coming soon".
   const onSale = buying({ mode: billingMode(), selling: plans.selling, admin: false }).public;
   // Are real sold prices connected? The page says what is true either way, and offers the deal finder only then.
@@ -270,9 +274,9 @@ export default async function Landing() {
                 {pictures ? `. When you ask, it draws a room as it could look after the work (an AI concept, ${pictures.monthlyPictures} a month).` : "."}
               </p>
               <HeroBand />
-              <StartBox signedIn={signedIn} finder={realSales} />
+              <StartBox signedIn={signedIn} finder={realSales} free={plans.free.first > 0} />
               <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b] lg:justify-start" data-hero-facts>
-                {[`Free plan: ${analyses}`, "No card", "About a minute per house"].map((t) => (
+                {[plans.free.first > 0 ? freeFirst : "Pay per analysis", "No card to start", "About a minute per house"].map((t) => (
                   <li key={t} className="flex items-center gap-1.5">
                     <Icon name="check" className="h-4 w-4 text-good" strokeWidth={2.4} />
                     {t}
@@ -390,7 +394,7 @@ export default async function Landing() {
                     ]}
                   />
                 </div>
-                <p className="mt-5 text-xs leading-relaxed text-[#626a77]">One full analysis for each house; the free plan gives you {analyses}.</p>
+                <p className="mt-5 text-xs leading-relaxed text-[#626a77]">One full analysis for each house{plans.free.first > 0 ? `; ${freeFirst.charAt(0).toLowerCase()}${freeFirst.slice(1)}` : ""}.</p>
                 <div className="mt-auto pt-6">
                   <Link href={into("/app/analyze")} className="btn-primary">
                     Check a house
@@ -461,33 +465,31 @@ export default async function Landing() {
           </div>
         </Section>
 
-        {/* Pricing: the plan there is today first, then the plans that are coming */}
+        {/* Pricing (2026-12-01): the first analysis free, then a single analysis or the monthly plan */}
         <Section id="pricing">
           <div className="mx-auto max-w-2xl text-center">
             <Eyebrow center>Pricing</Eyebrow>
-            <H2 className="mt-4">Start free. No card.</H2>
+            <H2 className="mt-4">{plans.free.first > 0 ? "Your first analysis is free. No card." : "Pay for what you analyze."}</H2>
             <p className="mt-4 leading-relaxed text-[#596170]" data-pricing-lede>
               {onSale
-                ? `The free plan gives you ${analyses}. When you need more, buy one report or start the monthly plan.`
-                : realSales
-                  ? `The free plan gives you ${analyses}. The paid plans below come later, once the resale estimate has been measured against completed flips.`
-                  : `The free plan gives you ${analyses}. The paid plans below come later, once real sales data is in place.`}
+                ? `${plans.free.first > 0 ? `${freeFirst}, once per account. ` : ""}After that, a single listing analysis when you need one, or the monthly plan when you analyze often.`
+                : `${plans.free.first > 0 ? `${freeFirst}, once per account. ` : ""}A single listing analysis and the monthly plan come next: buying is not open yet${realSales ? ", and the resale estimate has not been measured against completed flips" : ""}.`}
             </p>
           </div>
           <div className="mt-12 rounded-[18px] border-2 border-[#141820] bg-white p-7 sm:p-9" data-free-plan>
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_1.3fr] lg:items-center">
               <div>
                 <div className="flex flex-wrap items-baseline gap-3">
-                  <h3 className="text-lg font-bold">Free plan</h3>
-                  <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-[11px] font-bold text-good">{onSale ? "No card needed" : "The only plan today"}</span>
+                  <h3 className="text-lg font-bold">Your first analysis</h3>
+                  <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-[11px] font-bold text-good">No card needed</span>
                 </div>
                 <div className="mt-4 text-[44px] font-semibold leading-none tracking-[-0.05em]">
-                  $0 <span className="text-sm font-normal tracking-normal text-[#596170]">a month</span>
+                  $0 <span className="text-sm font-normal tracking-normal text-[#596170]">once</span>
                 </div>
                 <p className="mt-3 text-[15px] font-semibold text-[#2a303b]" data-free-allowance>
-                  {analyses} per person
+                  {plans.free.first > 0 ? `${freeFirst}, once per account` : "No free analysis just now"}
                 </p>
-                <p className="mt-1 text-sm text-[#596170]">No card. The count starts again on the 1st of each month.</p>
+                <p className="mt-1 text-sm text-[#596170]">No card. It counts only when it gives a result; your report stays in your workspace.</p>
                 <Link href={primaryHref} className="btn-accent mt-6">
                   {primaryLabel}
                 </Link>
@@ -497,16 +499,17 @@ export default async function Landing() {
                   "Photo reading of the listing's photos or yours, room by room",
                   realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (an estimate, marked est.)" : "Remodel plan, deal math and stress test, on demo sales data for now",
                   realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
+                  "Reopening a saved report and changing it in Deal Studio: never a new analysis",
                   ...(lookups ? [`Sold-price lookups: ${lookups.budget}`, `${lookups.uses} ${lookups.runOut}`] : []),
-                  ...(pictures ? [`AI concept pictures: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
+                  ...(pictures ? [`AI concept pictures without a plan: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
                   "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
                 ]}
               />
             </div>
           </div>
           <div className="mt-10 flex flex-wrap items-baseline justify-between gap-3">
-            <h3 className="text-lg font-semibold">{onSale ? "When you need more" : "The plans to come"}</h3>
-            <p className="text-sm text-[#596170]">{onSale ? "Paid through Stripe. Cancel the monthly plan any time." : "Planned, not on sale: nothing here can be bought yet, and no card is asked for."}</p>
+            <h3 className="text-lg font-semibold">{onSale ? "After your free analysis" : "After your free analysis: coming soon"}</h3>
+            <p className="text-sm text-[#596170]">{onSale ? "Paid through Stripe. Cancel the monthly plan any time." : "Not on sale yet: nothing here can be bought, and no card is asked for."}</p>
           </div>
           <div className="mt-5" {...(onSale ? { "data-paid-plans": "" } : { "data-coming-plans": "" })}>
             <PlanCards
@@ -515,7 +518,7 @@ export default async function Landing() {
               sale={onSale ? "open" : "soon"}
               report={
                 <Link href={into("/app/billing")} className="btn-primary" data-pricing-buy="report">
-                  Buy a report
+                  Buy a single analysis
                 </Link>
               }
               plan={
@@ -527,7 +530,7 @@ export default async function Landing() {
           </div>
           {onSale && (
             <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[#596170]" data-pricing-honest>
-              What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. RenoFlip has one daily limit for everyone together: on a very busy day analyses pause until the next day, paid ones included.
+              What you buy is more of the same analysis your free one gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. RenoFlip has one daily limit for everyone together: on a very busy day analyses pause until the next day, paid ones included.
             </p>
           )}
         </Section>
@@ -543,7 +546,7 @@ export default async function Landing() {
             </H2>
           </div>
           <div className="divide-y divide-[#dfe3e8] border-y border-[#dfe3e8]">
-            {faq(realSales, pictures, monthlyAnalyses, plans, onSale).map((f) => (
+            {faq(realSales, pictures, plans, onSale).map((f) => (
               <details key={f.q} className="group py-5">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold [&::-webkit-details-marker]:hidden">
                   {f.q}
@@ -560,7 +563,7 @@ export default async function Landing() {
           <div className="mx-auto max-w-[1280px] px-4 py-20 text-center sm:px-7 sm:py-24">
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#aab2bf]">Before your next offer</p>
             <p className="mt-5 text-[48px] font-bold leading-none tracking-[-0.065em] sm:text-[76px]">Know the deal.</p>
-            <p className="mx-auto mt-5 max-w-md leading-relaxed text-[#c3c9d3]">{analyses[0].toUpperCase() + analyses.slice(1)}, free. No card.</p>
+            <p className="mx-auto mt-5 max-w-md leading-relaxed text-[#c3c9d3]">{plans.free.first > 0 ? `${freeFirst}. No card.` : "No card to start."}</p>
             <div className="on-night mt-8 flex flex-wrap items-center justify-center gap-3">
               <Link href={primaryHref} className="btn-accent px-6 py-3.5 text-[15px]">
                 {signedIn ? "Open your workspace" : "Start free"}

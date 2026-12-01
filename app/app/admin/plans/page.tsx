@@ -15,8 +15,8 @@ const when = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "nume
 const what = (line: HistoryLine) => (line.key === "selling" ? "Selling" : BOUNDS[line.key as NumberKey].label);
 
 /**
- * The prices and quotas, for the people who run the site to change (the owner's ask of 2026-11-30): the free plan, the
- * monthly plan, a single report, and the ceilings on one day. Saved here they win over the project's settings and the
+ * The prices and quotas, for the people who run the site to change (the owner's ask of 2026-11-30): the free first analyses, the
+ * monthly plan, a single listing analysis, and the ceilings on one day. Saved here they win over the project's settings and the
  * code's defaults (lib/plans/settings.ts), each change with a line of history.
  */
 export default async function PlansAdminPage() {

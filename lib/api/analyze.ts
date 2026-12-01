@@ -352,14 +352,14 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // single homes only, so there is nothing to work out for it. It ends here, free, before the photos are read.
     if (data.noSales && data.fallback?.code === "not-a-house") {
       console.warn("[analyze] 422 not a single home", { host: listing?.host });
-      return json({ error: `${data.fallback.message} The photos were not read, and this run does not count against your month.`, listing, provider: data.provider }, 422);
+      return json({ error: `${data.fallback.message} The photos were not read, and this run uses no analysis.`, listing, provider: data.provider }, 422);
     }
 
     // No sold prices and nobody gave the living area: the renovation cannot be priced either (flooring, paint and
     // windows go by the square foot). It ends here, free, and says what would help.
     if (data.noSales && !data.sizeKnown) {
       console.warn("[analyze] 422 no sold prices and no living area", { host: listing?.host, code: data.fallback?.code });
-      const error = `${data.fallback?.message ?? "No sold prices could be found for this house."} The listing does not give the living area either, so the renovation could not be priced. Paste the listing page (on the listing press ⌘A then ⌘C, and paste here) so its size comes through, and run it again. The photos were not read, and this run does not count against your month.`;
+      const error = `${data.fallback?.message ?? "No sold prices could be found for this house."} The listing does not give the living area either, so the renovation could not be priced. Paste the listing page (on the listing press ⌘A then ⌘C, and paste here) so its size comes through, and run it again. The photos were not read, and this run uses no analysis.`;
       return json({ error, listing, provider: data.provider }, 422);
     }
 
@@ -394,7 +394,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       const fallback: Fallback = { code: "no-comparable", message: `No sold home that can be compared with this one was found in the public records as read on ${readOn}: ${found}.` };
       data = { ...data, provider: NO_SALES_PROVIDER, noSales: true, sizeKnown: facts.sqft > 0, fallback, sales: [], tiers: [] };
       if (!data.sizeKnown) {
-        return json({ error: `${fallback.message} The listing does not give the living area either, so the renovation could not be priced. The photos were not read, and this run does not count against your month.`, listing, provider: data.provider }, 422);
+        return json({ error: `${fallback.message} The listing does not give the living area either, so the renovation could not be priced. The photos were not read, and this run uses no analysis.`, listing, provider: data.provider }, 422);
       }
     }
 

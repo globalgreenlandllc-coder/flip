@@ -3,7 +3,7 @@
  * allowance.ts), and the same thing as plain lists for tests. The app's is prisma-store.ts; the two are held to the
  * same behaviour by the tests that run against both.
  */
-import { paidFor, type RunOutcome } from "../usage/limits";
+import { countsToward, type RunOutcome } from "../usage/limits";
 import type { StripeMode, Sub } from "./rules";
 
 export interface Purchase {
@@ -337,7 +337,7 @@ export class MemoryBillingStore implements BillingStore {
   }
   async settle(q: { userId: string; mode: StripeMode; runId: string; at: Date; periodStart: Date; quota: number; startedSince: Date }): Promise<"quota" | "credit" | "none"> {
     const runs = this.usage.runs;
-    const paid = (r: RunView) => paidFor(r.outcome.status, r.at, q.startedSince);
+    const paid = (r: RunView) => countsToward(r.outcome.status, r.at, q.startedSince);
     // A credit whose run no longer counts as paid for (it died, or is gone) comes back first.
     for (const use of this.uses.filter((u) => u.userId === q.userId && !u.returned)) {
       const run = runs.find((r) => r.id === use.runId);

@@ -65,7 +65,7 @@ function rig(over: { numbers?: PersonNumbers | null; rentcast?: RentcastSettings
   const analyzeDeps: AnalyzeDeps = {
     userId: async () => "ann",
     usage,
-    limits: () => DEFAULT_LIMITS,
+    limits: () => ({ ...DEFAULT_LIMITS, monthlyAnalyses: 5 }),
     now: () => now,
     houseData,
     fetchListing: async (url) => ({ url, host: new URL(url).hostname, fetched: false, note: "blocked", photos: [] }),

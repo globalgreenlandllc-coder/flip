@@ -1,57 +1,141 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, hoursUntil, limitsFor, limitsFromEnv, monthStart, nextMonthStart, usageSummary, type UsageLimits } from "./limits.ts";
+import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_FIRST_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, allowanceWords, analysesLeft, dayStart, hoursUntil, limitsFor, limitsFromEnv, monthStart, nextMonthStart, nextRunUses, offerWords, usageSummary, type Offers, type UsageLimits } from "./limits.ts";
 
 const at = (iso: string) => new Date(iso);
-const limits = (over: Partial<UsageLimits> = {}): UsageLimits => ({ ...DEFAULT_LIMITS, ...over });
+/** A person with room in a period (a plan's billing cycle, or an admin's month): what most tests here run on. */
+const limits = (over: Partial<UsageLimits> = {}): UsageLimits => ({ ...DEFAULT_LIMITS, monthlyAnalyses: 5, ...over });
+/** Someone with no plan (2026-12-01): no period of their own, the free first analysis for life. */
+const noPlan = (over: Partial<UsageLimits> = {}): UsageLimits => ({ ...DEFAULT_LIMITS, monthlyAnalyses: 0, first: 1, analysesPerWindow: 99, attemptsPerWindow: 99, ...over });
 
 test("limits come from the project's settings, and a bad setting falls back to the default", () => {
-  assert.deepEqual(limitsFromEnv({}), DEFAULT_LIMITS);
-  const set = limitsFromEnv({ FLIP_MONTHLY_ANALYSES: "12", FLIP_ANALYSES_PER_10_MIN: "3", FLIP_ATTEMPTS_PER_10_MIN: "9", FLIP_QUICK_PER_10_MIN: "20", FLIP_DAILY_ANALYSES_ALL: "0" });
-  assert.equal(set.monthlyAnalyses, 12);
+  assert.deepEqual(limitsFromEnv({}), { ...DEFAULT_LIMITS, first: DEFAULT_FIRST_ANALYSES });
+  const set = limitsFromEnv({ FLIP_MONTHLY_ANALYSES: "12", FLIP_FREE_ANALYSES: "2", FLIP_ANALYSES_PER_10_MIN: "3", FLIP_ATTEMPTS_PER_10_MIN: "9", FLIP_QUICK_PER_10_MIN: "20", FLIP_DAILY_ANALYSES_ALL: "0" });
+  // The free month's old setting is not read any more (2026-12-01): there is no free month.
+  assert.equal(set.monthlyAnalyses, 0);
+  assert.equal(set.first, 2);
   assert.equal(set.analysesPerWindow, 3);
   assert.equal(set.attemptsPerWindow, 9);
   assert.equal(set.quickPerWindow, 20);
   // 0 is a real setting: it turns the thing off.
   assert.equal(set.dailyAnalysesAll, 0);
-  for (const bad of ["", "  ", "abc", "-5", "2.5", "1e400"]) assert.equal(limitsFromEnv({ FLIP_MONTHLY_ANALYSES: bad }).monthlyAnalyses, DEFAULT_LIMITS.monthlyAnalyses, JSON.stringify(bad));
+  for (const bad of ["", "  ", "abc", "-5", "2.5", "1e400"]) assert.equal(limitsFromEnv({ FLIP_FREE_ANALYSES: bad }).first, DEFAULT_FIRST_ANALYSES, JSON.stringify(bad));
 });
 
-test("the free plan is 5 full analyses a month; an admin's month is their own, and nothing else of theirs is different", async () => {
-  assert.equal(DEFAULT_LIMITS.monthlyAnalyses, 5);
+test("no free month (2026-12-01): someone with no plan has the free first analysis; an admin's month is their own, and nothing else of theirs is different", async () => {
+  assert.equal(DEFAULT_LIMITS.monthlyAnalyses, 0);
   const free = limitsFromEnv({});
-  // Anyone else: the plan as it is.
+  assert.equal(free.first, 1);
+  // Anyone else: the limits as they are.
   assert.equal(limitsFor(free, false, {}), free);
-  // An admin: the month only. The short-window limits and the day's ceiling for everyone stay.
+  // An admin: a month of their own and no free first analysis. The short-window limits and the day's ceiling stay.
   const admin = limitsFor(free, true, {});
-  assert.deepEqual(admin, { ...free, monthlyAnalyses: DEFAULT_ADMIN_MONTHLY_ANALYSES });
-  assert.ok(DEFAULT_ADMIN_MONTHLY_ANALYSES > DEFAULT_LIMITS.monthlyAnalyses);
+  const expected: UsageLimits = { ...free, monthlyAnalyses: DEFAULT_ADMIN_MONTHLY_ANALYSES };
+  delete expected.first;
+  assert.deepEqual(admin, expected);
   // The setting, and a setting that is not a number.
   assert.equal(limitsFor(free, true, { FLIP_ADMIN_MONTHLY_ANALYSES: "60" }).monthlyAnalyses, 60);
   assert.equal(limitsFor(free, true, { FLIP_ADMIN_MONTHLY_ANALYSES: "many" }).monthlyAnalyses, DEFAULT_ADMIN_MONTHLY_ANALYSES);
-  // Never less than everyone's, whatever the setting says.
+  // Never less than a plan's, whatever the setting says.
   assert.equal(limitsFor(limits({ monthlyAnalyses: 300 }), true, {}).monthlyAnalyses, 300);
-  assert.equal(limitsFor(free, true, { FLIP_ADMIN_MONTHLY_ANALYSES: "2" }).monthlyAnalyses, 5);
-  // Analyses switched off are off for an admin too.
-  assert.equal(limitsFor(limits({ monthlyAnalyses: 0 }), true, {}).monthlyAnalyses, 0);
+  assert.equal(limitsFor(limits({ monthlyAnalyses: 20 }), true, { FLIP_ADMIN_MONTHLY_ANALYSES: "2" }).monthlyAnalyses, 20);
 
-  // In use: the sixth analysis of the month is refused to a visitor and goes through for an admin.
+  // In use: the second analysis is refused to someone with no plan, and goes through for an admin.
   const store = new MemoryUsageStore();
-  const wide = { analysesPerWindow: 99, attemptsPerWindow: 99 };
-  for (const who of ["ann", "boss"]) {
-    for (let i = 0; i < 5; i++) {
-      const gate = await admit(store, limitsFor(limits(wide), who === "boss", {}), { userId: who, kind: "analyze", at: at(`2026-11-0${i + 1}T10:00:00Z`) });
-      assert.equal(gate.ok, true);
-      if (gate.ok) await store.finish(gate.runId, { status: "ok" });
-    }
+  const ann1 = await admit(store, limitsFor(noPlan(), false, {}), { userId: "ann", kind: "analyze", at: at("2026-11-01T10:00:00Z") });
+  assert.equal(ann1.ok, true);
+  if (ann1.ok) {
+    assert.deepEqual(ann1.usage, { used: 0, limit: 0, resetsOn: "2026-12-01", first: { allowance: 1, used: 1 }, usedFirst: true });
+    await store.finish(ann1.runId, { status: "ok" });
   }
-  const sixth = async (who: string) => admit(store, limitsFor(limits(wide), who === "boss", {}), { userId: who, kind: "analyze", at: at("2026-11-10T10:00:00Z") });
-  const ann = await sixth("ann");
-  assert.equal(ann.ok, false);
-  if (!ann.ok) assert.match(ann.message, /^You have used all 5 analyses for this month\./);
-  const boss = await sixth("boss");
-  assert.equal(boss.ok, true);
-  if (boss.ok) assert.deepEqual(boss.usage, { used: 6, limit: DEFAULT_ADMIN_MONTHLY_ANALYSES, resetsOn: "2026-12-01" });
+  const ann2 = await admit(store, limitsFor(noPlan(), false, {}), { userId: "ann", kind: "analyze", at: at("2026-12-10T10:00:00Z") });
+  assert.equal(ann2.ok, false);
+  if (!ann2.ok) {
+    assert.equal(ann2.reason, "monthly");
+    assert.match(ann2.message, /^Your free analysis is used\. Your saved reports stay open, and Quick numbers still works\./);
+    assert.deepEqual(ann2.usage.first, { allowance: 1, used: 1 });
+  }
+  for (let i = 0; i < 6; i++) {
+    const boss = await admit(store, limitsFor(noPlan(), true, {}), { userId: "boss", kind: "analyze", at: at(`2026-11-0${i + 1}T11:00:00Z`) });
+    assert.equal(boss.ok, true);
+    if (boss.ok) await store.finish(boss.runId, { status: "ok" });
+  }
+  assert.deepEqual((await usageSummary(store, limitsFor(noPlan(), true, {}), "boss", at("2026-11-10T10:00:00Z"))), { used: 6, limit: DEFAULT_ADMIN_MONTHLY_ANALYSES, resetsOn: "2026-12-01" });
+});
+
+test("the free first analysis: taken when a run starts, kept only with a result, given back on a failure, a refusal or a run that died", async () => {
+  const store = new MemoryUsageStore();
+  const l = noPlan();
+  const t0 = at("2026-12-02T10:00:00Z");
+  // A run that fails (the AI answered, then something went wrong on RenoFlip's side): the free analysis comes back.
+  const failed = await admit(store, l, { userId: "ann", kind: "analyze", at: t0 });
+  assert.equal(failed.ok && failed.usage.usedFirst, true);
+  if (failed.ok) await store.finish(failed.runId, { status: "failed" });
+  assert.deepEqual((await usageSummary(store, l, "ann", t0)).first, { allowance: 1, used: 0 });
+  // One that ends without an answer: the same.
+  const blocked = await admit(store, l, { userId: "ann", kind: "analyze", at: t0 });
+  if (blocked.ok) await store.finish(blocked.runId, { status: "free" });
+  assert.deepEqual((await usageSummary(store, l, "ann", t0)).first, { allowance: 1, used: 0 });
+  // One whose function died: held while it could still be going, back after.
+  const died = await admit(store, l, { userId: "ann", kind: "analyze", at: t0 });
+  assert.equal(died.ok, true);
+  assert.deepEqual((await usageSummary(store, l, "ann", new Date(t0.getTime() + 60_000))).first, { allowance: 1, used: 1 });
+  const later = new Date(t0.getTime() + (STARTED_COUNTS_FOR_MINUTES + 1) * 60_000);
+  assert.deepEqual((await usageSummary(store, l, "ann", later)).first, { allowance: 1, used: 0 });
+  // A run with a result keeps it, for life: next month too.
+  const ok = await admit(store, l, { userId: "ann", kind: "analyze", at: later });
+  assert.equal(ok.ok && ok.usage.usedFirst, true);
+  if (ok.ok) await store.finish(ok.runId, { status: "ok" });
+  const next = await admit(store, l, { userId: "ann", kind: "analyze", at: at("2027-03-01T10:00:00Z") });
+  assert.equal(next.ok, false);
+  // Turned away by another limit after taking it: given back with the run.
+  const tight = noPlan({ dailyAnalysesAll: 0 });
+  const day = await admit(store, tight, { userId: "bob", kind: "analyze", at: t0 });
+  assert.equal(!day.ok && day.reason, "daily");
+  assert.deepEqual(day.usage.first, { allowance: 1, used: 0 });
+  assert.equal(store.firsts.filter((f) => f.userId === "bob").length, 0);
+});
+
+test("the free first analysis is taken once however many tabs ask at the same moment", async () => {
+  const store = new MemoryUsageStore();
+  const when = at("2026-12-02T10:00:00Z");
+  const gates = await Promise.all(Array.from({ length: 8 }, () => admit(store, noPlan(), { userId: "ann", kind: "analyze", at: when })));
+  assert.equal(gates.filter((g) => g.ok).length, 1);
+  assert.equal(store.firsts.length, 1);
+  // An admin's raised number reaches them too: three free ones, three runs.
+  const three = await Promise.all(Array.from({ length: 5 }, () => admit(store, noPlan({ first: 3 }), { userId: "bob", kind: "analyze", at: when })));
+  assert.equal(three.filter((g) => g.ok).length, 3);
+  // None free: nothing to take.
+  assert.equal((await admit(store, noPlan({ first: 0 }), { userId: "cy", kind: "analyze", at: when })).ok, false);
+});
+
+test("what the next run uses, and the allowance in a few words", () => {
+  const first = { used: 0, limit: 0, resetsOn: "2026-12-30", first: { allowance: 1, used: 0 } };
+  assert.equal(nextRunUses(first), "first");
+  assert.equal(allowanceWords(first), "Your free analysis: available");
+  const spent = { ...first, first: { allowance: 1, used: 1 } };
+  assert.equal(nextRunUses(spent), "none");
+  assert.equal(analysesLeft(spent), 0);
+  assert.equal(allowanceWords(spent), "Your free analysis: used");
+  assert.equal(nextRunUses({ ...spent, credits: 2 }), "single");
+  assert.equal(allowanceWords({ ...spent, credits: 2 }), "Your free analysis: used · 2 single analyses left");
+  const plan = { used: 7, limit: 20, resetsOn: "2026-12-30", plan: "plan" as const };
+  assert.equal(nextRunUses(plan), "plan");
+  assert.equal(nextRunUses({ used: 18, limit: 200 }), "month");
+  assert.equal(allowanceWords(plan), "7 of 20 this cycle, renews December 30");
+  assert.equal(allowanceWords({ used: 18, limit: 200, resetsOn: "2027-01-01" }, true), "18 of 200 this month (admin)");
+  assert.equal(allowanceWords({ ...first, first: { allowance: 3, used: 1 } }), "Your free analyses: 2 of 3 available");
+  // An admin set no free analysis: nothing is said to be "used" that never was.
+  assert.equal(allowanceWords({ ...first, first: { allowance: 0, used: 0 } }), "Full analyses are paid");
+});
+
+test("how to continue: the offers with their prices, open or not yet", () => {
+  const offers: Offers = { href: "/app/billing", report: { price: "$12", analyses: 1 }, plan: { price: "$79", analyses: 20 }, open: true, test: false };
+  assert.equal(offerWords(offers), " Choose how to continue under Plan & billing: a single listing analysis for $12, or the monthly plan, $79 for 20 analyses each billing cycle.");
+  assert.equal(offerWords({ ...offers, open: false }), " Choose how to continue: a single listing analysis for $12, or the monthly plan, $79 for 20 analyses each billing cycle. Buying is not open yet; it will be under Plan & billing.");
+  assert.match(offerWords({ ...offers, test: true }), /\(test mode: no real money\)\.$/);
+  assert.equal(offerWords({ ...offers, plan: null }), " Choose how to continue under Plan & billing: a single listing analysis for $12.");
+  assert.equal(offerWords(undefined), "");
 });
 
 test("the month and the day are calendar ones, in UTC", () => {
@@ -85,16 +169,16 @@ test("a person gets their monthly allowance and then is told when it starts agai
   assert.equal((await admit(store, l, { userId: "ann", kind: "analyze", at: at("2026-12-01T00:00:01Z") })).ok, true);
 });
 
-test("only runs the AI answered count against the month", async () => {
+test("only runs that gave a result count against the allowance (2026-12-01): a failure is RenoFlip's, not the person's", async () => {
   const store = new MemoryUsageStore();
   const l = limits({ monthlyAnalyses: 2, analysesPerWindow: 99 });
   const when = at("2026-11-10T10:00:00Z");
-  for (const status of ["free", "free", "free", "failed"] as const) {
+  for (const status of ["free", "free", "free", "failed", "ok"] as const) {
     const gate = await admit(store, l, { userId: "ann", kind: "analyze", at: when });
     assert.equal(gate.ok, true, status);
     if (gate.ok) await store.finish(gate.runId, { status });
   }
-  // Three attempts the AI never answered and one it did: one used.
+  // Three attempts the AI never answered, one it answered that then failed, one with a result: one used.
   assert.equal((await usageSummary(store, l, "ann", when)).used, 1);
 });
 

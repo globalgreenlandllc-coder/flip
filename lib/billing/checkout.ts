@@ -1,5 +1,5 @@
 /**
- * Starting a payment (2026-11-30). A signed-in person asks for a single report or the monthly plan; RenoFlip makes
+ * Starting a payment (2026-11-30). A signed-in person asks for a single listing analysis or the monthly plan; RenoFlip makes
  * sure they have a customer at Stripe (one, however many requests arrive together), that Stripe has a price for the
  * amount in force (a new amount is a new price: nothing is ever edited in place), and sends them to Stripe's own
  * checkout page. Nothing is granted here or on the page they come back to: only Stripe's signed event grants

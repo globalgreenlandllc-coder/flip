@@ -36,9 +36,12 @@ test("the database store counts the way the rules say", { skip: !url ? "FLIP_TES
     if (failed.ok) await store.finish(failed.runId, { status: "failed", photos: 4 });
     const inFlight = await admit(store, limits, { userId: who, kind: "analyze", at });
     assert.equal(inFlight.ok, true);
-    assert.equal(inFlight.usage.used, 3);
+    // Since 2026-12-01 only a result (or a run in flight) uses the allowance: the failed one is RenoFlip's cost.
+    assert.equal(inFlight.usage.used, 2);
+    const inFlight2 = await admit(store, limits, { userId: who, kind: "analyze", at });
+    assert.equal(inFlight2.ok && inFlight2.usage.used, 3);
 
-    // The month is used up: three paid-for runs (ok, failed, started); the free one did not count.
+    // The allowance is used up: ok and two in flight; the free and the failed ones did not count.
     const over = await admit(store, limits, { userId: who, kind: "analyze", at });
     assert.equal(over.ok, false);
     assert.equal(!over.ok && over.reason, "monthly");
@@ -46,16 +49,16 @@ test("the database store counts the way the rules say", { skip: !url ? "FLIP_TES
 
     const after = await store.counts(query(who, "analyze"));
     assert.equal(after.month, 3);
-    // In the window: ok + free + failed + started, of which three are paid for. The turned-away one left no row.
-    assert.equal(after.windowAll, 4);
-    assert.equal(after.windowPaid, 3);
-    // Everyone's day went up by exactly the paid-for ones.
-    assert.equal(after.dayAll - before.dayAll, 3);
-    assert.equal(await db.usageRun.count({ where: { userId: who } }), 4);
+    // In the window: ok + free + failed + two started, of which four cost RenoFlip money. The turned-away one left no row.
+    assert.equal(after.windowAll, 5);
+    assert.equal(after.windowPaid, 4);
+    // Everyone's day went up by exactly the ones that cost money (the failed one included).
+    assert.equal(after.dayAll - before.dayAll, 4);
+    assert.equal(await db.usageRun.count({ where: { userId: who } }), 5);
 
-    // The run still "started" stops counting once no run could still be going.
+    // The runs still "started" stop counting once no run could still be going.
     const muchLater = new Date(at.getTime() + (STARTED_COUNTS_FOR_MINUTES + 1) * 60_000);
-    assert.equal((await usageSummary(store, limits, who, muchLater)).used, 2);
+    assert.equal((await usageSummary(store, limits, who, muchLater)).used, 1);
 
     // What was written down for the finished run.
     const row = await db.usageRun.findFirstOrThrow({ where: { userId: who, status: "ok" } });
@@ -73,6 +76,47 @@ test("the database store counts the way the rules say", { skip: !url ? "FLIP_TES
     assert.equal((await store.counts(query(who, "analyze"))).month, 3);
 
     await db.usageRun.deleteMany({ where: { userId: { in: [who, other] } } });
+  } finally {
+    await db.$disconnect();
+  }
+});
+
+test("the database store's free first analysis (2026-12-01): taken once however many tabs ask, kept with a result, given back otherwise, and gone with its run", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false }, async () => {
+  process.env.DATABASE_URL = url;
+  process.env.DATABASE_URL_UNPOOLED = url;
+  const { prismaUsageStore: store } = (await import("./prisma-store.ts")) as { prismaUsageStore: UsageStore };
+  const { db } = await import("../db.ts");
+  try {
+    const who = `first_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const at = new Date();
+    const noPlan = { ...DEFAULT_LIMITS, monthlyAnalyses: 0, first: 1, analysesPerWindow: 99, attemptsPerWindow: 99, dailyAnalysesAll: 1_000_000 };
+    // Eight tabs at once: one gets the free analysis; the others are turned away and leave no run behind.
+    const gates = await Promise.all(Array.from({ length: 8 }, () => admit(store, noPlan, { userId: who, kind: "analyze", at })));
+    const winners = gates.filter((g) => g.ok);
+    assert.equal(winners.length, 1);
+    assert.equal(await db.freeAnalysisUse.count({ where: { userId: who } }), 1);
+    assert.equal(await db.usageRun.count({ where: { userId: who } }), 1);
+    // It fails: the free analysis comes back (the row is gone, the run stays as a record of RenoFlip's cost).
+    const won = winners[0];
+    if (won.ok) await store.finish(won.runId, { status: "failed" });
+    assert.equal(await db.freeAnalysisUse.count({ where: { userId: who } }), 0);
+    assert.deepEqual((await usageSummary(store, noPlan, who, at)).first, { allowance: 1, used: 0 });
+    // The next one gives a result: kept, "used", for life.
+    const ok = await admit(store, noPlan, { userId: who, kind: "analyze", at });
+    assert.equal(ok.ok && ok.usage.usedFirst, true);
+    if (ok.ok) await store.finish(ok.runId, { status: "ok" });
+    const row = await db.freeAnalysisUse.findFirstOrThrow({ where: { userId: who } });
+    assert.equal(row.status, "used");
+    assert.ok(row.usedAt);
+    assert.equal((await admit(store, noPlan, { userId: who, kind: "analyze", at: new Date(at.getTime() + 40 * 86_400_000) })).ok, false);
+    // A run taken off the record takes its free analysis with it (onDelete: Cascade).
+    const other = `${who}_b`;
+    const held = await admit(store, noPlan, { userId: other, kind: "analyze", at });
+    assert.equal(held.ok, true);
+    if (held.ok) await store.discard(held.runId);
+    assert.equal(await db.freeAnalysisUse.count({ where: { userId: other } }), 0);
+    await db.usageRun.deleteMany({ where: { userId: { in: [who, other] } } });
+    assert.equal(await db.freeAnalysisUse.count({ where: { userId: { in: [who, other] } } }), 0);
   } finally {
     await db.$disconnect();
   }

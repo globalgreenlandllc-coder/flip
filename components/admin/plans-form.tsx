@@ -7,20 +7,20 @@ import { PlanCards } from "@/components/billing/plan-cards";
 import { BOUNDS, SETTING_KEYS, getSetting, money, pricingWords, resolveSettings, validValue, type NumberKey, type PlanSettings, type SavedSettings, type SettingKey } from "@/lib/plans/settings";
 
 const GROUPS: { title: string; note: string; keys: NumberKey[] }[] = [
-  { title: "Free plan", note: "For everyone without a paid plan, counted over the calendar month.", keys: ["free.analyses", "free.pictures", "free.staging"] },
-  { title: "Monthly plan", note: "A quota change reaches every subscriber from now on. A new price is for new subscribers only: everyone already subscribed keeps the price they signed up at.", keys: ["plan.priceCents", "plan.analyses", "plan.pictures", "plan.staging"] },
-  { title: "Single report", note: "Bought once; its credits are used after the person's own month is spent.", keys: ["report.priceCents", "report.analyses"] },
+  { title: "No plan", note: "Everyone without a paid plan: the free full analyses are once per account, for life (not a month); the pictures are counted over the calendar month.", keys: ["free.first", "free.pictures", "free.staging"] },
+  { title: "Monthly plan", note: "Counted over each subscriber's billing cycle, no rollover. A quota change reaches every subscriber from now on. A new price is for new subscribers only: everyone already subscribed keeps the price they signed up at.", keys: ["plan.priceCents", "plan.analyses", "plan.pictures", "plan.staging"] },
+  { title: "Single listing analysis", note: "Bought once, used one per full analysis (after a plan's own are spent), good for 12 months.", keys: ["report.priceCents", "report.analyses"] },
   { title: "Everyone together, per day", note: "What bounds one day's bill, whatever the number of accounts. Past it, that thing closes for everyone until the next day (UTC).", keys: ["daily.analyses", "daily.pictures"] },
 ];
 const NUMBER_KEYS = SETTING_KEYS.filter((k): k is NumberKey => k !== "selling");
 const SHORT: Record<NumberKey, string> = {
-  "free.analyses": "Full analyses a month",
+  "free.first": "Free full analyses, once per account",
   "free.pictures": "Renovation pictures a month",
   "free.staging": "Staged pictures a month",
   "plan.priceCents": "Price a month",
-  "plan.analyses": "Full analyses a billing month",
-  "plan.pictures": "Renovation pictures a billing month",
-  "plan.staging": "Staged pictures a billing month",
+  "plan.analyses": "Full analyses each billing cycle",
+  "plan.pictures": "Renovation pictures each billing cycle",
+  "plan.staging": "Staged pictures each billing cycle",
   "report.priceCents": "Price",
   "report.analyses": "Full analyses it gives",
   "daily.analyses": "Full analyses a day",
@@ -120,7 +120,7 @@ export function PlansForm({ settings, savedKeys, pictures, review, save }: { set
       <section className="flex min-w-0 flex-col gap-3" data-plans-preview>
         <h2 className="text-[16px] font-bold tracking-tight text-ink-900">What the pricing page will say</h2>
         <p className="text-sm text-ink-700" data-preview-free>
-          Free plan: {words.free} per person.{words.freePictures ? ` ${words.freePictures}.` : ""}
+          {words.free}{words.freePictures ? ` ${words.freePictures}.` : ""}
         </p>
         <PlanCards settings={preview} pictures={pictures} sale="soon" />
         <p className="text-xs text-ink-500">The cards say &quot;Coming soon&quot; here; whether the public page shows buy buttons instead is the Selling switch on Admin → Payments.</p>

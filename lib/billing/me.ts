@@ -8,7 +8,7 @@
 import { isAdminId } from "@/lib/admin/who";
 import { planSettings } from "@/lib/plans/store";
 import type { PlanSettings } from "@/lib/plans/settings";
-import { usageSummary, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
+import { analysesLeft, usageSummary, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
 import { prismaUsageStore } from "@/lib/usage/prisma-store";
 import type { PersonPlan } from "./allowance";
 import { readPlan, storedPictureLimits, type PlanReadDeps } from "./plan-read";
@@ -59,13 +59,13 @@ export async function myPlan(userId: string, now: Date = new Date()): Promise<Pe
 /** For the picture routes: the picture limits from the plan as stored, never asking Stripe (plan-read.ts). */
 export const myPictureLimits = storedPictureLimits(planDeps);
 
-/** Where the person's month stands, with their report credits. */
+/** Where the person's allowance stands: the period's, the free first analyses, and single analyses bought. */
 export async function myUsage(userId: string, now: Date = new Date()): Promise<UsageSummary> {
   const plan = await myPlan(userId, now);
   const store = appUsageStore();
   const summary = await usageSummary(store, plan.usage, userId, now);
   const credits = await store.creditsLeft?.({ userId, at: now });
-  // With the month spent and no credit left, the page says where to get more, when anything is on sale to this person.
-  const spent = summary.used >= summary.limit && !credits;
-  return { ...summary, ...(credits ? { credits } : {}), ...(spent && plan.usage.offers ? { offers: plan.usage.offers } : {}) };
+  const withCredits = { ...summary, ...(credits ? { credits } : {}) };
+  // With nothing left, the page says how to continue: what RenoFlip sells, open to this person or not yet.
+  return { ...withCredits, ...(analysesLeft(withCredits) === 0 && plan.usage.offers ? { offers: plan.usage.offers } : {}) };
 }
