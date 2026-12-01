@@ -12,6 +12,7 @@ import { resultSealKey } from "@/lib/api/result-seal-store";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 import { numbersOf } from "@/lib/numbers/store";
 import { prices } from "@/lib/pricing/prisma-price-db";
+import { storeDeal } from "@/lib/api/save-deal";
 
 export const maxDuration = 120;
 
@@ -38,4 +39,7 @@ export const POST = createAnalyzeHandler({
   sealKey: () => resultSealKey(),
   // The renovation is priced from the price list as the owner has it now (Admin → Renovation prices).
   prices: () => prices.current(),
+  // A run on the person's free analysis keeps its report in My deals by itself, the Save button's way (lib/api/save-deal.ts).
+  // The deal, the free analysis marked used and the run marked "ok" are written in one transaction (lib/api/deal-row.ts).
+  keepFree: (userId, payload, runId) => storeDeal(userId, payload, undefined, { freeRun: runId }),
 });

@@ -1,5 +1,5 @@
 /**
- * Starting a payment (2026-11-30). A signed-in person asks for a single report or the monthly plan; RenoFlip makes
+ * Starting a payment (2026-11-30). A signed-in person asks for a single listing analysis or the monthly plan; RenoFlip makes
  * sure they have a customer at Stripe (one, however many requests arrive together), that Stripe has a price for the
  * amount in force (a new amount is a new price: nothing is ever edited in place), and sends them to Stripe's own
  * checkout page. Nothing is granted here or on the page they come back to: only Stripe's signed event grants
@@ -64,7 +64,11 @@ export async function customerFor(deps: CheckoutDeps, userId: string, email: str
 export async function priceFor(deps: CheckoutDeps, kind: "plan" | "report", amountCents: number): Promise<string> {
   const have = await deps.store.priceFor(deps.mode, kind, amountCents);
   if (have) return have.stripePriceId;
-  const productId = (await deps.store.productFor(deps.mode, kind)) ?? (await deps.gateway.createProduct({ kind, mode: deps.mode }));
+  const kept = await deps.store.productFor(deps.mode, kind);
+  // A product kept from before gets the name it has now first (the single report became "RenoFlip single listing
+  // analysis" on 2026-12-01): Checkout shows the product's name. A name that cannot be set does not stop the sale.
+  if (kept && deps.gateway.nameProduct) await deps.gateway.nameProduct({ productId: kept, kind }).catch((err: unknown) => console.error("[checkout] could not rename the product", err instanceof Error ? err.name : "error"));
+  const productId = kept ?? (await deps.gateway.createProduct({ kind, mode: deps.mode }));
   const priceId = await deps.gateway.createPrice({ kind, productId, amountCents, mode: deps.mode });
   return deps.store.savePrice({ mode: deps.mode, kind, amountCents, stripeProductId: productId, stripePriceId: priceId });
 }

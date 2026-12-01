@@ -29,7 +29,7 @@ function Row({ label, value, tone = "plain", name }: { label: string; value: str
 }
 
 const taskWords = (t: Task) => (t.kind === "cancel_duplicate" ? "Cancel a second plan, then refund its first payment" : "Stop a refunded or disputed plan");
-const disputeWords = { report: "a report", plan: "the monthly plan", payment: "a payment not recorded yet" } as const;
+const disputeWords = { report: "a single listing analysis", plan: "the monthly plan", payment: "a payment not recorded yet" } as const;
 
 /** "in 5 minutes", "in 2 hours", "now": when something comes. */
 const until = (at: Date, now: Date) => {
@@ -278,7 +278,7 @@ export default async function PaymentsAdminPage() {
               <li>In Vercel press Redeploy. Then come back here and press Check connection.</li>
               <li>In Stripe, open the endpoint and press <b>Send test event</b>: it must answer <b>200</b>. Anything else (a 3xx is a redirect, a 4xx a wrong secret) means the address or the secret is not right.</li>
               <li>In Stripe, Settings → Billing → Subscriptions and emails → <b>Manage failed payments</b>: when all retries for a payment fail, choose <b>cancel the subscription</b>. Until then a plan whose renewal failed keeps only what was left of the month paid for, for three days.</li>
-              <li>Try it: open Plan &amp; billing, buy a report with the test card 4242 4242 4242 4242 (any future date, any code). &quot;Last event from Stripe&quot; here should change within seconds.</li>
+              <li>Try it: open Plan &amp; billing, buy a single analysis with the test card 4242 4242 4242 4242 (any future date, any code). &quot;Last event from Stripe&quot; here should change within seconds.</li>
               <li>Nothing to set for &quot;Manage billing&quot;: RenoFlip makes its own billing portal settings at Stripe (cancel at the end of the month, the card, invoices; no plan switching or pausing).</li>
             </ol>
           </details>
@@ -294,7 +294,7 @@ export default async function PaymentsAdminPage() {
               <li>In Stripe, leave Test mode. Copy the live Secret key (sk_live_), add a webhook endpoint with the same URL and events in live mode, and copy its signing secret.</li>
               <li>In Vercel, replace the values of <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> with the live ones, both together (a live key with a test secret, or the other way round, takes payments that are never recorded), and Redeploy. Press Send test event on the live endpoint: 200.</li>
               <li>In Clerk, turn off self-service account deletion: deleting an account does not cancel its plan at Stripe.</li>
-              <li>Buy one report yourself with a real card and refund it in Stripe: the credit should appear, then be taken back.</li>
+              <li>Buy one single analysis yourself with a real card and refund it in Stripe: it should appear under Single analyses bought, then be taken back.</li>
               <li>Raise the daily limit for everyone together (Admin → Plans &amp; limits) to what paying customers will need: it stops paid analyses too.</li>
               <li>Switch Selling on, above. Test-mode purchases do not carry over to live mode.</li>
             </ol>

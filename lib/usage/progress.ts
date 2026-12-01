@@ -9,7 +9,7 @@
  *
  * Pure: the rules and the words. app/app/page.tsx reads the database and shows them.
  */
-import type { UsageSummary } from "./limits";
+import { allowanceWords, nextRunUses, offerWords, type NextRun, type UsageSummary } from "./limits";
 import type { PictureAllowance } from "./pictures";
 import { dealStanding, type Standing } from "../engine/deal-line";
 import { NEEDS_RESALE, isDemoProvider } from "../data/demo";
@@ -129,19 +129,20 @@ export function pathSteps(done: Done, at: { latestDeal?: string | null; pictures
 const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 
 export interface MonthWords {
-  /** "3 of 5 full analyses used · 10 pictures and 5 staged pictures left" */
+  /** "Your free analysis: available · 10 pictures and 5 staged pictures left", "3 of 20 full analyses used · …" */
   sentence: string;
-  /** The analyses, for the bar. Null when the month could not be read, or analyses are switched off. */
+  /** The period's analyses, for the bar (a plan, an admin). Null without a plan, or when it could not be read. */
   bar: { used: number; limit: number } | null;
-  /** "2 left. The count starts again on December 1." Null when the month could not be read. */
+  /** "17 left. Your plan renews on December 30." Null when it could not be read. */
   detail: string | null;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * A person's month in plain words. `analyses`: null when it could not be read. `pictures`: null where AI pictures are
- * not set up (nothing is said about them); an allowance marked unread says only what the month allows.
+ * A person's allowance in plain words (2026-12-01: the free first analysis, once per account; a plan's billing cycle;
+ * an admin's month). `analyses`: null when it could not be read. `pictures`: null where AI pictures are not set up
+ * (nothing is said about them); an allowance marked unread says only what the month allows.
  * The numbers are the ones the limits enforce (lib/usage/limits.ts usageSummary, lib/usage/pictures.ts), an admin's
  * own month included: nothing is typed here.
  */
@@ -150,14 +151,23 @@ export function monthWords(analyses: UsageSummary | null, pictures: PictureAllow
   let bar: MonthWords["bar"] = null;
   let detail: string | null = null;
   if (!analyses) {
-    parts.push("Your full analyses this month could not be read just now");
+    parts.push("Your full analyses could not be read just now");
+  } else if (analyses.first) {
+    parts.push(allowanceWords(analyses));
+    const next = nextRunUses(analyses);
+    detail =
+      next === "first"
+        ? "Once per account. It counts only when a run gives a result."
+        : next === "single"
+          ? "Each full analysis from here uses one of the single analyses you bought."
+          : `Your report stays in your workspace.${offerWords(analyses.offers)}`;
   } else if (analyses.limit === 0) {
     parts.push("Full analyses are switched off just now");
   } else {
     parts.push(`${analyses.used} of ${count(analyses.limit, "full analysis", "full analyses")} used`);
     bar = { used: analyses.used, limit: analyses.limit };
     const left = Math.max(0, analyses.limit - analyses.used);
-    detail = `${left === 0 ? "None left" : `${left} left`}. The count starts again on ${longDate(analyses.resetsOn)}.`;
+    detail = `${left === 0 ? "None left" : `${left} left`}. ${analyses.plan === "plan" ? `Your plan renews on ${longDate(analyses.resetsOn)}; unused ones do not roll over.` : `The count starts again on ${longDate(analyses.resetsOn)}.`}`;
   }
   if (pictures) {
     if (pictures.unread) {
@@ -172,14 +182,19 @@ export function monthWords(analyses: UsageSummary | null, pictures: PictureAllow
 }
 
 /**
- * What Home's link box says under its button: that the press is a full analysis, one of the month's; or, when it would
- * be turned away, why. A month of 0 is analyses switched off, which is not the same as a month used up.
- * `left`: the full analyses left this month (null when the month could not be read). `off`: the month's limit is 0.
+ * What Home's link box says under its button: what the press uses (2026-12-01: shown before a run starts), or, when it
+ * would be turned away, why and how to continue. `left`: everything left to run on (null when it could not be read).
+ * `off`: full analyses are switched off on this site. `next`: what the next run would use (lib/usage/limits.ts
+ * nextRunUses).
  */
-export function linkBoxNote(left: number | null, off: boolean): string {
+export function linkBoxNote(left: number | null, off: boolean, next: NextRun | null = null): string {
   if (off) return "Full analyses are switched off just now, so this one will be turned away. Quick numbers still works.";
-  if (left === 0) return "You have used this month's full analyses, so this one will be turned away. Quick numbers still works.";
-  return "The button starts a full analysis: one of your month's.";
+  if (left === 0 || next === "none") return "You have no full analyses left, so this one will be turned away: choose how to continue under Plan & billing. Quick numbers still works.";
+  if (next === "first") return "The button starts your free analysis. It counts only when it gives a result.";
+  if (next === "single") return "The button starts a full analysis: it uses one of the single analyses you bought.";
+  if (next === "plan") return "The button starts a full analysis: one of your plan's this cycle.";
+  if (next === "month") return "The button starts a full analysis: one of this month's.";
+  return "The button starts a full analysis.";
 }
 
 /** What a list needs of a saved deal to say where it stands (the Deal table's columns). */

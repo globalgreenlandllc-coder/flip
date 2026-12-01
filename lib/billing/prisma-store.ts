@@ -63,7 +63,8 @@ type DisputeRow = { id: string; userId: string; mode: string; stripeDisputeId: s
 const asDispute = (r: DisputeRow): Dispute => ({ id: r.id, userId: r.userId, mode: asMode(r.mode), stripeDisputeId: r.stripeDisputeId, paymentIntent: r.paymentIntent, what: r.what === "report" ? "report" : r.what === "plan" ? "plan" : "payment", at: r.at, clearedAt: r.clearedAt, clearedBy: r.clearedBy });
 
 /** Paid for: finished or failed after the AI answered, or still in flight and recent (lib/usage/limits.ts paidFor). */
-const paid = (startedSince: Date): Prisma.UsageRunWhereInput => ({ OR: [{ status: { in: ["ok", "failed"] } }, { status: "started", createdAt: { gte: startedSince } }] });
+/** A run that uses the person's allowance: it gave a result, or it is still in flight (lib/usage/limits.ts countsToward). */
+const paid = (startedSince: Date): Prisma.UsageRunWhereInput => ({ OR: [{ status: "ok" }, { status: "started", createdAt: { gte: startedSince } }] });
 
 /** An advisory lock held until the transaction ends. Only meaningful inside one: outside, it would be let go at once. */
 const lockOn = (c: Client, key: string) => c.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`renoflip:${key}`}, 0))`;

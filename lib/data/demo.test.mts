@@ -5,8 +5,13 @@ import { DEMO_LIST_WHERE_REAL, DEMO_WARNING, NO_SALES_NOTE, REAL_NOTE, UNTESTED_
 
 test("the action that saves a deal asks the rule what it may be saved as, and stores that and nothing the browser said", () => {
   // The action itself needs a signed-in person and a database, so it is read, not run: a tripwire for the day
-  // somebody stores `payload.provider`, or drops the rule.
-  const source = readFileSync(new URL("../../app/app/deals/actions.ts", import.meta.url), "utf8");
+  // somebody stores `payload.provider`, or drops the rule. Since 2026-12-01 its body is lib/api/save-deal.ts storeDeal,
+  // which the analysis also uses to keep a free report by itself: one path, so both keep every rule below.
+  const action = readFileSync(new URL("../../app/app/deals/actions.ts", import.meta.url), "utf8");
+  assert.match(action, /const \{ userId \} = await auth\(\);\n\s+if \(!userId\) return \{ ok: false, error: "Sign in to save deals\." \};\n\s+return storeDeal\(userId, payload, scenario\);/);
+  const route = readFileSync(new URL("../../app/api/v1/analyze/route.ts", import.meta.url), "utf8");
+  assert.match(route, /keepFree: \(userId, payload, runId\) => storeDeal\(userId, payload, undefined, \{ freeRun: runId \}\),/);
+  const source = readFileSync(new URL("../api/save-deal.ts", import.meta.url), "utf8");
   // The result is worked out here: a report as sent, or (no sold prices) the one the engine works from the saved base
   // and the person's resale value, never a report a browser sent for it (lib/deals.ts dealReport).
   assert.match(source, /const sent = dealReport\(payload\?\.noSales \? \{ \.\.\.payload, provider: "none" \} : payload\);/);
@@ -20,7 +25,11 @@ test("the action that saves a deal asks the rule what it may be saved as, and st
   assert.doesNotMatch(source.slice(source.indexOf("const worked = { ...sent, report: storedReport };")), /sent\.report/);
   // The seal is checked, not kept.
   assert.match(source, /seal: _seal, \.\.\.noPictures \} = rest;/);
-  const create = source.slice(source.indexOf("db.deal.create("), source.indexOf("revalidatePath("));
+  // The row it writes (lib/api/deal-row.ts writes it as given, in one transaction).
+  const create = source.slice(source.indexOf("    row: {"), source.lastIndexOf("if (!kept.ok)"));
+  assert.ok(create.length > 100, "the row storeDeal writes");
+  const rowWriter = readFileSync(new URL("../api/deal-row.ts", import.meta.url), "utf8");
+  assert.match(rowWriter, /tx\.deal\.create\(\{ data: \{ userId: q\.userId, \.\.\.q\.row \}/);
   assert.match(create, /\n\s+provider,\n/);
   assert.doesNotMatch(create, /provider:/);
   // The verdict stored is the one the rule saw (or, with no resale value yet, that there is none).
@@ -57,7 +66,7 @@ test("what the notes say: nothing about an accuracy test or a GO withheld on a r
   for (const text of [...Object.values(REAL_NOTE), ...Object.values(UNTESTED_WARNING)]) assert.doesNotMatch(text, /never a GO|no result is a GO|is not a GO|accuracy test|accuracy-tested|CHECK FIRST|in this area yet/i, text);
   for (const text of [...Object.values(REAL_NOTE), ...Object.values(NO_SALES_NOTE)]) assert.doesNotMatch(text, /demo|UNTESTED/i, text);
   assert.match(NO_SALES_NOTE.analysis, /nothing here is made up in their place/);
-  assert.match(NO_SALES_NOTE.analysis, /This analysis counted toward your month: the photos were read\.$/);
+  assert.match(NO_SALES_NOTE.analysis, /This run counted as a full analysis: the photos were read\.$/);
   // Deals saved earlier on made-up sales keep their mark, and are told how to be replaced.
   assert.match(DEMO_WARNING.list, /^Demo numbers\. Deals marked DEMO were worked out from made-up sales/);
   // That a new analysis gives a real result is said apart, and only where real sold prices are connected

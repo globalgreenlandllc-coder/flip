@@ -111,19 +111,19 @@ test("the month in plain words: analyses used, pictures left, when the count sta
 test("the month says nothing it could not read, and never a made-up zero", () => {
   const at = new Date("2026-11-30T10:00:00Z");
   const unreadMonth = monthWords(null, allowanceOf(DEFAULT_PICTURE_LIMITS, { picture: 2, stage: 0 }, at));
-  assert.equal(unreadMonth.sentence, "Your full analyses this month could not be read just now · 8 pictures and 5 staged pictures left");
+  assert.equal(unreadMonth.sentence, "Your full analyses could not be read just now · 8 pictures and 5 staged pictures left");
   assert.equal(unreadMonth.bar, null);
   assert.equal(unreadMonth.detail, null);
   // Pictures that could not be read: what the month allows, not what is left.
   const unreadPictures = monthWords({ used: 2, limit: 5, resetsOn: "2026-12-01" }, unreadAllowance(DEFAULT_PICTURE_LIMITS, at));
   assert.equal(unreadPictures.sentence, "2 of 5 full analyses used · up to 10 pictures and 5 staged pictures a month");
-  // Analyses switched off (FLIP_MONTHLY_ANALYSES=0).
+  // A period of 0 with no free analysis of its own (an odd state the limits can be in): switched off.
   const off = monthWords({ used: 0, limit: 0, resetsOn: "2026-12-01" }, null);
   assert.equal(off.sentence, "Full analyses are switched off just now");
   assert.equal(off.bar, null);
 });
 
-test("the month's numbers are the ones the limits enforce: the free plan's 5, an admin's own", async () => {
+test("the numbers are the ones the limits enforce: the free first analysis without a plan (2026-12-01), an admin's own month", async () => {
   const store = new MemoryUsageStore();
   const at = new Date("2026-11-20T10:00:00Z");
   for (const who of ["ann", "boss"]) {
@@ -133,9 +133,21 @@ test("the month's numbers are the ones the limits enforce: the free plan's 5, an
     }
   }
   const free = limitsFromEnv({});
+  assert.equal(DEFAULT_LIMITS.monthlyAnalyses, 0);
+  // Ann has no plan, and has not had her free analysis yet (these runs took none): it is waiting.
   const ann = monthWords(await usageSummary(store, limitsFor(free, false, {}), "ann", at), null);
-  assert.equal(ann.sentence, `3 of ${DEFAULT_LIMITS.monthlyAnalyses} full analyses used`);
-  assert.equal(ann.sentence, "3 of 5 full analyses used");
+  assert.equal(ann.sentence, "Your free analysis: available");
+  assert.equal(ann.bar, null);
+  assert.equal(ann.detail, "Once per account. It counts only when a run gives a result.");
+  // Used, nothing bought, and how to continue said with the prices, buying not open yet.
+  const offers = { href: "/app/billing", report: { price: "$12", analyses: 1 }, plan: { price: "$79", analyses: 20 }, open: false, test: false };
+  const spent = monthWords({ used: 0, limit: 0, resetsOn: "2026-12-01", first: { allowance: 1, used: 1 }, offers }, null);
+  assert.equal(spent.sentence, "Your free analysis: used");
+  assert.match(spent.detail ?? "", /^Your report stays in your workspace\. Choose how to continue: a single listing analysis for \$12, or the monthly plan, \$79 for 20 analyses each billing cycle\. Buying is not open yet/);
+  // A plan: its cycle, and when it renews.
+  const plan = monthWords({ used: 7, limit: 20, resetsOn: "2026-12-30", plan: "plan" }, null);
+  assert.equal(plan.sentence, "7 of 20 full analyses used");
+  assert.equal(plan.detail, "13 left. Your plan renews on December 30; unused ones do not roll over.");
   const boss = monthWords(await usageSummary(store, limitsFor(free, true, {}), "boss", at), null);
   assert.equal(boss.sentence, `3 of ${DEFAULT_ADMIN_MONTHLY_ANALYSES} full analyses used`);
   assert.deepEqual(boss.bar, { used: 3, limit: DEFAULT_ADMIN_MONTHLY_ANALYSES });
@@ -218,14 +230,17 @@ test("to check: a CHECK FIRST verdict, a scenario that comes to CHECK FIRST, or 
   for (const words of Object.values(LOOK_WORDS)) assert.doesNotMatch(words, /listed under its verdict|what would clear|accuracy/i, words);
 });
 
-test("the link box says its press is an analysis; when it would be turned away it says why, and 'switched off' is not 'used up'", () => {
-  assert.equal(linkBoxNote(3, false), "The button starts a full analysis: one of your month's.");
-  // The month could not be read: nothing is claimed about what is left.
-  assert.equal(linkBoxNote(null, false), "The button starts a full analysis: one of your month's.");
-  assert.match(linkBoxNote(0, false), /^You have used this month's full analyses, so this one will be turned away\./);
-  // A month of 0 (FLIP_MONTHLY_ANALYSES=0): nothing was used; analyses are off.
+test("the link box says what its press uses before it starts (2026-12-01); when it would be turned away it says how to continue, and 'switched off' is not 'used up'", () => {
+  assert.equal(linkBoxNote(1, false, "first"), "The button starts your free analysis. It counts only when it gives a result.");
+  assert.equal(linkBoxNote(2, false, "single"), "The button starts a full analysis: it uses one of the single analyses you bought.");
+  assert.equal(linkBoxNote(13, false, "plan"), "The button starts a full analysis: one of your plan's this cycle.");
+  // An admin's month is not a plan (2026-12-01).
+  assert.equal(linkBoxNote(193, false, "month"), "The button starts a full analysis: one of this month's.");
+  // Nothing could be read: nothing is claimed about what is left.
+  assert.equal(linkBoxNote(null, false), "The button starts a full analysis.");
+  assert.match(linkBoxNote(0, false, "none"), /^You have no full analyses left, so this one will be turned away: choose how to continue under Plan & billing\./);
   assert.match(linkBoxNote(0, true), /^Full analyses are switched off just now, so this one will be turned away\./);
-  assert.doesNotMatch(linkBoxNote(0, true), /You have used/);
+  assert.doesNotMatch(linkBoxNote(0, true), /no full analyses left/);
 });
 
 test("a scenario that says check first is said with its reason where it is known, and neutrally where it is not", () => {

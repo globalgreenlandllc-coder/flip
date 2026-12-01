@@ -51,8 +51,32 @@ model UsageRun {
   /// Wall-clock time of the whole run.
   ms           Int?
 
+  /// The free first analysis this run took, if it took one (FreeAnalysisUse).
+  freeUse      FreeAnalysisUse?
+
   @@index([userId, createdAt])
   @@index([kind, createdAt])
+}
+
+/// The free first analyses (2026-12-01, the owner's "first listing analysis is free"): one row per run that took one.
+/// "reserved" while the run is in flight, "used" once it gave a result. A run that ends any other way, or is taken off
+/// the record, gives it back: the row is deleted, and it goes with its run (onDelete: Cascade). Taken one person at a
+/// time under a lock (lib/usage/prisma-store.ts), so two tabs never take the same free analysis.
+/// Filled at its creation for every account that already had a successful full analysis: theirs is used. Runs on a plan
+/// or a single analysis never take one. A hold whose run is "ok" counts as used, and is never cleared.
+/// A FUTURE CLEAN-UP OF UsageRun must not delete a run a FreeAnalysisUse row points to (the cascade would delete the row,
+/// and with it the fact that the free analysis was used), or must keep that fact some other way.
+model FreeAnalysisUse {
+  runId  String    @id
+  run    UsageRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  userId String
+  /// The run's own start.
+  at     DateTime
+  /// "reserved" | "used"
+  status String    @default("reserved")
+  usedAt DateTime?
+
+  @@index([userId])
 }
 
 /// One request to a paid data provider (RentCast). This is what flip's own
@@ -321,7 +345,8 @@ model BillingSubscription {
   @@index([stripeCustomerId])
 }
 
-/// A single report bought: `credits` full analyses, used after the person's own month is spent, oldest purchase first.
+/// A single listing analysis bought (a report credit): `credits` full analyses, used after a plan's own analyses are
+/// spent (or, without a plan, after the free first one), oldest purchase first.
 model BillingPurchase {
   id                    String    @id @default(cuid())
   userId                String

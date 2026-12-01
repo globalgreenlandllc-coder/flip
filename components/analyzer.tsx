@@ -18,7 +18,7 @@ import type { PictureAllowance } from "@/lib/usage/pictures";
 import { zillowHref } from "@/components/finder/shared";
 import { isUntestedProvider } from "@/lib/data/demo";
 import type { DataSource } from "@/lib/data/house-data";
-import type { UsageSummary } from "@/lib/usage/limits";
+import { allowanceWords, nextRunUses, singleWords, type UsageSummary } from "@/lib/usage/limits";
 import type { SubjectSources } from "@/lib/listing/subject";
 import { markListingLinks, type PhotoSource } from "@/lib/pictures/listing-photo";
 import { readZillowByAddress } from "@/lib/finder/zillow-read";
@@ -45,6 +45,8 @@ interface AnalyzeResponse {
   photoSources?: PhotoSource[];
   /** The analysis' seal on a result worked out from real sold prices, sent back when it is saved (lib/api/result-seal.ts). */
   seal?: string;
+  /** A run on the free analysis: the deal the server kept its report as, by itself (lib/api/analyze.ts keptFree). */
+  saved?: { dealId: string };
   assessment: PhotoAssessment;
   plan: RenovationPlan;
   /** Absent when no sold prices could be had for the house: then `noSales` and `base` come in its place. */
@@ -78,6 +80,15 @@ async function toJpeg(file: File, maxEdge = 1280): Promise<{ base64: string; med
  * `startLink`: a listing link handed over by Home's box (link=), put in the link field. Like a home from
  * the deal finder, it starts by itself only when this browser holds the note of the click that sent it.
  */
+/** What the next run uses, said under the button before it starts (lib/usage/limits.ts nextRunUses). */
+const NEXT_RUN_WORDS = {
+  first: "This run uses your free analysis.",
+  plan: "This run uses one of your plan's analyses.",
+  month: "This run uses one of this month's analyses.",
+  single: "This run uses one of the single analyses you bought.",
+  none: "You have no full analyses left.",
+} as const;
+
 export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefill?: Prefill | null; startLink?: string; initialUsage?: UsageSummary | null; pictures?: { enabled: boolean; allowance: PictureAllowance | null } }) {
   const [usage, setUsage] = useState<UsageSummary | null>(initialUsage ?? null);
   // The month's AI pictures as they stand now: a picture made on one result moves the count the next result opens on.
@@ -230,6 +241,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         body: JSON.stringify({
           listingUrl: listingUrl || undefined,
           listing,
+          // The photo links the listing reading filled in: the server says they are the listing's own (markListingLinks).
+          listingPhotos: form.filled.photos.length ? form.filled.photos : undefined,
           photos: photos.length ? photos.slice(0, MAX_PHOTOS) : undefined,
           deal: askingPrice ? { askingPrice } : undefined,
           // The finder's repair choice, for its own home only: what the work is if no photo of it can be had.
@@ -500,17 +513,28 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                 {status}
               </p>
             )}
+            {/* What this run would use, said before it starts (2026-12-01), then where the allowance stands. */}
             {usage && (
-              <p data-usage className={`-mt-2 text-center text-xs ${usage.used >= usage.limit ? "font-medium text-pass" : "text-ink-500"}`}>
-                {usage.used} of {usage.limit} analyses used this month
-                {usage.credits ? ` · ${usage.credits} report credit${usage.credits === 1 ? "" : "s"} left` : ""}
+              <p data-usage={nextRunUses(usage)} className={`-mt-2 text-center text-xs ${nextRunUses(usage) === "none" ? "font-medium text-pass" : "text-ink-500"}`}>
+                {NEXT_RUN_WORDS[nextRunUses(usage)]} {allowanceWords(usage)}.
               </p>
             )}
-            {/* The month is spent and something is on sale to this person (lib/billing/allowance.ts offersFor): where to get more. */}
-            {usage?.offers && usage.used >= usage.limit && !usage.credits && (
-              <Link href={usage.offers.href} className="-mt-2 text-center text-xs font-semibold text-ink-900 underline underline-offset-2" data-usage-offer>
-                Get more analyses{usage.offers.test ? " (test mode)" : ""}
-              </Link>
+            {/* Nothing left: how to continue, with the prices in force, open to this person or not yet (lib/billing/allowance.ts offersFor). */}
+            {usage?.offers && nextRunUses(usage) === "none" && (
+              <div className="-mt-1 rounded-lg border border-ink-200 bg-[#f6f7f3] px-3 py-2.5 text-xs leading-relaxed text-ink-700" data-choose-how={usage.offers.open ? "open" : "soon"}>
+                <p className="font-semibold text-ink-900">Choose how to continue</p>
+                <ul className="mt-1 list-disc pl-4">
+                  {usage.offers.report && <li data-choose-single>{singleWords(usage.offers.report).replace(/^a /, "A ")}</li>}
+                  {usage.offers.plan && <li data-choose-plan>The monthly plan, {usage.offers.plan.price} for {usage.offers.plan.analyses} analyses each billing cycle</li>}
+                </ul>
+                {usage.offers.open ? (
+                  <Link href={usage.offers.href} className="mt-1.5 inline-block font-semibold text-ink-900 underline underline-offset-2" data-usage-offer>
+                    Choose under Plan &amp; billing{usage.offers.test ? " (test mode)" : ""}
+                  </Link>
+                ) : (
+                  <p className="mt-1.5 text-ink-500" data-choose-closed>Buying is not open yet. Your saved reports stay open, and Quick numbers still works.</p>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -553,6 +577,26 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         </section>
       )}
 
+      {/* The free analysis was this run's (2026-12-01): said once, small, above the report. */}
+      {result && usage?.usedFirst && (
+        <p className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-700" data-used-first>
+          {/* The server kept the report as a deal before it answered (lib/api/analyze.ts keptFree). */}
+          {result.saved ? (
+            <>
+              <span className="font-semibold text-ink-900">Your free analysis is used. Your report is saved</span> in{" "}
+              <Link href={`/app/deals/${result.saved.dealId}`} className="font-semibold text-ink-900 underline underline-offset-2" data-used-first-deal>
+                My deals
+              </Link>
+              : reopening it, and changing it in Deal Studio, never use an analysis.
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-ink-900">Your free analysis is used.</span> Save this report to keep it in My deals: reopening it, and changing it in Deal Studio, never use an analysis.
+            </>
+          )}
+        </p>
+      )}
+
       {result && result.noSales && result.base && (
         <OwnResult
           base={result.base}
@@ -572,7 +616,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           noPhotos={noPhotosSaid}
           // Keyed on the analysis, not on its numbers: the resale value the person enters works the same result again.
           key={`${result.base.subject.id}-${result.base.askingPrice}-${result.base.asOf}-own`}
-          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources, ...(result.resultId ? { resultId: result.resultId } : {}) } }}
+          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources, ...(result.resultId ? { resultId: result.resultId } : {}) }, ...(result.saved ? { kept: result.saved.dealId } : {}) }}
         />
       )}
       {result && result.report && !result.noSales && (
@@ -595,7 +639,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           noPhotos={noPhotosSaid}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) } }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) }, ...(result.saved ? { kept: result.saved.dealId } : {}) }}
         />
       )}
     </div>

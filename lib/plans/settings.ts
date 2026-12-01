@@ -1,26 +1,36 @@
 /**
- * The plans, in one place (2026-11-30, the owner's choices): what the free plan gives, what the monthly plan costs and
- * gives, what a single report costs and gives, the ceilings on one day for everyone together, and whether anything is
- * on sale. Every limit that is enforced, every message that names a number, the pricing on the landing page and the
- * sign-up page read these and nothing else.
+ * The plans, in one place: what someone with no plan has, what the monthly plan costs and gives, what a single listing
+ * analysis costs and gives, the ceilings on one day for everyone together, and whether anything is on sale. Every limit
+ * that is enforced, every message that names a number, the pricing on the landing page and the sign-up page read these
+ * and nothing else.
+ *
+ * The pricing (2026-12-01, the owner's choice "Use the design's pricing", replacing 5 free a month, $39 and $9):
+ *   - the first full analysis free, once per account, no card (`free.first`);
+ *   - a single listing analysis, $12 (kept as "report" in the records and the keys);
+ *   - the monthly plan, $79 for 20 full analyses in each billing cycle, no rollover;
+ *   - AI pictures as before: a small allowance each month without a plan, more with it.
+ * (Browse by ZIP, $15 a search, is a later part: nothing here sells it yet.)
  *
  * Where a number comes from, first that has it:
  *   1. what an admin saved on Admin → Plans & limits (the PlanSetting table, read through store.ts);
- *   2. the project's setting that existed before this (FLIP_MONTHLY_ANALYSES, FLIP_MONTHLY_PICTURES, FLIP_MONTHLY_STAGING,
- *      FLIP_DAILY_ANALYSES_ALL, FLIP_DAILY_PICTURES_ALL); the paid plan's numbers never had one;
+ *   2. the project's setting (FLIP_FREE_ANALYSES, FLIP_MONTHLY_PICTURES, FLIP_MONTHLY_STAGING, FLIP_DAILY_ANALYSES_ALL,
+ *      FLIP_DAILY_PICTURES_ALL); the paid plan's numbers never had one. FLIP_MONTHLY_ANALYSES is no longer read;
  *   3. the default written here.
  *
  * Pure: the shape, the defaults, the bounds and the words. Nothing here reads the database.
  */
-import { limitsFromEnv, type UsageLimits } from "../usage/limits";
+import { DEFAULT_FIRST_ANALYSES, limitsFromEnv, type UsageLimits } from "../usage/limits";
 import { pictureLimitsFromEnv, type PictureLimits } from "../usage/pictures";
 
 export interface PlanSettings {
-  /** The free plan, per person per calendar month (UTC). */
-  free: { analyses: number; pictures: number; staging: number };
-  /** The monthly plan: its price in cents, and what a subscriber has in each of their billing months. */
+  /**
+   * Someone with no plan: `first`, the full analyses free for life, once per account (it is not a month); `pictures`
+   * and `staging`, AI pictures per calendar month (UTC).
+   */
+  free: { first: number; pictures: number; staging: number };
+  /** The monthly plan: its price in cents, and what a subscriber has in each of their billing cycles. */
   plan: { priceCents: number; analyses: number; pictures: number; staging: number };
-  /** A single report, bought once: its price in cents and the full analyses it gives. */
+  /** A single listing analysis, bought once: its price in cents and the full analyses it gives. */
   report: { priceCents: number; analyses: number };
   /** The most in one day (UTC), everyone together: what bounds a day's bill whatever the number of accounts. */
   daily: { analyses: number; pictures: number };
@@ -28,8 +38,9 @@ export interface PlanSettings {
   selling: boolean;
 }
 
+/** "free.analyses" (the free month, until 2026-12-01) is no longer a key: a row of it that is still saved is passed over. */
 export const SETTING_KEYS = [
-  "free.analyses",
+  "free.first",
   "free.pictures",
   "free.staging",
   "plan.priceCents",
@@ -47,11 +58,11 @@ export type NumberKey = Exclude<SettingKey, "selling">;
 export type SettingValue = number | boolean;
 export type SavedSettings = Partial<Record<SettingKey, SettingValue>>;
 
-/** The owner's choices of 2026-11-30: $39 a month for 20 analyses and 40 pictures, $9 for one more analysis, 5 free. */
-export const DEFAULT_PLAN = { priceCents: 3900, analyses: 20, pictures: 40, staging: 5 };
-export const DEFAULT_REPORT = { priceCents: 900, analyses: 1 };
+/** The owner's choice of 2026-12-01: $79 a month for 20 analyses (and 40 pictures, 5 staged), $12 for a single analysis. */
+export const DEFAULT_PLAN = { priceCents: 7900, analyses: 20, pictures: 40, staging: 5 };
+export const DEFAULT_REPORT = { priceCents: 1200, analyses: 1 };
 
-/** A report's credits are good for this long after the purchase. */
+/** A single listing analysis bought is good for this long after the purchase. */
 export const REPORT_CREDIT_MONTHS = 12;
 
 /**
@@ -59,21 +70,36 @@ export const REPORT_CREDIT_MONTHS = 12;
  * analyses for 50), not to say what is wise: a price is at least a dollar, a paid item gives at least one analysis.
  */
 export const BOUNDS: Record<NumberKey, { min: number; max: number; label: string; unit: "count" | "cents" }> = {
-  "free.analyses": { min: 0, max: 50, label: "Free plan: full analyses a month", unit: "count" },
-  "free.pictures": { min: 0, max: 100, label: "Free plan: renovation pictures a month", unit: "count" },
-  "free.staging": { min: 0, max: 100, label: "Free plan: staged pictures a month", unit: "count" },
+  "free.first": { min: 0, max: 10, label: "No plan: free full analyses, once per account", unit: "count" },
+  "free.pictures": { min: 0, max: 100, label: "No plan: renovation pictures a month", unit: "count" },
+  "free.staging": { min: 0, max: 100, label: "No plan: staged pictures a month", unit: "count" },
   "plan.priceCents": { min: 100, max: 100_000, label: "Monthly plan: price", unit: "cents" },
-  "plan.analyses": { min: 1, max: 300, label: "Monthly plan: full analyses a billing month", unit: "count" },
-  "plan.pictures": { min: 0, max: 1_000, label: "Monthly plan: renovation pictures a billing month", unit: "count" },
-  "plan.staging": { min: 0, max: 1_000, label: "Monthly plan: staged pictures a billing month", unit: "count" },
-  "report.priceCents": { min: 100, max: 50_000, label: "Single report: price", unit: "cents" },
-  "report.analyses": { min: 1, max: 20, label: "Single report: full analyses it gives", unit: "count" },
+  "plan.analyses": { min: 1, max: 300, label: "Monthly plan: full analyses each billing cycle", unit: "count" },
+  "plan.pictures": { min: 0, max: 1_000, label: "Monthly plan: renovation pictures each billing cycle", unit: "count" },
+  "plan.staging": { min: 0, max: 1_000, label: "Monthly plan: staged pictures each billing cycle", unit: "count" },
+  "report.priceCents": { min: 100, max: 50_000, label: "Single listing analysis: price", unit: "cents" },
+  "report.analyses": { min: 1, max: 20, label: "Single listing analysis: full analyses it gives", unit: "count" },
   "daily.analyses": { min: 0, max: 5_000, label: "Everyone together: full analyses a day", unit: "count" },
   "daily.pictures": { min: 0, max: 20_000, label: "Everyone together: AI pictures a day", unit: "count" },
 };
 
 const isNumberKey = (key: string): key is NumberKey => key in BOUNDS;
 export const isSettingKey = (key: string): key is SettingKey => (SETTING_KEYS as readonly string[]).includes(key);
+
+/**
+ * Keys that were settings once and are no longer, with what Admin → Plans & limits calls them in the history of
+ * changes: the free month, retired by the pricing of 2026-12-01 (its saved value was cleared by the migration of that
+ * day, with a line of history).
+ */
+export const RETIRED_KEYS = { "free.analyses": "No plan: free full analyses a month (retired)" } as const;
+export type RetiredKey = keyof typeof RETIRED_KEYS;
+export const isRetiredKey = (key: string): key is RetiredKey => Object.prototype.hasOwnProperty.call(RETIRED_KEYS, key);
+
+/** A value in the history of changes, in words: a retired key's last value, or "retired" where it was cleared. */
+export function historyWords(key: SettingKey | RetiredKey, value: SettingValue | null): string {
+  if (isRetiredKey(key)) return typeof value === "number" ? value.toLocaleString("en-US") : "retired";
+  return value === null ? "none" : valueWords(key, value);
+}
 
 /** Is this a value the key may hold? */
 export function validValue(key: SettingKey, value: unknown): value is SettingValue {
@@ -86,7 +112,7 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
   const usage = limitsFromEnv(env);
   const pictures = pictureLimitsFromEnv(env);
   return {
-    free: { analyses: usage.monthlyAnalyses, pictures: pictures.monthlyPictures, staging: pictures.monthlyStaging },
+    free: { first: usage.first ?? DEFAULT_FIRST_ANALYSES, pictures: pictures.monthlyPictures, staging: pictures.monthlyStaging },
     plan: { ...DEFAULT_PLAN },
     report: { ...DEFAULT_REPORT },
     daily: { analyses: usage.dailyAnalysesAll, pictures: pictures.dailyAll },
@@ -119,29 +145,28 @@ function rawSettings(saved: SavedSettings, env: Record<string, string | undefine
 /**
  * The settings in force. A saved value wins when it is one the key may hold; a saved value that is not (the bounds
  * were tightened since, a row was edited by hand) is passed over, so nothing out of bounds is ever enforced or shown.
- * And a paid plan never gives less than the free one, however the numbers came to be (a project setting can raise
- * the free plan past what was saved for the paid one): where it would, the paid plan is given the free number, and
- * Admin → Plans & limits says so (settingsWarnings).
+ * And the paid plan never gives fewer pictures a month than someone with no plan has, however the numbers came to be
+ * (a project setting can raise those): where it would, the paid plan is given the larger number, and Admin → Plans &
+ * limits says so (settingsWarnings). The free first analyses are once for life, not a month: nothing to compare.
  */
 export function resolveSettings(saved: SavedSettings, env: Record<string, string | undefined> = process.env): PlanSettings {
   const s = rawSettings(saved, env);
   return {
     ...s,
-    plan: { ...s.plan, analyses: Math.max(s.plan.analyses, s.free.analyses), pictures: Math.max(s.plan.pictures, s.free.pictures), staging: Math.max(s.plan.staging, s.free.staging) },
+    plan: { ...s.plan, pictures: Math.max(s.plan.pictures, s.free.pictures), staging: Math.max(s.plan.staging, s.free.staging) },
   };
 }
 
-/** Where the settings as saved and set put the free plan above the paid one: what is in force instead, in words. */
+/** Where the settings as saved and set put pictures without a plan above the paid plan's: what is in force instead, in words. */
 export function settingsWarnings(saved: SavedSettings, env: Record<string, string | undefined> = process.env): string[] {
   const s = rawSettings(saved, env);
   const out: string[] = [];
   const pairs: [string, number, number][] = [
-    ["full analyses", s.free.analyses, s.plan.analyses],
     ["renovation pictures", s.free.pictures, s.plan.pictures],
     ["staged pictures", s.free.staging, s.plan.staging],
   ];
   for (const [what, free, plan] of pairs) {
-    if (free > plan) out.push(`The free plan gives ${free} ${what} a month and the monthly plan ${plan}: a paid plan never gives less than the free one, so the monthly plan gives ${free} until one of the two numbers is changed (a project setting such as FLIP_MONTHLY_ANALYSES may be what raised the free plan).`);
+    if (free > plan) out.push(`Without a plan a person has ${free} ${what} a month and the monthly plan gives ${plan}: a paid plan never gives less, so the monthly plan gives ${free} until one of the two numbers is changed (a project setting such as FLIP_MONTHLY_PICTURES may be what raised it).`);
   }
   return out;
 }
@@ -170,13 +195,12 @@ export function checkChanges(current: PlanSettings, changes: Record<string, unkn
     next = withSetting(next, key, value);
     changed.push({ key, from, to: value });
   }
-  if (next.plan.analyses < next.free.analyses) problems.push({ key: "plan.analyses", message: `The monthly plan cannot give fewer analyses (${next.plan.analyses}) than the free plan (${next.free.analyses}).` });
-  if (next.plan.pictures < next.free.pictures) problems.push({ key: "plan.pictures", message: `The monthly plan cannot give fewer renovation pictures (${next.plan.pictures}) than the free plan (${next.free.pictures}).` });
-  if (next.plan.staging < next.free.staging) problems.push({ key: "plan.staging", message: `The monthly plan cannot give fewer staged pictures (${next.plan.staging}) than the free plan (${next.free.staging}).` });
+  if (next.plan.pictures < next.free.pictures) problems.push({ key: "plan.pictures", message: `The monthly plan cannot give fewer renovation pictures (${next.plan.pictures}) than a person has without a plan (${next.free.pictures}).` });
+  if (next.plan.staging < next.free.staging) problems.push({ key: "plan.staging", message: `The monthly plan cannot give fewer staged pictures (${next.plan.staging}) than a person has without a plan (${next.free.staging}).` });
   return problems.length ? { ok: false, problems } : { ok: true, next, changed };
 }
 
-/** "$39", "$9.50": a price in cents as the page writes it. */
+/** "$79", "$9.50": a price in cents as the page writes it. */
 export function money(cents: number): string {
   const dollars = cents / 100;
   return `$${Number.isInteger(dollars) ? dollars.toLocaleString("en-US") : dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -201,37 +225,46 @@ export function effectWords(key: SettingKey, from: SettingValue, to: SettingValu
     case "plan.priceCents":
       return `The monthly plan's price goes from ${was} to ${now} for NEW subscribers only. Everyone already subscribed keeps paying the price they signed up at.`;
     case "report.priceCents":
-      return `A single report's price goes from ${was} to ${now} for purchases from now on. Reports already bought are not touched.`;
+      return `A single listing analysis's price goes from ${was} to ${now} for purchases from now on. Analyses already bought are not touched.`;
     case "report.analyses":
-      return `A single report bought from now on gives ${analysesWords(to as number)} (it was ${was}). Reports already bought keep what they gave.`;
+      return `A single listing analysis bought from now on gives ${analysesWords(to as number)} (it was ${was}). Ones already bought keep what they gave.`;
+    case "free.first":
+      return `Someone with no plan has ${analysesWords(to as number)} free for life, once per account (it was ${was}). It counts the free analyses each person has already used: raising it gives them more, lowering it takes back none already used.`;
     case "daily.analyses":
       return `Everyone together may run ${now} full analyses a day (it was ${was}). Past that, analyses close for everyone until the next day, paying customers included.`;
     case "daily.pictures":
       return `Everyone together may make ${now} AI pictures a day (it was ${was}).`;
     default: {
-      const who = key.startsWith("free.") ? "Everyone on the free plan" : "Every subscriber of the monthly plan";
-      return `${BOUNDS[key as NumberKey].label}: ${was} becomes ${now}. ${who} has the new number from now on, in the month they are already in too.`;
+      const who = key.startsWith("free.") ? "Everyone without a plan" : "Every subscriber of the monthly plan";
+      const when = key.startsWith("free.") ? "in the month they are already in too" : "in the billing cycle they are already in too";
+      return `${BOUNDS[key as NumberKey].label}: ${was} becomes ${now}. ${who} has the new number from now on, ${when}.`;
     }
   }
 }
 
-/** The sentences the pricing section says about each plan: the page and the admin's preview show these same words. */
+/** "Your first full analysis free", "Your first 3 full analyses free"; "Full analyses are paid" when none is free. */
+export function firstWords(n: number): string {
+  if (!(n > 0)) return "Full analyses are paid";
+  return n === 1 ? "Your first full analysis free" : `Your first ${n} full analyses free`;
+}
+
+/** The sentences the pricing section says about each offer: the page and the admin's preview show these same words. */
 export function pricingWords(s: PlanSettings, pictures: boolean): { free: string; freePictures: string | null; plan: { price: string; gives: string }; report: { price: string; gives: string } } {
   const planPictures = pictures ? `, ${many(s.plan.pictures, "renovation picture", "renovation pictures")} and ${many(s.plan.staging, "staged picture", "staged pictures")}` : "";
   return {
-    free: `${analysesWords(s.free.analyses)} a month`,
-    freePictures: pictures ? `AI concept pictures: ${s.free.pictures} of a room after the work and ${s.free.staging} staged, each month` : null,
-    plan: { price: money(s.plan.priceCents), gives: `${analysesWords(s.plan.analyses)}${planPictures} in each billing month. Cancel any time; the plan runs to the end of the month paid for.` },
+    free: `${firstWords(s.free.first)}, once per account. No card needed.`,
+    freePictures: pictures ? `AI concept pictures without a plan: ${s.free.pictures} of a room after the work and ${s.free.staging} staged, each month` : null,
+    plan: { price: money(s.plan.priceCents), gives: `${analysesWords(s.plan.analyses)}${planPictures} in each billing cycle, no rollover. Cancel any time; the plan runs to the end of the cycle paid for.` },
     report: {
       price: money(s.report.priceCents),
-      gives: `${analysesWords(s.report.analyses)} more, bought once. It is used only after your month's own analyses are spent, and is good for ${REPORT_CREDIT_MONTHS} months.`,
+      gives: `${s.report.analyses === 1 ? "One full analysis" : analysesWords(s.report.analyses)}, bought once, when you need one more. Used only after a plan's own analyses are spent, and good for ${REPORT_CREDIT_MONTHS} months.`,
     },
   };
 }
 
-/** The usage limits with the plan settings laid over the project's: the free month and the day's ceiling. */
+/** The usage limits with the plan settings laid over the project's: the free first analyses and the day's ceiling. */
 export function usageLimitsOf(s: PlanSettings, env: Record<string, string | undefined> = process.env): UsageLimits {
-  return { ...limitsFromEnv(env), monthlyAnalyses: s.free.analyses, dailyAnalysesAll: s.daily.analyses };
+  return { ...limitsFromEnv(env), monthlyAnalyses: 0, first: s.free.first, dailyAnalysesAll: s.daily.analyses };
 }
 
 /** The same for AI pictures. */

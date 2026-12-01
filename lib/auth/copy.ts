@@ -1,7 +1,7 @@
 /**
  * What the sign-in and sign-up pages say, as plain data (components/app/auth-shell.tsx shows it). Every line is true
  * of the deployment it is shown on, the way the landing page's are (lib/site.ts): the deal finder exists only where
- * real sold prices are connected, AI pictures only where they are set up, and the free plan's number is the number
+ * real sold prices are connected, AI pictures only where they are set up, and the free analyses' number is the number
  * that is enforced (the plan settings in force, lib/plans).
  */
 import { LEGAL } from "../legal";
@@ -32,10 +32,14 @@ export function authPoints(d: Deployment): AuthPoint[] {
   ];
 }
 
-/** "Free plan: 5 full analyses a month. No card needed." A month of none (analyses switched off) names no number. */
-export function freePlanLine(monthlyAnalyses: number): string {
-  if (!(monthlyAnalyses > 0)) return "Free to start. No card needed.";
-  return `Free plan: ${monthlyAnalyses} full analys${monthlyAnalyses === 1 ? "is" : "es"} a month. No card needed.`;
+/**
+ * The line under the sign-up heading (2026-12-01, the owner's pricing: the first listing analysis is free, once per
+ * account): "Create your account to analyze one property listing. No credit card required." With none free (an admin
+ * set it to 0) it promises no analysis.
+ */
+export function freePlanLine(first: number): string {
+  if (!(first > 0)) return "Create your account. No credit card required.";
+  return `Create your account to analyze ${first === 1 ? "one property listing" : `${first} property listings`}. No credit card required.`;
 }
 
 /** The three steps after signing up: create your account → bring a house → see the numbers. */
@@ -51,18 +55,22 @@ export function signUpSteps(d: Pick<Deployment, "finder">): [string, string, str
 export const SIGN_IN_WORDS = { title: "Welcome back", subtitle: "Sign in to your workspace and your deals." } as const;
 /**
  * The sign-up form's first step (2026-12-01, for people who come from an ad; the design's own words): what the account
- * is for, one listing analyzed free, with no card. True of the free plan as it is today (a month's analyses) and of the
- * launch pricing being decided (one free analysis): it promises one listing, not a monthly number.
+ * is for, the listings analyzed free, with no card. With the owner's pricing (2026-12-01: the first full analysis free,
+ * once per account) and its default of one: "Analyze your first listing free." / "Create your account to analyze one
+ * property listing. No credit card required." The number is the one enforced (Admin → Plans & limits); with none free
+ * it promises no analysis.
  */
-export const SIGN_UP_WORDS = { title: "Analyze your first listing free.", subtitle: "Create your account to analyze one property listing. No credit card required." } as const;
-export const signUpWords = () => ({ ...SIGN_UP_WORDS });
+export const signUpWords = (first: number) => ({
+  title: first > 1 ? `Analyze your first ${first} listings free.` : first === 1 ? "Analyze your first listing free." : "Create your account",
+  subtitle: freePlanLine(first),
+});
 
 /**
  * Clerk's words for the first step of its sign-in and sign-up forms, replaced by RenoFlip's. Only those four lines:
  * every other step, and what Clerk shows when sign-ups are restricted or on a waitlist, keeps Clerk's own words.
  */
-export function authLocalization() {
-  return { signIn: { start: { ...SIGN_IN_WORDS } }, signUp: { start: signUpWords() } };
+export function authLocalization(first: number) {
+  return { signIn: { start: { ...SIGN_IN_WORDS } }, signUp: { start: signUpWords(first) } };
 }
 
 /**

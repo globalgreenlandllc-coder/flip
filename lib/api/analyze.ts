@@ -21,11 +21,12 @@ import { mergeListings, sourcesOf, subjectFromListing } from "@/lib/listing/subj
 import { UnsafeUrlError, checkUrl } from "@/lib/net/safe-fetch";
 import { admit, type Admission, type RunOutcome, type UsageLimits, type UsageStore, type UsageSummary } from "@/lib/usage/limits";
 import { MAX_PHOTOS, isPhotoReadError, type PhotoContext, type PhotoInput, type PhotoReading } from "@/lib/vision/analyze-photos";
-import type { PhotoSource } from "@/lib/pictures/listing-photo";
+import { markListingLinks, type PhotoSource } from "@/lib/pictures/listing-photo";
 import type { PhotoAssessment } from "@/lib/vision/schema";
 import { withSignatures } from "@/lib/pictures/listing-photo-sign";
 import { sealResult } from "./result-seal";
 import type { Report as EngineReport } from "@/lib/engine/types";
+import type { DealPayload } from "@/lib/deals";
 import { InputError, mergeDeal, readAsOf, readDeal, readFactOverrides, readListing, readPhotos, readText, type DealOverrides, type PhotoIn } from "./inputs";
 
 /**
@@ -84,6 +85,12 @@ export interface AnalyzeDeps {
   sealKey?: () => Promise<string>;
   /** The renovation price list in force (lib/pricing/store.ts). Absent: the researched values that ship in code. */
   prices?: () => Promise<PriceList>;
+  /**
+   * Keep the report of a run that used the person's free analysis as one of their deals, the way the Save button does
+   * (lib/api/save-deal.ts storeDeal), before the answer goes out (2026-12-01): the deal, the free analysis marked used and
+   * the run (`runId`) marked "ok", in one transaction. Absent: nothing is kept by itself.
+   */
+  keepFree?: (userId: string, payload: DealPayload, runId: string) => Promise<{ ok: true; id: string } | { ok: false; error: string }>;
 }
 
 interface AnalyzeInput {
@@ -95,6 +102,8 @@ interface AnalyzeInput {
   asOf?: string;
   /** A deal finder home's repair choice: what its work is taken to be when no photos can be had for it. */
   repair?: FinderRepair;
+  /** The photo links the caller's listing reading filled in (`listingPhotos`): the listing's own, though sent as links. */
+  listingPhotos: string[];
 }
 
 export const json = (data: unknown, status = 200, headers?: Record<string, string>) => Response.json(data, { status, headers });
@@ -126,7 +135,19 @@ function readInput(body: Record<string, unknown>, now: Date): AnalyzeInput {
     deal: readDeal(body.deal),
     asOf: readAsOf(body.asOf),
     repair: readRepair(body.repair),
+    listingPhotos: readListingPhotos(body.listingPhotos),
   };
+}
+
+/**
+ * The photo links a listing reading filled into the caller's form (components/analyzer.tsx sends form.filled.photos):
+ * those are the listing's own photos, though they come as links, and are said so (lib/pictures/listing-photo.ts
+ * markListingLinks), in the answer and in a report kept by itself alike.
+ */
+function readListingPhotos(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > 64 || !value.every((v) => typeof v === "string" && v.length <= 2_000)) throw new InputError("`listingPhotos` must be the list of photo links the listing reading filled in.");
+  return value as string[];
 }
 
 /** The deal finder's repair choice, when one is sent: one of its three levels, nothing else. */
@@ -226,7 +247,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
   }
 
   /** The analysis itself. `outcome` is filled in as it goes so the run is recorded truthfully however it ends. */
-  async function analyze(input: AnalyzeInput, outcome: RunOutcome, usage: UsageSummary, userId: string): Promise<Response> {
+  async function analyze(input: AnalyzeInput, outcome: RunOutcome, usage: UsageSummary, userId: string, runId: string): Promise<Response> {
     // What the person's browser read of the listing, if it read it. The server reads the link
     // itself only for what is still missing: when there is no such reading, or it came without
     // photos and none were sent beside it.
@@ -352,14 +373,14 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // single homes only, so there is nothing to work out for it. It ends here, free, before the photos are read.
     if (data.noSales && data.fallback?.code === "not-a-house") {
       console.warn("[analyze] 422 not a single home", { host: listing?.host });
-      return json({ error: `${data.fallback.message} The photos were not read, and this run does not count against your month.`, listing, provider: data.provider }, 422);
+      return json({ error: `${data.fallback.message} The photos were not read, and this run uses no analysis.`, listing, provider: data.provider }, 422);
     }
 
     // No sold prices and nobody gave the living area: the renovation cannot be priced either (flooring, paint and
     // windows go by the square foot). It ends here, free, and says what would help.
     if (data.noSales && !data.sizeKnown) {
       console.warn("[analyze] 422 no sold prices and no living area", { host: listing?.host, code: data.fallback?.code });
-      const error = `${data.fallback?.message ?? "No sold prices could be found for this house."} The listing does not give the living area either, so the renovation could not be priced. Paste the listing page (on the listing press ⌘A then ⌘C, and paste here) so its size comes through, and run it again. The photos were not read, and this run does not count against your month.`;
+      const error = `${data.fallback?.message ?? "No sold prices could be found for this house."} The listing does not give the living area either, so the renovation could not be priced. Paste the listing page (on the listing press ⌘A then ⌘C, and paste here) so its size comes through, and run it again. The photos were not read, and this run uses no analysis.`;
       return json({ error, listing, provider: data.provider }, 422);
     }
 
@@ -394,7 +415,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       const fallback: Fallback = { code: "no-comparable", message: `No sold home that can be compared with this one was found in the public records as read on ${readOn}: ${found}.` };
       data = { ...data, provider: NO_SALES_PROVIDER, noSales: true, sizeKnown: facts.sqft > 0, fallback, sales: [], tiers: [] };
       if (!data.sizeKnown) {
-        return json({ error: `${fallback.message} The listing does not give the living area either, so the renovation could not be priced. The photos were not read, and this run does not count against your month.`, listing, provider: data.provider }, 422);
+        return json({ error: `${fallback.message} The listing does not give the living area either, so the renovation could not be priced. The photos were not read, and this run uses no analysis.`, listing, provider: data.provider }, 422);
       }
     }
 
@@ -502,8 +523,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       };
       outcome.status = "ok";
       const warning = [data.fallback?.message, NO_SALES_NOTE.analysis].filter(Boolean).join(" ");
-      const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
-      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage, ...noPhotosSaid, resultId: randomUUID() });
+      const photoSources = markListingLinks(await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId), input.listingPhotos) ?? [];
+      const resultId = randomUUID();
+      // The free analysis' report, kept as the Save button keeps one with no sold prices (components/report/own-result.tsx).
+      const kept = await keptFree(usage, userId, runId, outcome, { plan, assessment, listing, subjectSources, photoSources, resultId, provider: "none", noSales: { why: data.fallback ? { code: data.fallback.code, message: data.fallback.message } : null, base } }, listing);
+      if (kept instanceof Response) return kept;
+      return json({ provider: data.provider, demo: false, untested: false, noSales: true, fallback: data.fallback, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, base, usage, ...noPhotosSaid, resultId, ...kept });
     }
 
     const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
@@ -563,13 +588,41 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     outcome.status = "ok";
     // A demo (no data provider on this deployment) says it is one; a real result says what it is not yet.
     const warning = demo ? DEMO_WARNING.analysis : UNTESTED_WARNING.analysis;
-    const photoSources = await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId);
+    const photoSources = markListingLinks(await signedSources(sent.map((c) => c.source ?? { from: "link" as const, url: "" }), userId), input.listingPhotos) ?? [];
     // resultId: this result's own id, which its AI pictures keep (lib/pictures/result-id.ts).
     // A result on real sold prices is sealed for this person (lib/api/result-seal.ts): a GO is stored only where the
     // seal checks out when it is saved. Without the key the result goes unsealed, and is stored no higher than CHECK
     // THE COMPS: the analysis is not failed for it.
     const seal = demo ? undefined : await sealed(report, userId);
-    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), ...noPhotosSaid, resultId: randomUUID() });
+    const resultId = randomUUID();
+    // The free analysis' report, kept as the Save button keeps it (components/analyzer.tsx): the seal goes with it, so a
+    // GO is kept only where it checks out, as on any save.
+    const kept = await keptFree(usage, userId, runId, outcome, { report, plan, assessment, listing, provider: data.provider, subjectSources, data: data.source, photoSources, ...(seal ? { seal } : {}), resultId }, listing);
+    if (kept instanceof Response) return kept;
+    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), ...noPhotosSaid, resultId, ...kept });
+  }
+
+  /**
+   * A run that used the person's free analysis keeps its report as one of their deals by itself (2026-12-01, the owner's
+   * "Your report is saved"), with the payload the Save button sends, before the answer goes out: the free analysis is
+   * never spent on a report a reload or a closed tab could lose. Kept: the answer names the deal (`saved`), and the page
+   * says so instead of offering Save. Not kept: the run ends without a result, so the free analysis is given back (the
+   * store's finish), and the person is told.
+   */
+  async function keptFree(usage: UsageSummary | undefined, userId: string, runId: string, outcome: RunOutcome, payload: DealPayload, listing: ListingInfo | null): Promise<{ saved?: { dealId: string } } | Response> {
+    if (!usage?.usedFirst || !deps.keepFree) return {};
+    let kept: { ok: true; id: string } | { ok: false; error: string };
+    try {
+      // As the browser would send it back: the answer's own JSON. The deal and the free analysis marked used (with the
+      // run "ok") are written together: a deal is never kept while the free analysis could still come back.
+      kept = await deps.keepFree(userId, JSON.parse(JSON.stringify(payload)) as DealPayload, runId);
+    } catch (err) {
+      console.error("[analyze] the free report could not be kept", err);
+      kept = { ok: false, error: "" };
+    }
+    if (kept.ok) return { saved: { dealId: kept.id } };
+    outcome.status = "failed";
+    return json({ error: `Your report could not be kept in My deals just now.${kept.error ? ` ${kept.error}` : ""} This run did not use your free analysis: run it again.`, listing }, 500);
   }
 
   return async function POST(req: Request): Promise<Response> {
@@ -607,13 +660,19 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
 
     const outcome: RunOutcome = { status: "free" };
     try {
-      return await analyze(input, outcome, gate.usage, userId);
+      return await analyze(input, outcome, gate.usage, userId, gate.runId);
     } catch (err) {
       console.error("[analyze] failed", err);
       return json({ error: "The analysis failed on our side. Try again in a minute." }, 500);
     } finally {
       outcome.ms = deps.now().getTime() - startedAt.getTime();
-      await deps.usage.finish(gate.runId, outcome).catch((err) => console.error("[analyze] could not record the run", err));
+      // How the run ended and its free analysis (kept, or given back) are written together (the store's one transaction);
+      // asked once more after a moment when the database did not answer.
+      await deps.usage.finish(gate.runId, outcome).catch(async (err) => {
+        console.error("[analyze] could not record the run; asking once more", err);
+        await new Promise((r) => setTimeout(r, 500));
+        await deps.usage.finish(gate.runId, outcome).catch((again) => console.error("[analyze] could not record the run", again));
+      });
     }
   };
 }

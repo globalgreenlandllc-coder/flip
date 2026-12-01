@@ -24,7 +24,8 @@ type Way = "house" | "area";
 /** One to five five-digit zip codes, with spaces, commas or semicolons between them (the finder's own rule). */
 const ZIPS_PATTERN = "\\s*\\d{5}(?:[\\s,;]+\\d{5}){0,4}[\\s,;]*";
 
-export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: boolean }) {
+/** `free`: a new account's first full analysis is free (the plan settings in force, lib/plans): the button may say so. */
+export function StartBox({ signedIn, finder, free = true }: { signedIn: boolean; finder: boolean; free?: boolean }) {
   const [way, setWay] = useState<Way>("house");
   const id = useId();
   // A note whose time is up is removed when this page opens (lib/finder/hand-off.ts sweepNotes): the Privacy Policy says so.
@@ -82,7 +83,7 @@ export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: bool
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
             <input id="hero-link" name="link" type="url" required inputMode="url" placeholder="A Zillow, Redfin or Realtor.com link" className="min-w-0 rounded-[9px] border border-[#d5dae1] bg-white px-3.5 py-3 text-[15px] text-[#141820] outline-none placeholder:text-[#626a77] focus:border-[#141820]" />
             <button type="submit" className="btn-accent" data-hero-start>
-              {signedIn ? "Analyze this listing" : "Analyze one listing free"}
+              {signedIn || !free ? "Analyze this listing" : "Analyze one listing free"}
             </button>
           </div>
           <p className="mt-2.5 px-1 text-xs leading-relaxed text-[#626a77]" data-hero-link-note>

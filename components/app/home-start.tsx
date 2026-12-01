@@ -8,6 +8,7 @@ import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { MAX_ZIPS } from "@/lib/finder/start";
 import { typedZips } from "@/lib/finder/zips";
 import { linkBoxNote } from "@/lib/usage/progress";
+import type { NextRun } from "@/lib/usage/limits";
 
 /**
  * Home's "Start here": the two ways a house comes into RenoFlip, side by side, each a form that works.
@@ -21,7 +22,7 @@ import { linkBoxNote } from "@/lib/usage/progress";
  * `finder`: real sold prices are connected, so Find deals can search. `left`: the full analyses left this month, when
  * the month could be read. `off`: full analyses are switched off on this site (a month of 0), which is not "used up".
  */
-export function HomeStart({ finder, left, off = false, returning }: { finder: boolean; left: number | null; off?: boolean; returning: boolean }) {
+export function HomeStart({ finder, left, off = false, next = null, returning }: { finder: boolean; left: number | null; off?: boolean; next?: NextRun | null; returning: boolean }) {
   return (
     <section id="start" aria-labelledby="start-title" className="scroll-mt-24" data-home-start>
       <div className="mb-4">
@@ -32,7 +33,7 @@ export function HomeStart({ finder, left, off = false, returning }: { finder: bo
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <FindWay finder={finder} />
-        <CheckWay left={left} off={off} />
+        <CheckWay left={left} off={off} next={next} />
       </div>
     </section>
   );
@@ -124,7 +125,7 @@ function FindWay({ finder }: { finder: boolean }) {
   );
 }
 
-function CheckWay({ left, off }: { left: number | null; off: boolean }) {
+function CheckWay({ left, off, next }: { left: number | null; off: boolean; next: NextRun | null }) {
   const router = useRouter();
   const [link, setLink] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -182,7 +183,7 @@ function CheckWay({ left, off }: { left: number | null; off: boolean }) {
         )}
         <div id="home-link-note" className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs leading-relaxed text-ink-500">
           <span data-home-check-note>
-            {linkBoxNote(left, off)}
+            {linkBoxNote(left, off, next)}
           </span>
           <Link href="/app/analyze" className="inline-flex items-center gap-1 font-semibold text-ink-950 underline-offset-4 hover:underline" data-home-photos>
             Or use photos <Icon name="chevron-right" className="h-3.5 w-3.5" />

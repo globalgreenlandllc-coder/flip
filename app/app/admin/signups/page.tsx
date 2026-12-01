@@ -77,7 +77,7 @@ const VISIT_SELECT = {
   adClick: true,
 } as const;
 
-/** What each of these accounts did: analyses that gave a result, deals, the plan and report credits, the last page seen. */
+/** What each of these accounts did: analyses that gave a result, deals, the plan and single analyses left, the last page seen. */
 async function activityOf(ids: string[], now: Date): Promise<Map<string, Use>> {
   const out = new Map<string, Use>();
   if (!ids.length) return out;
@@ -278,7 +278,7 @@ export default async function SignupsPage({ searchParams }: { searchParams: Prom
         {f && <FunnelBars row={f.total} />}
         <p className="text-xs leading-relaxed text-ink-500">
           Visitors and Reached sign-up count visits that began signed out (one device&apos;s day). The rest count the accounts made on these days. The percent beside a step is its share of the step before; none for Signed up, where the count moves from visits to accounts.
-          {selling ? " Paying: a monthly plan whose current month is paid (not a trial given by hand, not a renewal that failed), or a single report paid and not refunded." : " Paying stays at 0 while nothing can be bought on this site."}
+          {selling ? " Paying: a monthly plan whose current billing cycle is paid (not a trial given by hand, not a renewal that failed), or a single listing analysis paid and not refunded." : " Paying stays at 0 while nothing can be bought on this site."}
         </p>
       </section>
 
@@ -337,8 +337,8 @@ export default async function SignupsPage({ searchParams }: { searchParams: Prom
                     <td className="tabular px-4 py-3 text-right">{use ? n(p.analyses) : "—"}</td>
                     <td className="tabular px-4 py-3 text-right">{use ? n(p.deals) : "—"}</td>
                     <td className="px-4 py-3 text-ink-700" data-signup-plan>
-                      {p.plan === "monthly" ? "Monthly" : "Free"}
-                      {p.credits > 0 && <span className="text-ink-500">{` + ${n(p.credits)} report${p.credits === 1 ? "" : "s"}`}</span>}
+                      {p.plan === "monthly" ? "Monthly" : "No plan"}
+                      {p.credits > 0 && <span className="text-ink-500">{` + ${n(p.credits)} single analys${p.credits === 1 ? "is" : "es"}`}</span>}
                     </td>
                     <td className="px-4 py-3 text-ink-700">{p.lastSeen ? shortDay(p.lastSeen) : "—"}</td>
                   </tr>

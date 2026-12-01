@@ -9,7 +9,8 @@ import { revoked } from "@/lib/billing/rules";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import type { Purchase } from "@/lib/billing/store";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
-import { REPORT_CREDIT_MONTHS, analysesWords, money } from "@/lib/plans/settings";
+import { REPORT_CREDIT_MONTHS, analysesWords, firstWords, money } from "@/lib/plans/settings";
+import { analysesLeft } from "@/lib/usage/limits";
 import { planSettings } from "@/lib/plans/store";
 import { CREDIT_REFUND_DAYS, LEGAL } from "@/lib/legal";
 import { ContactLine } from "@/components/legal/legal-page";
@@ -53,8 +54,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const settings = await planSettings();
   const mode = billingMode();
   const [plan, usage, buy, purchases, customer, pictureUse] = await Promise.all([
-    myPlan(userId, now),
-    read("the month", () => myUsage(userId, now)),
+    myPlan(userId),
+    read("the month", () => myUsage(userId)),
     buyingFor(userId, settings),
     mode ? read("the purchases", () => prismaBillingStore.purchasesOf(userId, mode)) : Promise.resolve<Purchase[] | null>([]),
     mode ? read("the customer", () => prismaBillingStore.customerOf(userId, mode)) : Promise.resolve(null),
@@ -64,7 +65,10 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const credits = usage?.credits ?? 0;
   const open = (purchases ?? []).filter((p) => p.status === "paid" && p.used < p.credits && p.expiresAt > now);
   const sale = !buy.allowed ? "soon" : buy.test ? "test" : "open";
-  const month = sub ? "this billing month" : "this month";
+  const month = sub ? "this billing cycle" : "this month";
+  // Someone with no plan (2026-12-01): the free first analyses, once per account, instead of a month.
+  const first = usage?.first ?? null;
+  const firstLeft = first ? Math.max(0, first.allowance - first.used) : 0;
   // Find deals exists where real sold prices are connected (its houses may have no photos: see below).
   const finder = rentcastFromEnv() !== null;
 
@@ -86,17 +90,20 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         <div className="min-w-0">
           <p className="kicker text-ink-500">Your plan</p>
           <h2 className="mt-3 text-2xl font-bold tracking-tight text-ink-950" data-plan-name>
-            {sub ? "Monthly plan" : plan.admin ? "Admin" : "Free plan"}
+            {sub ? "Monthly plan" : plan.admin ? "Admin" : "No plan"}
           </h2>
           {sub ? (
             <p className="mt-2 text-sm leading-relaxed text-ink-700" data-plan-terms>
-              {sub.priceCents !== null ? `${money(sub.priceCents)} a month. ` : ""}
+              {/* The plan's own number (an admin's allowance, which can be larger, is said below). */}
+              {sub.priceCents !== null ? `${money(sub.priceCents)} a month, ${analysesWords(settings.plan.analyses)} each billing cycle, no rollover. ` : ""}
               {sub.cancelAtPeriodEnd ? `Cancelled: it runs until ${day(sub.periodEnd)} and is not billed again.` : `Renews on ${day(sub.periodEnd)}.`}
             </p>
           ) : plan.admin ? (
             <p className="mt-2 text-sm leading-relaxed text-ink-700">You run this site: {analysesWords(plan.usage.monthlyAnalyses)} a month, counted from the 1st. No card on file.</p>
           ) : (
-            <p className="mt-2 text-sm leading-relaxed text-ink-700">No card on file. {analysesWords(settings.free.analyses)} a month, counted from the 1st.</p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-700" data-plan-first>
+              No card on file. {firstWords(settings.free.first)}, once per account{settings.free.first > 0 ? (firstLeft > 0 ? ": yours is waiting." : ": yours is used, and its report is yours to reopen.") : "."}
+            </p>
           )}
           {sub?.status === "past_due" && (
             <p className="mt-3 rounded-lg border border-thin-line bg-thin-soft px-3 py-2 text-xs text-thin" data-plan-past-due>
@@ -105,7 +112,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           )}
           {sub && plan.usage.renewing && (
             <p className="mt-3 rounded-lg border border-ink-200 bg-[#f6f7f3] px-3 py-2 text-xs text-ink-700" data-plan-renewing>
-              Stripe is taking the payment for your new billing month. Its analyses and pictures open as soon as it is paid; until then you have what was left of the month before.
+              Stripe is taking the payment for your new billing cycle. Its analyses and pictures open as soon as it is paid; until then you have what was left of the cycle before.
             </p>
           )}
           {!sub && plan.blocked && (
@@ -126,7 +133,18 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-5">
-          {usage ? <Meter name="analyses" label={`Full analyses ${month}`} used={usage.used} limit={usage.limit} /> : <p className="text-sm text-ink-500">Your month could not be read just now. Reload the page in a minute.</p>}
+          {!usage ? (
+            <p className="text-sm text-ink-500">Your analyses could not be read just now. Reload the page in a minute.</p>
+          ) : first ? (
+            <div data-billing-first={firstLeft > 0 ? "available" : "used"}>
+              <p className="text-sm font-semibold text-ink-900">
+                Your free analysis: <span data-first-state>{firstLeft > 0 ? (first.allowance > 1 ? `${firstLeft} of ${first.allowance} available` : "available") : "used"}</span>
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">Once per account. It counts only when a run gives a result: a run that fails gives it back.</p>
+            </div>
+          ) : (
+            <Meter name="analyses" label={`Full analyses ${month}`} used={usage.used} limit={usage.limit} />
+          )}
           {pictureUse && !pictureUse.unread && (
             <>
               <Meter name="pictures" label={`Renovation pictures ${month}`} used={pictureUse.picture.used} limit={pictureUse.picture.limit} />
@@ -135,17 +153,18 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           )}
           {usage && (
             <p className="text-xs text-ink-500" data-billing-resets>
-              The counts start again on {day(usage.resetsOn)}. Quick numbers, deal searches and your saved deals do not count.
+              {first ? (pictureUse && !pictureUse.unread ? `The picture counts start again on ${day(usage.resetsOn)}. ` : "") : `${sub ? "Your plan's" : "Your"} counts start again on ${day(usage.resetsOn)}. `}
+              Quick numbers, deal searches, reopening a saved report and changing it in Deal Studio never count.
             </p>
           )}
           <div className="rounded-lg bg-[#f6f7f3] px-4 py-3" data-billing-credits>
             <p className="text-sm font-semibold text-ink-900">
-              Report credits: <span className="tabular" data-credits-left>{credits}</span>
+              Single analyses bought: <span className="tabular" data-credits-left>{credits}</span> left
             </p>
             <p className="mt-1 text-xs leading-relaxed text-ink-500">
               {open.length
-                ? `Used only after your ${sub ? "billing month's" : "month's"} own analyses are spent, oldest first. The next to run out is good until ${day(open[0].expiresAt)}.`
-                : `A report bought here gives ${settings.report.analyses === 1 ? "a credit: one more full analysis" : `${settings.report.analyses} credits: ${analysesWords(settings.report.analyses)} more`}, used only after your month's own are spent, good for ${REPORT_CREDIT_MONTHS} months.`}
+                ? `Used one per full analysis${sub ? " after your billing cycle's own are spent" : ""}${first ? " after your free one" : ""}, oldest first. The next to run out is good until ${day(open[0].expiresAt)}.`
+                : `A single listing analysis bought here gives ${settings.report.analyses === 1 ? "one full analysis" : analysesWords(settings.report.analyses)}, used ${sub ? "after your billing cycle's own are spent" : "when you run one"}, good for ${REPORT_CREDIT_MONTHS} months.`}
             </p>
           </div>
         </div>
@@ -153,8 +172,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
 
       <section className="flex min-w-0 flex-col gap-4" data-billing-buy={sale}>
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <h2 className="text-lg font-bold tracking-tight text-ink-900">{sale !== "soon" ? "Get more" : sub ? "Buying more" : "The plans to come"}</h2>
-          {sale === "soon" && <p className="text-sm text-ink-500">{sub ? "Nothing more can be bought right now. Your plan runs as it is." : "Not on sale yet: nothing here can be bought, and no card is asked for."}</p>}
+          <h2 className="text-lg font-bold tracking-tight text-ink-900" data-choose-how>{usage && analysesLeft(usage) === 0 ? "Choose how to continue" : sale !== "soon" ? "Get more" : sub ? "Buying more" : "What comes after your free analysis"}</h2>
+          {sale === "soon" && <p className="text-sm text-ink-500">{sub ? "Nothing more can be bought right now. Your plan runs as it is." : "Buying is not open yet: nothing here can be bought, and no card is asked for."}</p>}
           {sale === "open" && !buy.public && (
             <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900" data-admin-only-banner>
               Selling is off: only admins see these buttons. A LIVE key is connected, so what you pay here is real money.
@@ -171,7 +190,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           pictures={picturesSetUp()}
           sale={sale}
           hasPlan={Boolean(sub)}
-          report={<BuyButton kind="report" label={`Buy a report for ${money(settings.report.priceCents)}`} />}
+          report={<BuyButton kind="report" label={`Buy a single analysis for ${money(settings.report.priceCents)}`} />}
           plan={
             sub ? (
               <p className="text-sm text-ink-700">You are on it{revoked(sub) ? "" : `, until ${day(sub.periodEnd)}`}.</p>
@@ -187,7 +206,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         />
         {sale !== "soon" && (
           <p className="max-w-3xl text-xs leading-relaxed text-ink-500" data-billing-honest>
-            What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when a run gives a result{finder ? " (a house from Find deals with no photos, worked from your repair choice, included)" : ""} or when its photos are read; a run that ends before either gives it back. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
+            What you buy is more of the same analysis your free one gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A single analysis or one of the plan&apos;s is used only when a run gives a result{finder ? " (a house from Find deals with no photos, worked from your repair choice, included)" : ""}; a run that fails or ends without one gives it back, so trying again is never a second charge. Reopening a saved report and changing it in Deal Studio never use one. The plan&apos;s analyses do not roll over. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
           </p>
         )}
         {/* What a purchase agrees to (lib/legal.ts): the pages exist, so a buyer can read them before paying. */}
@@ -200,7 +219,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           <Link href={LEGAL.refunds} className="font-semibold text-ink-700 underline underline-offset-2">
             Refund Policy
           </Link>
-          : cancel the monthly plan any time and it runs to the end of the paid month; an unused single report is refunded if you ask within {CREDIT_REFUND_DAYS} days; billing mistakes are always refunded. The{" "}
+          : cancel the monthly plan any time and it runs to the end of the paid billing cycle; an unused single listing analysis is refunded if you ask within {CREDIT_REFUND_DAYS} days; billing mistakes are always refunded. The{" "}
           <Link href={LEGAL.privacy} className="font-semibold text-ink-700 underline underline-offset-2">
             Privacy Policy
           </Link>{" "}
@@ -212,7 +231,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
 
       {(purchases ?? []).length > 0 && (
         <section className="card p-5 sm:p-7" data-billing-purchases>
-          <h2 className="text-[15px] font-bold tracking-tight text-ink-900">Reports you bought</h2>
+          <h2 className="text-[15px] font-bold tracking-tight text-ink-900">Single analyses you bought</h2>
           <ul className="mt-3 divide-y divide-ink-100 text-sm">
             {(purchases ?? []).map((p) => (
               <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5" data-purchase={p.status}>
@@ -220,7 +239,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                   {day(p.createdAt)} · {money(p.amountCents)}
                 </span>
                 <span className="text-ink-500">
-                  {p.status === "refunded" ? "Refunded: its unused credit was taken back" : p.status === "disputed" ? "Disputed: its unused credit was taken back" : p.expiresAt <= now && p.used < p.credits ? `Ran out on ${day(p.expiresAt)}` : `${p.used} of ${p.credits} used · good until ${day(p.expiresAt)}`}
+                  {p.status === "refunded" ? "Refunded: its unused analysis was taken back" : p.status === "disputed" ? "Disputed: its unused analysis was taken back" : p.expiresAt <= now && p.used < p.credits ? `Ran out on ${day(p.expiresAt)}` : `${p.used} of ${p.credits} used · good until ${day(p.expiresAt)}`}
                 </span>
               </li>
             ))}

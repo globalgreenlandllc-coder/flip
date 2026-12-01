@@ -15,12 +15,14 @@ import { CREDIT_REFUND_DAYS } from "@/lib/legal";
  * for good and pauses buying until an admin clears it by hand (checkout.ts). A second plan bought by mistake is
  * cancelled and its first payment refunded by itself. A single report gives 1 to 20 report credits (settings.ts), so a
  * partly used one is not refunded: the code has no part refund that takes back some of its credits. Checked line by
- * line against the code by an independent fact-check (2026-11-30).
+ * line against the code by an independent fact-check (2026-11-30). Reworded for the pricing of 2026-12-01: the first
+ * full analysis free once per account, a single listing analysis (still "report" in the code), the plan per billing
+ * cycle; a run that fails gives its analysis back (lib/usage/limits.ts countsToward, lib/billing/usage.ts).
  */
 
 export const metadata: Metadata = {
   title: "Refund Policy",
-  description: "How cancelling and refunds work for RenoFlip's monthly plan and single reports.",
+  description: "How cancelling and refunds work for RenoFlip's monthly plan and single listing analyses.",
   alternates: { canonical: "/refunds" },
 };
 
@@ -33,23 +35,24 @@ const sections: LegalSection[] = [
         items={[
           <>
             You can cancel at any time in <Link href="/app/billing" className="font-semibold text-[#b9411d] underline underline-offset-2">Plan &amp; billing</Link>. The plan keeps working until the end of
-            the month you paid for, and then it does not renew.
+            the billing cycle you paid for, and then it does not renew.
           </>,
-          "A month that has started is not refunded, whether or not you used its analyses. To avoid the next charge, cancel before the plan renews.",
-          "Analyses you did not use in a month do not carry over, and are not refunded.",
+          "A billing cycle that has started is not refunded, whether or not you used its analyses. To avoid the next charge, cancel before the plan renews.",
+          "Analyses you did not use in a billing cycle do not carry over, and are not refunded.",
         ]}
       />
     ),
   },
   {
     id: "reports",
-    title: "Single reports",
+    title: "Single listing analyses",
     body: (
       <Points
         items={[
-          `A single report none of whose report credits has been used is refunded in full if you ask within ${CREDIT_REFUND_DAYS} days of buying it.`,
-          "A single report whose credits have been used, in part or in full, is not refunded.",
-          `Unused report credits expire ${REPORT_CREDIT_MONTHS} months after you bought them, and are not refunded after they expire.`,
+          `A single listing analysis you bought and have not used is refunded in full if you ask within ${CREDIT_REFUND_DAYS} days of buying it.`,
+          "One that has been used, in part or in full, is not refunded.",
+          `An unused single listing analysis expires ${REPORT_CREDIT_MONTHS} months after you bought it, and is not refunded after it expires.`,
+          "Your first full analysis is free: there is nothing to refund for it.",
         ]}
       />
     ),
@@ -84,10 +87,10 @@ const sections: LegalSection[] = [
     body: (
       <Points
         items={[
-          "A refund of a single report in full takes back its unused report credits, so they can no longer be used.",
-          "A full refund of the plan's current month ends that month at once and stops the plan.",
-          "A refund of an earlier month changes nothing in RenoFlip.",
-          "If you dispute a charge with your bank instead of asking us, what that payment bought is taken back for good (for the plan's current month, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: it is quicker.",
+          "A refund of a single listing analysis in full takes back what of it is unused, so it can no longer be used.",
+          "A full refund of the plan's current billing cycle ends that cycle at once and stops the plan.",
+          "A refund of an earlier billing cycle changes nothing in RenoFlip.",
+          "If you dispute a charge with your bank instead of asking us, what that payment bought is taken back for good (for the plan's current billing cycle, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: it is quicker.",
         ]}
       />
     ),
@@ -97,7 +100,7 @@ const sections: LegalSection[] = [
     title: "Your rights under the law",
     body: (
       <p>
-        Nothing in this policy takes away a right to a refund that the law gives you. The <PolicyLink page="terms" /> say more about plans, report credits and payments.
+        Nothing in this policy takes away a right to a refund that the law gives you. The <PolicyLink page="terms" /> say more about plans, single listing analyses and payments.
       </p>
     ),
   },
@@ -111,8 +114,8 @@ export default async function RefundsPage() {
       page="refunds"
       intro={
         <p>
-          RenoFlip&apos;s free plan needs no card. This page is about what you pay for: the monthly plan and single reports. In short: cancel any time, a started month is not refunded, an unused single
-          report is refunded within {CREDIT_REFUND_DAYS} days, and mistakes are always put right.
+          Your first full analysis on RenoFlip is free and needs no card. This page is about what you pay for: the monthly plan and single listing analyses. In short: cancel any time, a started
+          billing cycle is not refunded, an unused single listing analysis is refunded within {CREDIT_REFUND_DAYS} days, and mistakes are always put right.
         </p>
       }
       sections={sections}

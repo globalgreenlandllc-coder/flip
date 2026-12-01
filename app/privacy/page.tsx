@@ -113,8 +113,8 @@ const sections: LegalSection[] = [
           RenoFlip useful. It is kept with your account and deleted with your account&apos;s data when you ask us.
         </p>
         <p>
-          <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single reports you bought,
-          the report credits you have used, and refunds or disputes.
+          <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single listing analyses you
+          bought and used, whether you have used your free first analysis, and refunds or disputes.
         </p>
         <p>
           <strong>Messages.</strong> What you write to us, and our answers.
@@ -129,7 +129,7 @@ const sections: LegalSection[] = [
       <Points
         items={[
           "to run RenoFlip for you: to analyze houses, draw pictures, keep your deals and settings, and show them back to you;",
-          "to count allowances and report credits, take payments and handle refunds;",
+          "to count your free first analysis, your plan's allowances and the single analyses you bought, take payments and handle refunds;",
           "to answer you and support you;",
           "to keep RenoFlip working, secure and fair: to find and fix errors, see how the service is used, stop abuse, and check that its numbers make sense;",
           "to do what the law requires.",
@@ -238,7 +238,7 @@ const sections: LegalSection[] = [
           "Public-record answers from our data provider: from one day to 30 days, shared by everyone and kept with no account on them.",
           `Visits: ${VISIT_KEEP_DAYS} days (about ${months(VISIT_KEEP_DAYS)} months), then deleted.`,
           "Where you first came from: with your account, until you delete your account's data.",
-          `Records of use and of payments: as long as we need them to count allowances and report credits (a report credit lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
+          `Records of use and of payments: as long as we need them to count your free first analysis, allowances and single analyses (a single analysis bought lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
           "Backups made by our providers can keep a copy for a short time after something is deleted.",
         ]}
       />

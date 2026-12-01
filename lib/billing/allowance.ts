@@ -1,9 +1,10 @@
 /**
- * What one person may run, from the plan they are on (2026-11-30):
+ * What one person may run, from the plan they are on (2026-11-30; the free first analysis 2026-12-01):
  *
- *   free plan      the free numbers, counted over the calendar month (UTC). After a plan of theirs ended in this
- *                  calendar month, from the moment it ended: runs made on the plan do not use up the free month.
- *   monthly plan   the plan's numbers, counted over the subscriber's own billing month (the period Stripe bills),
+ *   no plan        full analyses: the free first one(s), once per account for life, then single analyses bought.
+ *                  AI pictures: the small monthly numbers, counted over the calendar month (UTC); after a plan of
+ *                  theirs ended in this calendar month, from the moment it ended.
+ *   monthly plan   the plan's numbers, counted over the subscriber's own billing cycle (the period Stripe bills),
  *                  for as long as the subscription gives access (rules.ts subscriptionActive).
  *   not yet paid   at a renewal Stripe moves the plan to the new month while it is still "active" and takes the
  *                  payment about an hour later: the new month opens only once that payment is recorded (rules.ts
@@ -80,14 +81,18 @@ export function planEndedAt(subs: Sub[], now: Date): Date | null {
   return latest === null ? null : new Date(latest);
 }
 
-/** What this person could buy, where anything is on sale to them: a report always, the plan unless they have it. */
-export function offersFor(settings: PlanSettings, subscribed: boolean, buying: { allowed: boolean; test: boolean }): Offers | undefined {
-  if (!buying.allowed) return undefined;
+/**
+ * "Choose how to continue": a single listing analysis always, the plan unless they have it (or one is still open at
+ * Stripe), with the prices in force. `open` says whether this person can buy now; when not, the prices are still said,
+ * with buying not open yet.
+ */
+export function offersFor(settings: PlanSettings, subscribed: boolean, buying: { allowed: boolean; test: boolean }): Offers {
   return {
     href: "/app/billing",
     report: { price: money(settings.report.priceCents), analyses: settings.report.analyses },
     plan: subscribed ? null : { price: money(settings.plan.priceCents), analyses: settings.plan.analyses },
-    test: buying.test,
+    open: buying.allowed,
+    test: buying.allowed && buying.test,
   };
 }
 
@@ -101,13 +106,15 @@ export function personPlan(o: { settings: PlanSettings; subs: Sub[]; admin: bool
     const period = { start, end };
     const state = sub.status === "past_due" ? { pastDue: true as const } : unpaid ? { renewing: true as const } : {};
     usage = { ...usage, monthlyAnalyses: o.settings.plan.analyses, period, plan: "plan", ...state };
+    // A subscriber's allowance is the plan's: no free first analysis beside it.
+    delete usage.first;
     pictures = { ...pictures, monthlyPictures: o.settings.plan.pictures, monthlyStaging: o.settings.plan.staging, period };
   } else {
-    // A plan that ended this calendar month: the free month counts from when it ended (the review of 2026-11-30).
+    // A plan that ended this calendar month: the month's pictures without a plan count from when it ended (the review
+    // of 2026-11-30). Full analyses have no month without a plan: the free first ones are for life.
     const ended = planEndedAt(o.subs, o.now);
     if (ended) {
       const period = { start: ended, end: nextMonthStart(o.now) };
-      usage = { ...usage, period };
       pictures = { ...pictures, period };
     }
   }
@@ -116,9 +123,7 @@ export function personPlan(o: { settings: PlanSettings; subs: Sub[]; admin: bool
   const blocked = blocker && blocker.why !== "active" ? { sub: blocker.sub, why: blocker.why } : null;
   // The plan is offered only to someone who could start one (no plan of theirs still open at Stripe).
   const offers = offersFor(o.settings, sub !== null || blocked !== null, o.buying);
-  if (offers) {
-    usage = { ...usage, offers };
-    if (offers.plan) pictures = { ...pictures, offer: ` The monthly plan (${offers.plan.price}) gives ${o.settings.plan.pictures} renovation pictures and ${o.settings.plan.staging} staged ones a month: see Plan & billing${offers.test ? " (test mode: no real money)" : ""}.` };
-  }
+  usage = { ...usage, offers };
+  if (offers.open && offers.plan) pictures = { ...pictures, offer: ` The monthly plan (${offers.plan.price}) gives ${o.settings.plan.pictures} renovation pictures and ${o.settings.plan.staging} staged ones each billing cycle: see Plan & billing${offers.test ? " (test mode: no real money)" : ""}.` };
   return { plan: sub ? "plan" : "free", admin: o.admin, sub, blocked, usage, pictures };
 }
