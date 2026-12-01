@@ -1,8 +1,14 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Icon, type IconName } from "@/components/ui/icon";
+import { PIPELINE, STAGE_INFO, type Stage } from "@/lib/deal-stages";
+import { STAGE_ICON } from "@/components/deals/stage-look";
+
+/** The saved deals counted by stage (lib/deal-stages.ts stageCountsFrom): `all` is the pipeline's. */
+export type StageCounts = Record<Stage, number> & { all: number };
 
 interface Item {
   href: string;
@@ -30,8 +36,8 @@ export const WORKSPACE: Item[] = [
   // How the person pays for a flip and what it costs them to buy, hold and sell (lib/numbers).
   { href: "/app/numbers", label: "My numbers", icon: "tool" },
 ];
-/** The deals kept. Their stages (offer planned, offer made, renovating, completed) come with their own change. */
-export const DEALS: Item[] = [{ href: "/app/deals", label: "All deals", icon: "bookmark", count: true }];
+/** The deals kept (the design's My deals, 2026-12-01): all of them, then each stage of the pipeline with its count. */
+export const DEALS: Item[] = [{ href: "/app/deals", label: "All deals", icon: "bookmark", count: true }, ...PIPELINE.map((s) => ({ href: `/app/deals?stage=${s}`, label: STAGE_INFO[s].label, icon: STAGE_ICON[s], count: true }))];
 export const ACCOUNT: Item[] = [
   { href: "/app/billing", label: "Plan & billing", icon: "layers" },
   { href: "/app/extension", label: "Browser button", icon: "puzzle" },
@@ -43,8 +49,22 @@ export const ACCOUNT: Item[] = [
  */
 export const ADMIN: Item[] = [{ href: "/app/admin/traffic", label: "Admin", icon: "chart", also: ["/app/admin"] }];
 
-const isActive = (item: Item, pathname: string) =>
-  item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.also ?? []).some((a) => pathname.startsWith(a));
+const isActive = (item: Item, pathname: string, stage?: string | null) => {
+  // My deals' links (2026-12-01): All deals is lit on the list with no stage asked for (null) and on a deal; a stage's
+  // link on its tab. Undefined: the address not read yet (the sidebar drawn ahead of it), so none of them is lit on the
+  // list rather than the wrong one.
+  if (item.href === "/app/deals") return (pathname === "/app/deals" && stage === null) || /^\/app\/deals\/[^/]+$/.test(pathname);
+  if (item.href.startsWith("/app/deals?stage=")) return pathname === "/app/deals" && typeof stage === "string" && item.href.endsWith(`=${stage}`);
+  return item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.also ?? []).some((a) => pathname.startsWith(a));
+};
+
+/** A deals link's count: All deals the pipeline's, a stage its own. */
+function countFor(item: Item, counts: StageCounts | undefined): number | undefined {
+  if (!item.count || !counts) return undefined;
+  if (item.href === "/app/deals") return counts.all;
+  const stage = item.href.split("=")[1] as Stage;
+  return counts[stage];
+}
 
 /** What the top bar calls the page you are on. */
 export function pageName(pathname: string): string {
@@ -59,14 +79,16 @@ export function pageName(pathname: string): string {
   if (pathname === "/app/admin/plans") return "Admin · Plans & limits";
   if (pathname === "/app/admin/sources") return "Admin · Listing sources";
   if (pathname.startsWith("/app/billing")) return "Plan & billing";
-  const item = [...WORKSPACE, ...DEALS, ...ACCOUNT, ...ADMIN].find((i) => isActive(i, pathname));
+  // As a page with no stage asked for: the deals pages are named above.
+  const item = [...WORKSPACE, ...DEALS, ...ACCOUNT, ...ADMIN].find((i) => isActive(i, pathname, null));
   return item?.label ?? "Workspace";
 }
 
 type Variant = "rail" | "list";
 
 function Count({ n, variant }: { n?: number; variant: Variant }) {
-  if (typeof n !== "number" || n <= 0) return null;
+  // A stage with nothing in it says 0, as the design's does; a count that could not be read says nothing.
+  if (typeof n !== "number" || n < 0) return null;
   // On the narrow rail (medium screens) the count sits on the icon's corner; with names, at the row's end.
   const at = variant === "rail" ? "absolute right-1 top-1 xl:static xl:ml-auto" : "ml-auto";
   return (
@@ -80,12 +102,12 @@ function Count({ n, variant }: { n?: number; variant: Variant }) {
  * One section's links. `rail`: the sidebar of a wide screen, a row with its icon and name (on a medium screen the
  * name folds away and the rail is the icons, each named on hover and to a screen reader). `list`: the phone menu.
  */
-function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: Item[]; pathname: string; dealCount?: number; onNavigate?: () => void; variant: Variant }) {
+function NavList({ items, pathname, counts, stage, onNavigate, variant }: { items: Item[]; pathname: string; counts?: StageCounts; stage?: string | null; onNavigate?: () => void; variant: Variant }) {
   const rail = variant === "rail";
   return (
     <ul className="flex flex-col gap-1">
       {items.map((item) => {
-        const active = isActive(item, pathname);
+        const active = isActive(item, pathname, stage);
         return (
           <li key={item.href}>
             <Link
@@ -102,7 +124,7 @@ function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: I
             >
               <Icon name={item.icon} className={`h-[19px] w-[19px] shrink-0 ${active ? "text-[#f7a17d]" : "text-shell-muted group-hover:text-white"}`} />
               <span className={rail ? "sr-only xl:not-sr-only xl:flex-1" : "flex-1"}>{item.label}</span>
-              {item.count && <Count n={dealCount} variant={variant} />}
+              {item.count && <Count n={countFor(item, counts)} variant={variant} />}
             </Link>
           </li>
         );
@@ -112,7 +134,13 @@ function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: I
 }
 
 /** The workspace's links: the workspace, the deals kept, the account, and for an admin the admin pages. */
-export function AppNav({ dealCount, admin = false, onNavigate, variant = "list" }: { dealCount?: number; admin?: boolean; onNavigate?: () => void; variant?: Variant }) {
+/** My deals' links, lit by the stage the list is showing (the address's ?stage=). */
+function DealsNav(props: { pathname: string; counts?: StageCounts; onNavigate?: () => void; variant: Variant }) {
+  const stage = useSearchParams().get("stage");
+  return <NavList items={DEALS} stage={stage} {...props} />;
+}
+
+export function AppNav({ counts, admin = false, onNavigate, variant = "list" }: { counts?: StageCounts; admin?: boolean; onNavigate?: () => void; variant?: Variant }) {
   const pathname = usePathname();
   const rail = variant === "rail";
   const heading = (text: string, first = false) => (
@@ -126,7 +154,10 @@ export function AppNav({ dealCount, admin = false, onNavigate, variant = "list" 
       <NavList items={WORKSPACE} pathname={pathname} onNavigate={onNavigate} variant={variant} />
       {rule()}
       {heading("My deals")}
-      <NavList items={DEALS} pathname={pathname} dealCount={dealCount} onNavigate={onNavigate} variant={variant} />
+      {/* The stage asked for is read from the address in its own boundary; until it is, the links are drawn with none of them lit on the list. */}
+      <Suspense fallback={<NavList items={DEALS} pathname={pathname} counts={counts} onNavigate={onNavigate} variant={variant} />}>
+        <DealsNav pathname={pathname} counts={counts} onNavigate={onNavigate} variant={variant} />
+      </Suspense>
       {rule()}
       {heading("Account")}
       <NavList items={ACCOUNT} pathname={pathname} onNavigate={onNavigate} variant={variant} />

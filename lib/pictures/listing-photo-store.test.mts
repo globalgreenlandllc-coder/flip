@@ -30,16 +30,21 @@ test("the listing-photo count: every one of many requests at once is counted; ol
     assert.ok(Math.abs((row?.fetchedAt.getTime() ?? 0) - now.getTime()) < 1_000);
     // Another hour is counted apart.
     assert.equal(await store.countListingPhoto(user, new Date(now.getTime() + 3_600_000)), 1);
-    // Three hours on, both are over and cleared; nothing else is touched.
+    // The cards' covers are counted on their own (2026-12-01): they never use up the room views' count.
+    assert.equal(await store.countListingPhoto(user, now, "cover"), 1);
+    assert.equal(await store.countListingPhoto(user, now, "cover"), 2);
+    assert.equal(await store.countListingPhoto(user, now), 51);
+    // Three hours on, all are over and cleared, the covers' too; nothing else is touched.
     const later = new Date(now.getTime() + 4 * 3_600_000);
-    assert.ok((await store.sweepListingPhotoCounts(later)) >= 2);
+    assert.ok((await store.sweepListingPhotoCounts(later)) >= 3);
     assert.equal(await db.dataCache.count({ where: { key: { startsWith: prefix } } }), 0);
+    assert.equal(await db.dataCache.count({ where: { key: { startsWith: `pictures:cover-photos:${user}:` } } }), 0);
     // The key: the same from the database as held, 64 hex characters.
     const held = await store.listingPhotoKey();
     assert.match(held, /^[0-9a-f]{64}$/);
     assert.equal(await store.listingPhotoKey({ fresh: true }), held);
   } finally {
-    await db.dataCache.deleteMany({ where: { key: { startsWith: prefix } } });
+    await db.dataCache.deleteMany({ where: { OR: [{ key: { startsWith: prefix } }, { key: { startsWith: `pictures:cover-photos:${user}:` } }] } });
     await db.$disconnect();
   }
 });

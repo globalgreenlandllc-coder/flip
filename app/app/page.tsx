@@ -20,6 +20,9 @@ import { NumbersNudge } from "@/components/numbers/nudge";
 import { numbersOf } from "@/lib/numbers/store";
 import { MiniDeal } from "@/components/app/mini-deal";
 import { dealGroups, type DealGroups } from "@/lib/usage/deal-groups";
+import { stageCountsOf } from "@/lib/deal-stages-store";
+import { PIPELINE, STAGE_INFO, stageOf, type Stage } from "@/lib/deal-stages";
+import { STAGE_ICON } from "@/components/deals/stage-look";
 import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 
@@ -52,11 +55,11 @@ async function savedDeals(userId: string | null): Promise<{ list: DealSummary[];
         where: { userId },
         orderBy: { createdAt: "desc" },
         take: 200,
-        select: { id: true, title: true, source: true, askingPrice: true, verdict: true, arv: true, maxOffer: true, profit: true, provider: true, createdAt: true },
+        select: { id: true, title: true, source: true, askingPrice: true, verdict: true, arv: true, maxOffer: true, profit: true, provider: true, createdAt: true, stage: true },
       }),
       db.deal.count({ where: { userId } }),
     ]);
-    return { list, total };
+    return { list: list.map((d) => ({ ...d, stage: stageOf(d.stage) })), total };
   } catch (err) {
     console.error("[home] could not read deals", err);
     return null;
@@ -89,11 +92,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const adminMonth = await isAdminId(userId);
   // Whether the person has saved numbers of their own (My numbers): the offer to set them shows only when not.
   const numbersSaved = userId ? (await numbersOf(userId)).saved : true;
-  const [deals, usage, pictureLeft, user] = await Promise.all([
+  const [deals, usage, pictureLeft, user, stages] = await Promise.all([
     savedDeals(userId),
     monthSoFar(userId),
     userId && pictures ? pictureMonth(userId) : Promise.resolve<PictureAllowance | null>(null),
     currentUser(),
+    stageCountsOf(userId),
   ]);
   // Each deal with its verdict as it reads today: a deal saved on real sold prices before 2026-11-30 holds CHECK FIRST
   // in its column where today's rule gives it GO or CHECK THE COMPS (only those rows are read again, by id).
@@ -126,8 +130,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   // The Admin strip shows to whoever the Admin link shows to; the pages themselves check again.
   const admin = isAdmin(user, adminEmails());
   const pct = month.bar ? Math.min(100, Math.round((month.bar.used / month.bar.limit) * 100)) : 0;
-  // The "My deals" strip: the saved deals by where each stands today, only when there are some.
-  const groups = deals && deals.total > 0 ? dealGroups(list, deals.total) : null;
+  // The "My deals" strip: the saved deals by where each stands today, only when there are some. The pipeline's only, as
+  // its stage tiles and View all count them: the deals passed on are their own link beside it.
+  const groups = deals && deals.total > 0 ? dealGroups(list.filter((d) => d.stage !== "passed")) : null;
   // What a DEMO mark means, once, in a line over the deals it concerns. The marks themselves stay on each figure.
   const demoLine = (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-ink-500" data-home-demo-line>
@@ -173,7 +178,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         </p>
       )}
 
-      {groups && <DealStrip groups={groups} latestOnly={(deals?.total ?? 0) > list.length} />}
+      {groups && <DealStrip groups={groups} stages={stages} latestOnly={(deals?.total ?? 0) > list.length} />}
 
       {latest && (
         <section aria-labelledby="continue-title" className="space-y-4" data-home-continue>
@@ -277,43 +282,63 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 }
 
 /**
- * "My deals" (the design concept's strip, 2026-12-01): the person's saved deals counted by where each stands today,
- * coloured by the deal line's rule. Only what exists: their stages come with their own change.
+ * "My deals" (the design concept's strip, 2026-12-01): where the person's deals are, stage by stage, as the design has
+ * it (Saved deals → Offer planned → Offer made → Renovating → Completed: lib/deal-stages.ts), each opening My deals at
+ * that stage; under it, the same deals by where each stands today, coloured by the deal line's rule. Real counts only:
+ * a count that could not be read is not shown as 0.
  */
-function DealStrip({ groups, latestOnly }: { groups: DealGroups; latestOnly: boolean }) {
-  const tiles: { key: string; label: string; n: number; tone: string; dot: string }[] = [
-    { key: "saved", label: "Saved deals", n: groups.saved, tone: "text-ink-950", dot: "bg-ink-300" },
-    { key: "on-target", label: "On target", n: groups.onTarget, tone: "text-good", dot: "bg-good" },
-    { key: "short", label: "Short of target", n: groups.short, tone: "text-thin", dot: "bg-thin" },
-    { key: "to-check", label: "To check", n: groups.toCheck, tone: "text-thin", dot: "bg-thin" },
-    { key: "no-profit", label: "No profit at asking", n: groups.noProfit, tone: "text-bad", dot: "bg-bad" },
+function DealStrip({ groups, stages, latestOnly }: { groups: DealGroups; stages: (Record<Stage, number> & { all: number }) | null; latestOnly: boolean }) {
+  const standing: { key: string; label: string; n: number; dot: string }[] = [
+    { key: "on-target", label: "on target", n: groups.onTarget, dot: "bg-good" },
+    { key: "short", label: "short of target", n: groups.short, dot: "bg-thin" },
+    { key: "to-check", label: "to check", n: groups.toCheck, dot: "bg-thin" },
+    { key: "no-profit", label: "no profit at asking", n: groups.noProfit, dot: "bg-bad" },
   ];
   return (
     <section aria-labelledby="strip-title" className="rounded-[16px] border border-desk-line bg-white p-5 sm:p-6" data-home-strip>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="strip-title" className="text-xl font-bold tracking-tight text-ink-900">My deals</h2>
-          <p className="mt-1 text-sm text-ink-500">
-            Your saved deals by where each stands today{latestOnly ? " (your latest 200)" : ""}.
-          </p>
+          <p className="mt-1 text-sm text-ink-500">Save an analysis, then track the deal from offer to completion.</p>
         </div>
-        <Link href="/app/deals" className="inline-flex items-center gap-1 text-sm font-bold text-ink-950 underline-offset-4 hover:underline">
-          View all <Icon name="chevron-right" className="h-4 w-4" />
+        <Link href="/app/deals" className="inline-flex items-center gap-2 rounded-[8px] border border-desk-line px-3 py-1.5 text-sm font-bold text-ink-950 hover:border-ink-300" data-home-all-deals>
+          View all
+          {stages && <span className="min-w-[20px] rounded-[5px] bg-[#eef0ea] px-1.5 text-center text-[11px] font-bold leading-5 text-ink-700">{stages.all}</span>}
+          <Icon name="chevron-right" className="h-4 w-4" />
         </Link>
       </div>
-      <ul className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-        {tiles.map((t) => (
-          <li key={t.key} className="rounded-[12px] border border-desk-line bg-desk px-4 py-3.5" data-home-strip-tile={t.key}>
-            <p className="flex items-center gap-2 text-[12.5px] font-semibold text-ink-700">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${t.dot}`} aria-hidden />
-              {t.label}
-            </p>
-            <p className={`mt-1.5 text-[26px] font-bold leading-none tracking-[-0.04em] tabular-nums ${t.n > 0 ? t.tone : "text-ink-400"}`} data-home-strip-n>
-              {t.n}
-            </p>
-          </li>
+      {stages && (
+        <ol className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5" data-home-stages>
+          {PIPELINE.map((s, i) => (
+            <li key={s}>
+              <Link href={`/app/deals?stage=${s}`} className="group block h-full rounded-[12px] border border-desk-line bg-desk px-4 py-3.5 transition-colors hover:border-ink-300" data-home-stage-tile={s}>
+                <p className="flex items-center gap-2 text-[12.5px] font-semibold text-ink-700">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-desk-line bg-white text-[10.5px] font-bold text-ink-700">{i + 1}</span>
+                  <span className="min-w-0 leading-tight">{STAGE_INFO[s].label}</span>
+                  <Icon name={STAGE_ICON[s]} className="ml-auto hidden h-3.5 w-3.5 shrink-0 text-ink-400 group-hover:text-ink-700 sm:block" />
+                </p>
+                <p className={`mt-1.5 text-[26px] font-bold leading-none tracking-[-0.04em] tabular-nums ${stages[s] > 0 ? "text-ink-950" : "text-ink-400"}`} data-home-stage-n>
+                  {stages[s]}
+                </p>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-500" data-home-standing>
+        <span className="font-semibold text-ink-700">Where they stand today{latestOnly ? " (your latest 200)" : ""}:</span>
+        {standing.map((t) => (
+          <span key={t.key} className="inline-flex items-center gap-1.5" data-home-strip-tile={t.key}>
+            <span className={`h-2 w-2 shrink-0 rounded-full ${t.dot}`} aria-hidden />
+            <span data-home-strip-n className="tabular-nums font-semibold text-ink-900">{t.n}</span> {t.label}
+          </span>
         ))}
-      </ul>
+        {stages && stages.passed > 0 && (
+          <Link href="/app/deals?stage=passed" className="underline-offset-4 hover:underline" data-home-passed>
+            {stages.passed} passed on
+          </Link>
+        )}
+      </p>
     </section>
   );
 }

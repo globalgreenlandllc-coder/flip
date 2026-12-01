@@ -95,6 +95,8 @@ export interface ResultViewProps {
   priceWhat?: string;
   /** Delete and the like: whatever else the page offers, top right. */
   actions?: React.ReactNode;
+  /** A saved deal's own notes, right under its title (the deal's stage and what was noted at it: components/deals/stage-note.tsx). */
+  beneath?: React.ReactNode;
   /**
    * How the result is saved (Deal Studio, 2026-11-28): a new result is saved as a deal, with the person's scenario when
    * they changed anything; a saved deal saves its scenario.
@@ -721,6 +723,7 @@ export function ResultView(p: ResultViewProps) {
           {p.actions}
         </div>
       </div>
+      {p.beneath}
 
       {/* The parts of the result, in view while the page scrolls (2026-11-30): the comps and the rest are one press away. */}
       <SectionBar current={section} onGo={goSection} />

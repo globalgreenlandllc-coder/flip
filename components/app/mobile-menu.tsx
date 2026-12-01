@@ -5,10 +5,10 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Mark } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
-import { AppNav, pageName } from "./nav";
+import { AppNav, pageName, type StageCounts } from "./nav";
 
 /** On a phone: the mark, the page you are on, and a menu that opens the rail's links over the page, on the rail's dark. */
-export function MobileMenu({ dealCount, admin = false }: { dealCount?: number; admin?: boolean }) {
+export function MobileMenu({ counts, admin = false }: { counts?: StageCounts; admin?: boolean }) {
   const pathname = usePathname();
   // Open on the page it was opened on: a new page closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
@@ -44,7 +44,7 @@ export function MobileMenu({ dealCount, admin = false }: { dealCount?: number; a
       {open && (
         // The sidebar's green, over the page under the top bar (the bar itself is not blurred: see app/app/layout.tsx).
         <div id="mobile-nav" className="on-night rf-menu-in fixed inset-x-0 top-16 bottom-0 z-40 overflow-y-auto bg-shell-950 px-4 py-5" data-mobile-nav>
-          <AppNav dealCount={dealCount} admin={admin} onNavigate={() => setOpen(false)} />
+          <AppNav counts={counts} admin={admin} onNavigate={() => setOpen(false)} />
         </div>
       )}
     </div>

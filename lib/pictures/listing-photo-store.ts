@@ -4,6 +4,7 @@
  *
  *   pictures:listing-photo-key            the random key the signatures are made with (lib/pictures/listing-photo-sign.ts)
  *   pictures:listing-photos:<user>:<hour> how many listing photos the person had fetched that hour (the cap)
+ *   pictures:cover-photos:<user>:<hour>   the same for the cards' photos in My deals (their own cap, 2026-12-01)
  *   pictures:asks:<user>:<minute>          how many times the person looked up or added pictures that minute
  *                                          (GET and PUT /api/v1/pictures; the cap is lib/api/pictures.ts')
  *
@@ -13,10 +14,12 @@
  */
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
+import type { PhotoKind } from "./listing-photo";
 
 const PROVIDER = "pictures";
 const KEY_NAME = "pictures:listing-photo-key";
 const COUNT_PREFIX = "pictures:listing-photos:";
+const COVER_PREFIX = "pictures:cover-photos:";
 const NEVER = new Date("2100-01-01T00:00:00.000Z");
 const HOUR_MS = 3_600_000;
 const KEY_FOR_MS = 10 * 60_000;
@@ -46,9 +49,9 @@ export async function listingPhotoKey(opts: { fresh?: boolean; now?: Date } = {}
  * made at 1 or its count raised by 1 and read back together, so requests arriving at once are each counted, every
  * one. A failure throws (the caller turns the photo away). The times are written as UTC, as the app's own writes are.
  */
-export async function countListingPhoto(userId: string, now = new Date()): Promise<number> {
+export async function countListingPhoto(userId: string, now = new Date(), kind: PhotoKind = "room"): Promise<number> {
   const hour = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS);
-  return countUp(`${COUNT_PREFIX}${userId}:${hour.toISOString().slice(0, 13)}`, new Date(hour.getTime() + 2 * HOUR_MS), now);
+  return countUp(`${kind === "cover" ? COVER_PREFIX : COUNT_PREFIX}${userId}:${hour.toISOString().slice(0, 13)}`, new Date(hour.getTime() + 2 * HOUR_MS), now);
 }
 
 const ASK_PREFIX = "pictures:asks:";
@@ -78,8 +81,8 @@ async function countUp(key: string, expires: Date, now: Date): Promise<number> {
   return count;
 }
 
-/** Deletes the hourly counts whose time is over (each is kept two hours). How many went. */
+/** Deletes the hourly counts (rooms' and covers') whose time is over (each is kept two hours). How many went. */
 export async function sweepListingPhotoCounts(now = new Date()): Promise<number> {
-  const gone = await db.dataCache.deleteMany({ where: { key: { startsWith: COUNT_PREFIX }, expiresAt: { lt: now } } });
+  const gone = await db.dataCache.deleteMany({ where: { OR: [{ key: { startsWith: COUNT_PREFIX } }, { key: { startsWith: COVER_PREFIX } }], expiresAt: { lt: now } } });
   return gone.count;
 }

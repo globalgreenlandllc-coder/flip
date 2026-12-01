@@ -7,17 +7,23 @@
  * Pure: the key is passed in. Server only (node:crypto).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { cleanPhotoSources, MAX_PHOTO_URL, SIG_PATTERN, type PhotoSource } from "./listing-photo";
+import { cleanPhotoSources, MAX_PHOTO_URL, SIG_PATTERN, type PhotoKind, type PhotoSource } from "./listing-photo";
 
-export function signPhotoUrl(key: string, userId: string, url: string): string {
-  // The account and the address are joined with a character neither can hold, so no pair can be read as another.
-  return createHmac("sha256", key).update(`${userId}\u0000${url}`).digest("base64url").slice(0, 32);
+/**
+ * `kind`: a room view's signature (as it always was) or a card's cover's (2026-12-01), signed over a different text so
+ * neither can stand in for the other.
+ */
+export function signPhotoUrl(key: string, userId: string, url: string, kind: PhotoKind = "room"): string {
+  // The account and the address are joined with a character neither can hold, so no pair can be read as another. A
+  // cover's text starts with a word and a character no account id holds, so it is never a room's.
+  const text = kind === "cover" ? `cover\u0001${userId}\u0000${url}` : `${userId}\u0000${url}`;
+  return createHmac("sha256", key).update(text).digest("base64url").slice(0, 32);
 }
 
-/** Whether `sig` is this person's signature for this address. */
-export function photoUrlSigned(key: string, userId: string, url: string, sig: string): boolean {
+/** Whether `sig` is this person's signature for this address, of this kind. */
+export function photoUrlSigned(key: string, userId: string, url: string, sig: string, kind: PhotoKind = "room"): boolean {
   if (!userId || !url || url.length > MAX_PHOTO_URL || !SIG_PATTERN.test(sig)) return false;
-  const want = Buffer.from(signPhotoUrl(key, userId, url));
+  const want = Buffer.from(signPhotoUrl(key, userId, url, kind));
   const got = Buffer.from(sig);
   return want.length === got.length && timingSafeEqual(want, got);
 }

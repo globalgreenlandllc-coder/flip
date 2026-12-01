@@ -6,26 +6,17 @@ import { Icon } from "@/components/ui/icon";
 import { AppNav, Crumb, TopAnalyze } from "@/components/app/nav";
 import { MobileMenu } from "@/components/app/mobile-menu";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
-import { db } from "@/lib/db";
+import { stageCountsOf } from "@/lib/deal-stages-store";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
 import { myUsage } from "@/lib/billing/me";
 import { allowanceWords } from "@/lib/usage/limits";
 
-/** How many deals this person has saved, for the rail. A database that cannot say leaves the number off. */
-async function savedDeals(userId: string | null): Promise<number | undefined> {
-  if (!userId) return undefined;
-  try {
-    return await db.deal.count({ where: { userId } });
-  } catch (err) {
-    console.error("[app] could not count deals", err);
-    return undefined;
-  }
-}
 
 export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const [user, { userId }] = await Promise.all([currentUser(), auth()]);
-  const dealCount = await savedDeals(userId);
+  // The saved deals by stage, for the rail's My deals (a database that cannot say leaves the numbers off).
+  const counts = (await stageCountsOf(userId)) ?? undefined;
   const name = user?.firstName ?? user?.username ?? user?.primaryEmailAddress?.emailAddress ?? "Your workspace";
   // The Admin link shows only to an admin; the page itself checks again (app/app/admin/page.tsx).
   const admin = isAdmin(user, adminEmails());
@@ -48,7 +39,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
               <Wordmark size="sm" tone="light" />
             </span>
           </Link>
-          <AppNav dealCount={dealCount} admin={admin} variant="rail" />
+          <AppNav counts={counts} admin={admin} variant="rail" />
           <div className="mt-auto flex items-center justify-center gap-3 border-t border-shell-line px-1 pt-5 xl:justify-start xl:px-2" title={name}>
             <UserButton />
             <span className="hidden min-w-0 truncate text-[13px] font-semibold text-shell-text xl:block">{name}</span>
@@ -61,7 +52,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             fixed panel, and the panel would open with no height (the review of 2026-11-27). */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-desk-line bg-white px-4 sm:px-6 lg:h-[72px] lg:px-10 print:hidden">
           <div className="min-w-0 lg:hidden">
-            <MobileMenu dealCount={dealCount} admin={admin} />
+            <MobileMenu counts={counts} admin={admin} />
           </div>
           <div className="hidden min-w-0 items-center gap-5 lg:flex">
             <Crumb />
