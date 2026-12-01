@@ -10,7 +10,7 @@ import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { adminIdSet, lastKnownAdminIdSet } from "@/lib/admin/who";
 import { dayKeys, onDays, perDay, pins, placeName, top, visitorCount, visitorsPerDay, withoutOwner, type Count, type VisitRow } from "@/lib/admin/stats";
 import { mapTiles } from "@/lib/map-tiles";
-import { visitsPerDay } from "@/lib/visits/visit";
+import { isSignInHost, visitsPerDay } from "@/lib/visits/visit";
 import { DayBars } from "@/components/admin/day-bars";
 import { VisitMap } from "@/components/admin/visit-map";
 import { AdminSwitch } from "@/components/admin/admin-switch";
@@ -254,7 +254,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
       <div className="grid min-w-0 gap-4 md:grid-cols-2">
         <CountList title="Pages seen" rows={seen && top(seen, (v) => v.path, 10, false)} unit={["view", "views"]} empty="No pages seen yet." />
-        <CountList title="Where they came from" rows={seen && top(seen.filter((v) => v.referrer), (v) => v.referrer ?? "", 10)} unit={["visitor", "visitors"]} empty="No other site has sent a visitor yet." />
+        <CountList title="Where they came from" rows={seen && top(seen.filter((v) => v.referrer && !isSignInHost(v.referrer)), (v) => v.referrer ?? "", 10)} unit={["visitor", "visitors"]} empty="No other site has sent a visitor yet." />
       </div>
 
       <section className="flex min-w-0 flex-col gap-3" aria-labelledby="admin-people">

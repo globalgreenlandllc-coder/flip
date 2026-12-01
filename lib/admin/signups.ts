@@ -15,7 +15,13 @@
  * Pure: app/app/admin/signups/page.tsx reads the rows and draws what this returns.
  */
 import { journeySource, type TrafficRow } from "./traffic";
-import { sourceWords, type SignupSourceFact } from "../visits/signup-source";
+import { keptTag, sourceWords, type SignupSourceFact } from "../visits/signup-source";
+
+/** One account's source: kept with the account, or (an account made before keeping began) worked out now as a guess. */
+export interface SourceFor {
+  fact: SignupSourceFact;
+  kept: boolean;
+}
 
 export interface Person {
   id: string;
@@ -34,30 +40,36 @@ export interface Use {
   plan: "monthly" | "free";
   /** Report credits left. */
   credits: number;
-  /** A monthly plan now, or a single report bought (not refunded). */
+  /** Paid real money: a monthly plan whose current month is paid (not a trial given by hand, not a failed renewal), or a single report paid and not refunded. */
   paying: boolean;
   /** The newest page counted while signed in. */
   lastSeenAt: Date | null;
 }
 
 export interface SignupRow extends Person, Use {
-  source: (SignupSourceFact & { userId: string }) | null;
-  /** "Facebook · “Decks Nov” · ad"; null: not known (yet). */
+  source: SignupSourceFact | null;
+  /** "Facebook · “Decks Nov” · ad", or "Probably from …" for a guess; null: not known (yet). */
   cameFrom: string | null;
-  /** "not-yet": no fact kept yet (the account is new); "unknown": its visit was not counted. */
-  sourceState: "known" | "not-yet" | "unknown";
+  /**
+   * "known": kept with the account. "probable": an account made before keeping began, worked out now. "not-yet": none
+   * yet (the account is new). "unknown": its visit was not counted.
+   */
+  sourceState: "known" | "probable" | "not-yet" | "unknown";
   lastSeen: Date | null;
 }
 
 const NO_USE: Use = { analyses: 0, firstAnalysisAt: null, deals: 0, plan: "free", credits: 0, paying: false, lastSeenAt: null };
 
-export function signupRows(people: Person[], sources: Map<string, SignupSourceFact & { userId: string }>, use: Map<string, Use>): SignupRow[] {
+export function signupRows(people: Person[], sources: Map<string, SourceFor>, use: Map<string, Use>): SignupRow[] {
   return people.map((p) => {
-    const source = sources.get(p.id) ?? null;
+    const found = sources.get(p.id) ?? null;
+    const source = found?.fact ?? null;
     const u = use.get(p.id) ?? NO_USE;
-    const cameFrom = sourceWords(source);
+    const words = sourceWords(source);
+    const cameFrom = words && found && !found.kept ? `Probably from ${words}` : words;
     const lastSeen = [u.lastSeenAt, p.lastSignInAt].filter((d): d is Date => d instanceof Date).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
-    return { ...p, ...u, source, cameFrom, sourceState: cameFrom ? "known" : source ? "unknown" : "not-yet", lastSeen };
+    const sourceState = words ? (found?.kept ? "known" : "probable") : source ? "unknown" : "not-yet";
+    return { ...p, ...u, source, cameFrom, sourceState, lastSeen };
   });
 }
 
@@ -164,7 +176,8 @@ export function funnel(visits: TrafficRow[], people: SignupRow[]): { total: Funn
     if (list[0].signedIn) continue;
     const src = journeySource(list);
     const reached = list.some((r) => isSignUpPage(r.path));
-    for (const row of rowsOf(src.platform, src.label, src.campaign)) {
+    // A campaign tag that could be a person's (an address, a phone number) is not shown: lib/visits/signup-source.ts keptTag.
+    for (const row of rowsOf(src.platform, src.label, keptTag(src.campaign))) {
       row.visitors += 1;
       if (reached) row.reachedSignUp += 1;
       if (src.ad) row.ad = true;

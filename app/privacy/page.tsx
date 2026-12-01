@@ -35,7 +35,9 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
  *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time;
  *   - Stripe: the card stays at Stripe; RenoFlip keeps the Stripe customer id, plans and purchases (lib/billing,
  *     prisma/schema.prisma Billing*);
- *   - browser storage: two notes (lib/finder/hand-off.ts, components/numbers/nudge.tsx); no RenoFlip cookie;
+ *   - browser storage: two kinds of note (lib/finder/hand-off.ts: a pressed Full analysis or Home's box for two minutes,
+ *     the landing page's box pressed signed out for up to 30 minutes with the listing link, removed once used or when
+ *     its time is up, at the next of those pages to open; components/numbers/nudge.tsx); no RenoFlip cookie;
  *   - map pictures from OpenStreetMap or CARTO (lib/map-tiles.ts); no third-party advertising or analytics code
  *     (package.json);
  *   - no handler for a deleted Clerk account: deleting the sign-in leaves RenoFlip's records and a plan, so the page
@@ -214,8 +216,12 @@ const sections: LegalSection[] = [
           tracking cookie.
         </p>
         <p>
-          RenoFlip keeps two small notes in your browser&apos;s storage: that you just pressed &ldquo;Full analysis&rdquo; in Find deals (for two minutes, so the analysis can start by itself), and that you
-          chose not to be reminded to set your own numbers.
+          RenoFlip keeps small notes in your browser&apos;s storage: that you just pressed &ldquo;Full analysis&rdquo; in Find deals or a house&apos;s button on your workspace&apos;s home (for two minutes,
+          so the analysis can start by itself), and that you chose not to be reminded to set your own numbers.
+        </p>
+        <p data-privacy-landing-note>
+          When you press the button in the link box on our home page before you are signed in, the listing link you pasted is kept in your browser for up to 30 minutes, so its analysis can start
+          once after you create your account or sign in. It is removed when it is used, or once the 30 minutes are up, the next time you open RenoFlip.
         </p>
       </>
     ),

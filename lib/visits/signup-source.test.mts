@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MADE_WITHIN_MS, UNKNOWN_AFTER_MS, UNKNOWN_SOURCE, factNow, signupPage, sourceFromVisit, sourceWords } from "./signup-source.ts";
+import { MADE_WITHIN_MS, SIGNUP_SOURCE_FROM, SIGNUP_SOURCE_FROM_WORDS, UNKNOWN_AFTER_MS, UNKNOWN_SOURCE, factNow, factsFor, keepsSource, keptTag, signupPage, sourceFromVisit, sourceWords } from "./signup-source.ts";
 import type { TrafficRow } from "../admin/traffic.ts";
 
 const T = new Date("2026-12-01T18:00:00Z");
@@ -77,4 +77,42 @@ test("nothing to read: kept as unknown only once the account is old enough, else
   assert.deepEqual(factNow(null, [], made, new Date(made.getTime() + UNKNOWN_AFTER_MS + 1)), UNKNOWN_SOURCE);
   assert.equal(sourceWords(UNKNOWN_SOURCE), null);
   assert.equal(sourceWords(null), null);
+});
+
+test("a visit kept before sign-in pages were left out: back from Google's sign-in is not from Google", () => {
+  // Visits counted before 2026-12-01 kept accounts.google.com as the site that sent the first signed-in page.
+  const pages = [row(0, "/sign-up"), row(3, "/app", { signedIn: true, userId: "u1", referrer: "accounts.google.com" })];
+  const fact = sourceFromVisit(pages, pages[1]);
+  assert.deepEqual([fact.platform, sourceWords(fact), fact.referrer], ["direct", "Direct", null]);
+  // A real site before it still counts.
+  const fromSite = [row(0, "/", { referrer: "biggerpockets.com" }), row(3, "/app", { signedIn: true, userId: "u1", referrer: "accounts.google.com" })];
+  assert.deepEqual([sourceWords(sourceFromVisit(fromSite, fromSite[1])), sourceFromVisit(fromSite, fromSite[1]).referrer], ["biggerpockets.com", "biggerpockets.com"]);
+});
+
+test("a campaign tag that could be a person's is not kept: an address, an id, a phone number", () => {
+  for (const bad of ["555-123-4567", "(555) 123 4567", "call 5551234567", "me@example.com", "a1b2c3d4e5f6g7h8i9"]) assert.equal(keptTag(bad), null, bad);
+  for (const good of ["Spring Flips", "spring-sale-2026-decks", "Video 12", "fall-2026"]) assert.equal(keptTag(good), good, good);
+  assert.equal(keptTag("x".repeat(150))?.length, 100);
+  assert.equal(keptTag(null), null);
+  const pages = [row(0, "/", { utmSource: "facebook", utmMedium: "paid_social", utmCampaign: "555-123-4567", utmContent: "Video 1" }), row(2, "/app", { signedIn: true, userId: "u1" })];
+  const fact = sourceFromVisit(pages, pages[1]);
+  assert.deepEqual([fact.label, fact.utmCampaign, fact.utmContent, sourceWords(fact)], ["Facebook", null, "Video 1", "Facebook · ad"]);
+  // A source named only by a tag that could be a person's is not named.
+  const odd = [row(0, "/", { utmSource: "555-123-4567" }), row(2, "/app", { signedIn: true, userId: "u1" })];
+  assert.deepEqual([sourceFromVisit(odd, odd[1]).label, sourceFromVisit(odd, odd[1]).utmSource], [null, null]);
+});
+
+test("kept only for accounts made from December 1, 2026 (UTC) on", () => {
+  assert.equal(SIGNUP_SOURCE_FROM.toISOString(), "2026-12-01T00:00:00.000Z");
+  assert.equal(SIGNUP_SOURCE_FROM_WORDS, "December 1, 2026");
+  assert.equal(keepsSource(new Date("2026-11-30T23:59:59Z")), false);
+  assert.equal(keepsSource(new Date("2026-12-01T00:00:00Z")), true);
+});
+
+test("many accounts at once: the same facts as one at a time, from two reads", () => {
+  const a1 = [row(0, "/", { visitor: "fpA", utmSource: "facebook", utmCampaign: "Spring Flips" }), row(2, "/app", { visitor: "fpA", signedIn: true, userId: "u1" })];
+  const b1 = [row(10, "/", { visitor: "fpB", referrer: "google.com" }), row(12, "/app", { visitor: "fpB", signedIn: true, userId: "u2" })];
+  const signedIn = [...a1, ...b1].filter((r) => r.signedIn);
+  const facts = factsFor([{ id: "u1", createdAt: at(1) }, { id: "u2", createdAt: at(11) }, { id: "u3", createdAt: at(20) }], signedIn, [...a1, ...b1], at(30));
+  assert.deepEqual([sourceWords(facts.get("u1")!), sourceWords(facts.get("u2")!), facts.get("u3")], ["Facebook · “Spring Flips”", "Google", null]);
 });

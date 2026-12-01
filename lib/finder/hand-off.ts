@@ -70,14 +70,28 @@ function fresh(kept: string | null, now: number): boolean {
 export function noteFullAnalysis(store: NoteStore | null, address: string, now: number, waitMs: number = NOTE_MS): void {
   if (!store || !address.trim()) return;
   try {
-    for (let i = store.length - 1; i >= 0; i--) {
-      const key = store.key(i);
-      if (key?.startsWith(NOTE_PREFIX) && !fresh(store.getItem(key), now)) store.removeItem(key);
-    }
+    sweepNotes(store, now);
     const wait = Math.max(1, Math.min(Math.round(waitMs), SIGN_UP_NOTE_MS));
     store.setItem(noteKey(address), wait === NOTE_MS ? String(now) : `${now}:${wait}`);
   } catch {
     /* storage refused: the page will wait for the button */
+  }
+}
+
+/**
+ * Every note no longer waiting is removed, and nothing else: when a note is written, when one is taken, and when a page
+ * that writes them opens (the landing page's link box, the analysis page). So a note is gone once used or once its time
+ * is up, as the Privacy Policy says, the next time this browser opens one of those pages.
+ */
+export function sweepNotes(store: NoteStore | null, now: number): void {
+  if (!store) return;
+  try {
+    for (let i = store.length - 1; i >= 0; i--) {
+      const key = store.key(i);
+      if (key?.startsWith(NOTE_PREFIX) && !fresh(store.getItem(key), now)) store.removeItem(key);
+    }
+  } catch {
+    /* storage refused: nothing to sweep */
   }
 }
 
@@ -93,7 +107,10 @@ export function takeFullAnalysis(store: NoteStore | null, address: string | unde
     const kept = store.getItem(key);
     if (kept === null) return false;
     store.removeItem(key);
-    return store.getItem(key) === null && fresh(kept, now);
+    const taken = store.getItem(key) === null && fresh(kept, now);
+    // The other notes whose time is up go too.
+    sweepNotes(store, now);
+    return taken;
   } catch {
     return false;
   }

@@ -5,7 +5,7 @@
  * Pure: lib/admin/traffic-server.ts reads the rows and the accounts, app/app/admin/traffic and app/api/admin/traffic
  * show what this returns.
  */
-import { areaDay } from "../visits/visit";
+import { areaDay, isSignInHost } from "../visits/visit";
 import { dayKeys, placeName } from "./stats";
 import { STAGES, type MapPin, type SourceCard, type Stage, type StageCounts } from "./traffic-shared";
 
@@ -145,8 +145,16 @@ function platformOfApp(browser: string | null): string | null {
  * the other site, then the app whose own browser opened the page, else Direct. An ad: a paid medium tag, or a
  * paid-only click id unless the medium says it was not paid. Facebook's fbclid alone is Facebook, not an ad.
  */
+/**
+ * The other site a page came from, as a source: none for a sign-in service's own pages (Clerk's, Google's account
+ * pages), also on visits kept before those were left out when a visit is counted (lib/visits/visit.ts isSignInHost):
+ * a person back from signing in with Google was not sent by Google.
+ */
+export const referrerOf = (row: Pick<TrafficRow, "referrer">): string | null => (row.referrer && !isSignInHost(row.referrer) ? row.referrer : null);
+
 export function sourceOf(row: Pick<TrafficRow, "utmSource" | "utmMedium" | "utmCampaign" | "referrer" | "clickFrom" | "adClick" | "browser">): Source {
-  const platform = (row.utmSource && platformOfTag(row.utmSource)) || row.clickFrom || (row.referrer && platformOfHost(row.referrer)) || platformOfApp(row.browser) || "direct";
+  const referrer = referrerOf(row);
+  const platform = (row.utmSource && platformOfTag(row.utmSource)) || row.clickFrom || (referrer && platformOfHost(referrer)) || platformOfApp(row.browser) || "direct";
   const medium = row.utmMedium?.toLowerCase() ?? null;
   const ad = medium ? PAID.test(medium) || (row.adClick && !UNPAID.test(medium)) : row.adClick;
   // An unknown tag is shown as it was written; its key is the safe form.
@@ -156,7 +164,7 @@ export function sourceOf(row: Pick<TrafficRow, "utmSource" | "utmMedium" | "utmC
 
 /** A visit's source: its first page that carried tags or a click id, else its first page from another site, else its first page. */
 export function journeySource(rows: TrafficRow[]): Source {
-  const pick = rows.find((r) => r.utmSource || r.utmMedium || r.adClick || r.clickFrom) ?? rows.find((r) => r.referrer) ?? rows[0];
+  const pick = rows.find((r) => r.utmSource || r.utmMedium || r.adClick || r.clickFrom) ?? rows.find((r) => referrerOf(r)) ?? rows[0];
   return sourceOf(pick);
 }
 

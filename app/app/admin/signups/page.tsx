@@ -9,8 +9,9 @@ import { dayKeys, onDays } from "@/lib/admin/stats";
 import { withoutOwnerRows, type TrafficRow } from "@/lib/admin/traffic";
 import { STEPS, STEP_LABEL, dirOf, funnel, signupRows, sortOf, sortRows, stepShare, type FunnelRow, type Person, type Sort, type Use } from "@/lib/admin/signups";
 import { sourcesFor } from "@/lib/visits/signup-source-store";
+import { SIGNUP_SOURCE_FROM_WORDS } from "@/lib/visits/signup-source";
 import { billingMode } from "@/lib/billing/me";
-import { subscriptionActive } from "@/lib/billing/rules";
+import { periodPaid, subscriptionActive } from "@/lib/billing/rules";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { Icon } from "@/components/ui/icon";
 import { shortDay } from "@/components/ui/format";
@@ -85,20 +86,25 @@ async function activityOf(ids: string[], now: Date): Promise<Map<string, Use>> {
     db.usageRun.groupBy({ by: ["userId"], where: { userId: { in: ids }, kind: "analyze", status: "ok" }, _count: { _all: true }, _min: { createdAt: true } }),
     db.deal.groupBy({ by: ["userId"], where: { userId: { in: ids } }, _count: { _all: true } }),
     db.visit.groupBy({ by: ["userId"], where: { userId: { in: ids }, signedIn: true }, _max: { createdAt: true } }),
-    mode ? db.billingSubscription.findMany({ where: { userId: { in: ids }, mode }, select: { userId: true, status: true, periodStart: true, periodEnd: true, revokedAt: true, cancelAtPeriodEnd: true, paymentFailedAt: true, duplicateOf: true } }) : Promise.resolve([]),
+    mode ? db.billingSubscription.findMany({ where: { userId: { in: ids }, mode }, select: { userId: true, status: true, periodStart: true, periodEnd: true, revokedAt: true, cancelAtPeriodEnd: true, paymentFailedAt: true, duplicateOf: true, stripeCreatedAt: true, paidThrough: true } }) : Promise.resolve([]),
     mode ? db.billingPurchase.findMany({ where: { userId: { in: ids }, mode, status: "paid" }, select: { userId: true, credits: true, used: true, expiresAt: true } }) : Promise.resolve([]),
   ]);
   for (const id of ids) {
     const r = runs.find((x) => x.userId === id);
     const mine = buys.filter((b) => b.userId === id);
-    const monthly = subs.some((s) => s.userId === id && subscriptionActive(s, now));
+    const mySubs = subs.filter((s) => s.userId === id);
+    const monthly = mySubs.some((s) => subscriptionActive(s, now));
+    // Real money only: a plan that is "active" (not a trial given by hand, not a renewal that failed) and whose current
+    // month is paid (lib/billing/rules.ts periodPaid), or a single report paid and not refunded ("paid": a full refund
+    // or a dispute changes its status; a part refund does not, and it still paid).
+    const paidPlan = mySubs.some((s) => s.status === "active" && subscriptionActive(s, now) && periodPaid(s));
     out.set(id, {
       analyses: r?._count._all ?? 0,
       firstAnalysisAt: r?._min.createdAt ?? null,
       deals: deals.find((x) => x.userId === id)?._count._all ?? 0,
       plan: monthly ? "monthly" : "free",
       credits: mine.filter((b) => b.expiresAt > now).reduce((n, b) => n + Math.max(0, b.credits - b.used), 0),
-      paying: monthly || mine.length > 0,
+      paying: paidPlan || mine.length > 0,
       lastSeenAt: seen.find((x) => x.userId === id)?._max.createdAt ?? null,
     });
   }
@@ -272,7 +278,7 @@ export default async function SignupsPage({ searchParams }: { searchParams: Prom
         {f && <FunnelBars row={f.total} />}
         <p className="text-xs leading-relaxed text-ink-500">
           Visitors and Reached sign-up count visits that began signed out (one device&apos;s day). The rest count the accounts made on these days. The percent beside a step is its share of the step before; none for Signed up, where the count moves from visits to accounts.
-          {selling ? " Paying: a monthly plan now, or a single report bought." : " Paying stays at 0 while nothing can be bought on this site."}
+          {selling ? " Paying: a monthly plan whose current month is paid (not a trial given by hand, not a renewal that failed), or a single report paid and not refunded." : " Paying stays at 0 while nothing can be bought on this site."}
         </p>
       </section>
 
@@ -322,7 +328,7 @@ export default async function SignupsPage({ searchParams }: { searchParams: Prom
                     </td>
                     <td className="px-4 py-3 text-ink-700">{shortDay(p.createdAt)}</td>
                     <td className="max-w-[240px] px-4 py-3" data-signup-source={p.sourceState}>
-                      {p.cameFrom ? <span className="text-ink-900">{p.cameFrom}</span> : <span className="text-ink-500">{p.sourceState === "unknown" ? "Not known" : "Not seen yet"}</span>}
+                      {p.cameFrom ? <span className={p.sourceState === "probable" ? "text-ink-700" : "text-ink-900"}>{p.cameFrom}</span> : <span className="text-ink-500">{p.sourceState === "unknown" ? "Not known" : "Not seen yet"}</span>}
                       {p.source?.landingPath && p.cameFrom && <div className="truncate text-xs text-ink-500">First page {p.source.landingPath}</div>}
                     </td>
                     <td className="px-4 py-3" data-signup-first>
@@ -342,7 +348,7 @@ export default async function SignupsPage({ searchParams }: { searchParams: Prom
           </div>
         )}
         <p className="text-xs leading-relaxed text-ink-500">
-          Came from: the source of the visit the account was made on (its first page with campaign tags or an ad&apos;s click, else the site that sent it), read once and kept with the account. On a shared network it can be another visitor&apos;s visit. &quot;Not known&quot;: that visit was not counted, or the account is older than the counting. Analyses count full analyses that gave a result.
+          Came from: the source of the visit the account was made on (its first page with campaign tags or an ad&apos;s click, else the site that sent it), read once and kept with the account for accounts made from {SIGNUP_SOURCE_FROM_WORDS} (UTC) on. For an older account it is worked out again each time and said as &quot;Probably from&quot;. On a shared network it can be another visitor&apos;s visit. &quot;Not known&quot;: that visit was not counted. Analyses count full analyses that gave a result.
           {who && who.total > PEOPLE_READ ? ` The newest ${PEOPLE_READ} accounts are read.` : ""}
         </p>
       </section>

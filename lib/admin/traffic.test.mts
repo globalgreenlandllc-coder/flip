@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountOf, activeIn, journeys, mapPins, pageName, pageStage, platformKey, sourceCards, sourceOf, stageCounts, summary, tiles, topSource, withoutOwnerRows, type TrafficRow } from "./traffic.ts";
+import { accountOf, activeIn, journeySource, journeys, mapPins, pageName, pageStage, platformKey, referrerOf, sourceCards, sourceOf, stageCounts, summary, tiles, topSource, withoutOwnerRows, type TrafficRow } from "./traffic.ts";
 import { STAGES, newSignups, railOf, signupStep, spanOf } from "./traffic-shared.ts";
 
 const NOW = new Date("2026-11-28T00:30:00Z"); // 4:30 PM Pacific, Nov 27
@@ -274,4 +274,17 @@ test("a signed-in person's visit is one day's: yesterday's pages never join toda
   assert.equal(accountOf("f".repeat(32)), null);
   // The live window takes today's visit only.
   assert.deepEqual(journeys(activeIn(rows, min(30)), NOW, made).map((j) => j.id), ["u:2026-11-27:user_m"]);
+});
+
+test("a visit kept with a sign-in page as the site it came from (before those were left out) did not come from it", () => {
+  // Kept before 2026-12-01: the page a person landed on back from Google's sign-in had accounts.google.com.
+  const google = row({ referrer: "accounts.google.com", signedIn: true, userId: "u1" });
+  assert.equal(referrerOf(google), null);
+  assert.deepEqual([sourceOf(google).platform, sourceOf(google).label], ["direct", "Direct"]);
+  assert.equal(sourceOf(row({ referrer: "x.accounts.dev" })).platform, "direct");
+  // The visit's source skips it and takes the real site before it, or Direct.
+  assert.equal(journeySource([row({ createdAt: min(5), path: "/sign-up" }), google]).platform, "direct");
+  assert.equal(journeySource([row({ createdAt: min(5), referrer: "biggerpockets.com" }), google]).label, "biggerpockets.com");
+  // Google's search still is Google.
+  assert.equal(sourceOf(row({ referrer: "google.com" })).platform, "google");
 });

@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
-import { NOTE_MS, SIGN_UP_NOTE_MS, browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
+import { NOTE_MS, SIGN_UP_NOTE_MS, browserNotes, noteFullAnalysis, sweepNotes } from "@/lib/finder/hand-off";
 
 /**
  * The hero's two ways in, as real ways in. "Check one house": a listing link, handed to the analysis (/app/analyze?link=)
@@ -27,6 +27,8 @@ const ZIPS_PATTERN = "\\s*\\d{5}(?:[\\s,;]+\\d{5}){0,4}[\\s,;]*";
 export function StartBox({ signedIn, finder }: { signedIn: boolean; finder: boolean }) {
   const [way, setWay] = useState<Way>("house");
   const id = useId();
+  // A note whose time is up is removed when this page opens (lib/finder/hand-off.ts sweepNotes): the Privacy Policy says so.
+  useEffect(() => sweepNotes(browserNotes(), Date.now()), []);
   /** The press is the run: the note that starts it on the analysis page, then the page (a whole load: signing in may come first). */
   function startHouse(e: React.FormEvent<HTMLFormElement>) {
     const link = String(new FormData(e.currentTarget).get("link") ?? "").trim();

@@ -35,8 +35,8 @@ function sample() {
     visit("e", 9, "/app", { signedIn: true, userId: "old" }),
   ];
   const sources = new Map([
-    ["u1", { ...fact("facebook", "Facebook", "Decks Nov", true), userId: "u1" }],
-    ["u2", { ...fact("google", "Google", null, false), userId: "u2" }],
+    ["u1", { fact: fact("facebook", "Facebook", "Decks Nov", true), kept: true }],
+    ["u2", { fact: fact("google", "Google", null, false), kept: true }],
   ]);
   const people = signupRows(
     [person("u1", 2, "Ann"), person("u2", 30, "Bo"), person("u3", 50)],
@@ -94,4 +94,11 @@ test("the sign-ups table: where each came from, what they did, sortable both way
   assert.equal(people[0].lastSeen?.getTime(), at(40).getTime());
   // Anything else asked for is the newest sign-ups first.
   assert.deepEqual([sortOf("drop table"), sortOf(undefined), dirOf("x"), dirOf("asc")], ["signedUp", "signedUp", "desc", "asc"]);
+});
+
+test("an account made before keeping began: its source is worked out now and said as a guess", () => {
+  const [p] = signupRows([person("u9", 0)], new Map([["u9", { fact: fact("bing", "Bing", null, false), kept: false }]]), new Map());
+  assert.deepEqual([p.cameFrom, p.sourceState], ["Probably from Bing", "probable"]);
+  const [q] = signupRows([person("u8", 0)], new Map([["u8", { fact: { ...fact("x", "x", null, false), how: "unknown" as const, label: null }, kept: false }]]), new Map());
+  assert.deepEqual([q.cameFrom, q.sourceState], [null, "unknown"]);
 });

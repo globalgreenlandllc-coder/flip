@@ -1738,21 +1738,30 @@ list it used. Quick numbers keeps the list it priced a renovation from (`Report.
 account came from is kept with it once (model `SignupSource`, `lib/visits/signup-source.ts`): the account's first page
 counted while signed in, within a day of the account being made, names that device's visit of the day, and the visit's
 source is read by the Traffic view's own rule (its first page with campaign tags or an ad's click id, else the site that
-sent it, else Direct). The visit route writes it the first time a signed-in page of the account is counted (one ask of
-the sign-in service for when the account was made); the Sign-ups page writes it for accounts that have none yet. It is
-never changed. An account with no such page is "not seen yet" while it is two days old or less, then kept as "unknown".
+sent it, else Direct). It is kept only for accounts made from `SIGNUP_SOURCE_FROM` (2026-12-01T00:00Z, when the Privacy
+Policy began to say so) on; the owner may move it later, never earlier. The visit route writes it the first time a
+signed-in page of such an account is counted (one ask of the sign-in service for when the account was made); the
+Sign-ups page writes it for such accounts that have none yet, reading their visits in two queries and stopping after 3
+seconds (the rest wait for the next load). It is never changed. An older account's source is worked out on each load
+and shown as "Probably from …", never kept. An account with no such page is "not seen yet" while it is two days old or
+less, then "unknown".
 Kept: the source's name, the campaign tags, which network's click id the link carried and whether it was a paid one
-(never the id), the other site's host, the first page and its time; no internet address, no code of the day. A return
-from Clerk's or Google's sign-in pages is not "another site" (`lib/visits/visit.ts isSignInHost`). The funnel
+(never the id), the other site's host, the first page and its time; no internet address, no code of the day, and no
+campaign tag that could be a person's (an "@", an id, seven digits or more: `keptTag`). A return from Clerk's or Google's
+sign-in pages is not "another site" (`lib/visits/visit.ts isSignInHost`), also on visits kept before that rule
+(`lib/admin/traffic.ts referrerOf`). The funnel
 (`lib/admin/signups.ts`): visitors and reached sign-up count visits that began signed out (a device's day); signed up,
-first analysis (a full analysis that gave a result), saved a deal and paying (a monthly plan now, or a single report
-bought) count the accounts made on the days. The owner's accounts and devices are left out. The Traffic view's sign-ups
+first analysis (a full analysis that gave a result), saved a deal and paying (a plan that is "active" with its current
+month paid, not a trial given by hand or a failed renewal; or a single report paid and not refunded) count the accounts
+made on the days. The owner's accounts and devices are left out. The Traffic view's sign-ups
 say "From …" where the fact is kept, "Probably from …" where it is not yet.
 
 **Landing link box** (`components/landing/start-box.tsx`, 2026-12-01). The press is the run: it leaves this browser a
 note (`lib/finder/hand-off.ts`) that the analysis page takes once, then opens the analysis; for someone not signed in it
 opens the sign-up page first, and the note waits 30 minutes (`SIGN_UP_NOTE_MS`) for the account to be made. A reload,
-Back, a second tab or the same address from anywhere else finds no note and waits for the button.
+Back, a second tab or the same address from anywhere else finds no note and waits for the button. Notes whose time is up
+are removed whenever notes are read or written (`sweepNotes`: taking one, the landing box and the analysis page opening),
+as the Privacy Policy says.
 
 **Listing sources** (`/app/admin/sources`, admins only, "not found" to everyone else; 2026-11-30, step 1 of the
 owner's "Test, then add"). Zillow, Redfin, Realtor.com and Trulia turn the server away, and the only backup is Estately
