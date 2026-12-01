@@ -499,7 +499,7 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
             <Figure label="Return on project cost" value={pctText(live.roiOnCost)} sub="Profit ÷ total project cost" tag={demo} est={labEst} data="roi-cost" />
             <Figure label="Return on cash" value={pctText(live.roiOnCash, 0)} sub={x.money?.pay === "partner" ? "Your profit ÷ your partner's cash" : "Profit ÷ the cash you put in"} tag={demo} est={labEst} data="roi-cash" />
             <Figure label="Timeline" value={`${x.months} month${x.months === 1 ? "" : "s"}`} sub="To resale: set it below" data="timeline" />
-            <Figure label="One more month" value={money(live.oneMoreMonth.cost)} sub="Holding costs and interest" tag={demo} data="month-cost" />
+            <Figure label="One more month" value={money(live.oneMoreMonth.cost)} sub="Holding costs and interest" tag={demo} est={labEst && live.deal.lines?.loan.binding === "resale"} data="month-cost" />
           </div>
         </div>
       </div>

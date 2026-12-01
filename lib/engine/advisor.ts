@@ -572,6 +572,8 @@ export interface BestScope {
   live: LiveNumbers;
   /** How many scopes were compared. */
   compared: number;
+  /** The months the best scope is worked out with (its own kind of work's, where the months follow the scope). */
+  months: number;
   /** Lines of the best scope priced below the typical range for the work (typed costs or the crew discount). */
   belowTypical: CostBelowTypical[];
 }
@@ -617,7 +619,8 @@ export function highestProfit(base: AdvisorBase, inputs: StudioInputs, state: Co
     if (!best || profit > best.profit + 0.005 || (Math.abs(profit - best.profit) <= 0.005 && rehab < best.rehab)) best = { choices, rehab, dealRehab: rehabForDeal(cost, terms.reserve), resale, profit };
   }
   const b = best!;
-  return { choices: b.choices, rehab: b.rehab, resale: b.resale, live: liveNumbers(b.dealRehab, b.resale, scopeInputs(base, inputs, b.choices), asking), compared: total, belowTypical: belowTypical(scopeCost(scopeOf(base, b.choices), state, base.basis.addons).lines) };
+  const bestTerms = scopeInputs(base, inputs, b.choices);
+  return { choices: b.choices, rehab: b.rehab, resale: b.resale, live: liveNumbers(b.dealRehab, b.resale, bestTerms, asking), compared: total, months: bestTerms.months, belowTypical: belowTypical(scopeCost(scopeOf(base, b.choices), state, base.basis.addons).lines) };
 }
 
 /**

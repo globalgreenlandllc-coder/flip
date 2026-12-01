@@ -22,7 +22,8 @@ import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
 import { AssessmentView, ListingCard } from "./assessment-view";
 import { OlderCopyNote } from "./older-copy";
 import { OfferLab, SaveScenarioButton, TimelineCard, useStudio, type Studio } from "./studio";
-import { DealLine, type LineJump } from "./deal-line";
+import { DealLine, forTargetWords, type LineJump } from "./deal-line";
+import { lineView, type LineViewKey } from "@/lib/engine/line-views";
 import { CompsSummary, OwnResaleCard, SectionBar, type SectionKey } from "./comps-summary";
 import { needsResale } from "@/lib/engine/own-resale";
 import { AdvisorPanel, CompsForPlan } from "./advisor";
@@ -312,37 +313,57 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
 /**
  * The design's four tiles (2026-12-01, Deal Studio part 2): the most to offer on a dark tile, the profit, the margin and
  * the renovation with its reserve. Every figure is the deal's own (the one on the screen), with the marks the deal line
- * gives the same figure: DEMO on demo numbers, est. where it rests on the resale estimate from real sold prices.
+ * gives the same figure: DEMO on demo numbers, est. where it rests on the resale estimate. They follow the line's view
+ * (Base / Downside / +1 month): the profit, the margin and the work are the view's; the offer is always the plan's,
+ * and says so while another view is shown.
  */
-function GlanceTiles({ deal, studio, demo, untested, targetSet }: { deal: Report["deal"]; studio: Studio; demo: boolean; untested: boolean; targetSet: boolean }) {
+function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey }: { deal: Report["deal"]; studio: Studio; demo: boolean; untested: boolean; targetSet: boolean; viewKey: LineViewKey }) {
   const est = !demo && untested && deal.resaleChoice !== "mine";
   const mark = (onDark = false) => (demo ? <DemoTag className="ml-1.5" /> : est ? <EstMark className="ml-1.5" onDark={onDark} /> : null);
+  const months = studio.inputs?.months ?? deal.terms?.holdingMonths;
+  const base = lineView("base", deal, months, studio.live);
+  const view = (viewKey !== "base" ? lineView(viewKey, deal, months, studio.live) : null) ?? base;
+  const viewed = !!view && view.key !== "base";
+  const tag = viewed ? (
+    <span className="ml-1.5 rounded bg-ink-950 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-white" data-glance-view>
+      {view!.key === "downside" ? "Downside" : "+1 month"}
+    </span>
+  ) : null;
   const offer = deal.maxAllowableOffer;
-  const margin = deal.arv > 0 && Number.isFinite(deal.profit) ? deal.profit / deal.arv : null;
+  const profit = view ? view.profit : deal.profit;
+  const putIn = view ? view.putIn : deal.rehabWithReserve;
+  const resale = view ? view.resale : deal.arv;
+  const margin = resale > 0 && Number.isFinite(profit) ? profit / resale : null;
   // The work and its reserve as the renovation budget adds them up (its "Renovation" and "Reserve" rows), where the
-  // result has one; otherwise the total only.
+  // result has one; otherwise the total only. In the downside the work is the plan's, made higher.
   const work = studio.live && studio.advisor ? studio.advisor.now.cost.rehab : null;
   const reserve = work !== null ? deal.rehabWithReserve - work : null;
-  const tone = TONE[toneOf(dealStanding(deal))];
+  const tone = TONE[toneOf(view ? view.standing : dealStanding(deal))];
+  // The target in the line's own words: the person's where they typed or changed it.
+  const targetChanged = !!(studio.analysed && studio.inputs && Math.abs(studio.inputs.targetProfit - studio.analysed.targetProfit) > 0.005);
+  const value = "tabular mt-2 text-[clamp(18px,5.4vw,24px)] font-bold leading-none tracking-[-0.04em] sm:text-[30px]";
   return (
-    <dl className="mt-5 grid grid-cols-2 overflow-hidden rounded-[12px] border border-ink-200 lg:grid-cols-4" data-glance-tiles>
+    <dl className="mt-5 grid grid-cols-2 overflow-hidden rounded-[12px] border border-ink-200 lg:grid-cols-4" data-glance-tiles data-glance-view-key={view?.key ?? "base"}>
       <div className="min-w-0 bg-shell-900 p-4 text-white sm:p-5" data-glance="offer">
-        <dt className="flex flex-wrap items-center text-xs font-semibold text-white/80">Maximum offer{mark(true)}</dt>
-        <dd className="tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] sm:text-[30px]" data-glance-value>
-          {offer < 0 ? "None" : money(wholeOffer(offer))}
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-white/80">
+          Maximum offer{mark(true)}
+          {viewed && <span className="ml-1.5 rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-white" data-glance-base>Base</span>}
+        </dt>
+        <dd className={value} data-glance-value>
+          {!(offer >= 0) ? "None" : money(wholeOffer(offer))}
         </dd>
-        <dd className="mt-2 text-[11px] leading-snug text-white/75">{offer < 0 ? "No price reaches the target" : `For ${targetWords(deal, targetSet).offerFor.replace(/^for /, "")}`}</dd>
+        <dd className="mt-2 text-[11px] leading-snug text-white/75">{!(offer >= 0) ? "No price reaches the target" : forTargetWords(deal, targetSet || targetChanged, est)}</dd>
       </div>
       <div className="min-w-0 border-l border-ink-200 bg-[#fbfcfa] p-4 sm:p-5" data-glance="profit">
-        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Potential net profit{mark()}</dt>
-        <dd className={`tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] sm:text-[30px] ${tone.text}`} data-glance-value>
-          {money(deal.profit)}
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Potential net profit{mark()}{tag}</dt>
+        <dd className={`${value} ${tone.text}`} data-glance-value>
+          {money(profit)}
         </dd>
-        <dd className="mt-2 text-[11px] leading-snug text-ink-500">After modeled costs · before tax</dd>
+        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{view?.key === "downside" && view.shock ? `Resale ${Math.round(view.shock.resale * 100)}% lower, the work ${Math.round(view.shock.work * 100)}% higher` : view?.key === "month" ? "With one more month of holding and interest" : "After modeled costs · before tax"}</dd>
       </div>
       <div className="min-w-0 border-t border-ink-200 bg-[#fbfcfa] p-4 sm:p-5 lg:border-l lg:border-t-0" data-glance="margin">
-        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit margin{mark()}</dt>
-        <dd className="tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] text-ink-950 sm:text-[30px]" data-glance-value>
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit margin{mark()}{tag}</dt>
+        <dd className={`${value} text-ink-950`} data-glance-value>
           {margin === null ? "—" : `${(margin * 100).toFixed(1)}%`}
         </dd>
         <dd className="mt-2 text-[11px] leading-snug text-ink-500">Net profit ÷ projected resale</dd>
@@ -351,11 +372,12 @@ function GlanceTiles({ deal, studio, demo, untested, targetSet }: { deal: Report
         <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">
           Renovation + reserve
           {demo ? <DemoTag className="ml-1.5" /> : null}
+          {tag}
         </dt>
-        <dd className="tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] text-ink-950 sm:text-[30px]" data-glance-value>
-          {money(deal.rehabWithReserve)}
+        <dd className={`${value} text-ink-950`} data-glance-value>
+          {money(putIn)}
         </dd>
-        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{work !== null && reserve !== null && reserve >= 0 ? `${money(work)} work + ${money(reserve)} reserve` : "With a reserve for what photos cannot show"}</dd>
+        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{viewed && Math.abs(putIn - deal.rehabWithReserve) >= 0.5 ? `The plan's ${money(deal.rehabWithReserve)}, made higher` : work !== null && reserve !== null && reserve >= 0 ? `${money(work)} work + ${money(reserve)} reserve` : "With a reserve for what photos cannot show"}</dd>
       </div>
     </dl>
   );
@@ -371,6 +393,8 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
   const { deal, arv } = report;
   const { changed, editable } = studio;
   const own = deal.resaleBasis === "own";
+  // The view the line shows (Base / Downside / +1 month), held here so the tiles above it follow it.
+  const [viewKey, setViewKey] = useState<LineViewKey>("base");
   const label = demo ? "Demo numbers" : untested ? "An estimate from real sold prices" : own ? "Worked on your resale value" : "Estimate";
   const resale = resaleWords(deal);
   // No sold prices, and no resale value entered yet: the price and the work, and no decision (there is none to make).
@@ -406,8 +430,8 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
           <VerdictPill verdict={deal.verdict} demo={demo} untested={untested} />
         </div>
       </div>
-      <GlanceTiles deal={deal} studio={studio} demo={demo} untested={untested} targetSet={targetSet} />
-      <DealLine deal={deal} arv={arv} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
+      <GlanceTiles deal={deal} studio={studio} demo={demo} untested={untested} targetSet={targetSet} viewKey={viewKey} />
+      <DealLine deal={deal} arv={arv} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} viewKey={viewKey} onViewKey={setViewKey} />
       {/* Under the line: the downside, the return on cash where there is no lab to show it, what the resale rests on,
           and what the profit is after. */}
       <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
@@ -968,7 +992,7 @@ export function ResultView(p: ResultViewProps) {
       {/* The title and the actions on one row from a laptop up (2026-12-01, the design's header): a long address wraps
           beside the actions instead of pushing them onto a row of their own. */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between" data-result-header>
-        <div className="min-w-0 lg:flex-1">
+        <div className="min-w-0 lg:min-w-[16rem] lg:flex-1">
           <Title className="text-[26px] font-bold leading-tight tracking-[-0.04em] text-ink-900 sm:text-[30px]" data-result-title>
             {p.title}
           </Title>
@@ -979,7 +1003,7 @@ export function ResultView(p: ResultViewProps) {
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 print:hidden lg:shrink-0 lg:flex-nowrap lg:justify-end" data-result-actions>
+        <div className="flex flex-wrap items-center gap-2 print:hidden lg:max-w-[58%] lg:shrink-0 lg:justify-end" data-result-actions>
           <ExportControls build={buildExport} fileName={() => exportFileName(exportTitle, new Date())} />
           {p.save?.kind === "new" && <SaveDealButton kept={p.save.kept} payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept, pictures: pictureList.map((r) => r.id) })} />}
           {p.actions}

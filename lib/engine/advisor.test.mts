@@ -24,6 +24,7 @@ import {
   resaleIsEstimate,
   sameAdvisor,
   scopeCost,
+  scopeInputs,
   scopeNotes,
   scopeOf,
   type AdvisorBase,
@@ -425,3 +426,30 @@ test("advisor: sameAdvisor tells a changed state from the analysis'", () => {
   assert.equal(sameAdvisor(base, d, changeScope(base, d, { ...d.choices, kitchen: "skip" })), false);
   void (DEFAULT_RENOVATION_COSTS as Record<CategoryKey, unknown>);
 });
+
+test("advisor: where the months follow the scope, each approach and the best scope are worked at their own kind of work's months, and say them", async () => {
+  const { withMoney } = await import("./studio.ts");
+  const { TYPICAL_MONEY } = await import("./money.ts");
+  let checked = 0;
+  for (const seed of [11, 3, 7, 21]) {
+    const a = analysis({ seed });
+    const s = studioBase(a.report);
+    if (!s.editable) continue;
+    const base = baseOf(a);
+    const withM = withMoney(s.inputs, TYPICAL_MONEY, undefined, "typical");
+    const state = defaultAdvisor(base);
+    const x = advisorLive(base, { ...withM, follow: { months: withM.months } }, state, 420_000).inputs;
+    const cards = approaches(base, x, state.crewPct, 420_000, state.addons, state.counts);
+    for (const c of cards) assert.equal(c.months, c.live.deal.terms?.holdingMonths ?? c.months);
+    const byId = Object.fromEntries(cards.map((c) => [c.id, c.months]));
+    // A lighter job is never longer than a heavier one, and the three are not all the same here.
+    assert.ok(byId.cosmetic <= byId.ready && byId.ready <= byId.premium, JSON.stringify(byId));
+    assert.ok(new Set(Object.values(byId)).size > 1, JSON.stringify(byId));
+    const best = highestProfit(base, x, state, 420_000);
+    assert.equal(best.months, scopeInputs(base, x, best.choices).months);
+    assert.equal(best.months, best.live.deal.terms?.holdingMonths ?? best.months);
+    checked++;
+  }
+  assert.ok(checked > 0);
+});
+
