@@ -205,6 +205,8 @@ export function DealMap({
   onSelect,
   looks,
   repair,
+  className = "h-[460px]",
+  onReady,
 }: {
   homes: MapHome[];
   selected: string | null;
@@ -214,6 +216,10 @@ export function DealMap({
   looks: MapLooks | null;
   /** The search's repair, sent with "Full analysis". */
   repair?: RepairLevel;
+  /** The map's height (Find deals: beside the cards, it fills the window's height). */
+  className?: string;
+  /** Called once the map is made: a home chosen before it was (a phone's "On the map") can be opened then. */
+  onReady?: () => void;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -225,7 +231,7 @@ export function DealMap({
   /** Puts a look on the map (set when a map is made). */
   const looker = useRef<((look: Look) => void) | null>(null);
   const tags = useRef(new Map<string, { marker: Marker; tag: HTMLButtonElement }>());
-  const latest = useRef({ homes, selected, repair, onSelect, look: "map" as Look });
+  const latest = useRef({ homes, selected, repair, onSelect, onReady, look: "map" as Look });
   const applied = useRef<Look | null>(null);
   const picked = useRef(pick);
   /** Counted up each time a map is made: what lays the homes on it. */
@@ -234,8 +240,8 @@ export function DealMap({
   const [failed, setFailed] = useState(false);
   const [plain, setPlain] = useState(false);
   useEffect(() => {
-    latest.current = { homes, selected, repair, onSelect, look };
-  }, [homes, selected, repair, onSelect, look]);
+    latest.current = { homes, selected, repair, onSelect, onReady, look };
+  }, [homes, selected, repair, onSelect, onReady, look]);
 
   // The looks by what they are, not by the object: a page rendered again hands over an equal one of a new identity.
   const styleUrl = looks?.map ?? null;
@@ -384,6 +390,7 @@ export function DealMap({
         map.current = m;
         el.current.dataset.ready = "true";
         setMade((n) => n + 1);
+        latest.current.onReady?.();
       })
       .catch((err: unknown) => {
         console.error("[deal-map] the map could not be drawn", err instanceof Error ? err.message : err);
@@ -469,7 +476,7 @@ export function DealMap({
 
   return (
     <div>
-      <div ref={el} className="rf-deal-map h-[460px] w-full overflow-hidden rounded-xl border border-ink-200 bg-ink-100" data-deal-map role="region" aria-label="Map of the homes for sale" />
+      <div ref={el} className={`rf-deal-map w-full overflow-hidden rounded-[14px] border border-ink-200 bg-ink-100 ${className}`} data-deal-map role="region" aria-label="Map of the homes for sale" />
       {plain && (
         <p className="mt-2 text-xs text-ink-500" data-deal-map-plain>
           The map&apos;s background could not be loaded just now: the homes are shown on a plain background.
@@ -477,7 +484,7 @@ export function DealMap({
       )}
       {failed && (
         <p className="mt-2 text-xs text-ink-500" data-deal-map-failed>
-          The map could not be drawn in this browser; the list below has every home.
+          The map could not be drawn in this browser; every home is in the cards and the list.
         </p>
       )}
     </div>
