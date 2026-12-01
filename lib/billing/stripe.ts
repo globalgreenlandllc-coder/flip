@@ -191,6 +191,10 @@ export function stripeGateway(config: StripeConfig): Gateway {
           // Cards only (Apple Pay and Google Pay are cards): a bank debit that settles days later could make a plan
           // active before the money arrives.
           allowed_payment_method_types: ["card"],
+          // RenoFlip is the seller (the Terms, the refund policy and the webhook's refunds say so), not Stripe as merchant
+          // of record. Said on every page, so an account where Stripe turns Managed Payments on by default still works:
+          // with it on, Stripe refuses the cards-only rule above with a 400 (seen on the live account, 2026-12-01).
+          managed_payments: { enabled: false },
           expires_at: p.expiresAt,
           metadata: { ...meta, credits: String(p.credits) },
           ...(p.kind === "plan" ? { subscription_data: { metadata: meta } } : { payment_intent_data: { metadata: meta } }),

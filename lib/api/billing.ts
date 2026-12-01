@@ -82,7 +82,8 @@ async function buyer(deps: BillingApiDeps, req: Request): Promise<{ ok: false; r
 
 function failed(deps: BillingApiDeps, what: string, err: unknown): Response {
   const said = deps.problem(err);
-  console.error(`[billing] ${what} failed`, said.status, said.code, err instanceof Error ? err.name : "");
+  // Stripe's own words (keys taken out by stripeProblem): what to fix is in them, as with Managed Payments on 2026-12-01.
+  console.error(`[billing] ${what} failed`, said.status, said.code, err instanceof Error ? err.name : "", said.message);
   return json({ error: "The payment page could not be opened just now. Nothing was charged; try again in a minute." }, 502);
 }
 
