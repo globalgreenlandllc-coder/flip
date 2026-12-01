@@ -621,7 +621,18 @@ function PriceInput({ value, onChange }: { value: number; onChange: (n: number) 
  * it). The server works the numbers out again before keeping them. `kept`: the inputs the deal holds now (its saved
  * scenario, or null for the analysis' own), so the bar can say plainly when the screen shows changes not yet saved.
  */
-export function SaveScenarioButton({ dealId, studio, kept }: { dealId: string; studio: Studio; kept: OpenScenario | null }) {
+export function SaveScenarioButton({
+  dealId,
+  studio,
+  kept,
+  onHeld,
+}: {
+  dealId: string;
+  studio: Studio;
+  kept: OpenScenario | null;
+  /** Told what the deal holds once a save went through (the result's three steps tick by it). */
+  onHeld?: (now: { dealId: string; held: OpenScenario | null }) => void;
+}) {
   const [state, setState] = useState<{ status: "idle" | "saving" | "error"; message?: string }>({ status: "idle" });
   const [held, setHeld] = useState<OpenScenario | null>(kept);
   if (!studio.editable || !studio.inputs || !studio.analysed) return null;
@@ -633,6 +644,7 @@ export function SaveScenarioButton({ dealId, studio, kept }: { dealId: string; s
       const result = await saveScenario(dealId, studio.toSave());
       if (result.ok) {
         setHeld(result.kept ? current : null);
+        onHeld?.({ dealId, held: result.kept ? current : null });
         setState({ status: "idle" });
       } else setState({ status: "error", message: result.error });
     } catch {
