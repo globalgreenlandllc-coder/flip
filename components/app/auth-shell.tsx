@@ -10,7 +10,7 @@ import { AuthPreview } from "./auth-preview";
 
 /**
  * Sign-in and sign-up: the front door. The form on a white page (components/app/auth-panel.tsx), and beside it, on
- * the design's dark ink, what a person gets: a sample result that reads the way a result reads (components/app/
+ * the landing's dark green (since round 2 of the design, 2026-12-01; the navy ink before), what a person gets: a sample result that reads the way a result reads (components/app/
  * auth-preview.tsx, the landing page's own sample, worked out by the engine and marked SAMPLE DATA) and the three
  * things RenoFlip does (lib/auth/copy.ts), each said only where this deployment does it.
  *
@@ -44,16 +44,20 @@ export function AuthShell({ swap, ...panel }: Omit<AuthPanelProps, "legal"> & { 
         </div>
       </main>
 
-      <aside className="on-night order-2 flex flex-col gap-9 bg-ink-950 px-5 py-10 text-white sm:px-8 lg:order-1 lg:justify-between lg:gap-7 lg:px-12 lg:py-8" aria-label="What RenoFlip does" data-auth-aside>
+      <aside className="on-night order-2 flex flex-col gap-9 bg-[#111611] bg-[radial-gradient(70%_55%_at_30%_40%,#1d2a1f_0%,rgb(17_22_17_/_0)_70%)] px-5 py-10 text-white sm:px-8 lg:order-1 lg:justify-between lg:gap-7 lg:px-12 lg:py-8" aria-label="What RenoFlip does" data-auth-aside>
         <div className="hidden lg:block">
           <Logo tone="light" />
         </div>
         <div className="mx-auto w-full max-w-[400px] lg:mx-0 lg:max-w-[520px]">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#aab2c0]">For house flippers, contractors and small investors</p>
+          {/* The landing's own audience and colours (round 2 of the design, 2026-12-01): the page a visitor just left. */}
+          <p className="flex gap-2.5 text-xs font-bold uppercase leading-relaxed tracking-[0.14em] text-[#c9d2c7]">
+            <span className="mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff8055]" aria-hidden />
+            For real estate investors, agents &amp; brokers, and contractors
+          </p>
           <p className="mt-4 text-[34px] font-bold leading-[1.05] tracking-[-0.055em] lg:text-[42px] xl:text-[46px]" data-auth-headline>
             {first}
             <br />
-            <span className="text-[#8f98a8]">{second}</span>
+            <span className="text-[#ffbe95]">{second}</span>
           </p>
           <div className="mt-7">
             <AuthPreview real={realResultLine(deployment)} />
@@ -61,18 +65,18 @@ export function AuthShell({ swap, ...panel }: Omit<AuthPanelProps, "legal"> & { 
           <ul className="mt-6 grid grid-cols-1 gap-3 text-sm" data-auth-points>
             {authPoints(deployment).map((p) => (
               <li key={p.title} className="flex gap-3.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-white/[0.08] text-orange">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#2a1f19] text-[#ff9b6e]">
                   <Icon name={p.icon} className="h-[18px] w-[18px]" />
                 </span>
                 <span className="min-w-0">
                   <strong className="block font-bold text-white">{p.title}</strong>
-                  <span className="mt-0.5 block leading-relaxed text-[#b7bfcc]">{p.text}</span>
+                  <span className="mt-0.5 block leading-relaxed text-[#c9cec6]">{p.text}</span>
                 </span>
               </li>
             ))}
           </ul>
         </div>
-        <p className="mx-auto w-full max-w-[400px] text-sm text-[#8f98a8] lg:mx-0 lg:max-w-none">{ESTIMATES_LINE}</p>
+        <p className="mx-auto w-full max-w-[400px] text-sm text-[#9aa39a] lg:mx-0 lg:max-w-none">{ESTIMATES_LINE}</p>
       </aside>
     </div>
   );

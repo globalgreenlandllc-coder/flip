@@ -60,6 +60,9 @@ export interface OfferContext {
   realSales: boolean;
   /** AI pictures set up here (null: not). */
   pictures: PictureLimits | null;
+  /** The monthly plan's pictures as a tick on its card (default yes). The landing keeps the design's three ticks
+   *  (2026-12-01); the allowance stays in the fold under the cards and on /app/plans. */
+  picturesTick?: boolean;
   /** The sold-price lookups as enforced (lib/data/lookup-words.ts), where real sold prices are connected. */
   lookups: LookupWords | null;
 }
@@ -112,7 +115,7 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
       ticks: [
         `${analysesWords(plans.plan.analyses).replace("full analys", "listing analys")} per billing month`,
         `ZIP-code searches are separate at ${zipPrice} each`,
-        ...(o.pictures ? [`${plans.plan.pictures} renovation pictures and ${plans.plan.staging} staged each billing month`] : []),
+        ...(o.pictures && o.picturesTick !== false ? [`${plans.plan.pictures} renovation pictures and ${plans.plan.staging} staged each billing month`] : []),
         "Unused analyses do not roll over",
       ],
       details: "View plan details",

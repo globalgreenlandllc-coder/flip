@@ -13,14 +13,14 @@ function Row({ hook, label, note, last = false, children }: { hook: string; labe
   return (
     <div className={`relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-4 py-2.5 sm:px-5 ${last ? "" : "border-b border-white/10"}`} data-auth-sample-step={hook}>
       <dt className="min-w-0">
-        <span className="block text-[11.5px] font-bold uppercase tracking-[0.09em] text-[#aab2c0]">{label}</span>
-        <span className="mt-0.5 block text-xs leading-snug text-[#8f98a8]">{note}</span>
+        <span className="block text-xs font-bold uppercase tracking-[0.09em] text-[#aeb7aa]">{label}</span>
+        <span className="mt-0.5 block text-xs leading-snug text-[#9aa39a]">{note}</span>
       </dt>
       <dd className="text-right">
         {children}
         {/* The arrow to the next step, on the line between the two. */}
         {!last && (
-          <span className="absolute -bottom-[9px] left-1/2 z-10 flex h-[18px] w-[18px] -translate-x-1/2 items-center justify-center rounded-full border border-white/15 bg-[#17212b] text-[#aab2c0]" aria-hidden>
+          <span className="absolute -bottom-[9px] left-1/2 z-10 flex h-[18px] w-[18px] -translate-x-1/2 items-center justify-center rounded-full border border-white/15 bg-[#1a221b] text-[#aeb7aa]" aria-hidden>
             <Icon name="arrow-down" className="h-2.5 w-2.5" strokeWidth={2.2} />
           </span>
         )}
@@ -54,7 +54,7 @@ export function AuthPreview({ real }: { real: string }) {
           <span className="h-[7px] w-[7px] rounded-full bg-orange" aria-hidden />
           What a result tells you
         </span>
-        <span className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-bold tracking-[0.05em] text-[#d6dae2]" data-auth-sample-tag>
+        <span className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-bold tracking-[0.05em] text-[#e5e7e0]" data-auth-sample-tag>
           SAMPLE DATA
         </span>
       </div>
@@ -81,7 +81,7 @@ export function AuthPreview({ real }: { real: string }) {
           </span>
         </Row>
       </dl>
-      <p className="border-t border-white/10 px-4 py-2.5 text-[11.5px] leading-relaxed text-[#8f98a8] sm:px-5">
+      <p className="border-t border-white/10 px-4 py-2.5 text-xs leading-relaxed text-[#9aa39a] sm:px-5">
         Sample inputs, worked out by RenoFlip&apos;s own engine: no real listing or market data. <span data-auth-sample-real>{real}</span>
       </p>
     </section>

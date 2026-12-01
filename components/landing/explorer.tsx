@@ -88,7 +88,9 @@ export function Explorer({ studioHref }: { studioHref: string }) {
               {c.name} · {c.months} months
             </span>
             {pick === "base" ? (
-              <span className={`rounded-[5px] border border-current px-1.5 py-0.5 font-semibold ${DARK_TONE[tone]}`}>{toneWords(now.standing, false)}</span>
+              <span className={`rounded-[5px] border border-current px-1.5 py-0.5 font-semibold ${DARK_TONE[tone]}`} data-explorer-word data-standing={now.standing}>
+                {toneWords(now.standing, false)}
+              </span>
             ) : (
               <span className="text-[#9aa49a]">{pick === "downside" ? "Resale −10%, work +20%" : "The downside, one month later"}</span>
             )}
@@ -207,7 +209,9 @@ export function Explorer({ studioHref }: { studioHref: string }) {
           </div>
           <div className="flex items-baseline justify-between gap-3 py-3">
             <dt className="text-[#aeb7aa]">Sample purchase</dt>
-            <dd className="tabular font-semibold text-[#f3f3ed]">{money(now.price)}</dd>
+            <dd className="tabular font-semibold text-[#f3f3ed]" data-explorer-price>
+              {money(now.price)}
+            </dd>
           </div>
           <div className="flex items-baseline justify-between gap-3 py-4">
             <dt className="text-[#f3f3ed]">
@@ -227,7 +231,7 @@ export function Explorer({ studioHref }: { studioHref: string }) {
 
         <button type="button" onClick={() => setPick("later")} className="mt-6 block w-full rounded-[12px] border border-[#5b4a2e] bg-[#1c1913] p-4 text-left hover:border-[#8a6f42]" data-explorer-later>
           <span className="flex items-center justify-between gap-3 text-xs text-[#d8d2c4]">
-            On the downside, what if the sale takes one more month?
+            What if the sale takes one more month?
             <span aria-hidden>↗</span>
           </span>
           <span className={`tabular mt-2 block text-[32px] font-semibold tracking-[-0.04em] ${Math.round(later.profit) < 0 ? "text-[#ff9c8a]" : "text-[#f3f3ed]"}`}>{signed(later.profit)}</span>

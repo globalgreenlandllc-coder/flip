@@ -360,3 +360,18 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
     [data-result] [data-room-view][hidden] { display: grid !important; }
   }
 }
+
+/* ═══ Design polish, round 2 (2026-12-01, the owner: "recheck design and make better") ═══════════════════════════════
+   Shared touches only: nothing here changes a word, a number or what a button does.
+   - The dark landing is .on-night (the light ring); a light paper inside a dark page (.on-day) takes the dark ring back,
+     so the focus is seen on both grounds.
+   - The orange button answers a press: it settles back down, a shade deeper.
+   - A fold (the landing's answers, and any .fold-body under a <details>) opens with a short fade, none when motion is
+     reduced.
+   - A field's placeholder that does not fit ends in an ellipsis. */
+.on-night .on-day :focus-visible { outline-color: #b9411d; }
+.btn-accent:active:not(:disabled) { transform: translateY(0); background: #f2643a; border-color: #f2643a; }
+@media (prefers-reduced-motion: no-preference) {
+  details[open] > .fold-body { animation: rf-fade-in 200ms ease-out; }
+}
+.input::placeholder { text-overflow: ellipsis; }

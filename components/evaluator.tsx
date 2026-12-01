@@ -8,9 +8,9 @@ import { ResultView } from "@/components/report/result-view";
 import { OwnResult } from "@/components/report/own-result";
 import type { NoSalesBase } from "@/lib/engine/own-resale";
 
-function Field(props: { id: string; label: string; value: string | number; onChange: (v: string) => void; placeholder?: string; prefix?: string; suffix?: string }) {
+function Field(props: { id: string; label: string; value: string | number; onChange: (v: string) => void; placeholder?: string; prefix?: string; suffix?: string; className?: string }) {
   return (
-    <div>
+    <div className={props.className}>
       <label className="label" htmlFor={props.id}>
         {props.label}
       </label>
@@ -94,14 +94,16 @@ export function Evaluator({ initial, initialProvider, target = 60000, mine = fal
           e.preventDefault();
           void run();
         }}
-        className={`card grid grid-cols-2 gap-4 p-5 shadow-[0_8px_30px_#10182008] sm:p-6 print:hidden ${own ? "md:grid-cols-7" : "md:grid-cols-6"}`}
+        // Your own numbers: the three money fields on a row of their own, wide enough for their whole placeholders (round
+        // 2 of the design, 2026-12-01: seven to a row cut them to "What you wo"), then the target, the length and the button.
+        className="card grid grid-cols-2 gap-4 p-5 shadow-[0_8px_30px_#10182008] sm:p-6 md:grid-cols-6 print:hidden"
         data-quick-form
         data-quick-mode={own ? "own" : "demo"}
       >
-        <Field id="asking" label="Purchase price" prefix="$" value={Number.isFinite(askingPrice) ? askingPrice : ""} onChange={(v) => setAskingPrice(v.trim() === "" ? Number.NaN : dollars(v))} placeholder={own ? "What you would pay" : undefined} />
-        <Field id="rehab" label="Renovation" prefix="$" value={rehab} onChange={setRehab} placeholder={own ? "What the work will cost" : "auto"} />
-        {own && <Field id="resale" label="Resale value after the work" prefix="$" value={resale} onChange={setResale} placeholder="What you expect it to sell for" />}
-        <Field id="target" label="Target profit" prefix="$" value={targetProfit} onChange={(v) => setTargetProfit(Number(v))} />
+        <Field id="asking" label="Purchase price" prefix="$" value={Number.isFinite(askingPrice) ? askingPrice : ""} onChange={(v) => setAskingPrice(v.trim() === "" ? Number.NaN : dollars(v))} placeholder={own ? "What you would pay" : undefined} className={own ? "md:col-span-2" : undefined} />
+        <Field id="rehab" label="Renovation" prefix="$" value={rehab} onChange={setRehab} placeholder={own ? "What the work will cost" : "auto"} className={own ? "md:col-span-2" : undefined} />
+        {own && <Field id="resale" label="Resale value after the work" prefix="$" value={resale} onChange={setResale} placeholder="What you expect it to sell for" className="col-span-2" />}
+        <Field id="target" label="Target profit" prefix="$" value={targetProfit} onChange={(v) => setTargetProfit(Number(v))} className={own ? "md:col-span-2" : undefined} />
         <Field id="hold" label="Project length" suffix="mo" value={holdingMonths} onChange={setHoldingMonths} placeholder="auto" />
         <p className="col-span-2 self-end text-xs leading-snug text-ink-500 md:col-span-1" data-quick-numbers>
           {mine ? "Your lender and costs: " : "Typical lender and costs: "}
@@ -109,7 +111,7 @@ export function Evaluator({ initial, initialProvider, target = 60000, mine = fal
             My numbers
           </Link>
         </p>
-        <div className="flex items-end">
+        <div className={`flex items-end ${own ? "col-span-2" : ""}`}>
           <button type="submit" disabled={busy || !ready} className="btn-accent w-full">
             {busy ? "Running…" : "Run the numbers"}
           </button>
