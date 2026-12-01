@@ -18,7 +18,7 @@ const LOOKS = {
   lab: "mt-4 rounded-[12px] border border-ink-200 p-4 text-left text-sm",
 } as const;
 
-export function OpenAt({ advice, inCard = false, look, notes = [] }: { advice: OfferAdvice | null; inCard?: boolean; look?: keyof typeof LOOKS; /** Said under the opening offer, always shown. */ notes?: string[] }) {
+export function OpenAt({ advice, inCard = false, look, notes = [], footer }: { advice: OfferAdvice | null; inCard?: boolean; look?: keyof typeof LOOKS; /** Said under the opening offer, always shown. */ notes?: string[]; /** The lab's last line under Why. */ footer?: string }) {
   const [open, setOpen] = useState(false);
   if (!advice) return null;
   const shape = look ?? (inCard ? "card" : "row");
@@ -49,7 +49,7 @@ export function OpenAt({ advice, inCard = false, look, notes = [] }: { advice: O
             </ul>
             {advice.unknown.length > 0 && <p className="text-ink-500" data-finder-open-unknown>Not known for this home: {advice.unknown.join("; ")}.</p>}
             <p className="text-ink-500">{offerLine(advice)}. A rule of thumb from these signals, not a promise: the seller decides.</p>
-            {shape === "lab" && <p className="text-ink-500">{"Find deals works it out from its own search, with the zip code's market, so its figure can differ."}</p>}
+            {shape === "lab" && footer && <p className="text-ink-500">{footer}</p>}
           </div>
         )}
       </details>

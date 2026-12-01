@@ -1149,12 +1149,26 @@ on another site, the box says which price it works from.
 comes from sold prices, never of the person's own figure. Where sold prices
 nearby are going is read by Find deals for a whole zip code and is said as not
 known here, pointing there; the panel says Find deals' figure can differ.
-Quick numbers (a typed price, no listing) shows none; a listing without a
-history says its history is not known. A history sent from the browser is held
-to the reader's shape on the server (`lib/api/inputs.ts cleanHistory`), when
-analysed and when a deal is saved. The generated pages (`corpus-pages.mts`)
-check the history on every page too: the rich page's three rows, wherever its
-lines are kept, and nothing elsewhere.
+
+**A home from Find deals keeps its market** (2026-12-01, the owner's "Carry
+market into analysis"). Find deals' link to a home's full analysis carries the
+home's zip-code market as that search read it (`lib/listing/listing-market.ts`:
+its days against the other homes for sale there, where sold prices there are
+going, RentCast's listing periods, its sale type, and the search's day), in a
+few short parameters with the server's seal on them
+(`lib/listing/market-seal.ts`: an HMAC over the person's account, the home's
+address and those figures, made by Find deals' answer). A link can be typed,
+edited or sent by anyone: the analysis keeps the market only where its seal
+checks out for that person, that home and those figures, and only within a
+week of the search (`lib/api/analyze.ts`, and again when a deal is saved);
+anything else is dropped, and the panel says why (the search more than a week
+old: search again; or figures that could not be checked as the person's own). The full analysis then says where to open from the
+same signals Find deals did (the search's days against the search's own homes;
+listings pulled and listed again from the page's history where it speaks for
+the whole year or has pending sales of its own, else the search's), and the
+panel says which of them came from which day's search. "Analyze again" from a
+saved result carries no market. The opening offer can still differ: its
+ceiling, its resale and the listing page read are the analysis's own.
 
 **When there is nothing to buy** (2026-11-30, the owner: "say … there is
 nothing at this time for sale that would give you opportunity to make

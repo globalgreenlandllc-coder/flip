@@ -16,16 +16,27 @@
  *     newer price.
  *   - `value`: the resale and the repair the result shows, given only where the resale comes from sold prices (the
  *     caller's to say): "what similar homes sold for" is never the person's own figure.
- *   - Where sold prices nearby are going is read by Find deals for a whole zip code, not here, and is said as not known.
+ *   - A home opened from Find deals carries its zip code's market as that search read it (lib/listing/listing-market.ts),
+ *     sealed by the server and no more than MARKET_DAYS old: its days against the other homes for sale there (the
+ *     search's own count; a page's days are another count on another day), where sold prices there are going, its
+ *     listing periods (RentCast's, over the year before this listing, where the page's history does not speak for the
+ *     whole year and found fewer, and has no pending sales of its own to count them twice) and its sale type.
+ *     `fromSearch` says which were used. Without it, where sold prices nearby are going is said as not known, with
+ *     where to see it.
  *
  * Pure.
  */
 import type { OfferSignals } from "../engine/offer-advice";
 import type { ListingInfo } from "./fetch-listing";
-import { historySignals, historyState, lastAsking } from "./price-history";
+import { historyCovers, historySignals, historyState, lastAsking } from "./price-history";
+import { marketFresh } from "./listing-market";
 
-/** `notFor`: what the listing is instead of for sale, and where that was read (its status line, or its price history's last entry). */
-export type ListingOffer = { signals: OfferSignals } | { notFor: string; from: "status" | "history" };
+/**
+ * `notFor`: what the listing is instead of for sale, and where that was read (its status line, or its price history's
+ * last entry). `fromSearch`: what of Find deals' market was used, in a few words each, and the search's day: the panel
+ * says so (empty: none).
+ */
+export type ListingOffer = { signals: OfferSignals; fromSearch: { at: string; used: string[] } | null } | { notFor: string; from: "status" | "history" };
 
 const NOT_FOR_SALE = /\b(?:pending|contingent|under contract|sold|closed|off market)\b/i;
 
@@ -51,9 +62,31 @@ export function listingOffer(input: { listing: ListingInfo; maxOffer: number | n
   // No status line to say so: the price history's last entry (under contract, sold, taken off the market).
   const state = listing.history ? historyState(listing.history) : null;
   if (state === "pending" || state === "sold" || state === "off") return { notFor: state === "pending" ? "under contract" : state === "sold" ? "sold" : "off the market", from: "history" };
+  // Find deals' market, only within MARKET_DAYS of its search (the server keeps it only with its seal: analyze.ts).
+  const market = listing.market && marketFresh(listing.market, input.asOf) ? listing.market : undefined;
   const dom = listing.facts?.daysOnMarket;
-  const days = dom && !dom.loose && typeof dom.value === "number" && Number.isFinite(dom.value) && dom.value >= 0 ? Math.round(dom.value) : null;
+  const pageDays = dom && !dom.loose && typeof dom.value === "number" && Number.isFinite(dom.value) && dom.value >= 0 ? Math.round(dom.value) : null;
+  // Days against the zip code's other homes only in the search's own count, on its day (a page's "days on Zillow" is
+  // another count on another day); without it, the page's days, against no other homes.
+  const searchDays = market?.daysOnMarket ?? null;
+  const days = searchDays ?? pageDays;
+  const areaDays = searchDays !== null ? (market?.areaDays ?? null) : null;
   const h = listing.history ? historySignals(listing.history, input.asOf) : null;
+  // Listings pulled and listed again: the page's, over the past year, where its history speaks for the whole year or has
+  // pending sales of its own (RentCast's periods would count those again); else the search's, over the year before this
+  // listing, where it found more.
+  const pageWhole = !!listing.history && historyCovers(listing.history, input.asOf);
+  const useSearch = market?.relisted != null && !(h && h.pendings > 0) && !(pageWhole && h) && market.relisted > (h?.relisted ?? -1);
+  const relisted = useSearch ? market!.relisted : h ? h.relisted : null;
+  const trend = market?.trend && market.zip ? { zip: market.zip, ...market.trend } : null;
+  const listingType = saleType(listing, input.asOf) ?? market?.listingType ?? null;
+  const used = [
+    ...(areaDays ? ["its days against the other homes for sale in its zip code"] : searchDays !== null ? ["its days on the market"] : []),
+    ...(trend ? ["sold prices in its zip code"] : []),
+    ...(useSearch ? ["its listing record"] : []),
+    // Its sale type only where it changes what is said (long days are the usual thing there).
+    ...(!saleType(listing, input.asOf) && (market?.listingType === "New Construction" || market?.listingType === "Short Sale") ? ["its sale type"] : []),
+  ];
   const newest = listing.history ? lastAsking(listing.history) : null;
   const current = newest !== null && Math.abs(newest - asking) <= asking * 0.01;
   const cuts = h?.cuts && current && h.cuts.from > asking ? h.cuts : null;
@@ -62,15 +95,17 @@ export function listingOffer(input: { listing: ListingInfo; maxOffer: number | n
       asking,
       maxOffer: input.maxOffer,
       daysOnMarket: days,
-      listingType: saleType(listing, input.asOf),
-      areaDays: null,
-      relisted: h ? h.relisted : null,
-      relistedSpan: "past-year",
+      listingType,
+      areaDays,
+      relisted,
+      relistedSpan: useSearch ? "before-listing" : "past-year",
       pendings: h ? h.pendings : null,
       cuts,
       value: input.value && input.value.arv > 0 ? input.value : null,
-      trend: null,
-      trendMissing: "elsewhere",
+      trend,
+      // Why the trend is not known: the search's own reason where it gave one; else it is Find deals' to show.
+      trendMissing: market?.trend && !market.zip ? "zip" : (market?.trendMissing ?? "elsewhere"),
     },
+    fromSearch: market && used.length ? { at: market.at, used } : null,
   };
 }

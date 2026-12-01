@@ -10,7 +10,7 @@ import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { keepEarlierChecks } from "@/lib/finder/checked";
 import { DealMap, type MapLooks } from "./deal-map";
-import { HEAT_WORDS, adviceFor, analyzeHref, money, zillowHref, type MapHome } from "./shared";
+import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, zillowHref, type MapHome } from "./shared";
 import { OpenAt } from "./open-at";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
@@ -169,9 +169,9 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
       homes.map((h) => {
         const s = shownScreen(h);
         const heat = heatShown(s);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
+        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), market: answer ? listingMarketOf(h, answer.asOf) : undefined, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
       }),
-    [homes, searchTarget],
+    [homes, searchTarget, answer],
   );
   const count = (heat: Heat) => mapHomes.filter((h) => h.heat === heat).length;
   // The zip codes that were searched: a zip code that could not be (lookups used up, the service down) says so in its
@@ -427,7 +427,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
                             <OpenAt advice={adviceFor(h, s)} />
                           </td>
                           <td className="whitespace-nowrap px-3 py-2 text-xs">
-                            <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" sources={sourcesCheck} />
+                            <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" sources={sourcesCheck} asOf={answer.asOf} />
                           </td>
                         </tr>
                       );
@@ -460,7 +460,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
                       </dl>
                       <OpenAt advice={adviceFor(h, s)} inCard />
                       <div className="mt-3 text-xs">
-                        <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" sources={sourcesCheck} />
+                        <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" sources={sourcesCheck} asOf={answer.asOf} />
                       </div>
                     </li>
                   );
@@ -529,7 +529,7 @@ function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
   );
 }
 
-function HomeLinks({ home: h, repair, attr, sources = false }: { home: FoundHome; repair: DealSearch["repair"]; attr: "data-finder-analyze" | "data-finder-card-analyze"; sources?: boolean }) {
+function HomeLinks({ home: h, repair, attr, sources = false, asOf }: { home: FoundHome; repair: DealSearch["repair"]; attr: "data-finder-analyze" | "data-finder-card-analyze"; sources?: boolean; /** The search's day: its market goes with the link. */ asOf: string }) {
   const l = h.listing;
   return (
     <>
@@ -538,7 +538,7 @@ function HomeLinks({ home: h, repair, attr, sources = false }: { home: FoundHome
       </a>
       {/* A new tab, so that the search stays where it is. The click leaves the note that starts the analysis there (lib/finder/hand-off.ts). */}
       <a
-        href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair)}
+        href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair, listingMarketOf(h, asOf))}
         target="_blank"
         rel="noopener"
         className="ml-3 font-medium underline"

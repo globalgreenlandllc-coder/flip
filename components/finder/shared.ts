@@ -1,3 +1,4 @@
+import { marketOfHome, marketParams, type ListingMarket } from "@/lib/listing/listing-market";
 import type { Heat } from "@/lib/engine/heat";
 import type { RepairLevel } from "@/lib/engine/screen";
 import { zillowSearchUrl } from "@/lib/finder/zillow-link";
@@ -24,6 +25,8 @@ export interface MapHome {
   maxOffer: number | null;
   /** Where to open, and why (lib/engine/offer-advice.ts); null when the home could not be valued or no price reaches the target. */
   offer?: OfferAdvice | null;
+  /** Its zip code's market as the search read it, for its full analysis' link. */
+  market?: ListingMarket;
   /** What similar homes sold for around it, how sure, and from how many sales. */
   /** `low`, `careful`: the low end of what similar homes sold for, and whether the first look is worked from it (weak comparable sales). */
   value: { point: number; low?: number; careful?: boolean; confidence: string; sales: number } | null;
@@ -53,13 +56,24 @@ export function zillowHref(address: string): string {
  * note does (lib/finder/hand-off.ts). `repair`: the search's repair, what the analysis is worked on where no photo of the
  * home can be had (lib/finder/no-photos.ts).
  */
-export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "baths" | "sqft">, repair?: RepairLevel): string {
+export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "baths" | "sqft">, repair?: RepairLevel, market?: ListingMarket): string {
   const params = new URLSearchParams({ from: "finder", address: home.address, price: String(Math.round(home.price)) });
   if (home.beds !== null) params.set("beds", String(home.beds));
   if (home.baths !== null) params.set("baths", String(home.baths));
   if (home.sqft !== null) params.set("sqft", String(home.sqft));
   if (repair) params.set("repair", repair);
+  // Its zip code's market as this search read it, for where to open in its full analysis (lib/listing/listing-market.ts).
+  if (market) for (const [k, v] of Object.entries(marketParams(market))) params.set(k, v);
   return `/app/analyze?${params.toString()}`;
+}
+
+/**
+ * A home's market as Find deals read it on `at`, the search's day, with the server's seal on it, to carry into its full
+ * analysis; none without the seal (the analysis would drop it: lib/listing/market-seal.ts).
+ */
+export function listingMarketOf(home: Pick<FoundHome, "listing" | "market" | "marketSeal">, at: string): ListingMarket | undefined {
+  const market = home.marketSeal ? marketOfHome(home.listing, home.market, at) : undefined;
+  return market ? { ...market, seal: home.marketSeal } : undefined;
 }
 
 /**

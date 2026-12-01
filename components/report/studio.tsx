@@ -409,9 +409,21 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
   const openAdvice = opening && "signals" in opening ? offerAdvice(opening.signals) : null;
   // Said beside it: the asking price it is worked from, where that is not the price analysed; a copy's, where it is one.
   const listed = opening && "signals" in opening ? opening.signals.asking : null;
+  // What came from Find deals' search, and which day's; else (none carried) where to see the zip code's market.
+  const fromSearch = opening && "signals" in opening ? opening.fromSearch : null;
+  const searchDay = fromSearch ? new Date(`${fromSearch.at}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+  const leftDay = listing?.marketLeft ? new Date(`${listing.marketLeft.at}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+  const openFooter = fromSearch
+    ? `From your Find deals search of ${searchDay}: ${fromSearch.used.join(", ")}. The rest is this analysis's own (its most to offer, its resale, and the listing page where it was read), so the figure can differ from that search's.`
+    : listing?.marketLeft?.why === "old"
+      ? `Your Find deals search of ${leftDay} is more than a week old, so its zip code's figures were left out. Search again in Find deals to have them here.`
+      : listing?.marketLeft
+        ? "The Find deals figures that came with this home could not be checked as your own search's, so they were left out."
+        : "Find deals works it out from its own search, with the zip code's market, so its figure can differ.";
   const openNotes = [
     ...(listed !== null && Math.abs(listed - asking) > asking * 0.005 ? [`Worked from the listing's asking price, ${money(listed)}, not the ${money(asking)} analysed here.`] : []),
     ...(listing?.readFrom ? [`That price is from a copy of the listing on ${listing.readFrom.host}, which may be out of date.`] : []),
+    ...(fromSearch && fromSearch.at !== report.asOf.slice(0, 10) ? [`With figures from your Find deals search of ${searchDay}.`] : []),
   ];
   return (
     <section className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-price-bar data-offer-lab>
@@ -474,7 +486,7 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
               Where to open: the listing gives no asking price to open from.
             </p>
           ) : (
-            <OpenAt advice={openAdvice} look="lab" notes={openNotes} />
+            <OpenAt advice={openAdvice} look="lab" notes={openNotes} footer={openFooter} />
           )}
         </div>
 

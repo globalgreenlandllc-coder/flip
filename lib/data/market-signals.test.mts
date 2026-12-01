@@ -90,6 +90,11 @@ test("a home's market from what the search read; a listing kept from before its 
   assert.equal(homeMarket({ listing: kept, zipDays: days, trend: null }).relisted, null);
   // A history with no period at all: not known, never "never relisted".
   assert.equal(homeMarket({ listing: listing({ id: "me", periods: [] }), zipDays: days, trend: null }).relisted, null);
+  // Held to the bounds a full analysis keeps: twenty relistings at most; a half-year swing of more than half is no trend.
+  const many = listing({ id: "me", periods: Array.from({ length: 25 }, (_, i) => ({ listed: `2026-0${1 + Math.floor(i / 5)}-${String(1 + (i % 5) * 5).padStart(2, "0")}`, removed: `2026-0${1 + Math.floor(i / 5)}-${String(3 + (i % 5) * 5).padStart(2, "0")}`, price: 600_000, days: 2 })) });
+  assert.equal(homeMarket({ listing: many, zipDays: days, trend: null }).relisted, 20);
+  const swing = homeMarket({ listing: l, zipDays: days, trend: { change: -0.55, sales: 40, clear: true } });
+  assert.deepEqual([swing.trend, swing.trendMissing], [null, "few"]);
   // Why the trend is not known.
   assert.equal(homeMarket({ listing: l, zipDays: days, trend: null }).trendMissing, "few");
   const noZip = homeMarket({ listing: listing({ id: "me", zip: null }), zipDays: days, trend: { change: -0.05, sales: 60, clear: true } });

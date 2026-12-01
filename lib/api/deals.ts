@@ -1,5 +1,7 @@
+import { marketOfHome } from "@/lib/listing/listing-market";
+import { sealMarket } from "@/lib/listing/market-seal";
 import { REPAIR_LEVELS, type RepairLevel } from "@/lib/engine";
-import { HOME_TYPES_SEARCHED, MAX_CHECK, MAX_ZIPS, type DealFinder, type DealSearch, type HomeType } from "@/lib/data/deal-finder";
+import { HOME_TYPES_SEARCHED, MAX_CHECK, MAX_ZIPS, type DealFinder, type DealSearch, type DealSearchAnswer, type HomeType } from "@/lib/data/deal-finder";
 import { json } from "./analyze";
 
 /**
@@ -25,6 +27,29 @@ export interface DealsDeps {
    * that failed, or one where no zip code could be read. What it does may fail without failing the search.
    */
   searched?: (userId: string) => Promise<void>;
+  /** The key a home's market is sealed with for its full analysis (lib/listing/market-seal.ts). Absent: no seals, and no market is carried. */
+  marketKey?: () => Promise<string>;
+}
+
+/**
+ * Each home's market sealed for this person (2026-12-01): its full analysis keeps the market only where the seal checks
+ * out (lib/api/analyze.ts). The key not to be had: the answer goes out without seals, and the analyses without markets.
+ */
+async function withMarketSeals(answer: DealSearchAnswer, userId: string, deps: DealsDeps): Promise<DealSearchAnswer> {
+  if (!deps.marketKey || !answer.homes?.length) return answer;
+  let key: string;
+  try {
+    key = await deps.marketKey();
+  } catch (err) {
+    console.error("[deals] the market seal key could not be had", err instanceof Error ? err.name : typeof err);
+    return answer;
+  }
+  const homes = answer.homes.map((h) => {
+    const market = marketOfHome(h.listing, h.market, answer.asOf);
+    const seal = market ? sealMarket(key, userId, h.listing.address, market) : null;
+    return seal ? { ...h, marketSeal: seal } : h;
+  });
+  return { ...answer, homes };
 }
 
 class BadSearch extends Error {}
@@ -77,7 +102,7 @@ export function createFindHandler(deps: DealsDeps) {
     }
     try {
       if (estimateOnly) return json({ search, estimate: await deps.finder.estimate(search, userId) });
-      const answer = await deps.finder.find(search, userId);
+      const answer = await withMarketSeals(await deps.finder.find(search, userId), userId, deps);
       if (deps.searched && answer.connected && answer.areas.some((a) => a.status === "ok")) {
         await deps.searched(userId).catch((err) => console.error("[deals] the search could not be noted", err instanceof Error ? err.name : typeof err));
       }
@@ -107,7 +132,7 @@ export function createCheckHandler(deps: DealsDeps) {
       throw err;
     }
     try {
-      return json({ untested: true, search, ...(await deps.finder.check(search, ids, userId)) });
+      return json({ untested: true, search, ...(await withMarketSeals(await deps.finder.check(search, ids, userId), userId, deps)) });
     } catch (err) {
       console.error("[deals] check failed", err instanceof Error ? err.name : typeof err);
       return json({ error: "The closer look failed. Try again in a minute." }, 500);

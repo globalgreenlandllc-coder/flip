@@ -12,6 +12,7 @@ import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, with
 import { houseEnd, isParagraph } from "./zone";
 import { THIN_GALLERY, pageGallery } from "./page-gallery";
 import { readHistory, type PriceHistory } from "./price-history";
+import type { ListingMarket } from "./listing-market";
 import { cutText } from "./cut";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
@@ -51,6 +52,10 @@ export interface ListingInfo {
    * sold, oldest first, from the page's data or its text. Absent: the page gave none, or it was read before.
    */
   history?: PriceHistory;
+  /** A home opened from Find deals: its zip code's market as that search read it (lib/listing/listing-market.ts). */
+  market?: ListingMarket;
+  /** Find deals' market came with it and was left out: the search's day, and why (more than a week old, or its seal did not check out). Set by the server. */
+  marketLeft?: { at: string; why: "old" | "unchecked" };
 }
 
 type Headline = { price?: number; beds?: number; baths?: number; sqft?: number; address?: string };

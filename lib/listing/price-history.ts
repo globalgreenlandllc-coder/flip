@@ -371,6 +371,19 @@ export function historyState(history: PriceHistory): "on" | "pending" | "off" | 
   return null;
 }
 
+/**
+ * Whether the history speaks for the whole year before `asOf`: an entry at or before its start, or a sale within it
+ * (what came before a sale is another owner's). A short history (one listing, last month) cannot say the home was not
+ * pulled and listed again before it.
+ */
+export function historyCovers(history: PriceHistory, asOf: string): boolean {
+  if (!history || !Array.isArray(history.events) || !history.events.length) return false;
+  const now = Date.parse(asOf.length === 10 ? `${asOf}T00:00:00Z` : asOf);
+  if (Number.isNaN(now)) return false;
+  const from = new Date(now - 365 * DAY_MS).toISOString().slice(0, 10);
+  return history.events[0].date <= from || history.events.some((e) => e.kind === "sold" && e.date >= from);
+}
+
 /** The newest price the history asks for the home (a listing or a price change, since it last sold); null: none. */
 export function lastAsking(history: PriceHistory): number | null {
   if (!history || !Array.isArray(history.events)) return null;

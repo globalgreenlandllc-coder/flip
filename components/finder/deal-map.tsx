@@ -109,7 +109,7 @@ function popupContent(home: MapHome, repair?: RepairLevel): HTMLElement {
   links.className = "flex gap-3 pt-1";
   // Both in a new tab: the search stays where it is. Full analysis's click leaves the note that starts the analysis
   // there (lib/finder/hand-off.ts).
-  for (const [href, text, rel, full] of [[zillowHref(home.address), "See on Zillow", "noreferrer noopener", false], [analyzeHref(home, repair), "Full analysis", "noopener", true]] as const) {
+  for (const [href, text, rel, full] of [[zillowHref(home.address), "See on Zillow", "noreferrer noopener", false], [analyzeHref(home, repair, home.market), "Full analysis", "noopener", true]] as const) {
     const a = document.createElement("a");
     a.href = href;
     a.textContent = text;

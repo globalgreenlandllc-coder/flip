@@ -106,6 +106,8 @@ export interface FoundHome {
   screen: ScreenResult;
   /** What the search's own homes say about its market, for how low to open (market-signals.ts, offer-advice.ts). */
   market?: HomeMarket;
+  /** The server's seal on its market for the person who searched, so its full analysis can carry it (lib/listing/market-seal.ts). */
+  marketSeal?: string;
   /** Why the home could not be valued, when it could not. */
   why?: string;
   checked?: CheckedHome;

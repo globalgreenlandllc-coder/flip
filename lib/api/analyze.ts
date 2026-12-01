@@ -1,3 +1,5 @@
+import { marketFresh } from "@/lib/listing/listing-market";
+import { marketSealed } from "@/lib/listing/market-seal";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, rehabFromCondition, withGate } from "@/lib/engine";
 import { scopeCost } from "@/lib/engine/advisor";
@@ -246,12 +248,37 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     }
   }
 
+  /**
+   * Find deals' market of the home, as the analysis keeps it: only where its seal checks out for this person, this home
+   * and these figures, and its search was no more than MARKET_DAYS ago. Else none, and why (the panel says so).
+   */
+  async function keptMarket(listing: ListingInfo, userId: string): Promise<Pick<ListingInfo, "market" | "marketLeft">> {
+    const market = listing.market;
+    if (!market) return {};
+    if (!marketFresh(market, deps.now().toISOString())) return { marketLeft: { at: market.at, why: "old" } };
+    try {
+      if (deps.sealKey && marketSealed([await deps.sealKey()], userId, listing.address, market)) return { market };
+    } catch (err) {
+      console.error("[analyze] the market seal could not be checked", err instanceof Error ? err.name : typeof err);
+    }
+    return { marketLeft: { at: market.at, why: "unchecked" } };
+  }
+
   /** The analysis itself. `outcome` is filled in as it goes so the run is recorded truthfully however it ends. */
   async function analyze(input: AnalyzeInput, outcome: RunOutcome, usage: UsageSummary, userId: string, runId: string): Promise<Response> {
     // What the person's browser read of the listing, if it read it. The server reads the link
     // itself only for what is still missing: when there is no such reading, or it came without
     // photos and none were sent beside it.
     let listing = input.listing;
+    // Find deals' market of the home (lib/listing/listing-market.ts): kept only where its seal is this person's, for this
+    // home and these figures (lib/listing/market-seal.ts), and the search was no more than MARKET_DAYS ago; else the
+    // analysis goes on without it. A link can be typed, edited or sent by anyone.
+    if (listing?.market) {
+      const { market: _sent, marketLeft: _left, ...rest } = listing;
+      void _sent;
+      void _left;
+      listing = { ...rest, ...(await keptMarket(listing, userId)) };
+    }
     /** The site that would not let the server read the link, when that is why something is missing. */
     let blockedHost: string | null = null;
     if (input.listingUrl && (!listing || (listing.photos.length === 0 && input.photos.length === 0))) {

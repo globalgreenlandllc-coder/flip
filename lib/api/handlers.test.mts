@@ -8,6 +8,10 @@ import { createAnalyzeHandler, recordDiffers, type AnalyzeDeps } from "./analyze
 import { createEvaluateHandler, type EvaluateDeps } from "./evaluate.ts";
 import { ownResaleReport, type NoSalesBase } from "../engine/own-resale.ts";
 import { InputError, readListing, readPhotos } from "./inputs.ts";
+import { sealMarket } from "../listing/market-seal.ts";
+import { analyzeHref } from "../../components/finder/shared.ts";
+import { prefillFromParams } from "../listing/prefill.ts";
+import { formFromPrefill, listingToSend } from "../listing/form.ts";
 import { demoProviders } from "../data/index.ts";
 import { MemoryDataStore, type DataBudget } from "../data/budget.ts";
 import { createHouseData, type DataSource, type HouseAsk, type RentcastSettings } from "../data/house-data.ts";
@@ -93,6 +97,7 @@ function rig(
     rentcastFetch?: Fetcher;
     photoKey?: AnalyzeDeps["photoKey"];
     keepFree?: AnalyzeDeps["keepFree"];
+    sealKey?: AnalyzeDeps["sealKey"];
   } = {},
 ) {
   const store = new MemoryUsageStore();
@@ -126,6 +131,7 @@ function rig(
     },
     photoKey: over.photoKey,
     keepFree: over.keepFree,
+    sealKey: over.sealKey,
     readPhotos:
       over.readPhotos ??
       (async (photos, context): Promise<PhotoReading> => {
@@ -696,6 +702,11 @@ test("analyze: a listing's reading is kept when sane and left out when not, fiel
     assert.equal(readListing({ url: "", photos: [], history: { ...sent, events: [...sent.events.slice(0, 2), bad, ...sent.events.slice(2)] } }, 16, now).history, undefined, JSON.stringify(bad));
   }
   assert.equal(readListing({ url: "", photos: [], history: { ...sent, source: "guess" } }, 16, now).history, undefined);
+  // Find deals' market of the home: kept when sane, its bad figures left out, none without its day.
+  const market = { at: "2026-12-01", zip: "98000", daysOnMarket: 120, listingType: "Standard", areaDays: { homes: 6, median: 37 }, relisted: 2, trend: { change: -0.08, sales: 80, clear: true } };
+  assert.deepEqual(readListing({ url: "", photos: [], market }, 16, now).market, market);
+  assert.deepEqual(readListing({ url: "", photos: [], market: { ...market, areaDays: { homes: -1, median: 37 }, listingType: "Mansion", extra: 1 } }, 16, now).market, { ...market, areaDays: null, listingType: null });
+  assert.equal(readListing({ url: "", photos: [], market: { ...market, at: "yesterday" } }, 16, now).market, undefined);
   assert.equal(readListing({ url: "", photos: [], history: { source: "text", events: [{ date: "2026-10-20", kind: "sold", price: null }, { date: "2026-09-14", kind: "listed", price: null }] } }, 16, now).history, undefined);
   assert.equal(readListing({ url: "", photos: [], history: "junk" }, 16, now).history, undefined);
   // The year was nonsense, so the record's stands, and is said to be the record's.
@@ -1696,4 +1707,47 @@ test("areas (2026-11-30): the kinds the reading gives its areas move no dollar: 
   assert.deepEqual(asYard.body.report.deal, asOther.body.report.deal, "the same deal");
   assert.equal(asYard.body.assessment?.rooms[1].room, "yard", "the reading's kinds are kept as read");
   assert.equal(asOther.body.assessment?.rooms[1].room, "other");
+});
+
+test("analyze: Find deals' market of a home is kept only with its seal for this person, this home and these figures, within a week", async () => {
+  const KEY = "k".repeat(64);
+  const r = rig({ sealKey: async () => KEY });
+  const market = { at: "2026-11-09", zip: "98338", daysOnMarket: 120, listingType: "Standard", areaDays: { homes: 6, median: 37 }, relisted: 2, trend: { change: -0.08, sales: 80, clear: true } };
+  const sealed = (m: typeof market, user = "ann", address = READ_LISTING.address) => ({ ...m, seal: sealMarket(KEY, user, address, m)! });
+  const kept = async (m: unknown) => (await r.analyze({ photos: HOUSE.photos, listing: { ...READ_LISTING, market: m } })).body.listing?.market;
+  const left = async (m: unknown) => (await r.analyze({ photos: HOUSE.photos, listing: { ...READ_LISTING, market: m } })).body.listing?.marketLeft;
+  assert.deepEqual(await kept(sealed(market)), sealed(market));
+  assert.equal(await left(sealed(market)), undefined);
+  // Left out, and why: the panel says so.
+  assert.deepEqual(await left({ ...sealed(market), daysOnMarket: 200 }), { at: "2026-11-09", why: "unchecked" });
+  assert.deepEqual(await left(sealed({ ...market, at: "2026-11-01" })), { at: "2026-11-01", why: "old" });
+  // A browser cannot say it itself.
+  assert.equal((await r.analyze({ photos: HOUSE.photos, listing: { ...READ_LISTING, marketLeft: { at: "2026-11-09", why: "old" } } })).body.listing?.marketLeft, undefined);
+  // A figure changed after it was sealed, another person's seal, another home's, no seal at all: dropped.
+  assert.equal(await kept({ ...sealed(market), daysOnMarket: 200 }), undefined);
+  assert.equal(await kept(sealed(market, "bob")), undefined);
+  assert.equal(await kept(sealed(market, "ann", "1 Other Rd, Graham, WA 98338")), undefined);
+  assert.equal(await kept(market), undefined);
+  // A search more than a week before the analysis (clock: 2026-11-10), or after it: another week's market.
+  assert.equal(await kept(sealed({ ...market, at: "2026-11-01" })), undefined);
+  assert.equal(await kept(sealed({ ...market, at: "2026-11-12" })), undefined);
+  // No key to check it with: none.
+  assert.equal((await rig().analyze({ photos: HOUSE.photos, listing: { ...READ_LISTING, market: sealed(market) } })).body.listing?.market, undefined);
+});
+
+test("analyze: a market Find deals sealed survives its link, the analysis page's form and the request, a long address included", async () => {
+  const KEY = "q".repeat(64);
+  const r = rig({ sealKey: async () => KEY });
+  // As RentCast may write it: longer than the 160 characters the analysis page keeps of a handed-over address.
+  const address = `13013 224th St E, Building C of the Graham Meadows Estates Homeowners Association, Phase Two, Lot 7, Unit 4B, Rear Entrance off the Service Road, Graham, WA 98338`;
+  assert.ok(address.length > 160);
+  const market = { at: "2026-11-09", zip: "98338", daysOnMarket: 120, listingType: "Standard", areaDays: { homes: 6, median: 37 }, relisted: 2, trend: { change: -0.08, sales: 80, clear: true } };
+  const seal = sealMarket(KEY, "ann", address, market)!;
+  const href = analyzeHref({ address, price: 549_000, beds: 4, baths: 3, sqft: 2_340 }, "medium", { ...market, seal });
+  const prefill = prefillFromParams(Object.fromEntries(new URL(href, "https://www.renoflip.example").searchParams), r.clock.now)!;
+  const listing = listingToSend(formFromPrefill(prefill))!;
+  assert.equal(listing.address?.length, 160);
+  const res = await r.analyze({ photos: HOUSE.photos, listing: JSON.parse(JSON.stringify(listing)) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.listing?.market, { ...market, seal });
 });
