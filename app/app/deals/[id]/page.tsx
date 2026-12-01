@@ -17,6 +17,19 @@ import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 import { numbersOf } from "@/lib/numbers/store";
 import { MyNumbersProvider } from "@/components/numbers/use-my-numbers";
 import { isResultId } from "@/lib/pictures/result-id";
+import { readStageFacts, stageOf, type Estimate } from "@/lib/deal-stages";
+import { StageControl } from "@/components/deals/stage-control";
+import { StageNote } from "@/components/deals/stage-note";
+import type { Report } from "@/lib/engine/types";
+
+/** What a completed deal is compared with: the resale, price and renovation (before its reserve) the deal was worked out on. */
+function estimateOf(report: Report, own: { resale: number | null } | null): Estimate | null {
+  if (own && own.resale === null) return null;
+  const d = report.deal;
+  const renovation = d?.terms?.rehab;
+  if (!d || ![d.arv, d.purchasePrice, renovation].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+  return { resale: d.arv, price: d.purchasePrice, renovation: renovation as number };
+}
 
 /** The sources signed for the deal's owner; unsigned (its listing photos not shown) when the key cannot be had. */
 async function signedPhotoSources(userId: string, sources: PhotoSource[] | undefined): Promise<PhotoSource[] | undefined> {
@@ -52,6 +65,17 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   // the resale value the person entered; any other from the report it was saved with.
   const worked = dealReport(isNoSalesProvider(deal.provider) ? payload : { ...payload, noSales: undefined });
   if (!worked) notFound();
+  // Where the deal is (lib/deal-stages.ts): kept apart from the analysis, moved by the person; the control and what was
+  // noted sit with the title. Nothing here changes the numbers below.
+  const stage = stageOf(deal.stage);
+  const facts = readStageFacts(deal.stageFacts);
+  const actions = (
+    <>
+      <StageControl dealId={deal.id} stage={stage} facts={facts} />
+      <DeleteDealButton id={deal.id} />
+    </>
+  );
+  const beneath = <StageNote dealId={deal.id} stage={stage} facts={facts} estimate={estimateOf(worked.report, worked.own)} />;
 
   if (worked.own) {
     return (
@@ -71,7 +95,8 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
         targetSet={quick}
         subtitle={`${quick && deal.source === null ? "Your price" : "Asking"} ${money(deal.askingPrice)} · saved ${saved}${worked.own.quick ? " · your own numbers" : ""}`}
         back={{ href: "/app/deals", label: "Back to my deals" }}
-        actions={<DeleteDealButton id={deal.id} />}
+        actions={actions}
+        beneath={beneath}
         save={{ kind: "saved", dealId: deal.id }}
         scenario={readScenario(payload.scenario)}
         pictures={pictures}
@@ -100,7 +125,8 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
       targetSet={quick}
       subtitle={`Asking ${money(deal.askingPrice)} · saved ${saved}${quick ? " · quick numbers, no photos" : ""}`}
       back={{ href: "/app/deals", label: "Back to my deals" }}
-      actions={<DeleteDealButton id={deal.id} />}
+      actions={actions}
+      beneath={beneath}
       // Deal Studio: the person's saved scenario, if one is kept, to open on; saving replaces it (one per deal).
       save={{ kind: "saved", dealId: deal.id }}
       scenario={readScenario(payload.scenario)}

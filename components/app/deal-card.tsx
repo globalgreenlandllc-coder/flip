@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import type { Verdict } from "@/lib/engine/types";
 import { NEEDS_RESALE, isDemoProvider, isNoSalesProvider, isUntestedProvider } from "@/lib/data/demo";
@@ -7,6 +10,8 @@ import { Icon } from "@/components/ui/icon";
 import { hostName, moneyShort, shortDay } from "@/components/ui/format";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
+import type { Stage, StageFacts } from "@/lib/deal-stages";
+import { StageControl } from "@/components/deals/stage-control";
 
 /** A saved deal as a list shows it: the summary columns only, never its full payload. */
 export interface DealSummary {
@@ -22,11 +27,24 @@ export interface DealSummary {
   createdAt: Date;
   /** The deal holds a Deal Studio scenario (the card's numbers stay the analysis'; the scenario opens with the deal). */
   scenario?: boolean;
+  /** Where the deal is (lib/deal-stages.ts), and what was noted at its stages: the card's foot moves it. Absent: no stage shown. */
+  stage?: Stage;
+  facts?: StageFacts;
+  /** RenoFlip's signed address for the deal's first listing photo (lib/deal-covers.ts), or none. */
+  cover?: string | null;
+}
+
+/** The deal's first listing photo, or, where there is none or it does not load, the quiet panel with a house. */
+function Cover({ src }: { src: string | null | undefined }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <Icon name="home" className="absolute -bottom-3 -right-2 h-28 w-28 text-white/60 transition-transform duration-300 group-hover:scale-105" strokeWidth={1.2} />;
+  // eslint-disable-next-line @next/next/no-img-element -- RenoFlip's own photo address, signed per person: not an optimisable static image.
+  return <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none" data-card-cover />;
 }
 
 /**
- * A saved deal as a card. flip keeps no listing photos (they are the listing's own), so the top of the card is a
- * quiet panel with the verdict. A deal worked out on made-up sales says DEMO in its badge; one on real sold prices
+ * A saved deal as a card: on top, the first listing photo its analysis read (through RenoFlip's signed photo address;
+ * none: a quiet panel), with the verdict and the stage. A deal worked out on made-up sales says DEMO in its badge; one on real sold prices
  * carries "est." beside its two figures; one with no sold prices behind it says its figures are on the person's own
  * resale value, or, while they have entered none, that it needs one (no figure, no verdict: there is none to show).
  */
@@ -44,15 +62,20 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
   const standing = dealStanding({ profit: d.profit, purchasePrice: d.askingPrice, maxAllowableOffer: d.maxOffer, holdsOnDownside: d.verdict !== "TIGHT", verdict: d.verdict });
   const tone = toneOf(standing);
   const where = d.source === null ? "No listing link" : (hostName(d.source) ?? (d.source ? "pasted page" : "a listing without a link"));
+  // The card is the link to the deal; the stage control sits in its own foot, outside the link (a button may not be
+  // inside a link). The box clips nothing (the photo clips itself), so the stage's panel can open over the cards below;
+  // while it is open the card is raised over the others (a hovered card is lifted, which makes it a layer of its own: the
+  // next cards would otherwise be drawn over its panel and take its clicks), still under the top bar (z-30).
   return (
+    <div className="group flex flex-col rounded-[14px] border border-ink-200 bg-white has-[[data-stage-panel]]:relative has-[[data-stage-panel]]:z-20 transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_30px_#153d3512] motion-reduce:transition-none motion-reduce:hover:translate-y-0" data-deal-card-box={d.stage ?? "saved"}>
     <Link
       href={`/app/deals/${d.id}`}
       data-deal-card={d.verdict}
       data-deal-kind={demo ? "demo" : untested ? "real" : own ? (waiting ? "needs-resale" : "own") : "other"}
-      className="group flex flex-col overflow-hidden rounded-[14px] border border-ink-200 bg-white transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_30px_#153d3512] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+      className="flex flex-1 flex-col"
     >
-      <div className="relative h-32 overflow-hidden bg-gradient-to-br from-[#eef0ea] via-[#e3e7df] to-[#d7dcd6]">
-        <Icon name="home" className="absolute -bottom-3 -right-2 h-28 w-28 text-white/60 transition-transform duration-300 group-hover:scale-105" strokeWidth={1.2} />
+      <div className="relative h-36 overflow-hidden rounded-t-[13px] bg-gradient-to-br from-[#eef0ea] via-[#e3e7df] to-[#d7dcd6]">
+        <Cover src={d.cover} />
         <div className="absolute left-3 top-3">
           {waiting ? (
             <span className="inline-block whitespace-nowrap rounded-lg bg-white/95 px-2 py-0.5 text-xs font-bold text-ink-950" data-card-needs-resale>
@@ -121,5 +144,12 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
         </span>
       </div>
     </Link>
+    {d.stage && (
+      <div className="flex items-center justify-between gap-2 rounded-b-[13px] border-t border-ink-200 bg-[#fafbf8] px-5 py-2.5" data-card-stage>
+        <span className="text-xs text-ink-500">Stage</span>
+        <StageControl dealId={d.id} stage={d.stage} facts={d.facts ?? {}} place="card" />
+      </div>
+    )}
+    </div>
   );
 }

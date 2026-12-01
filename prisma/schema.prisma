@@ -25,8 +25,32 @@ model Deal {
   provider    String?
   /// JSON: { report, plan?, assessment?, listing?, provider? }
   payload     String
+  /// Where the deal is now (2026-12-01, the design's My deals): "saved" | "offer-planned" | "offer-made" | "renovating"
+  /// | "completed", or "passed" (kept out of the pipeline). The person moves it by hand (lib/deal-stages.ts). It is
+  /// kept apart from the analysis: moving a deal never touches the payload or the columns above.
+  stage          String    @default("saved")
+  stageChangedAt DateTime?
+  /// JSON: what the person entered at each stage, all of it optional (lib/deal-stages.ts StageFacts), or null.
+  stageFacts     String?
+  stageEvents    DealStageEvent[]
 
   @@index([userId, createdAt])
+  @@index([userId, stage])
+}
+
+/// Every move of a deal from one stage to another, or an update of a stage's facts (from = to), with what was entered.
+model DealStageEvent {
+  id     String   @id @default(cuid())
+  dealId String
+  deal   Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  userId String
+  from   String
+  to     String
+  at     DateTime @default(now())
+  /// JSON: the facts entered with this move (lib/deal-stages.ts), or null when none were.
+  facts  String?
+
+  @@index([dealId, at])
 }
 
 /// One run of a full analysis or of Quick Numbers. This is what the

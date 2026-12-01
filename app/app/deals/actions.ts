@@ -12,6 +12,8 @@ import { cleanPictureRefs } from "@/lib/api/pictures";
 import { changePayload } from "@/lib/api/deal-payload";
 import { dealPayloadStore, deletePicturesOf, type DealColumnsChange } from "@/lib/pictures/deal-pictures";
 import { MAX_PAYLOAD_CHARS, listOfPlan, storeDeal, type SaveDealResult } from "@/lib/api/save-deal";
+import { moveStage, type MoveResult } from "@/lib/deal-stages";
+import { prismaStageStore } from "@/lib/deal-stages-store";
 
 export type { SaveDealResult };
 
@@ -125,6 +127,24 @@ export async function saveOwnResale(id: string, value: unknown): Promise<SaveOwn
   revalidatePath(`/app/deals/${deal.id}`);
   revalidatePath("/app/deals");
   return { ok: true };
+}
+
+export type MoveStageResult = MoveResult;
+
+/**
+ * Move one of the person's saved deals to another stage (lib/deal-stages.ts moveStage), or keep it where it is and update
+ * that stage's facts. `from`: the stage the page showed, so a move made since in another tab is never written over.
+ * The analysis is not touched.
+ */
+export async function moveDealStage(dealId: string, from: string, to: string, facts?: unknown): Promise<MoveStageResult> {
+  const { userId } = await auth();
+  const moved = await moveStage(prismaStageStore(), userId, { dealId, from, to, facts });
+  if (moved.ok) {
+    revalidatePath(`/app/deals/${dealId}`);
+    revalidatePath("/app/deals");
+    revalidatePath("/app");
+  }
+  return moved;
 }
 
 export async function deleteDeal(id: string): Promise<void> {
