@@ -44,7 +44,7 @@ const shownScreen = (h: FoundHome): ScreenResult => (h.checked?.status === "ok" 
  * searched until the person searches. `target`: the person's own (My numbers): the profit field starts on its dollars,
  * and where they also hold a share of the resale, a home is held to the greater (the rule under the results says so).
  */
-export function Finder({ connected, tiles, startZips = "", target: mine = { dollars: 60_000, share: 0, saved: false } }: { connected: boolean; tiles: MapTiles | null; startZips?: string; target?: { dollars: number; share: number; saved: boolean } }) {
+export function Finder({ connected, tiles, startZips = "", target: mine = { dollars: 60_000, share: 0, saved: false }, sourcesCheck = false }: { connected: boolean; tiles: MapTiles | null; startZips?: string; target?: { dollars: number; share: number; saved: boolean }; /** An admin: each home gets a "Sources" link to Admin → Listing sources. */ sourcesCheck?: boolean }) {
   const [zips, setZips] = useState(startZips);
   const [min, setMin] = useState("150000");
   const [max, setMax] = useState("600000");
@@ -381,7 +381,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums" data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-xs">
-                            <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" />
+                            <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" sources={sourcesCheck} />
                           </td>
                         </tr>
                       );
@@ -413,7 +413,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                         <CardFigure label="Most to pay" est value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
                       </dl>
                       <div className="mt-3 text-xs">
-                        <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" />
+                        <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" sources={sourcesCheck} />
                       </div>
                     </li>
                   );
@@ -477,7 +477,7 @@ function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
   );
 }
 
-function HomeLinks({ home: h, repair, attr }: { home: FoundHome; repair: DealSearch["repair"]; attr: "data-finder-analyze" | "data-finder-card-analyze" }) {
+function HomeLinks({ home: h, repair, attr, sources = false }: { home: FoundHome; repair: DealSearch["repair"]; attr: "data-finder-analyze" | "data-finder-card-analyze"; sources?: boolean }) {
   const l = h.listing;
   return (
     <>
@@ -502,8 +502,21 @@ function HomeLinks({ home: h, repair, attr }: { home: FoundHome; repair: DealSea
       >
         Full analysis
       </a>
+      {/* Admins only: which listing sites RenoFlip's server can read this home from (Admin → Listing sources). */}
+      {sources ? (
+        <a href={sourcesHref(l)} target="_blank" rel="noopener" className="ml-3 text-ink-500 underline" onClick={(e) => e.stopPropagation()} data-finder-sources>
+          Sources
+        </a>
+      ) : null}
     </>
   );
+}
+
+/** Admin → Listing sources, filled in with this home: its address, asking price and MLS number (RentCast's listing record). */
+function sourcesHref(l: FoundHome["listing"]): string {
+  const params = new URLSearchParams({ address: l.address, price: String(Math.round(l.price)) });
+  if (l.mlsNumber) params.set("mls", l.mlsNumber);
+  return `/app/admin/sources?${params.toString()}`;
 }
 
 function CardFigure({ label, value, note, careful, tone = "", chip, est = false }: { label: string; value: string; note?: string; /** Weak comparable sales: the first look is worked from the low end, said as on the table's row. */ careful?: string; tone?: string; chip?: Standing | null; /** Rests on the value estimated from real sold prices. */ est?: boolean }) {

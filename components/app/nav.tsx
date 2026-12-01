@@ -50,6 +50,7 @@ export function pageName(pathname: string): string {
   if (pathname === "/app/admin/prices") return "Admin · Renovation prices";
   if (pathname === "/app/admin/payments") return "Admin · Payments";
   if (pathname === "/app/admin/plans") return "Admin · Plans & limits";
+  if (pathname === "/app/admin/sources") return "Admin · Listing sources";
   if (pathname.startsWith("/app/billing")) return "Plan & billing";
   const item = [...WORKSPACE, ...TOOLS, ...ADMIN].find((i) => isActive(i, pathname));
   return item?.label ?? "Workspace";

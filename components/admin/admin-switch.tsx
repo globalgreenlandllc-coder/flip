@@ -10,6 +10,7 @@ const VIEWS = [
   { key: "prices", label: "Renovation prices", href: "/app/admin/prices" },
   { key: "payments", label: "Payments", href: "/app/admin/payments" },
   { key: "plans", label: "Plans & limits", href: "/app/admin/plans" },
+  { key: "sources", label: "Listing sources", href: "/app/admin/sources" },
 ] as const;
 
 /** The admin's views, as the design's segmented control. All keep the rail's one Admin item lit. */

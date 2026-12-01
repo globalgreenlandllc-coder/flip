@@ -1,4 +1,5 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { Finder } from "@/components/finder/finder";
 import { numbersOf } from "@/lib/numbers/store";
 import { usesMoney } from "@/lib/numbers/terms";
@@ -17,6 +18,10 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
   const { userId } = await auth();
   const person = await numbersOf(userId);
   const target = { dollars: person.money.target.dollars, share: usesMoney(person) ? person.money.target.share : 0, saved: person.saved };
+  // An admin gets a "Sources" link on each home: Admin → Listing sources, filled in with it. Nobody else sees one.
+  const admin = await currentUser()
+    .then((user) => isAdmin(user, adminEmails()))
+    .catch(() => false);
   return (
     <div>
       <div className="mb-7">
@@ -24,7 +29,7 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
         <h1 className="page-title">Find deals</h1>
         <p className="page-lede max-w-3xl">The homes for sale in an area, each given a first look: what homes like it have sold for around it, what the repair you expect would cost, and what that leaves you at the asking price.</p>
       </div>
-      <Finder connected={rentcastFromEnv() !== null} tiles={mapTiles()} startZips={startZips} target={target} />
+      <Finder connected={rentcastFromEnv() !== null} tiles={mapTiles()} startZips={startZips} target={target} sourcesCheck={admin} />
     </div>
   );
 }
