@@ -171,6 +171,9 @@ test("advisor: each approach card's numbers are liveNumbers on its own renovatio
   assert.equal(ready.resale, base.resale);
   assert.equal(ready.estimated, base.analysisEstimated);
   assert.ok(cards.filter((c) => c.id !== "ready").every((c) => c.estimated));
+  // The months each card shows (Deal Studio part 2) are the ones it is worked out with: the inputs' own here, where
+  // the months do not follow the scope.
+  assert.ok(cards.every((c) => c.months === s.inputs.months));
 });
 
 test("advisor: Market-ready's resale is an ESTIMATE exactly when the analysis' plan leaves part of the house below par at a cost", () => {

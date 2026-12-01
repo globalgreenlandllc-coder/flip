@@ -544,6 +544,8 @@ export interface ApproachNumbers {
   estimated: boolean;
   /** Lines the crew discount takes below the typical range for the work. */
   belowTypical: CostBelowTypical[];
+  /** The months the approach is worked out with (they follow the scope where the person has not set the timeline). */
+  months: number;
   live: LiveNumbers;
 }
 
@@ -559,7 +561,7 @@ export function approaches(base: AdvisorBase, inputs: StudioInputs, crewPct: num
     const ready = a.id === "ready";
     const resale = ready ? base.resale : reach(base, plan);
     const used = scopeInputs(base, inputs, choices);
-    return { ...a, choices, rehab: cost.rehab, resale, estimated: base.own ? false : !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), live: liveNumbers(rehabForDeal(cost, used.reserve), resale, used, asking) };
+    return { ...a, choices, rehab: cost.rehab, resale, estimated: base.own ? false : !ready || base.analysisEstimated, belowTypical: belowTypical(cost.lines), months: used.months, live: liveNumbers(rehabForDeal(cost, used.reserve), resale, used, asking) };
   });
 }
 

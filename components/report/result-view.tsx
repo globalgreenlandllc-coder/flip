@@ -21,7 +21,7 @@ import { PlanView } from "./plan-view";
 import { belowTypicalWords, resaleIsEstimate, resaleWords } from "./resale";
 import { AssessmentView, ListingCard } from "./assessment-view";
 import { OlderCopyNote } from "./older-copy";
-import { OfferLab, SaveScenarioButton, useStudio, type Studio } from "./studio";
+import { OfferLab, SaveScenarioButton, TimelineCard, useStudio, type Studio } from "./studio";
 import { DealLine, type LineJump } from "./deal-line";
 import { CompsSummary, OwnResaleCard, SectionBar, type SectionKey } from "./comps-summary";
 import { needsResale } from "@/lib/engine/own-resale";
@@ -310,12 +310,64 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
 }
 
 /**
+ * The design's four tiles (2026-12-01, Deal Studio part 2): the most to offer on a dark tile, the profit, the margin and
+ * the renovation with its reserve. Every figure is the deal's own (the one on the screen), with the marks the deal line
+ * gives the same figure: DEMO on demo numbers, est. where it rests on the resale estimate from real sold prices.
+ */
+function GlanceTiles({ deal, studio, demo, untested, targetSet }: { deal: Report["deal"]; studio: Studio; demo: boolean; untested: boolean; targetSet: boolean }) {
+  const est = !demo && untested && deal.resaleChoice !== "mine";
+  const mark = (onDark = false) => (demo ? <DemoTag className="ml-1.5" /> : est ? <EstMark className="ml-1.5" onDark={onDark} /> : null);
+  const offer = deal.maxAllowableOffer;
+  const margin = deal.arv > 0 && Number.isFinite(deal.profit) ? deal.profit / deal.arv : null;
+  // The work and its reserve as the renovation budget adds them up (its "Renovation" and "Reserve" rows), where the
+  // result has one; otherwise the total only.
+  const work = studio.live && studio.advisor ? studio.advisor.now.cost.rehab : null;
+  const reserve = work !== null ? deal.rehabWithReserve - work : null;
+  const tone = TONE[toneOf(dealStanding(deal))];
+  return (
+    <dl className="mt-5 grid grid-cols-2 overflow-hidden rounded-[12px] border border-ink-200 lg:grid-cols-4" data-glance-tiles>
+      <div className="min-w-0 bg-shell-900 p-4 text-white sm:p-5" data-glance="offer">
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-white/80">Maximum offer{mark(true)}</dt>
+        <dd className="tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] sm:text-[30px]" data-glance-value>
+          {offer < 0 ? "None" : money(wholeOffer(offer))}
+        </dd>
+        <dd className="mt-2 text-[11px] leading-snug text-white/75">{offer < 0 ? "No price reaches the target" : `For ${targetWords(deal, targetSet).offerFor.replace(/^for /, "")}`}</dd>
+      </div>
+      <div className="min-w-0 border-l border-ink-200 bg-[#fbfcfa] p-4 sm:p-5" data-glance="profit">
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Potential net profit{mark()}</dt>
+        <dd className={`tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] sm:text-[30px] ${tone.text}`} data-glance-value>
+          {money(deal.profit)}
+        </dd>
+        <dd className="mt-2 text-[11px] leading-snug text-ink-500">After modeled costs · before tax</dd>
+      </div>
+      <div className="min-w-0 border-t border-ink-200 bg-[#fbfcfa] p-4 sm:p-5 lg:border-l lg:border-t-0" data-glance="margin">
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit margin{mark()}</dt>
+        <dd className="tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] text-ink-950 sm:text-[30px]" data-glance-value>
+          {margin === null ? "—" : `${(margin * 100).toFixed(1)}%`}
+        </dd>
+        <dd className="mt-2 text-[11px] leading-snug text-ink-500">Net profit ÷ projected resale</dd>
+      </div>
+      <div className="min-w-0 border-l border-t border-ink-200 bg-[#fbfcfa] p-4 sm:p-5 lg:border-t-0" data-glance="renovation">
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">
+          Renovation + reserve
+          {demo ? <DemoTag className="ml-1.5" /> : null}
+        </dt>
+        <dd className="tabular mt-2 text-[24px] font-bold leading-none tracking-[-0.04em] text-ink-950 sm:text-[30px]" data-glance-value>
+          {money(deal.rehabWithReserve)}
+        </dd>
+        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{work !== null && reserve !== null && reserve >= 0 ? `${money(work)} work + ${money(reserve)} reserve` : "With a reserve for what photos cannot show"}</dd>
+      </div>
+    </dl>
+  );
+}
+
+/**
  * The purchase decision: the verdict, then the deal in one line (components/report/deal-line.tsx: for sale at → offer
  * up to → put in → sells for about → you make about) and the same thing as a sentence; under it the downside and what
  * the resale rests on. Every figure is the report's own; in a demo each one carries DEMO. (Until 2026-11-29 the card
  * held four tiles: the most to offer, the profit, the margin and the renovation. The line says all four, in order.)
  */
-function VerdictCard({ report, analysed, studio, onReset, demo, untested, targetSet, priceKind, go }: { report: Report; analysed: Report["deal"]; studio: Studio; onReset: () => void; demo: boolean; untested: boolean; targetSet: boolean; priceKind: "asking" | "entered"; go: (to: LineJump) => void }) {
+function VerdictCard({ report, analysed, studio, onReset, demo, untested, targetSet, priceKind, go, onTimeline }: { report: Report; analysed: Report["deal"]; studio: Studio; onReset: () => void; demo: boolean; untested: boolean; targetSet: boolean; priceKind: "asking" | "entered"; go: (to: LineJump) => void; /** "Test timeline and costs": the timeline card. */ onTimeline: () => void }) {
   const { deal, arv } = report;
   const { changed, editable } = studio;
   const own = deal.resaleBasis === "own";
@@ -342,8 +394,19 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
             {decisionHeading(deal, demo, targetSet)}
           </p>
         </div>
-        <VerdictPill verdict={deal.verdict} demo={demo} untested={untested} />
+        <div className="flex flex-wrap items-center gap-2">
+          {/* The design's "Financial target met" (2026-12-01): only on a GO, which the gates give on solid comparable
+              sales and photos read (CHECK THE COMPS and CHECK FIRST never carry it), and never on demo numbers. */}
+          {deal.verdict === "GO" && !demo && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e5efe0] px-3 py-1.5 text-xs font-semibold text-[#24502f]" data-target-met>
+              <Icon name="check" className="h-3.5 w-3.5" strokeWidth={2.5} />
+              Financial target met
+            </span>
+          )}
+          <VerdictPill verdict={deal.verdict} demo={demo} untested={untested} />
+        </div>
       </div>
+      <GlanceTiles deal={deal} studio={studio} demo={demo} untested={untested} targetSet={targetSet} />
       <DealLine deal={deal} arv={arv} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} />
       {/* Under the line: the downside, the return on cash where there is no lab to show it, what the resale rests on,
           and what the profit is after. */}
@@ -367,7 +430,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
                 : `One extra month costs about ${money(studio.live.oneMoreMonth.cost)} in holding costs and interest.`}
               {demo ? <DemoTag className="ml-1.5 align-middle" /> : null}
             </span>
-            <button type="button" className="inline-flex items-center gap-1 text-sm font-semibold text-ink-950 underline decoration-ink-300 underline-offset-2 hover:decoration-ink-950" onClick={() => go("price")} data-card-test-timeline>
+            <button type="button" className="inline-flex items-center gap-1 text-sm font-semibold text-ink-950 underline decoration-ink-300 underline-offset-2 hover:decoration-ink-950" onClick={onTimeline} data-card-test-timeline>
               Test timeline and costs
               <Icon name="chevron-right" className="h-3.5 w-3.5" />
             </button>
@@ -712,6 +775,17 @@ export function ResultView(p: ResultViewProps) {
       }
     });
   }, [go]);
+  // "Test timeline and costs" (the deal card's link): the timeline card under the price, its slider focused. Step 1's.
+  const goTimeline = useCallback(() => {
+    keepHash(STEP_HASH[1]);
+    const card = document.querySelector<HTMLElement>("[data-timeline-card]");
+    if (!card) return go("price");
+    card.scrollIntoView({ block: "center" });
+    card.classList.remove("rf-land");
+    void card.offsetWidth;
+    card.classList.add("rf-land");
+    document.getElementById("studio-months")?.focus({ preventScroll: true });
+  }, [go]);
   // A tab chosen by a follow-on link, kept in the address like the steps.
   const goTab = useCallback(
     (to: TabKey) => {
@@ -891,9 +965,11 @@ export function ResultView(p: ResultViewProps) {
           {p.back.label}
         </Link>
       )}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Title className="text-[28px] font-bold leading-tight tracking-[-0.04em] text-ink-900 sm:text-[30px]" data-result-title>
+      {/* The title and the actions on one row from a laptop up (2026-12-01, the design's header): a long address wraps
+          beside the actions instead of pushing them onto a row of their own. */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between" data-result-header>
+        <div className="min-w-0 lg:flex-1">
+          <Title className="text-[26px] font-bold leading-tight tracking-[-0.04em] text-ink-900 sm:text-[30px]" data-result-title>
             {p.title}
           </Title>
           {subtitle && (
@@ -903,7 +979,7 @@ export function ResultView(p: ResultViewProps) {
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 print:hidden lg:shrink-0 lg:flex-nowrap lg:justify-end" data-result-actions>
           <ExportControls build={buildExport} fileName={() => exportFileName(exportTitle, new Date())} />
           {p.save?.kind === "new" && <SaveDealButton kept={p.save.kept} payload={pictureList.length ? { ...p.save.payload, pictures: pictureList } : p.save.payload} scenario={studio.changed ? studio.toSave() : null} current={studio.inputs ? { inputs: studio.inputs, advisor: studio.advisor ? studio.advisor.state : null } : null} onSaved={(id, kept) => setSavedAs({ id, kept, pictures: pictureList.map((r) => r.id) })} />}
           {p.actions}
@@ -923,7 +999,7 @@ export function ResultView(p: ResultViewProps) {
       {/* The design's "Your next 3 steps" (2026-12-01), first under the house: where to start, and where each step is. */}
       <ResultSteps at={stepAt} saved={!!savedId} unsaved={unsavedChanges} onGo={goStep} />
 
-      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={jump} />
+      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={jump} onTimeline={goTimeline} />
 
       {/* Right under the deal: the sold homes its resale rests on (the owner, 2026-11-30: "dont see comps that use to be
           there"); where there are none, that, why, and the field for the person's own resale value. */}
@@ -934,6 +1010,8 @@ export function ResultView(p: ResultViewProps) {
       )}
 
       {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} listing={p.priceWhat ? null : p.listing} />}
+      {/* The design's "Time is money" card (2026-12-01): the one timeline, under the price it is worked with. */}
+      {!pending && <TimelineCard studio={studio} report={report} demo={demo} untested={untested} />}
       {/* No box of reasons under the verdict (the owner, 2026-11-30: "don't show this banner and don't show anything like
           that"). Why a verdict is not a GO is said where it belongs: weak comparable sales on the resale's confidence, a
           resale typed above the fully renovated value in the card's resale note, the person's own number in its card. */}

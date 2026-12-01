@@ -8,6 +8,7 @@ import { UNIT_WORDS, type HouseAddOn } from "@/lib/engine/prices";
 import { ADDONS_COMMON_NOTE, ADDONS_COMMON_TITLE, ADDONS_NOTE, ADDONS_OTHER_TITLE, ADDONS_TITLE, CREW_HINT, OUTSIDE_RESERVE, costsNote } from "@/lib/pricing/words";
 import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
 import { money } from "@/components/ui/format";
+import { Icon, type IconName } from "@/components/ui/icon";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { dealStanding as standingOf, toneOf, wholeOffer, withWeakComps, type ToneInput } from "@/lib/engine/deal-line";
 import { gateReasons, gatedVerdict, photoReasons } from "@/lib/engine/gate";
@@ -91,105 +92,139 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
 
   return (
     <section className="space-y-6" data-advisor>
-      <div>
-        <p className="kicker text-[#b9411d]">Choose your approach</p>
-        <h3 className="mt-3 text-[26px] font-bold leading-tight tracking-[-0.04em] text-ink-950">
-          More renovation. <span className="text-ink-500">Or more return?</span>
-        </h3>
-        <p className="mt-2 max-w-3xl text-sm text-ink-700">
-          {own ? `What each approach costs and what it leaves you ${atYourPrice}, with your timeline and assumptions.` : `What each approach costs, what it may sell for, and what it leaves you ${atYourPrice}, with your timeline and assumptions.`}
-          {own
-            ? ` Every approach is worked on your resale value, ${money(resaleNow)}: RenoFlip found no sold prices for this house, so it cannot say what a lighter or a bigger job would sell for. If one would sell for another price, change your resale value.`
-            : demo
-            ? " On demo numbers."
-            : `${
-                a.base.analysisEstimated
-                  ? " Every approach's resale here is an estimate, Market-ready's too: the analysis' plan leaves part of the house below par, and what each part adds comes from placeholder rates, not from these sales."
-                  : " Cosmetic and Premium's resale is an estimate: what each part adds comes from placeholder rates, not from these sales. Market-ready's is the analysis' own, the fully renovated value."
-              } Similar homes, ${adjustedWords(report.arv.comps)}, sold for ${money(range.low)} to ${money(range.high)} (the middle of the sales).`}
-        </p>
+      {/* The design's "Compare renovation plans" (2026-12-01, Deal Studio part 2): three cards, the one in use peach
+          with "✓ Selected", each with its renovation, its months and its potential profit with a bar; "Compare best
+          profit" beside the heading. What each resale rests on is said on it (est.) and in the fold under the cards. */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <p className="kicker text-[#b9411d]">Choose your approach</p>
+          <h3 className="mt-3 text-[26px] font-bold leading-tight tracking-[-0.04em] text-ink-950">Compare renovation plans</h3>
+          <p className="mt-1 text-sm text-ink-500" data-approaches-intro>
+            {own ? `What each approach costs and leaves you ${atYourPrice}. Every approach is worked on your resale value, ${money(resaleNow)}: RenoFlip found no sold prices for this house, so it cannot say what a lighter or a bigger job would sell for.` : `What each approach costs, may sell for and leaves you ${atYourPrice}.`}
+          </p>
+        </div>
+        {!own && (
+          <button type="button" className="btn-secondary inline-flex items-center gap-2 text-sm" onClick={() => setBest({ key: bestKey, best: highestProfit(a.base, x, a.state, asking) })} data-find-best>
+            <Icon name="sparkle" className="h-4 w-4 text-[#b9411d]" />
+            Compare best profit
+          </button>
+        )}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3" data-approaches>
+      {/* On a phone the three cards sit in a row to swipe through (the row scrolls, never the page). */}
+      <div className="relative -mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-1 [contain:inline-size] lg:mx-0 lg:grid lg:grid-cols-3 lg:gap-4 lg:overflow-visible lg:px-0 lg:pb-0 lg:[contain:none]" data-approaches>
         {cards.map((c) => {
           const selected = a.approach === c.id;
           // In use only when the scope AND the resale are the card's: the same scope on another resale can still be
           // clicked, to take the card's resale back.
           const inUse = selected && Math.abs(resaleNow - c.resale) < 0.5;
           const noPrice = c.live.deal.maxAllowableOffer < 0;
+          const standing = dealStanding(c.live.deal);
+          const tone = TONE[toneOf(standing)];
+          // The bar: the card's profit against the best of the three (a loss draws none).
+          const top = Math.max(...cards.map((k) => k.live.deal.profit), 0);
+          const share = top > 0 ? Math.max(0, Math.min(1, c.live.deal.profit / top)) : 0;
           return (
-            <div key={c.id} className={`flex min-w-0 flex-col rounded-[14px] border p-5 ${selected ? "border-ink-950 bg-ink-950 text-white" : "border-ink-200 bg-white"}`} data-approach={c.id} data-approach-selected={selected ? "true" : undefined} data-approach-estimated={c.estimated ? "true" : "false"}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  {selected && <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#ffb59a]">Selected</p>}
-                  <p className="text-xl font-bold tracking-tight">{c.label}</p>
-                </div>
-                {c.id === "ready" && <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${selected ? "bg-white/15 text-white" : "bg-[#fff1ea] text-[#b9411d]"}`}>The analysis</span>}
+            <div key={c.id} className={`flex w-[84%] min-w-0 shrink-0 snap-start flex-col rounded-[14px] border p-5 sm:w-[60%] lg:w-auto ${selected ? "border-[#d9673f] bg-[#fff5ee]" : "border-ink-200 bg-white"}`} data-approach={c.id} data-approach-selected={selected ? "true" : undefined} data-approach-estimated={c.estimated ? "true" : "false"}>
+              <div className="flex min-h-[22px] flex-wrap items-center gap-2">
+                {selected && (
+                  <span className="inline-flex items-center gap-1 rounded-[5px] bg-[#b9411d] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white" data-approach-badge>
+                    <Icon name="check" className="h-3 w-3" strokeWidth={3} />
+                    Selected
+                  </span>
+                )}
+                {c.id === "ready" && <span className="rounded-[5px] bg-[#f3ede6] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#8a5a3c]">The analysis</span>}
               </div>
-              <p className={`mt-1 text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>{choice && c.id === "ready" ? `The analysis' plan: your ${REPAIR_NAME[choice]} repair choice from the deal finder, priced from the list.` : own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
-              <dl className={`mt-4 space-y-1.5 text-sm ${selected ? "text-[#dfe5e8]" : "text-ink-700"}`}>
-                <div className="flex justify-between gap-3">
-                  <dt>Renovation</dt>
-                  <dd className="tabular font-semibold" data-approach-rehab>{money(c.rehab)}</dd>
+              <p className="mt-3 text-xl font-bold tracking-tight text-ink-950">{c.label}</p>
+              <p className="mt-1 text-xs leading-snug text-ink-500">{choice && c.id === "ready" ? `The analysis' plan: your ${REPAIR_NAME[choice]} repair choice from the deal finder, priced from the list.` : own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
+              <div className="mt-4 flex items-end justify-between gap-3">
+                <div>
+                  <p className="tabular text-lg font-bold tracking-tight text-ink-950" data-approach-rehab>{money(c.rehab)}</p>
+                  <p className="text-xs text-ink-500">Renovation</p>
                 </div>
-                <div className="flex flex-wrap justify-between gap-x-3">
+                <div className="text-right">
+                  <p className="tabular text-lg font-bold tracking-tight text-ink-950" data-approach-months>{c.months}</p>
+                  <p className="text-xs text-ink-500">month{c.months === 1 ? "" : "s"}</p>
+                </div>
+              </div>
+              <dl className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-700" data-approach-facts>
+                <div className="flex items-center gap-1">
                   <dt className="flex items-center">
                     {own ? "Your resale value" : "Resale"}
-                    <Marks demo={demo} untested={untested} estimate={c.estimated && !demo} onDark={selected} />
+                    <Marks demo={demo} untested={untested} estimate={c.estimated && !demo} />
                   </dt>
-                  <dd className="tabular font-semibold" data-approach-resale>{money(c.resale)}</dd>
+                  <dd className="tabular font-semibold text-ink-950" data-approach-resale>{money(c.resale)}</dd>
                 </div>
-                <div className="flex justify-between gap-3">
+                <div className="flex items-center gap-1">
                   <dt className="flex items-center">
                     Margin
-                    {!demo && untested && <EstMark className="ml-1.5" onDark={selected} />}
+                    {!demo && untested && <EstMark className="ml-1.5" />}
                   </dt>
-                  <dd className="tabular font-semibold">{pct(c.live.margin)}</dd>
+                  <dd className="tabular font-semibold text-ink-950">{pct(c.live.margin)}</dd>
                 </div>
-                <div className="flex justify-between gap-3">
+                <div className="flex items-center gap-1">
                   <dt className="flex items-center">
                     Offer up to
-                    {!demo && untested && <EstMark className="ml-1.5" onDark={selected} />}
+                    {!demo && untested && <EstMark className="ml-1.5" />}
                   </dt>
-                  <dd className="tabular font-semibold">{noPrice ? "None" : money(wholeOffer(c.live.deal.maxAllowableOffer))}</dd>
+                  <dd className="tabular font-semibold text-ink-950">{noPrice ? "None" : money(wholeOffer(c.live.deal.maxAllowableOffer))}</dd>
                 </div>
               </dl>
-              <div className={`mt-4 border-t pt-3 ${selected ? "border-white/15" : "border-ink-200"}`}>
-                <p className={`flex items-center text-xs ${selected ? "text-[#c3ccd0]" : "text-ink-500"}`}>
-                  Potential profit
-                  {!demo && untested && <EstMark className="ml-1.5" onDark={selected} />}
-                </p>
-                <p className={`tabular text-[28px] font-bold tracking-[-0.04em] ${selected ? TONE[toneOf(dealStanding(c.live.deal))].tint : TONE[toneOf(dealStanding(c.live.deal))].text}`} data-approach-profit data-tone={toneOf(dealStanding(c.live.deal))}>
-                  {money(c.live.deal.profit)}
-                </p>
-                <StandingChip standing={dealStanding(c.live.deal)} onDark={selected} className="mt-1" />
+              <div className="mt-4 border-t border-ink-200 pt-3">
+                <div className="flex flex-wrap items-end justify-between gap-x-3">
+                  <p className="flex items-center text-xs font-semibold text-ink-700">
+                    Potential profit
+                    {!demo && untested && <EstMark className="ml-1.5" />}
+                  </p>
+                  <p className={`tabular text-[28px] font-bold leading-none tracking-[-0.04em] ${tone.text}`} data-approach-profit data-tone={toneOf(standing)}>
+                    {money(c.live.deal.profit)}
+                  </p>
+                </div>
+                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-ink-100" aria-hidden data-approach-bar>
+                  <div className={`h-full rounded-full ${selected ? "bg-[#d9673f]" : tone.bar}`} style={{ width: `${Math.round(share * 100)}%` }} />
+                </div>
+                <StandingChip standing={standing} className="mt-2" />
                 {c.belowTypical.length > 0 && (
-                  <p className={`mt-1 text-xs font-semibold ${selected ? "text-thin-tint" : "text-thin"}`} data-approach-below-typical>
+                  <p className="mt-1 text-xs font-semibold text-thin" data-approach-below-typical>
                     Your crew&apos;s discount takes {c.belowTypical.map((l) => l.label).join(", ")} below the typical range for the work.
                   </p>
                 )}
               </div>
-              <button type="button" aria-pressed={inUse} disabled={inUse} onClick={() => a.applyApproach(c.id)} className={`mt-3 ${inUse ? "btn-secondary opacity-80" : "btn-secondary"} text-sm`} data-use-approach={c.id}>
+              <button type="button" aria-pressed={inUse} disabled={inUse} onClick={() => a.applyApproach(c.id)} className={`${inUse ? "btn-secondary opacity-80" : "btn-secondary"} mt-4 text-sm`} data-use-approach={c.id}>
                 {inUse ? "In use" : selected ? `Use ${c.label}'s resale` : `Use ${c.label}`}
               </button>
             </div>
           );
         })}
       </div>
-      <p className="-mt-2 text-xs text-ink-500" data-approaches-note>
+      <details className="-mt-2 text-xs text-ink-500" data-approaches-more>
+        <summary className="cursor-pointer font-semibold text-ink-700">How the cards are worked out</summary>
+        <p className="mt-2 max-w-3xl leading-relaxed" data-approaches-how>
+          {own
+            ? "If a lighter or a bigger job would sell for another price, change your resale value: nothing here moves it."
+            : demo
+              ? "On demo numbers."
+              : `${
+                  a.base.analysisEstimated
+                    ? "Every approach's resale here is an estimate, Market-ready's too: the analysis' plan leaves part of the house below par, and what each part adds comes from placeholder rates, not from these sales."
+                    : "Cosmetic and Premium's resale is an estimate: what each part adds comes from placeholder rates, not from these sales. Market-ready's is the analysis' own, the fully renovated value."
+                } Similar homes, ${adjustedWords(report.arv.comps)}, sold for ${money(range.low)} to ${money(range.high)} (the middle of the sales). Each approach keeps your timeline and assumptions; its months follow its kind of work where you have not set them.`}
+        </p>
+      </details>
+      <p className="-mt-3 text-xs text-ink-500" data-approaches-note>
         The cards use the standard costs{a.state.crewPct > 0 ? `, less your crew's ${Math.round(a.state.crewPct * 1000) / 10}%${listed ? " on labor" : ""}` : a.state.crewPct < 0 ? `, plus ${Math.round(-a.state.crewPct * 1000) / 10}% for your crew${listed ? " on labor" : ""}` : ""}{a.now.cost.addons.length > 0 ? `, with the ${a.now.cost.addons.length === 1 ? "job" : `${a.now.cost.addons.length} jobs`} you added` : ""}; a cost you type for a line counts in the plan below, not on the cards.
       </p>
 
-      {/* With no sold prices every scope sells for the one number the person entered, so the scope with the highest
-          profit would simply be the cheapest: it is not offered. */}
-      {!own && <div className="flex flex-wrap items-start gap-4 rounded-[14px] border border-ink-200 bg-white p-5" data-best>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-ink-900">Find the highest profit, by the rough value estimate</p>
-          <p className="mt-0.5 text-xs text-ink-500" data-best-note>
-            Tries every way to leave, refresh or replace the parts that need work and keeps the one with the most profit {atYourPrice}, on each scope&apos;s estimated resale. It does not look at cash or months: those are shown beside it. The plan follows the photos; Find highest profit follows the numbers, which rest on RenoFlip&apos;s rough estimate of what each part adds, so the two can differ.
-          </p>
-          {shownBest && vs && (
-            <div className="mt-3 space-y-1 text-sm text-ink-700" data-best-result>
+      {/* "Compare best profit": what it is, said in one line, and what it found. With no sold prices every scope sells
+          for the one number the person entered, so the scope with the highest profit would simply be the cheapest: it
+          is not offered. */}
+      {!own && <div className="rounded-[12px] border border-ink-200 bg-white px-4 py-3" data-best>
+        <p className="text-xs leading-relaxed text-ink-500" data-best-note>
+          <span className="font-semibold text-ink-900">Compare best profit: the highest profit, by the rough value estimate.</span> It tries every way to leave, refresh or replace the parts that need work and keeps the one with the most profit {atYourPrice}, on each scope&apos;s estimated resale; cash and months are shown beside it. The plan follows the photos; Compare best profit follows the numbers, which rest on RenoFlip&apos;s rough estimate of what each part adds, so the two can differ.
+        </p>
+        {shownBest && vs && (
+          <div className="mt-3 flex flex-wrap items-start gap-4 border-t border-ink-200 pt-3">
+            <div className="min-w-0 flex-1 space-y-1 text-sm text-ink-700" data-best-result>
               <p>
                 <span className="font-bold text-ink-950">{scopeWords(a.base, shownBest.choices) || "Nothing beyond what is required"}</span>
               </p>
@@ -214,18 +249,11 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 {shownBest.compared.toLocaleString("en-US")} scopes compared. The timeline stays {x.months} month{x.months === 1 ? "" : "s"}: a bigger job usually takes longer, so set the months above if it does.
               </p>
             </div>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-secondary text-sm" onClick={() => setBest({ key: bestKey, best: highestProfit(a.base, x, a.state, asking) })} data-find-best>
-            Find highest profit
-          </button>
-          {shownBest && (
             <button type="button" className="btn-accent text-sm" onClick={() => a.applyScope(shownBest.choices)} data-use-best>
               Use this scope
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>}
 
       {a.state.reviewOpen && !own && (
@@ -311,23 +339,24 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
         />
       </Block>}
 
+      {/* The design's "Build your renovation budget" (2026-12-01, Deal Studio part 2): one compact row per part (its
+          switch, the work as a chip, the typical range, the cost and an ⓘ for the rest), the prices as typical or with
+          the person's crew discount, the subtotal with the reserve, and what photos cannot establish. */}
       <div className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-plan-lines>
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-[20px] font-bold tracking-[-0.03em] text-ink-950">Make the plan yours.</p>
-            <p className="mt-0.5 text-sm text-ink-500">{own ? "You know your crew. Leave, refresh or replace each part, and put your own numbers in. Neither a cost nor the scope moves your resale value: change it yourself if this scope would sell for another price." : "You know your crew. Leave, refresh or replace each part, and put your own numbers in. A cost never moves the resale; a change of scope asks you to review it."}</p>
+          <div className="min-w-0">
+            <p className="text-[22px] font-bold tracking-[-0.035em] text-ink-950">Build your renovation budget</p>
+            <p className="mt-0.5 max-w-2xl text-sm text-ink-500">{own ? "Adjust the scope and costs to fit your plan. Neither moves your resale value: change it yourself if this scope would sell for another price." : "Adjust the scope and costs to fit your plan. A cost never moves the resale; a change of scope asks you to review it."}</p>
             {listed && (
               <p className="mt-0.5 text-xs text-ink-500" data-plan-follows>
                 {choice ? `No photos were read: the analysis' plan is your ${REPAIR_NAME[choice]} repair choice from the deal finder.` : "The analysis' plan follows the photos: each part gets the work they show it needs."}
               </p>
             )}
           </div>
-          <div className="w-52">
-            <NumberField id="advisor-crew" label={listed ? "My crew's labor is cheaper by" : "My crew is cheaper by"} unit="%" scale={100} value={a.state.crewPct} onChange={(n) => a.setCrew(n)} hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); ${(listed ? CREW_HINT.listed : CREW_HINT.before).toLowerCase()}. It starts from My numbers.`} />
-          </div>
+          <CrewPrices studio={studio} listed={listed} />
         </div>
 
-        <ul className="mt-5 divide-y divide-ink-100">
+        <ul className="mt-4 divide-y divide-ink-100 border-t border-ink-100">
           {a.now.plan.items.map((item) => (
             <PlanLine key={item.key} item={item} studio={studio} chooseable={keys.includes(item.key)} demo={demo} untested={untested} />
           ))}
@@ -343,18 +372,18 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
             </div>
           )}
           <div className="flex justify-between gap-3">
-            <span className="text-ink-700">Renovation</span>
+            <span className="text-ink-700">Renovation subtotal</span>
             <span className="tabular font-semibold text-ink-950" data-plan-subtotal>{money(a.now.cost.rehab)}</span>
           </div>
           <div className="flex justify-between gap-3">
-            <span className="text-ink-700">
-              Reserve, {(x.reserve * 100).toFixed(x.reserve * 100 % 1 ? 1 : 0)}% for what photos cannot show{a.now.cost.addons.length > 0 ? ` (${OUTSIDE_RESERVE})` : ""}
+            <span className="text-ink-700" data-plan-reserve-label>
+              + Reserve, {(x.reserve * 100).toFixed(x.reserve * 100 % 1 ? 1 : 0)}% for what photos cannot show{a.now.cost.addons.length > 0 ? ` (${OUTSIDE_RESERVE})` : ""}
             </span>
             <span className="tabular font-semibold text-ink-950" data-plan-reserve>{money(a.now.cost.linesTotal * x.reserve)}</span>
           </div>
-          <div className="flex justify-between gap-3 text-base">
+          <div className="flex items-baseline justify-between gap-3 pt-1">
             <span className="font-bold text-ink-950">Renovation + reserve</span>
-            <span className="tabular font-bold text-ink-950" data-plan-total>
+            <span className="tabular text-[26px] font-bold tracking-[-0.04em] text-ink-950" data-plan-total>
               {money(live.deal.rehabWithReserve)}
               {demo && <DemoTag className="ml-2" />}
             </span>
@@ -364,15 +393,92 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
             {own ? "With no sold prices for this house, nothing here says what a part adds to the resale." : `What a part adds to the resale is estimated with placeholder rates${demo ? " on demo sales" : ", not measured from these sales"}.`}
           </p>
         </div>
+        {/* The design's "INSPECT unseen components": what photos never establish, said once under the budget. */}
+        <p className="mt-4 flex gap-2.5 rounded-[12px] border border-[#ece3cf] bg-[#fbf7ee] px-4 py-3 text-xs leading-relaxed text-ink-700" data-inspect-note>
+          <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-tight" />
+          <span>
+            <span className="font-bold uppercase tracking-[0.08em] text-ink-900">Inspect unseen components.</span> The roof, the structure and buried pipes and wiring are not established by photos. Repairs beyond this budget may be needed; the reserve is for them, and an inspection is how to know.
+          </span>
+        </p>
       </div>
     </section>
   );
 }
 
-/** One line of the plan: leave, refresh or replace it (when it can be chosen), its cost to change, what it adds. */
+/**
+ * The prices the plan is worked at (the design's "Sample market | Crew estimate −15%"): typical prices, or with the
+ * person's crew discount on labor. The discount is the person's own (My numbers, or the field beside the switch): none
+ * is made up. "My crew" with no discount yet takes the person to the field.
+ */
+function CrewPrices({ studio, listed }: { studio: Studio; listed: boolean }) {
+  const a = studio.advisor!;
+  const crew = a.state.crewPct;
+  // The discount to go back to: the last one set here, else My numbers' (the deal's numbers), else none.
+  const [lastCrew, setLastCrew] = useState<number>(() => (crew !== 0 ? crew : (studio.inputs?.money?.crew ?? 0)));
+  const pctWords = (n: number) => `${n > 0 ? "−" : "+"}${Math.round(Math.abs(n) * 1000) / 10}%`;
+  return (
+    <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end" data-crew-prices>
+      <div className="inline-flex rounded-[10px] border border-ink-200 bg-[#f4f6f2] p-1" role="group" aria-label="Prices the plan uses">
+        <button type="button" aria-pressed={crew === 0} onClick={() => a.setCrew(0)} className={`rounded-[7px] px-3 py-1.5 text-xs font-semibold ${crew === 0 ? "bg-white text-ink-950 shadow-sm" : "text-ink-700 hover:text-ink-950"}`} data-crew-typical>
+          Typical prices
+        </button>
+        <button
+          type="button"
+          aria-pressed={crew !== 0}
+          onClick={() => {
+            if (lastCrew !== 0) a.setCrew(lastCrew);
+            else document.getElementById("advisor-crew")?.focus();
+          }}
+          className={`rounded-[7px] px-3 py-1.5 text-xs font-semibold ${crew !== 0 ? "bg-white text-ink-950 shadow-sm" : "text-ink-700 hover:text-ink-950"}`}
+          data-crew-mine
+        >
+          My crew{crew !== 0 ? ` ${pctWords(crew)}` : lastCrew !== 0 ? ` ${pctWords(lastCrew)}` : ""}
+        </button>
+      </div>
+      <div className="w-full sm:w-60">
+        <NumberField
+          id="advisor-crew"
+          label={listed ? "My crew's labor is cheaper by" : "My crew is cheaper by"}
+          unit="%"
+          scale={100}
+          value={crew}
+          onChange={(n) => {
+            a.setCrew(n);
+            if (n !== 0) setLastCrew(Math.max(-ADVISOR_BOUNDS.crewPct.max, Math.min(ADVISOR_BOUNDS.crewPct.max, n)));
+          }}
+          hint={`Up to ${ADVISOR_BOUNDS.crewPct.max * 100}% (a minus means dearer); ${(listed ? CREW_HINT.listed : CREW_HINT.before).toLowerCase()}. It starts from My numbers.`}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A small picture for each part of the plan (the design's row icons): decoration only. */
+const LINE_ICON: Partial<Record<CategoryKey, IconName>> = {
+  kitchen: "grid",
+  baths: "bath",
+  flooring: "layers",
+  paint: "sliders",
+  exterior: "home",
+  landscaping: "map",
+  windows: "area",
+  roof: "home",
+  electrical: "sparkle",
+  plumbing: "tool",
+  hvac: "refresh",
+  basement: "arrow-down",
+};
+
+/**
+ * One row of the budget (the design's compact row, 2026-12-01): the switch, the part's name, the work as a chip (Leave /
+ * Refresh / Replace to choose, or Required, Inspect, Left out), the typical range, the cost, and an ⓘ that opens the
+ * rest (why, what it adds, how it was priced, the count). What changes the plan or warns stays in view: putting a part
+ * back or leaving it out, a cost below the typical range, and the way back to the standard cost.
+ */
 function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem; studio: Studio; chooseable: boolean; demo: boolean; untested: boolean }) {
   const a = studio.advisor!;
   const [last, setLast] = useState<ScopeOption | null>(null);
+  const [more, setMore] = useState(false);
   const option: ScopeOption = item.action === "refresh" || item.action === "replace" ? item.action : "skip";
   const on = option !== "skip";
   const cost = a.now.cost.lines.find((l) => l.key === item.key);
@@ -384,9 +490,14 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
   // Where RenoFlip's rough estimate says the work does not pay for itself at the cost used: said in one line, never "wrong".
   // No sold prices (a.base.own): nothing is said of what a line adds, so nothing of whether it pays either (#25).
   const note = cost && on && !a.base.own && (item.need === "refresh" || item.need === "replace") ? paysNote(a.base.basis, item.valueAdded, cost.used) : null;
+  const need = kind ?? (item.need === "none" ? (a.base.own ? "Nothing to do in the photos" : "At par for the block") : item.need === "replace" ? "Needs a full replace" : "Needs a refresh");
+  // A part that cannot be chosen says what it is as a chip, as the design's REQUIRED (a part left out says it in words).
+  const chip = leftOut ? null : item.action === "required" ? "Required" : item.action === "inspect" ? "Inspect" : null;
+  const needWords = item.action === "required" && !leftOut ? "Stays in the plan: a condition of sale" : need;
+  const detailsId = `advisor-line-${item.key}-more`;
   return (
-    <li className="grid gap-3 py-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)] md:items-center" data-plan-line={item.key} data-line-option={chooseable ? option : item.action}>
-      <div className="flex min-w-0 items-start gap-3">
+    <li className="py-3" data-plan-line={item.key} data-line-option={chooseable ? option : item.action}>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 md:grid-cols-[auto_auto_minmax(0,1fr)_11.5rem_8rem_auto] md:items-center">
         {chooseable ? (
           <button
             type="button"
@@ -399,97 +510,121 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
                 a.setOption(item.key, "skip");
               } else a.setOption(item.key, last ?? (advised && advised !== "skip" ? advised : "refresh"));
             }}
-            className={`mt-0.5 flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${on ? "bg-ink-950" : "bg-[#9aa3a0]"}`}
+            className={`mt-1 flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors md:mt-0 ${on ? "bg-ink-950" : "bg-[#9aa3a0]"}`}
             data-line-switch
           >
             <span className={`h-5 w-5 rounded-full bg-white transition-transform ${on ? "translate-x-5" : ""}`} />
           </button>
         ) : (
-          <span className="mt-0.5 flex h-6 w-11 shrink-0 items-center justify-center rounded-full bg-ink-100 text-[10px] font-bold uppercase text-ink-500" title={leftOut ? "Left out: usually the association's" : item.action === "required" ? "Systems are a condition of sale and stay in the plan" : "Not seen in the photos: budgeted until you see it"}>
+          <span className="mt-1 flex h-6 w-11 shrink-0 items-center justify-center rounded-full bg-ink-100 text-[10px] font-bold uppercase text-ink-500 md:mt-0" title={leftOut ? "Left out: usually the association's" : item.action === "required" ? "Systems are a condition of sale and stay in the plan" : "Not seen in the photos: budgeted until you see it"}>
             {leftOut ? "Out" : item.action === "required" ? "Req" : "?"}
           </span>
         )}
+        <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-[#f1f3ef] text-ink-700 md:flex" aria-hidden>
+          <Icon name={LINE_ICON[item.key as CategoryKey] ?? "tool"} className="h-4.5 w-4.5" />
+        </span>
         <div className="min-w-0">
           <p className="font-semibold text-ink-950">{item.label}</p>
-          <p className="mt-0.5 text-xs text-ink-500">
-            {kind ?? (item.need === "none" ? (a.base.own ? "Nothing to do in the photos" : "At par for the block") : item.need === "replace" ? "Needs a full replace" : "Needs a refresh")}
-            {chooseable && advised && option !== advised ? ` · the analysis: ${OPTION_WORD[advised].toLowerCase()}` : ""}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+            {chooseable ? (
+              <span className="inline-flex rounded-[6px] bg-[#f1f3ef] p-0.5" role="group" aria-label={`${item.label}: what to do`}>
+                {(["skip", "refresh", "replace"] as ScopeOption[]).map((o) => (
+                  <button key={o} type="button" aria-pressed={option === o} onClick={() => a.setOption(item.key, o)} className={`rounded-[5px] px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.06em] ${option === o ? "bg-ink-950 text-white" : "text-ink-500 hover:text-ink-950"}`} data-line-set={o}>
+                    {OPTION_WORD[o]}
+                  </button>
+                ))}
+              </span>
+            ) : (
+              chip && <span className="rounded-[5px] bg-[#f1f3ef] px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-700" data-line-chip>{chip}</span>
+            )}
+            <span className="text-xs text-ink-500" data-line-need>
+              {needWords}
+              {chooseable && advised && option !== advised ? ` · the analysis: ${OPTION_WORD[advised].toLowerCase()}` : ""}
+            </span>
+          </div>
+        </div>
+        {/* Phone: the typical range, the cost and the ⓘ go on the row under the name. */}
+        <div className="col-span-3 grid grid-cols-[minmax(0,1fr)_8rem_auto] items-center gap-3 md:contents">
+          <p className="min-w-0 text-xs text-ink-500" data-line-typical>
+            {cost ? (
+              <>
+                <span className="block">Typical</span>
+                <span className="tabular font-semibold text-ink-950">
+                  {money(cost.costLow)}–{money(cost.costHigh)}
+                </span>
+                {cost.confidence === "guess" ? " · a guess, check it" : cost.confidence === "rough" ? " · a rough price" : ""}
+              </>
+            ) : null}
           </p>
-          <p className="mt-1 text-xs leading-relaxed text-ink-700" data-line-reason>
-            {item.reason}
-            {item.reasonEstimate && <Marks demo={demo} untested={untested} estimate={!demo} />}
-          </p>
-          {note && (
-            <p className="mt-1 text-xs leading-relaxed text-ink-700" data-line-pays>
-              {note}
-              <Marks demo={demo} untested={untested} estimate={!demo} />
-            </p>
-          )}
+          <div className="min-w-0">
+            {cost ? <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} compact /> : <p className="text-sm text-ink-500">No cost</p>}
+          </div>
+          <button type="button" aria-expanded={more} aria-controls={detailsId} aria-label={`More about ${item.label}`} onClick={() => setMore((v) => !v)} className={`flex h-8 w-8 items-center justify-center rounded-full border ${more ? "border-ink-950 text-ink-950" : "border-transparent text-ink-500 hover:text-ink-950"}`} data-line-more>
+            <Icon name="info" className="h-4.5 w-4.5" />
+          </button>
+        </div>
+      </div>
+      {/* In view: what changes the plan or warns. */}
+      {(leftOut || putBack || (cost && (belowTypical([cost]).length > 0 || cost.edited !== null))) && (
+        <div className="mt-1.5 space-y-1 md:pl-[6.5rem]">
           {leftOut && (
-            <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setPutBack(item.key, true)} data-line-put-back>
+            <button type="button" className="text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setPutBack(item.key, true)} data-line-put-back>
               Put it back: this home keeps up its own
             </button>
           )}
           {putBack && (
-            <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setPutBack(item.key, false)} data-line-leave-out>
+            <button type="button" className="text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setPutBack(item.key, false)} data-line-leave-out>
               Leave it out again: the association&apos;s
             </button>
           )}
-        </div>
-      </div>
-      <div className="min-w-0">
-        {chooseable && (
-          <div className="inline-flex rounded-lg border border-ink-200 bg-[#f7f8f6] p-0.5" role="group" aria-label={`${item.label}: what to do`}>
-            {(["skip", "refresh", "replace"] as ScopeOption[]).map((o) => (
-              <button key={o} type="button" aria-pressed={option === o} onClick={() => a.setOption(item.key, o)} className={`rounded-md px-2.5 py-1.5 text-xs font-semibold ${option === o ? "bg-ink-950 text-white" : "text-ink-700 hover:bg-white"}`} data-line-set={o}>
-                {OPTION_WORD[o]}
-              </button>
-            ))}
-          </div>
-        )}
-        {item.valueAdded > 0 && !a.base.own && (
-          <p className="mt-1.5 text-xs text-ink-700" data-line-adds>
-            Adds about <span className="tabular font-semibold text-ink-950">{money(item.valueAdded)}</span> to the resale
-            <Marks demo={demo} untested={untested} estimate={!demo} />
-          </p>
-        )}
-      </div>
-      <div className="min-w-0">
-        {cost ? (
-          <>
-            <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} hint={`Typical ${money(cost.costLow)}–${money(cost.costHigh)}${cost.confidence === "guess" ? " · a guess, check it" : cost.confidence === "rough" ? " · a rough price" : ""}`} />
-            {cost.how && (
-              <p className="mt-1 text-[11px] leading-snug text-ink-500" data-line-how>
-                {cost.how}
-                {cost.edited === null && a.state.crewPct > 0 && typeof cost.labor === "number" ? ` Your crew's ${Math.round(a.state.crewPct * 1000) / 10}% comes off its labor (${Math.round(cost.labor * 100)}% of it).` : ""}
-              </p>
-            )}
-            {cost.sized && COUNT_UNITS.includes(cost.sized.unit as CountUnit) && (cost.estimated || cost.count) && <CountField item={item} studio={studio} line={cost} />}
-            {cost.countUnused && (
-              <p className="mt-1 text-[11px] leading-snug text-ink-500" data-line-count-unused>
-                Your count ({countWords(cost.countUnused.qty, cost.countUnused.unit)}) prices this line only where it is priced by the {UNIT_WORDS[cost.countUnused.unit].one}; at this level it is a flat typical price.{" "}
-                <button type="button" className="font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setCount(item.key, cost.countUnused!.unit, null)} data-line-count-clear>
-                  Clear your count
-                </button>
-              </p>
-            )}
-            {/* The owner's decision (2026-11-28): any line may be priced below the typical range, said plainly. A count
-                under half the estimate is said the same way (2026-11-30): its own range would not show it. */}
-            {belowTypical([cost]).map((b) => (
-              <p key={b.key} className="mt-1 text-[11px] font-semibold text-thin" data-line-below-typical>
+          {/* The owner's decision (2026-11-28): any line may be priced below the typical range, said plainly. A count
+              under half the estimate is said the same way (2026-11-30): its own range would not show it. */}
+          {cost &&
+            belowTypical([cost]).map((b) => (
+              <p key={b.key} className="text-[11px] font-semibold text-thin" data-line-below-typical>
                 {b.count
                   ? `Your count (${countWords(b.count.qty, b.count.unit as CountUnit)}) is under half the estimate (${countWords(b.count.estimate, b.count.unit as CountUnit)}): check it. Typical for the estimate ${money(b.low)}–${money(b.high)}.`
                   : `${cost.edited !== null ? "Your cost" : "With your crew's discount, the cost"} is below the typical range for this work (${money(cost.costLow)}–${money(cost.costHigh)}).`}
               </p>
             ))}
-            {cost.edited !== null && (
-              <button type="button" className="mt-1 text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setCost(item.key, item.action, null)} data-line-cost-reset>
-                Back to {money(cost.standard)}
-              </button>
-            )}
-          </>
-        ) : (
-          <p className="text-sm text-ink-500">No cost</p>
+          {cost && cost.edited !== null && (
+            <button type="button" className="text-[11px] font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setCost(item.key, item.action, null)} data-line-cost-reset>
+              Back to {money(cost.standard)}
+            </button>
+          )}
+        </div>
+      )}
+      <div id={detailsId} hidden={!more} className="mt-2 space-y-1.5 rounded-[10px] bg-[#f7f8f6] px-4 py-3 md:ml-[6.5rem]" data-line-details>
+        <p className="text-xs leading-relaxed text-ink-700" data-line-reason>
+          {item.reason}
+          {item.reasonEstimate && <Marks demo={demo} untested={untested} estimate={!demo} />}
+        </p>
+        {note && (
+          <p className="text-xs leading-relaxed text-ink-700" data-line-pays>
+            {note}
+            <Marks demo={demo} untested={untested} estimate={!demo} />
+          </p>
+        )}
+        {item.valueAdded > 0 && !a.base.own && (
+          <p className="text-xs text-ink-700" data-line-adds>
+            Adds about <span className="tabular font-semibold text-ink-950">{money(item.valueAdded)}</span> to the resale
+            <Marks demo={demo} untested={untested} estimate={!demo} />
+          </p>
+        )}
+        {cost?.how && (
+          <p className="text-[11px] leading-snug text-ink-500" data-line-how>
+            {cost.how}
+            {cost.edited === null && a.state.crewPct > 0 && typeof cost.labor === "number" ? ` Your crew's ${Math.round(a.state.crewPct * 1000) / 10}% comes off its labor (${Math.round(cost.labor * 100)}% of it).` : ""}
+          </p>
+        )}
+        {cost?.sized && COUNT_UNITS.includes(cost.sized.unit as CountUnit) && (cost.estimated || cost.count) && <CountField item={item} studio={studio} line={cost} />}
+        {cost?.countUnused && (
+          <p className="text-[11px] leading-snug text-ink-500" data-line-count-unused>
+            Your count ({countWords(cost.countUnused.qty, cost.countUnused.unit)}) prices this line only where it is priced by the {UNIT_WORDS[cost.countUnused.unit].one}; at this level it is a flat typical price.{" "}
+            <button type="button" className="font-semibold text-[#b9411d] underline underline-offset-2" onClick={() => a.setCount(item.key, cost.countUnused!.unit, null)} data-line-count-clear>
+              Clear your count
+            </button>
+          </p>
         )}
       </div>
     </li>
@@ -581,6 +716,8 @@ function CountField({ item, studio, line }: { item: PlanItem; studio: Studio; li
 function AddOns({ addons, studio }: { addons: HouseAddOn[]; studio: Studio }) {
   const a = studio.advisor!;
   const on = new Set(a.state.addons);
+  // Folded, as the design keeps the budget to its rows; open where a job is already in the budget.
+  const [open, setOpen] = useState(() => a.state.addons.length > 0);
   const yearUnknown = addons.some((x) => x.common === null);
   // The jobs the house's age makes common (RenoFlip's own rule of thumb), then the others; the list's order within each.
   const common = addons.filter((x) => x.common === true);
@@ -614,9 +751,16 @@ function AddOns({ addons, studio }: { addons: HouseAddOn[]; studio: Studio }) {
     );
   };
   return (
-    <div className="mt-5 rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4" data-addons>
-      <p className="text-sm font-bold text-ink-950">{ADDONS_TITLE}</p>
-      <p className="mt-0.5 text-xs text-ink-500">
+    <details className="group mt-5 rounded-[12px] border border-ink-200 bg-[#f7f8f6] p-4" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} data-addons>
+      <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-3 gap-y-1 [&::-webkit-details-marker]:hidden" data-addons-toggle>
+        <span className="text-sm font-bold text-ink-950" data-addons-title>{ADDONS_TITLE}</span>
+        <span className="text-xs font-semibold text-ink-700">
+          {on.size > 0 ? `${on.size} added · ` : ""}
+          {addons.length} to choose from
+          <Icon name="chevron-down" className="ml-1 inline h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+        </span>
+      </summary>
+      <p className="mt-2 text-xs text-ink-500">
         {ADDONS_NOTE}
         {yearUnknown ? " The year this house was built is not known, so none is marked as common for its age." : ""}
       </p>
@@ -633,7 +777,7 @@ function AddOns({ addons, studio }: { addons: HouseAddOn[]; studio: Studio }) {
           <ul className="mt-2 grid gap-x-6 gap-y-2 md:grid-cols-2">{other.map(row)}</ul>
         </div>
       )}
-    </div>
+    </details>
   );
 }
 
