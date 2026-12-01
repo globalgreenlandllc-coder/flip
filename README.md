@@ -1177,6 +1177,45 @@ panel says which of them came from which day's search. "Analyze again" from a
 saved result carries no market. The opening offer can still differ: its
 ceiling, its resale and the listing page read are the analysis's own.
 
+**The zip code's market statistics** (2026-12-01, the owner: "use this info in
+Renoflip for a better, more accurate suggested offer and why this offer").
+RentCast's `/markets` answer for a zip code (`lib/data/zip-stats.ts`): its
+homes LISTED for sale month by month over the last 14 (listings' figures,
+never sales'; every listing seen that month, sold ones too), by property
+type: how many, the middle of their days on the market, the middle of their
+asking prices a square foot. Always the LAST FINISHED month: RentCast's newest
+month is the one in progress (on its 1st, a copy of the month before), and it
+is never weighed against a whole month a year before. One lookup a zip code,
+kept a week and shared by every search and analysis of it: Find deals asks
+only after every zip code's own homes were read, and only where homes came
+back; an analysis asks beside its photo reading, only with real sold prices
+and a listing with its price, of the type its sold homes were searched by.
+A 5-second limit: for all of a search's zip codes together, asked at once after their homes were
+read, and for an analysis beside its photo reading. Where to open takes,
+for the home's own type only (never every type together):
+
+- days: the home's days against their middle that month (10 listings or
+  more; the season is in it: a zip code's homes may go in three weeks in May
+  and take two months in November),
+  before the search's own homes;
+- homes listed against the same month a year before (30 or more in both): 25%
+  more AND staying on the market longer +1% ("sellers have more competition"),
+  25% fewer and going faster −1%; only past a count's own ups and downs, and
+  the days moved by 5 and a tenth at least;
+- asking prices a square foot against a year before, only where sold prices
+  give no trend and the change is 8% or more, said as asking prices.
+
+The market-wide reasons (sold prices, asking prices, homes listed) add 3% at
+most together. The analysis seals the figures for the person and the house
+(`market-seal.ts` sealZipMarket); a saved deal keeps them only with that seal.
+A /markets answer with no sale figures (rentals only) is kept a week like a
+404; a listing under contract or sold asks for nothing.
+The panel names them: "Homes listed in 98000: RentCast's market figures for
+November 2026". A zip code RentCast has no statistics for (404, not billed),
+or that cannot be read in time, and the offer is worked as before. The
+published lookup counts include them: an analysis 2 to 6, a search 2 to 4 for
+each zip code not searched that day.
+
 **When there is nothing to buy** (2026-11-30, the owner: "say … there is
 nothing at this time for sale that would give you opportunity to make
 money"). Homes for sale but none reaching the target: "Nothing for sale here

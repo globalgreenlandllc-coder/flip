@@ -506,3 +506,37 @@ test("each home carries its market for how low to open: days against the other h
   // Every home has a market, the one with no living area too.
   assert.ok(answer.homes.every((h) => h.market));
 });
+
+test("with the zip code's market statistics: after every zip code's own homes, one lookup a week, the last finished month of each home's type", async () => {
+  const { createDealFinder: create } = await import("./deal-finder.ts");
+  const { marketsAnswer, fakeRentcast: fake, listing: aListing, record: aRecord, soldHomes: sold, TODAY: today } = await import("./rentcast-fixtures.mts");
+  const { MemoryDataStore: Store } = await import("./budget.ts");
+  const { createHouseData: house } = await import("./house-data.ts");
+  const day = today.toISOString().slice(0, 10);
+  const finished = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  const stats = (zip: string) => marketsAnswer(zip, day, { sfCount: (b) => (b === 12 ? 30 : 45), sfDays: (b) => (b === 12 ? 15 : 20), sfPpsf: () => 300 });
+  const api = fake([...sold(40), aRecord(501, { north: 0.1 })], [aListing(501, { asking: 250_000, north: 0.1 }), aListing(601, { zipCode: "98001", asking: 300_000 })], { "98000": stats("98000"), "98001": stats("98001") });
+  const store = new Store();
+  const clock = { now: today };
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } });
+  const finder = create({ rentcast: settings, store, now: () => clock.now, fetcher: api.fetch, houseData: house({ rentcast: settings, store, now: () => clock.now, fetcher: api.fetch }), marketStats: true });
+  const search: DealSearch = { ...SEARCH, zips: ["98000", "98001"] };
+  const before = await finder.estimate(search, "ann");
+  const answer = await finder.find(search, "ann");
+  const home = answer.homes.find((h) => h.listing.zip === "98000")!;
+  assert.deepEqual(home.market?.zipMarket, { zip: "98000", month: finished, label: "single-family homes", days: { median: 20, homes: 45 }, supply: { now: 45, yearAgo: 30, daysNow: 20, daysAgo: 15 }, asking: { change: 0 } });
+  // Both zip codes' homes for sale and sold homes first; their statistics after, never before the next zip code's own.
+  const kinds = api.calls.map((c) => `${c.kind} ${c.params.zipCode}`);
+  assert.deepEqual(kinds.slice(-2), ["markets 98000", "markets 98001"]);
+  assert.ok(kinds.indexOf("listings 98001") < kinds.indexOf("markets 98000"));
+  const after = await finder.estimate(search, "ann");
+  assert.equal(after.upTo, 0, JSON.stringify([before, after]));
+  // Two days on: the homes for sale are read again, the statistics are kept a week.
+  clock.now = new Date(today.getTime() + 2 * 86_400_000);
+  await finder.find(search, "ann");
+  assert.equal(api.calls.filter((c) => c.kind === "markets").length, 2);
+  assert.ok(api.calls.filter((c) => c.kind === "listings").length > 2);
+  // Not turned on: nothing asked, nothing counted.
+  const off = create({ rentcast: settings, store: new Store(), now: () => today, fetcher: api.fetch, houseData: house({ rentcast: settings, store, now: () => today, fetcher: api.fetch }) });
+  assert.equal((await off.estimate(search, "bob")).upTo, before.upTo - 2);
+});

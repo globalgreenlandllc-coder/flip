@@ -1,5 +1,8 @@
+import { zipSignals, type ZipSignals, type ZipStats } from "@/lib/data/zip-stats";
+import { searchTypeFor } from "@/lib/data/house-data";
+import { forSale } from "@/lib/listing/listing-offer";
 import { marketFresh } from "@/lib/listing/listing-market";
-import { marketSealed } from "@/lib/listing/market-seal";
+import { marketSealed, sealZipMarket } from "@/lib/listing/market-seal";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_DEAL_TERMS, estimateArv, evaluate, rehabFromCondition, withGate } from "@/lib/engine";
 import { scopeCost } from "@/lib/engine/advisor";
@@ -85,6 +88,8 @@ export interface AnalyzeDeps {
   numbers?: (userId: string) => Promise<PersonNumbers>;
   /** The key results on real sold prices are sealed with (lib/api/result-seal-store.ts). Absent: no seal is made. */
   sealKey?: () => Promise<string>;
+  /** A zip code's market statistics (lib/data/zip-stats.ts), for where to open; absent: none are read. */
+  zipStats?: (zip: string, userId: string) => Promise<ZipStats | null>;
   /** The renovation price list in force (lib/pricing/store.ts). Absent: the researched values that ship in code. */
   prices?: () => Promise<PriceList>;
   /**
@@ -245,6 +250,17 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     } catch (err) {
       console.error("[analyze] the result was not sealed", err instanceof Error ? err.name : err);
       return undefined;
+    }
+  }
+
+  /** Zip code signals with the server's seal for this person and this house; none where the key cannot be had. */
+  async function sealedZip(z: ZipSignals, userId: string, address: string): Promise<ZipSignals | null> {
+    try {
+      const seal = sealZipMarket(await deps.sealKey!(), userId, address, z);
+      return seal ? { ...z, seal } : null;
+    } catch (err) {
+      console.error("[analyze] the zip code's statistics could not be sealed", err instanceof Error ? err.name : typeof err);
+      return null;
     }
   }
 
@@ -453,6 +469,14 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // (The area is passed on only when it is a real zip code: a record without one has a stand-in there.)
     const known: PhotoContext = { address: listing?.address, sqft: real("sqft"), beds: real("beds"), baths: real("baths"), yearBuilt: real("yearBuilt"), submarket: !demo && /^\d{5}$/.test(facts.submarket) ? facts.submarket : undefined };
 
+    // The zip code's market statistics for where to open (lib/data/zip-stats.ts): asked now, beside the photo reading,
+    // and only where they can be used (real sold prices found usable, a listing with its asking price), with a short
+    // limit of their own.
+    const statsZip = (listing?.address?.match(/\b(\d{5})(?:-\d{4})?\s*$/)?.[1] ?? null) || (/^\d{5}$/.test(data.facts.submarket) ? data.facts.submarket : null);
+    // The type its sold homes were searched by (house-data.ts: the listing's where the record's differs, else the
+    // record's, a single family home where it gives none).
+    const statsType = data.source?.record ? (data.typeDiffers ? searchTypeFor(data.typeDiffers.listing) : (data.source.record.propertyType ?? "Single Family")) : null;
+    const statsAsked = !data.demo && !data.noSales && listing?.price && forSale(listing) && statsZip && statsType && deps.zipStats ? deps.zipStats(statsZip, userId).catch(() => null) : null;
     let assessment: PhotoAssessment;
     if (noPhotos) {
       // No photos to read: the AI is not asked. The work is the repair choice; the run counts when it gives a result.
@@ -521,6 +545,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // and the association fee either gives; a demo's record is made up, so only the listing's count there.
     const hoaFact = listing?.facts?.hoaMonthly;
     const record = !demo ? data.source?.record : undefined;
+    // The zip code's market statistics, asked beside the photo reading (statsAsked, above), of the type its sold homes
+    // were searched by, and sealed for this person (lib/listing/market-seal.ts): a browser cannot write its own.
+    const zipSaid = statsAsked ? zipSignals(await statsAsked, statsType) : null;
+    const zipMarket = zipSaid && deps.sealKey && listing?.address ? await sealedZip(zipSaid, userId, listing.address) : null;
     const shared = sharedOutside({ types: [record?.propertyType, listingType], hoaMonthly: feeOf(hoaFact && !hoaFact.loose && typeof hoaFact.value === "number" ? hoaFact.value : null, record?.hoaMonthly), address: listing?.address });
     const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
     const priced = priceHouse(list, { sqft: subject.sqft, baths: subject.baths, yearBuilt: subject.yearBuilt }, zip, { shared });
@@ -624,9 +652,9 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const resultId = randomUUID();
     // The free analysis' report, kept as the Save button keeps it (components/analyzer.tsx): the seal goes with it, so a
     // GO is kept only where it checks out, as on any save.
-    const kept = await keptFree(usage, userId, runId, outcome, { report, plan, assessment, listing, provider: data.provider, subjectSources, data: data.source, photoSources, ...(seal ? { seal } : {}), resultId }, listing);
+    const kept = await keptFree(usage, userId, runId, outcome, { report, plan, assessment, listing, provider: data.provider, subjectSources, data: data.source, photoSources, ...(seal ? { seal } : {}), resultId, ...(zipMarket ? { zipMarket } : {}) }, listing);
     if (kept instanceof Response) return kept;
-    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), ...noPhotosSaid, resultId, ...kept });
+    return json({ provider: data.provider, demo, untested: !demo, data: data.source, warning, listing, subjectSources, photosUsed, photoSources, assessment, plan, report, usage, ...(seal ? { seal } : {}), ...noPhotosSaid, resultId, ...(zipMarket ? { zipMarket } : {}), ...kept });
   }
 
   /**

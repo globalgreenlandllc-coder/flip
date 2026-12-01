@@ -140,3 +140,51 @@ test("no price reaches the target, or nothing to value it with", () => {
   assert.equal(offerLine(free), "Open at $828,000 (2% under asking)");
   assert.equal(offerAdvice({ ...base, asking: 0 }), null);
 });
+
+const zm = (over: Partial<NonNullable<OfferSignals["zipMarket"]>> = {}): NonNullable<OfferSignals["zipMarket"]> => ({ zip: "98000", month: "2026-11", label: "single-family homes", days: { median: 54, homes: 117 }, supply: null, asking: null, ...over });
+
+test("the zip code's statistics: days against its same-type homes listed in the last finished month (the season in them)", () => {
+  const a = offerAdvice({ ...base, daysOnMarket: 120, zipMarket: zm() })!;
+  assert.deepEqual([a.reasons[0].code, a.reasons[0].adds], ["days", 0.03]);
+  assert.equal(a.reasons[0].words, "On the market 120 days, 2.2 times as long as the 117 single-family homes listed in 98000 in November (54 days in the middle)");
+  // In May, when homes go in 18 days, 40 days is long; the search's own homes (34 days) would say nothing.
+  assert.equal(offerAdvice({ ...base, daysOnMarket: 40, zipMarket: zm({ month: "2026-05", days: { median: 18, homes: 139 } }) })!.reasons[0].adds, 0.03);
+  assert.deepEqual(codes({ ...base, daysOnMarket: 40 }), ["room"]);
+  assert.deepEqual(codes({ ...base, daysOnMarket: 25, zipMarket: zm({ days: { median: 8, homes: 139 } }) }), ["room"]);
+  assert.deepEqual(codes({ ...base, daysOnMarket: 150, listingType: "New Construction", zipMarket: zm() }), ["room"]);
+});
+
+test("homes listed against a year before: more AND slower to sell, sellers have more competition (+1%); fewer and faster, less; else nothing", () => {
+  const more = offerAdvice({ ...base, zipMarket: zm({ supply: { now: 117, yearAgo: 84, daysNow: 54, daysAgo: 45 } }) })!;
+  assert.deepEqual([more.reasons[0].code, more.reasons[0].adds], ["supply", 0.01]);
+  assert.equal(more.reasons[0].words, "117 single-family homes listed in 98000 in November, 39% more than a year before (84), and they stayed on the market longer (54 days in the middle against 45): sellers have more competition");
+  // A day's difference in a middle of listings' days says nothing (5 days and a tenth at least).
+  assert.deepEqual(codes({ ...base, zipMarket: zm({ supply: { now: 117, yearAgo: 84, daysNow: 54, daysAgo: 53 } }) }), ["room"]);
+  assert.deepEqual(codes({ ...base, zipMarket: zm({ supply: { now: 117, yearAgo: 84, daysNow: 70, daysAgo: 66 } }) }), ["room"]);
+  // More listed, but selling faster (more turnover, not more competition): nothing.
+  assert.deepEqual(codes({ ...base, zipMarket: zm({ supply: { now: 117, yearAgo: 84, daysNow: 40, daysAgo: 45 } }) }), ["room"]);
+  const fewer = offerAdvice({ ...base, zipMarket: zm({ supply: { now: 60, yearAgo: 90, daysNow: 20, daysAgo: 30 } }) })!;
+  assert.deepEqual(fewer.reasons.map((r) => [r.code, r.adds]), [["supply", -0.01], ["room", 0.02]]);
+  assert.match(fewer.reasons[0].words, /33% fewer than a year before \(90\), and they went faster \(20 days in the middle against 30\): sellers have less competition$/);
+  // Within a count's own ups and downs (30 against 39: under twice the square root of 69): nothing.
+  assert.deepEqual(codes({ ...base, zipMarket: zm({ supply: { now: 30, yearAgo: 39, daysNow: 20, daysAgo: 30 } }) }), ["room"]);
+  assert.deepEqual(codes({ ...base, zipMarket: zm({ supply: { now: 100, yearAgo: 90, daysNow: 60, daysAgo: 30 } }) }), ["room"]);
+});
+
+test("asking prices against a year before: only where sold prices give no trend, only from 8%; said as asking prices, not sales", () => {
+  const noTrend = { ...base, trend: null };
+  const falling = offerAdvice({ ...noTrend, zipMarket: zm({ asking: { change: -0.1 } }) })!;
+  assert.deepEqual([falling.reasons[0].code, falling.reasons[0].adds], ["asking", 0.02]);
+  assert.equal(falling.reasons[0].words, "Asking prices a square foot for single-family homes listed in 98000, November against a year before: 10% lower (asking prices, not sales)");
+  assert.deepEqual(offerAdvice({ ...noTrend, zipMarket: zm({ asking: { change: 0.09 } }) })!.reasons.map((r) => [r.code, r.adds]), [["asking", -0.01], ["room", 0.02]]);
+  assert.deepEqual(codes({ ...noTrend, zipMarket: zm({ asking: { change: -0.06 } }) }), ["room"]);
+  assert.deepEqual(codes({ ...base, zipMarket: zm({ asking: { change: -0.1 } }) }), ["room"]);
+});
+
+test("the market-wide reasons add 3% at most together: sold prices falling take it first, then homes listed", () => {
+  const supply = { now: 117, yearAgo: 84, daysNow: 54, daysAgo: 45 };
+  const both = offerAdvice({ ...base, trend: { zip: "98296", change: -0.08, sales: 80, clear: true }, zipMarket: zm({ supply }) })!;
+  assert.deepEqual(both.reasons.filter((r) => r.code === "falling" || r.code === "supply").map((r) => [r.code, r.adds]), [["falling", 0.03]]);
+  const some = offerAdvice({ ...base, trend: { zip: "98296", change: -0.05, sales: 80, clear: true }, zipMarket: zm({ supply }) })!;
+  assert.deepEqual(some.reasons.filter((r) => r.code === "falling" || r.code === "supply").map((r) => [r.code, r.adds]), [["falling", 0.025], ["supply", 0.005]]);
+});

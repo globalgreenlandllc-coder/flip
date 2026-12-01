@@ -1,5 +1,6 @@
 "use client";
 
+import type { ZipSignals } from "@/lib/data/zip-stats";
 import { listDay, pricesWords } from "@/lib/pricing/words";
 import { REPAIR_RECIPES } from "@/lib/engine/prices";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -66,6 +67,8 @@ export interface ResultViewProps {
   plan?: RenovationPlan | null;
   assessment?: PhotoAssessment | null;
   listing?: ListingInfo | null;
+  /** The zip code's market statistics, for where to open (lib/data/zip-stats.ts). */
+  zipMarket?: ZipSignals | null;
   demo: boolean;
   untested: boolean;
   /** Why a demo stands where real sold prices were connected (lib/data/house-data.ts Fallback). */
@@ -1033,7 +1036,7 @@ export function ResultView(p: ResultViewProps) {
         <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => jump("comps")} />
       )}
 
-      {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} listing={p.priceWhat ? null : p.listing} />}
+      {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} listing={p.priceWhat ? null : p.listing} zipMarket={p.zipMarket ?? null} />}
       {/* The design's "Time is money" card (2026-12-01): the one timeline, under the price it is worked with. */}
       {!pending && <TimelineCard studio={studio} report={report} demo={demo} untested={untested} />}
       {/* No box of reasons under the verdict (the owner, 2026-11-30: "don't show this banner and don't show anything like

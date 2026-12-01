@@ -1,3 +1,4 @@
+import { ZIP_STATS_TIMEOUT_MS, marketsQuestion, zipStatsKey, type ZipStats } from "./zip-stats";
 import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, REPAIR_CONDITION, byPromise, haversineMiles, screenListing } from "@/lib/engine";
 import type { DealInputs } from "@/lib/engine/types";
 import type { ScopeWeight } from "@/lib/engine/money";
@@ -48,7 +49,8 @@ const AREA_SALES_KEPT_DAYS = 7;
 export const MAX_LISTING_PAGES = 1;
 export const MAX_SALES_PAGES = 2;
 /** The most lookups one zip code costs a search. */
-export const MOST_PER_ZIP = MAX_LISTING_PAGES + MAX_SALES_PAGES;
+/** Its homes for sale, its sold homes, and once a week its market statistics (zip-stats.ts). */
+export const MOST_PER_ZIP = MAX_LISTING_PAGES + MAX_SALES_PAGES + 1;
 /** Twelve months, in whole months of 31 days. */
 const SALES_DAYS = 372;
 /** All the asking for one search may take this long. Its route has two minutes. */
@@ -161,6 +163,11 @@ export interface DealFinderDeps {
    * person. Absent: the six rough numbers every screen had before.
    */
   numbers?: (userId: string) => Promise<PersonNumbers>;
+  /**
+   * Read each zip code's market statistics too (zip-stats.ts): one lookup a zip code a week, shared by every search and
+   * analysis of it, for where to open. The deployment turns it on (app/api/v1/deals/finder.ts); off, nothing is asked.
+   */
+  marketStats?: boolean;
 }
 
 /** How heavy the work of a repair level is, for the months a deal is held (My numbers). */
@@ -277,7 +284,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     return { records, readAt, sampled };
   }
 
-  async function readArea(settings: RentcastSettings, zip: string, search: DealSearch, userId: string, run: Run, timeLeft: () => number, keptOnly: boolean): Promise<{ area: AreaRead; listings: ListingRecord[]; sales: PropertyRecord[] }> {
+  async function readArea(settings: RentcastSettings, zip: string, search: DealSearch, userId: string, run: Run, timeLeft: () => number, keptOnly: boolean): Promise<{ area: AreaRead; listings: ListingRecord[]; sales: PropertyRecord[]; stats: ZipStats | null }> {
     const type = search.propertyType;
     const empty = { listings: { found: 0, sampled: false, readAt: null }, sales: { found: 0, usable: 0, sampled: false, newestSale: null, readAt: null } };
     try {
@@ -302,6 +309,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const usable = sold.records.flatMap((r) => saleFrom(r) ?? []);
       const newestSale = usable.reduce<string | null>((newest, s) => (newest === null || s.saleDate > newest ? s.saleDate : newest), null);
       return {
+        stats: null,
         area: {
           zip,
           status: "ok",
@@ -319,7 +327,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       else if (err instanceof OutOfTime) status = "late";
       else if (err instanceof NotKept) status = "not-kept";
       else console.error("[deals] an area could not be read", kind(err));
-      return { area: { zip, status, message: areaMessage(status, zip, opensAt), ...empty }, listings: [], sales: [] };
+      return { area: { zip, status, message: areaMessage(status, zip, opensAt), ...empty }, listings: [], sales: [], stats: null };
     }
   }
 
@@ -334,7 +342,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     }
   }
 
-  function screenAll(search: DealSearch, listings: ListingRecord[], records: PropertyRecord[], asOf: string, person: PersonNumbers | null, list: PriceList): { homes: FoundHome[]; inRange: number; outOfRange: number } {
+  function screenAll(search: DealSearch, listings: ListingRecord[], records: PropertyRecord[], asOf: string, person: PersonNumbers | null, list: PriceList, zipStats: Map<string, ZipStats> = new Map()): { homes: FoundHome[]; inRange: number; outOfRange: number } {
     // One pool of sold homes for the whole search: a home near the edge of one zip code is valued against the next one's too, if that was searched.
     const byId = new Map<string, Sale>();
     for (const r of records) {
@@ -387,7 +395,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
         continue;
       }
       if (listing.sqft === null) {
-        const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address) });
+        const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address), zipStats: listing.zip ? zipStats.get(listing.zip) : null });
         homes.push({ listing, market, why: "The listing does not give the living area, so it cannot be compared with sold homes.", screen: { heat: "unknown", arv: null, rehab: { low: 0, likely: 0, high: 0 }, profit: null, worstCaseProfit: null, maxOffer: null } });
         continue;
       }
@@ -409,7 +417,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
             ? "No home of similar size sold within a mile of it in the last twelve months, in the zip codes searched."
             : `${similar} home${similar === 1 ? "" : "s"} of similar size sold within a mile of it, but none is close enough to it, once what differs between them is counted, to value it from.`;
       }
-      const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address) });
+      const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address), zipStats: listing.zip ? zipStats.get(listing.zip) : null });
       homes.push({ listing, screen, market, ...(why ? { why } : {}) });
     }
     homes.sort(byPromise);
@@ -432,6 +440,32 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     const read: Awaited<ReturnType<typeof readArea>>[] = [];
     try {
       for (const zip of search.zips) read.push(await readArea(settings, zip, search, userId, run, timeLeft, keptOnly));
+      // Then each zip code's market statistics (zip-stats.ts), a bonus: only after every zip code's own homes were read
+      // (they never take the budget or the time those need), only where homes for sale came back, with a short limit,
+      // one lookup a week shared by every search of the zip code. Not to be had, and the search goes on without them.
+      if (deps.marketStats) {
+        // All the zip codes at once, under one limit: a hung service costs the search ZIP_STATS_TIMEOUT_MS, once.
+        let limit = 0;
+        try {
+          limit = Math.min(ZIP_STATS_TIMEOUT_MS, timeLeft());
+        } catch {
+          limit = 0;
+        }
+        if (limit > 0) {
+          await Promise.all(
+            read
+              .filter((r) => r.area.status === "ok" && r.listings.length > 0)
+              .map(async (r) => {
+                try {
+                  const got = await asker.question<ZipStats>(settings, marketsQuestion(settings, r.area.zip, { timeoutMs: limit, keptOnly }), userId, run);
+                  r.stats = got.reply.records[0] ?? null;
+                } catch (err) {
+                  if (!(err instanceof NotKept) && !(err instanceof NotAnswered)) console.error("[deals] the zip code's statistics could not be read", kind(err));
+                }
+              }),
+          );
+        }
+      }
     } finally {
       run.over = true;
     }
@@ -442,6 +476,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       asOf,
       deps.numbers ? await deps.numbers(userId) : null,
       deps.prices ? await deps.prices() : RESEARCHED_LIST,
+      new Map(read.flatMap((r) => (r.stats ? [[r.area.zip, r.stats] as const] : []))),
     );
     return { connected: true, areas: read.map((r) => r.area), homes, inRange, outOfRange, lookups: await lookups(settings, userId), asOf };
   }
@@ -469,6 +504,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const first = await kept(salesKey(zip, type, 0));
       if (!first) upTo += MAX_SALES_PAGES;
       else if ((first.total ?? (first.returned >= RENTCAST_PAGE ? Infinity : 0)) > RENTCAST_PAGE && !(await kept(salesKey(zip, type, 1)))) upTo += 1;
+      // Its market statistics, once a week.
+      if (deps.marketStats && !(await kept(zipStatsKey(zip)))) upTo += 1;
       zips.push({ zip, upTo });
     }
     return { connected: true, zips, upTo: zips.reduce((sum, z) => sum + z.upTo, 0), lookups: await lookups(settings, userId) };

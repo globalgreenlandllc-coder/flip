@@ -16,6 +16,7 @@
  */
 import type { Sale } from "../engine/types";
 import { relistings, type ListingRecord } from "./rentcast";
+import { zipSignals, type ZipSignals, type ZipStats } from "./zip-stats";
 
 export interface HomeMarket {
   areaDays: { homes: number; median: number } | null;
@@ -23,6 +24,8 @@ export interface HomeMarket {
   trend: { zip: string; change: number; sales: number; clear: boolean } | null;
   /** Why the trend is not known: too few sales, or no zip code given. */
   trendMissing?: "few" | "zip";
+  /** RentCast's market statistics of its zip code's homes for sale of its type (lib/data/zip-stats.ts); absent: none. */
+  zipMarket?: ZipSignals;
 }
 
 export function median(values: number[]): number | null {
@@ -103,8 +106,9 @@ export function trendOf(sales: Pick<Sale, "price" | "sqft" | "saleDate">[], asOf
  * listing period that ended shortly before one ended in that sale (a flipper's own purchase, say), not in nothing.
  * A history with no period at all (a real one holds the present listing at least) is not known.
  */
-export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string, { id: string; days: number }[]>; trend: { change: number; sales: number; clear: boolean } | null; ownSales?: string[] }): HomeMarket {
+export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string, { id: string; days: number }[]>; trend: { change: number; sales: number; clear: boolean } | null; ownSales?: string[]; zipStats?: ZipStats | null }): HomeMarket {
   const l = input.listing;
+  const zipMarket = zipSignals(input.zipStats, l.propertyType);
   const trend = input.trend && Math.abs(input.trend.change) <= 0.5 ? input.trend : null;
   return {
     areaDays: l.zip ? othersDays(input.zipDays.get(l.zip), l.id) : null,
@@ -113,5 +117,6 @@ export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string,
     relisted: !l.periods?.length ? null : Math.min(20, relistings(l.periods, l.listedDate, 365, input.ownSales ?? [])),
     trend: trend && l.zip ? { zip: l.zip, ...trend } : null,
     ...(trend === null || !l.zip ? { trendMissing: l.zip ? ("few" as const) : ("zip" as const) } : {}),
+    ...(zipMarket ? { zipMarket } : {}),
   };
 }
