@@ -9,8 +9,10 @@ import type { DataBudget } from "./budget";
 import { MAX_CHECK, MAX_LISTING_PAGES, MOST_PER_ZIP } from "./deal-finder";
 import { MAX_SEARCHES } from "./house-data";
 
-/** The most one house costs, in an analysis or a closer look: its own record, and MAX_SEARCHES searches of the homes sold around it. */
+/** The most one house costs in a closer look: its own record, and MAX_SEARCHES searches of the homes sold around it. */
 export const MOST_PER_HOUSE = 1 + MAX_SEARCHES;
+/** The most an analysis costs: a house's, and once a week its zip code's market statistics (lib/data/zip-stats.ts). */
+export const MOST_PER_ANALYSIS = MOST_PER_HOUSE + 1;
 /** The least a house not looked up before costs: its record and one search. */
 export const LEAST_PER_HOUSE = 2;
 /** The least a zip code not searched that day costs: its homes for sale, and one page of its sold homes. */
@@ -46,7 +48,7 @@ export function lookupWords(budget: DataBudget): LookupWords {
   return {
     budget: person < everyone ? all + ", and one person may use up to " + person + " of them." : all + ".",
     uses:
-      "An analysis uses " + LEAST_PER_HOUSE + " to " + MOST_PER_HOUSE + " lookups; a search " + LEAST_PER_ZIP + " or " + MOST_PER_ZIP + " for each ZIP code not searched that day; a closer look (“Check the hot ones”) " + LEAST_PER_HOUSE + " to " + MOST_PER_HOUSE + " for each home, " + MAX_CHECK + " homes at most.",
+      "An analysis uses " + LEAST_PER_HOUSE + " to " + MOST_PER_ANALYSIS + " lookups; a search " + LEAST_PER_ZIP + " to " + MOST_PER_ZIP + " for each ZIP code not searched that day (its market figures once a week among them); a closer look (“Check the hot ones”) " + LEAST_PER_HOUSE + " to " + MOST_PER_HOUSE + " for each home, " + MAX_CHECK + " homes at most.",
     runOut: WHEN_LOOKUPS_RUN_OUT,
   };
 }

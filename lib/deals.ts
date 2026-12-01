@@ -1,3 +1,4 @@
+import type { ZipSignals } from "@/lib/data/zip-stats";
 import { confirmedToStore, gateReasons, gatedToStore, gatedVerdict, notStoredAsGo, regated } from "@/lib/engine/gate";
 import { evaluateDeal } from "@/lib/engine/deal";
 import { keptNoPhotos } from "@/lib/engine/no-photos-mark";
@@ -29,6 +30,8 @@ export interface DealPayload {
   plan?: RenovationPlan;
   assessment?: PhotoAssessment;
   listing?: ListingInfo | null;
+  /** The zip code's market statistics as the analysis read them, for where to open (lib/data/zip-stats.ts). Absent: none. */
+  zipMarket?: ZipSignals | null;
   /** Where the market data behind the numbers came from, as the API reported it ("synthetic" = demo, "rentcast" = real sold prices, "none" = no sold prices: the person's own resale value). */
   provider?: string;
   /** For a result built on real records: which record, how many sold homes, how fresh. */

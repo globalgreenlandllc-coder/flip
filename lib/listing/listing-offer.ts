@@ -26,7 +26,7 @@
  *
  * Pure.
  */
-import type { OfferSignals } from "../engine/offer-advice";
+import type { OfferSignals, ZipMarketSignals } from "../engine/offer-advice";
 import type { ListingInfo } from "./fetch-listing";
 import { historyCovers, historySignals, historyState, lastAsking } from "./price-history";
 import { marketFresh } from "./listing-market";
@@ -36,7 +36,7 @@ import { marketFresh } from "./listing-market";
  * last entry). `fromSearch`: what of Find deals' market was used, in a few words each, and the search's day: the panel
  * says so (empty: none).
  */
-export type ListingOffer = { signals: OfferSignals; fromSearch: { at: string; used: string[] } | null } | { notFor: string; from: "status" | "history" };
+export type ListingOffer = { signals: OfferSignals; fromSearch: { at: string; used: string[] } | null; fromZip: { zip: string; month: string } | null } | { notFor: string; from: "status" | "history" };
 
 const NOT_FOR_SALE = /\b(?:pending|contingent|under contract|sold|closed|off market)\b/i;
 
@@ -53,7 +53,15 @@ function saleType(listing: ListingInfo, asOf: string): string | null {
   return null;
 }
 
-export function listingOffer(input: { listing: ListingInfo; maxOffer: number | null; value: { arv: number; repair: number } | null; asOf: string }): ListingOffer | null {
+/** Whether the listing is still for sale, as far as its status line or its price history's last entry say (listingOffer's `notFor`). */
+export function forSale(listing: ListingInfo): boolean {
+  const status = listing.facts?.status;
+  if (status && !status.loose && typeof status.value === "string" && NOT_FOR_SALE.test(status.value)) return false;
+  const state = listing.history ? historyState(listing.history) : null;
+  return !(state === "pending" || state === "sold" || state === "off");
+}
+
+export function listingOffer(input: { listing: ListingInfo; maxOffer: number | null; value: { arv: number; repair: number } | null; asOf: string; /** The zip code's market statistics (lib/data/zip-stats.ts). */ zipMarket?: ZipMarketSignals | null }): ListingOffer | null {
   const { listing } = input;
   const asking = listing.price;
   if (typeof asking !== "number" || !(asking > 0)) return null;
@@ -80,8 +88,13 @@ export function listingOffer(input: { listing: ListingInfo; maxOffer: number | n
   const relisted = useSearch ? market!.relisted : h ? h.relisted : null;
   const trend = market?.trend && market.zip ? { zip: market.zip, ...market.trend } : null;
   const listingType = saleType(listing, input.asOf) ?? market?.listingType ?? null;
+  // The zip code's statistics, where the analysis read them, are what the days are weighed against (the search's own
+  // homes then are not); the home's days are the search's own count where it has one, else the page's. A judgement: a
+  // page's "days on Zillow" is another count (it can start again on a relisting, and keeps running through a contract
+  // that fell through), close enough to weigh against a month's middle.
+  const zipDays = !!input.zipMarket?.days && days !== null;
   const used = [
-    ...(areaDays ? ["its days against the other homes for sale in its zip code"] : searchDays !== null ? ["its days on the market"] : []),
+    ...(!zipDays && areaDays ? ["its days against the other homes for sale in its zip code"] : searchDays !== null ? ["its days on the market"] : []),
     ...(trend ? ["sold prices in its zip code"] : []),
     ...(useSearch ? ["its listing record"] : []),
     // Its sale type only where it changes what is said (long days are the usual thing there).
@@ -105,7 +118,9 @@ export function listingOffer(input: { listing: ListingInfo; maxOffer: number | n
       trend,
       // Why the trend is not known: the search's own reason where it gave one; else it is Find deals' to show.
       trendMissing: market?.trend && !market.zip ? "zip" : (market?.trendMissing ?? "elsewhere"),
+      zipMarket: input.zipMarket ?? null,
     },
     fromSearch: market && used.length ? { at: market.at, used } : null,
+    fromZip: input.zipMarket ? { zip: input.zipMarket.zip, month: input.zipMarket.month } : null,
   };
 }

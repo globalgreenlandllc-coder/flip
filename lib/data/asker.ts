@@ -109,6 +109,8 @@ export interface Question<T = PropertyRecord> {
   url: string;
   /** How the answer's records are read. Property records by default. */
   read?: RecordReader<T>;
+  /** The answer is one object, not a list (market statistics). */
+  single?: boolean;
   /** How long the answer is kept, which may depend on what it says. */
   keptDays: (reply: RentcastReply<T>) => number;
   /** How long this question may take: waiting for another run's answer to it, and then the request itself. */
@@ -198,7 +200,7 @@ export function createAsker(deps: AskerDeps): Asker {
         const record = (outcome: RequestOutcome) => deps.store.finish(id, { ...outcome, ms: deps.now().getTime() - started }).catch((err) => console.error("[rentcast] could not record a request", kind(err)));
         let reply: RentcastReply<T>;
         try {
-          reply = await askRentcast<T>(q.url, settings.key, deps.fetcher, left(), q.read);
+          reply = await askRentcast<T>(q.url, settings.key, deps.fetcher, left(), q.read, q.single);
         } catch (err) {
           await record({ status: "unknown" });
           console.error("[rentcast] no answer", { what: q.what, why: err instanceof NoAnswer ? err.why : "error" });

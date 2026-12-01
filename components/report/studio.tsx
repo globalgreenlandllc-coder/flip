@@ -1,5 +1,6 @@
 "use client";
 
+import type { ZipSignals } from "@/lib/data/zip-stats";
 import { useMemo, useState } from "react";
 import type { Report } from "@/lib/engine/types";
 import type { CategoryKey, PlanAction, RenovationPlan, ScopeOption } from "@/lib/engine/renovation";
@@ -367,7 +368,7 @@ function Figure({ label, value, sub, tag, est, data }: { label: string; value: s
  * the timeline, and what one more month costs; the target and every assumption, to change. All worked in the browser:
  * nothing here asks the server.
  */
-export function OfferLab({ studio, report, demo, untested = false, priceWhat, listing = null }: { studio: Studio; report: Report; demo: boolean; /** The listing the asking price is from: where to open is worked from it (lib/listing/listing-offer.ts). Absent: a price typed in. */ listing?: ListingInfo | null; /** Real sold prices: what rests on the resale estimate carries "est." (not a resale the person typed, nor their own value). */ untested?: boolean; priceWhat: string }) {
+export function OfferLab({ studio, report, demo, untested = false, priceWhat, listing = null, zipMarket = null }: { studio: Studio; report: Report; demo: boolean; /** The zip code's market statistics (lib/data/zip-stats.ts). */ zipMarket?: ZipSignals | null; /** The listing the asking price is from: where to open is worked from it (lib/listing/listing-offer.ts). Absent: a price typed in. */ listing?: ListingInfo | null; /** Real sold prices: what rests on the resale estimate carries "est." (not a resale the person typed, nor their own value). */ untested?: boolean; priceWhat: string }) {
   const [open, setOpen] = useState(false);
   const asking = report.deal.purchasePrice;
   // The resale's own words: the analysis', or (a changed scope) where it comes from now.
@@ -405,7 +406,7 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
   // Where to open (2026-12-01): from the listing's own asking price and page, under the most to offer as it stands now.
   // "What similar homes sold for" is said of the resale only where it comes from sold prices (not the person's own).
   const resaleFromSales = studio.shown.deal.resaleChoice !== "mine" && studio.shown.deal.resaleBasis !== "own";
-  const opening = listing && !demo ? listingOffer({ listing, maxOffer, value: resaleFromSales ? { arv: live.deal.arv, repair: live.deal.rehabWithReserve } : null, asOf: report.asOf }) : null;
+  const opening = listing && !demo ? listingOffer({ listing, maxOffer, value: resaleFromSales ? { arv: live.deal.arv, repair: live.deal.rehabWithReserve } : null, asOf: report.asOf, zipMarket }) : null;
   const openAdvice = opening && "signals" in opening ? offerAdvice(opening.signals) : null;
   // Said beside it: the asking price it is worked from, where that is not the price analysed; a copy's, where it is one.
   const listed = opening && "signals" in opening ? opening.signals.asking : null;
@@ -413,13 +414,17 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
   const fromSearch = opening && "signals" in opening ? opening.fromSearch : null;
   const searchDay = fromSearch ? new Date(`${fromSearch.at}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
   const leftDay = listing?.marketLeft ? new Date(`${listing.marketLeft.at}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
-  const openFooter = fromSearch
+  // RentCast's zip code figures, where the analysis read them: which zip code and which month.
+  const fromZip = opening && "signals" in opening ? opening.fromZip : null;
+  const zipMonth = fromZip ? new Date(`${fromZip.month}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }) : "";
+  const zipLine = fromZip ? ` Homes listed in ${fromZip.zip}: RentCast's market figures for ${zipMonth}.` : "";
+  const openFooter = (fromSearch
     ? `From your Find deals search of ${searchDay}: ${fromSearch.used.join(", ")}. The rest is this analysis's own (its most to offer, its resale, and the listing page where it was read), so the figure can differ from that search's.`
     : listing?.marketLeft?.why === "old"
       ? `Your Find deals search of ${leftDay} is more than a week old, so its zip code's figures were left out. Search again in Find deals to have them here.`
       : listing?.marketLeft
         ? "The Find deals figures that came with this home could not be checked as your own search's, so they were left out."
-        : "Find deals works it out from its own search, with the zip code's market, so its figure can differ.";
+        : "Find deals works it out from its own search, so its figure can differ.") + zipLine;
   const openNotes = [
     ...(listed !== null && Math.abs(listed - asking) > asking * 0.005 ? [`Worked from the listing's asking price, ${money(listed)}, not the ${money(asking)} analysed here.`] : []),
     ...(listing?.readFrom ? [`That price is from a copy of the listing on ${listing.readFrom.host}, which may be out of date.`] : []),

@@ -229,7 +229,7 @@ export interface TypeDiffers {
 /** What a listing calls a single home, in its own words: a house, a condo, a townhouse, a manufactured or mobile home. */
 const SINGLE_HOME = /single|condo|town ?(house|home)|manufactured|mobile|co-?op/i;
 /** The kind of sold home to look for, for a house whose listing and record disagree: the listing's. */
-const searchTypeFor = (listing: string): string => (/condo|co-?op/i.test(listing) ? "Condo" : /town/i.test(listing) ? "Townhouse" : /manufactured|mobile/i.test(listing) ? "Manufactured" : "Single Family");
+export const searchTypeFor = (listing: string): string => (/condo|co-?op/i.test(listing) ? "Condo" : /town/i.test(listing) ? "Townhouse" : /manufactured|mobile/i.test(listing) ? "Manufactured" : "Single Family");
 
 const longDate = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** An address as one line, for showing and for sending. */

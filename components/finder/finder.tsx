@@ -402,7 +402,7 @@ export function Finder({
           </div>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-ink-500" data-finder-cost>
-          A ZIP code and kind of home not searched today uses 2 or 3 sold-price lookups; the same again today uses none, whatever the prices, profit or repair. RenoFlip says what a search may cost before it runs.
+          A ZIP code and kind of home not searched today uses 2 to 4 sold-price lookups (its market figures once a week among them); the same again today uses none, whatever the prices, profit or repair. RenoFlip says what a search may cost before it runs.
         </p>
       </form>
 

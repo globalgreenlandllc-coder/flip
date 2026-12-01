@@ -12,6 +12,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { marketParams, MARKET_SEAL_PATTERN, type ListingMarket } from "./listing-market";
+import type { ZipSignals } from "../data/zip-stats";
 import { cutText } from "./cut";
 
 /**
@@ -35,6 +36,31 @@ export function marketSealed(keys: string[], userId: string, address: string | u
   if (typeof seal !== "string" || !MARKET_SEAL_PATTERN.test(seal) || !userId || !address) return false;
   return keys.some((key) => {
     const want = sealMarket(key, userId, address, market);
+    if (!want) return false;
+    const a = Buffer.from(want);
+    const b = Buffer.from(seal);
+    return a.length === b.length && timingSafeEqual(a, b);
+  });
+}
+
+/**
+ * The seal on a zip code's market statistics as an analysis read them (lib/data/zip-stats.ts ZipSignals): this person,
+ * this house (its listing's address), these figures, its own prefix. A saved deal keeps them only where it checks out (lib/api/save-deal.ts): what the
+ * browser sends back on Save is never taken for RentCast's own figures.
+ */
+const zipCanonical = (z: ZipSignals) => JSON.stringify([z.zip, z.month, z.label, z.days ? [z.days.median, z.days.homes] : null, z.supply ? [z.supply.now, z.supply.yearAgo, z.supply.daysNow, z.supply.daysAgo] : null, z.asking ? [z.asking.change] : null]);
+
+export function sealZipMarket(key: string, userId: string, address: string, z: ZipSignals): string | null {
+  if (!key || !userId || !address.trim()) return null;
+  return createHmac("sha256", key).update(`zip-market\u0000${userId}\u0000${addressKey(address)}\u0000${zipCanonical(z)}`).digest("base64url");
+}
+
+/** Whether zip code figures carry this person's seal for this house (its listing's address). */
+export function zipMarketSealed(keys: string[], userId: string, address: string | undefined, z: ZipSignals): boolean {
+  const seal = z.seal;
+  if (typeof seal !== "string" || !MARKET_SEAL_PATTERN.test(seal) || !userId || !address) return false;
+  return keys.some((key) => {
+    const want = sealZipMarket(key, userId, address, z);
     if (!want) return false;
     const a = Buffer.from(want);
     const b = Buffer.from(seal);

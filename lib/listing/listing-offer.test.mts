@@ -86,3 +86,15 @@ test("no history read, a loose days reading: each said as not known", () => {
   assert.deepEqual([plain.daysOnMarket, plain.pendings, plain.relisted, plain.cuts], [null, null, null, null]);
   assert.deepEqual(offerAdvice(plain)!.unknown, ["how long it has been on the market", "its listing history", "where sold prices nearby are going (see Find deals for its zip code)"]);
 });
+
+test("the zip code's statistics, where the analysis read them, go into where to open, and are said to be RentCast's of their month", () => {
+  const zipMarket = { zip: "98101", month: "2026-11", label: "single-family homes", days: { median: 54, homes: 117 }, supply: { now: 117, yearAgo: 84, daysNow: 54, daysAgo: 45 }, asking: null };
+  const o = listingOffer({ ...input, zipMarket });
+  const s = signals(o);
+  assert.deepEqual(s.zipMarket, zipMarket);
+  assert.deepEqual(o && "fromZip" in o ? o.fromZip : null, { zip: "98101", month: "2026-11" });
+  const a = offerAdvice(s)!;
+  assert.ok(a.reasons.some((r) => r.code === "supply" && r.words.startsWith("117 single-family homes listed in 98101 in November, 39% more than a year before (84), and they stayed on the market longer")));
+  // The page's 140 days, weighed against the zip code's month (a page's count can start again on a relisting: fewer days, never more).
+  assert.ok(a.reasons.some((r) => r.code === "days" && r.words === "On the market 140 days, 2.6 times as long as the 117 single-family homes listed in 98101 in November (54 days in the middle)"));
+});

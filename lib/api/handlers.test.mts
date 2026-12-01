@@ -8,7 +8,9 @@ import { createAnalyzeHandler, recordDiffers, type AnalyzeDeps } from "./analyze
 import { createEvaluateHandler, type EvaluateDeps } from "./evaluate.ts";
 import { ownResaleReport, type NoSalesBase } from "../engine/own-resale.ts";
 import { InputError, readListing, readPhotos } from "./inputs.ts";
-import { sealMarket } from "../listing/market-seal.ts";
+import { sealMarket, zipMarketSealed } from "../listing/market-seal.ts";
+import { zipStatsFrom } from "../data/zip-stats.ts";
+import { marketsAnswer } from "../data/rentcast-fixtures.mts";
 import { analyzeHref } from "../../components/finder/shared.ts";
 import { prefillFromParams } from "../listing/prefill.ts";
 import { formFromPrefill, listingToSend } from "../listing/form.ts";
@@ -47,6 +49,8 @@ interface Reply {
   report: Report;
   /** A run on the free analysis: the deal its report was kept as (lib/api/analyze.ts keptFree). */
   saved?: { dealId: string };
+  /** The zip code's market statistics (lib/data/zip-stats.ts). */
+  zipMarket?: unknown;
   resultId?: string;
   /** No sold prices could be had: this, and `base` in place of `report`. */
   noSales: boolean;
@@ -98,6 +102,7 @@ function rig(
     photoKey?: AnalyzeDeps["photoKey"];
     keepFree?: AnalyzeDeps["keepFree"];
     sealKey?: AnalyzeDeps["sealKey"];
+    zipStats?: AnalyzeDeps["zipStats"];
   } = {},
 ) {
   const store = new MemoryUsageStore();
@@ -132,6 +137,7 @@ function rig(
     photoKey: over.photoKey,
     keepFree: over.keepFree,
     sealKey: over.sealKey,
+    zipStats: over.zipStats,
     readPhotos:
       over.readPhotos ??
       (async (photos, context): Promise<PhotoReading> => {
@@ -1751,3 +1757,42 @@ test("analyze: a market Find deals sealed survives its link, the analysis page's
   assert.equal(res.status, 200);
   assert.deepEqual(res.body.listing?.market, { ...market, seal });
 });
+
+test("analyze with real sold prices: the zip code's market statistics come with the answer, sealed, of the type its sold homes were searched by", async () => {
+  const KEY = "s".repeat(64);
+  const asked: string[] = [];
+  const zipStats = async (zip: string) => {
+    asked.push(zip);
+    return zipStatsFrom(marketsAnswer(zip, "2026-11-10", { sfCount: (b) => (b === 12 ? 84 : 117), sfDays: (b) => (b === 12 ? 45 : 54), sfPpsf: (b) => (b === 12 ? 432 : 421) }));
+  };
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { zipStats, sealKey: async () => KEY });
+  const res = await r.analyze({ listing: PASTED, photos: HOUSE.photos });
+  assert.equal(res.status, 200);
+  assert.deepEqual(asked, ["98000"]);
+  const zm = res.body.zipMarket as Record<string, unknown>;
+  // October: the last finished month on November 10th, against October a year before.
+  assert.deepEqual({ ...zm, seal: undefined }, { zip: "98000", month: "2026-10", label: "single-family homes", days: { median: 54, homes: 117 }, supply: { now: 117, yearAgo: 84, daysNow: 54, daysAgo: 45 }, asking: { change: -0.0255 }, seal: undefined });
+  assert.ok(zipMarketSealed([KEY], "ann", SUBJECT_ADDRESS, zm as never));
+  // The record says multi-family, the listing a single home: the sold homes were searched as single homes, and so are
+  // the statistics (never the record's type's).
+  const mixed = withRentcast([{ ...subjectRecord(), propertyType: "Multi-Family" }, ...soldHomes(40)], {}, { zipStats, sealKey: async () => KEY });
+  const one = await mixed.analyze({ listing: { ...PASTED, facts: { propertyType: { value: "Single Family Residence", source: "data" } } }, photos: HOUSE.photos });
+  assert.equal(one.status, 200);
+  assert.equal((one.body.zipMarket as { label?: string })?.label, "single-family homes");
+  // Not to be had, or no key to seal them with: the answer goes on without them.
+  assert.equal((await withRentcast([subjectRecord(), ...soldHomes(40)], {}, { zipStats: async () => null, sealKey: async () => KEY }).analyze({ listing: PASTED, photos: HOUSE.photos })).body.zipMarket, undefined);
+  assert.equal((await withRentcast([subjectRecord(), ...soldHomes(40)], {}, { zipStats }).analyze({ listing: PASTED, photos: HOUSE.photos })).body.zipMarket, undefined);
+  // Nothing asked where they could not be used: a demo (its zip code is made up), no sold homes.
+  const count = asked.length;
+  await rig({ zipStats, sealKey: async () => KEY }).analyze(HOUSE);
+  assert.equal(asked.length, count, "a demo");
+  const nothingSold = await withRentcast([subjectRecord()], {}, { zipStats, sealKey: async () => KEY }).analyze({ listing: PASTED, photos: HOUSE.photos });
+  assert.deepEqual([nothingSold.body.noSales, asked.length], [true, count], "no sold homes");
+  // A listing that says it is under contract: no opening offer to make, nothing asked.
+  await withRentcast([subjectRecord(), ...soldHomes(40)], {}, { zipStats, sealKey: async () => KEY }).analyze({ listing: { ...PASTED, facts: { status: { value: "Pending", source: "text" } } }, photos: HOUSE.photos });
+  assert.equal(asked.length, count, "under contract");
+  // A record with no type: its sold homes were searched as single-family homes, and so are its statistics.
+  const untyped = await withRentcast([{ ...subjectRecord(), propertyType: undefined }, ...soldHomes(40)], {}, { zipStats, sealKey: async () => KEY }).analyze({ listing: PASTED, photos: HOUSE.photos });
+  assert.equal((untyped.body.zipMarket as { label?: string } | undefined)?.label, "single-family homes");
+});
+

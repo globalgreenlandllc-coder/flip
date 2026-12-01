@@ -18,4 +18,6 @@ export const dealFinder = createDealFinder({
   numbers: (userId) => numbersOf(userId),
   // A light, medium or heavy repair is the price list's own jobs, priced for each home (lib/engine/prices.ts REPAIR_RECIPES).
   prices: () => prices.current(),
+  // Each zip code's market statistics, for where to open (lib/data/zip-stats.ts): one lookup a zip code a week.
+  marketStats: true,
 });

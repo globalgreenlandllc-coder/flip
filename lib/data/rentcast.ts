@@ -335,6 +335,16 @@ export interface ListingsQuery {
   offset: number;
 }
 
+/**
+ * A zip code's market statistics (2026-12-01): its homes for sale and for rent, by month over the last 14 (the month in
+ * progress, the last finished one and the same month a year before), by property type and by bedrooms. One object, not
+ * a list. Read in lib/data/zip-stats.ts.
+ */
+export function marketsUrl(base: string, zip: string): string {
+  // 14 months: the month in progress, the last finished one, and that same month a year before.
+  return `${base}/markets?${query({ zipCode: zip, dataType: "All", historyRange: "14" })}`;
+}
+
 export function listingsUrl(base: string, q: ListingsQuery): string {
   return `${base}/listings/sale?${query({
     zipCode: q.zip,
@@ -414,6 +424,8 @@ export async function askRentcast<T = PropertyRecord>(
   fetcher: Fetcher = fetch,
   timeoutMs = 15_000,
   read: RecordReader<T> = recordFrom as unknown as RecordReader<T>,
+  /** The answer is one object, not a list (market statistics): read as a list of one. */
+  single = false,
 ): Promise<RentcastReply<T>> {
   let res: Response;
   let body: string | null;
@@ -439,6 +451,11 @@ export async function askRentcast<T = PropertyRecord>(
     parsed = body === null ? null : JSON.parse(body);
   } catch {
     parsed = null;
+  }
+  if (single && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    // One object: read, or (billed all the same) said to be garbled, so a change in its shape shows.
+    const one = read(parsed);
+    return one ? { status: 200, records: [one], returned: 1, total: null } : { status: 200, records: [], returned: 1, total: null, garbled: true };
   }
   if (!Array.isArray(parsed)) return { status: 200, records: [], returned: 0, total: null, garbled: true };
   const records = parsed.flatMap((raw) => read(raw) ?? []);

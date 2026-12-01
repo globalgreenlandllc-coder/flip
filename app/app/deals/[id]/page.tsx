@@ -114,6 +114,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
       plan={payload.plan}
       assessment={payload.assessment}
       listing={payload.listing}
+      zipMarket={payload.zipMarket ?? null}
       demo={demo}
       untested={untested}
       sources={payload.subjectSources}

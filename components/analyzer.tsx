@@ -1,5 +1,6 @@
 "use client";
 
+import type { ZipSignals } from "@/lib/data/zip-stats";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -25,6 +26,8 @@ import { readZillowByAddress } from "@/lib/finder/zillow-read";
 import type { FinderRepair } from "@/lib/engine/types";
 
 interface AnalyzeResponse {
+  /** The zip code's market statistics, for where to open (lib/data/zip-stats.ts). */
+  zipMarket?: ZipSignals | null;
   /** This result's own id (lib/pictures/result-id.ts): its AI pictures keep it, and the deal it is saved as. */
   resultId?: string;
   /** Where the market data came from; `demo` is true while it is made up. */
@@ -637,9 +640,10 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           pictures={pictures ? { enabled: pictures.enabled, list: [], allowance: pictureAllowance, onAllowance: setPictureAllowance, resultId: result.resultId ?? null } : undefined}
           title={result.listing?.address ?? result.listing?.title ?? "This house"}
           noPhotos={noPhotosSaid}
+          zipMarket={result.zipMarket ?? null}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) }, ...(result.saved ? { kept: result.saved.dealId } : {}) }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, ...(result.zipMarket ? { zipMarket: result.zipMarket } : {}), provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) }, ...(result.saved ? { kept: result.saved.dealId } : {}) }}
         />
       )}
     </div>

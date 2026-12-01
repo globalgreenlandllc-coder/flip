@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_DATA_BUDGET, dataBudgetFromEnv } from "./budget.ts";
-import { LEAST_PER_HOUSE, LEAST_PER_ZIP, MOST_PER_HOUSE, WHEN_LOOKUPS_RUN_OUT, lookupWords } from "./lookup-words.ts";
+import { LEAST_PER_HOUSE, LEAST_PER_ZIP, MOST_PER_ANALYSIS, MOST_PER_HOUSE, WHEN_LOOKUPS_RUN_OUT, lookupWords } from "./lookup-words.ts";
 
 test("the free plan never promises one person more sold-price lookups than everyone has", () => {
   // As the code has them: 40 for everyone, 30 a person.
@@ -28,8 +28,9 @@ test("the free plan never promises one person more sold-price lookups than every
 test("what uses the lookups is read from the code, and what happens when they run out is said for an analysis and for a search apart", () => {
   const words = lookupWords(DEFAULT_DATA_BUDGET);
   // A house: its record and one to four searches. A zip code: its homes for sale and one or two pages of its sold homes. Five homes a closer look.
-  assert.deepEqual([LEAST_PER_HOUSE, MOST_PER_HOUSE, LEAST_PER_ZIP], [2, 5, 2]);
-  assert.equal(words.uses, "An analysis uses 2 to 5 lookups; a search 2 or 3 for each ZIP code not searched that day; a closer look (“Check the hot ones”) 2 to 5 for each home, 5 homes at most.");
+  // An analysis also asks, once a week, for its zip code's market statistics; so does a search, for each zip code (2026-12-01).
+  assert.deepEqual([LEAST_PER_HOUSE, MOST_PER_HOUSE, MOST_PER_ANALYSIS, LEAST_PER_ZIP], [2, 5, 6, 2]);
+  assert.equal(words.uses, "An analysis uses 2 to 6 lookups; a search 2 to 4 for each ZIP code not searched that day (its market figures once a week among them); a closer look (“Check the hot ones”) 2 to 5 for each home, 5 homes at most.");
   // An analysis falls back to the demo's data; a search does not search the zip code. One sentence, the one to change when the demo fallback goes.
   assert.equal(words.runOut, WHEN_LOOKUPS_RUN_OUT);
   // Nothing is made up when they run out (2026-11-30): no demo data, and the sentence promises none.

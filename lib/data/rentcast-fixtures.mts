@@ -112,7 +112,7 @@ export function soldHomes(
 }
 
 export interface Call {
-  kind: "property" | "sales" | "listings" | "area-sales";
+  kind: "property" | "sales" | "listings" | "area-sales" | "markets";
   url: string;
   params: Record<string, string>;
   key: string | null;
@@ -195,7 +195,8 @@ export function listing(n: number, made: ListingMade = {}): Record<string, unkno
   };
 }
 
-export function fakeRentcast(records: Record<string, unknown>[], listings: Record<string, unknown>[] = []): FakeRentcast {
+/** `markets`: each zip code's market statistics answer (RentCast's /markets object); a zip code not in it has none (404). */
+export function fakeRentcast(records: Record<string, unknown>[], listings: Record<string, unknown>[] = [], markets: Record<string, Record<string, unknown>> = {}): FakeRentcast {
   const fake: FakeRentcast = {
     calls: [],
     fail: null,
@@ -204,7 +205,7 @@ export function fakeRentcast(records: Record<string, unknown>[], listings: Recor
     fetch: async (url, init) => {
       const u = new URL(url);
       const params = Object.fromEntries(u.searchParams.entries());
-      const kind: Call["kind"] = u.pathname.endsWith("/listings/sale") ? "listings" : params.address !== undefined ? "property" : params.zipCode !== undefined ? "area-sales" : "sales";
+      const kind: Call["kind"] = u.pathname.endsWith("/markets") ? "markets" : u.pathname.endsWith("/listings/sale") ? "listings" : params.address !== undefined ? "property" : params.zipCode !== undefined ? "area-sales" : "sales";
       fake.calls.push({ kind, url, params, key: init.headers["x-api-key"] ?? null, redirect: init.redirect, cache: init.cache });
       if (fake.delayMs) await new Promise((done) => setTimeout(done, fake.delayMs));
       const failing = fake.fail && (!fake.fail.only || fake.fail.only === kind) ? fake.fail : null;
@@ -218,6 +219,10 @@ export function fakeRentcast(records: Record<string, unknown>[], listings: Recor
           ? reply(404, { status: 404, error: "resource/not-found", message: "No results" })
           : reply(200, matches.slice(offset, offset + limit), params.includeTotalCount === "true" ? { "x-total-count": String(matches.length), "x-limit": String(limit), "x-offset": String(offset) } : {});
 
+      if (kind === "markets") {
+        const answer = markets[params.zipCode];
+        return answer ? reply(200, answer) : reply(404, { status: 404, error: "resource/not-found", message: "No market data" });
+      }
       if (kind === "listings") {
         if (params.status !== "Active") return reply(400, { status: 400, error: "test/unexpected", message: "only active listings are asked for" });
         return page(listings.filter((l) => l.zipCode === params.zipCode && l.propertyType === params.propertyType));
@@ -260,4 +265,30 @@ export function fakeRentcast(records: Record<string, unknown>[], listings: Recor
     },
   };
   return fake;
+}
+
+/**
+ * A made-up /markets answer in RentCast's shape (2026-12-01): `months` of history (14 by default) up to `asOf`'s month.
+ * That month is the one in progress, as RentCast keeps it on its 1st: a copy of the month before. The figures of each
+ * finished month are functions of how many months back it is (0 = the last finished month, 12 = the same month a year
+ * before): its single-family homes listed (`sfCount`), their middle days (`sfDays`) and asking price a square foot
+ * (`sfPpsf`). Every type together is half as many again; a few condos and land lots besides.
+ */
+export function marketsAnswer(zip: string, asOf: string, f: { months?: number; sfCount: (back: number) => number; sfDays: (back: number) => number; sfPpsf: (back: number) => number }) {
+  const [y, m] = asOf.split("-").map(Number);
+  const history: Record<string, unknown> = {};
+  const months = f.months ?? 14;
+  const figures = (back: number, scale = 1) => ({ totalListings: Math.round(f.sfCount(back) * scale), medianDaysOnMarket: f.sfDays(back), medianPricePerSquareFoot: f.sfPpsf(back), newListings: 3 });
+  const month = (back: number) => {
+    const at = Math.max(0, back);
+    return { ...figures(at, 1.5), dataByPropertyType: [{ propertyType: "Single Family", ...figures(at) }, { propertyType: "Condo", ...figures(at, 0.05) }, { propertyType: "Land", ...figures(at, 0.3), medianDaysOnMarket: 150 }] };
+  };
+  // back −1 is the month in progress: the last finished month's figures again, nothing new listed yet.
+  for (let back = months - 2; back >= -1; back--) {
+    const d = new Date(Date.UTC(y, m - 2 - back, 1));
+    const key = d.toISOString().slice(0, 7);
+    history[key] = { date: `${key}-01T00:00:00.000Z`, ...month(back), ...(back === -1 ? { newListings: 0 } : {}) };
+  }
+  const latest = history[Object.keys(history).sort().pop()!] as Record<string, unknown>;
+  return { id: zip, zipCode: zip, saleData: { lastUpdatedDate: `${asOf}T00:00:00.000Z`, ...latest, history }, rentalData: { lastUpdatedDate: `${asOf}T00:00:00.000Z`, medianRent: 3_000, history: {} } };
 }

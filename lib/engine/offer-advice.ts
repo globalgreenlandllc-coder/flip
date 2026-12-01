@@ -28,6 +28,13 @@
  *               more and past the spread of the two middles (lib/data/market-signals.ts trendOf): half the fall, 3%
  *               at most. Said with the seasons in mind: part of a half year's change can be the season.
  *   rising      up that much: the seller has less reason to bargain; 1% comes off the room.
+ *   zip market  RentCast's market statistics of the zip code's homes of its type listed in the last finished month
+ *               (lib/data/zip-stats.ts), where it has them: the days above are weighed against their middle that
+ *               month (the season is in it) rather than the search's own homes; asking prices a square foot against
+ *               the same month a year before, only where sold prices give no trend and the change is 8% or more:
+ *               falling half the fall (2% at most), rising −1%; homes listed against a year before, 25% more and
+ *               slower to sell +1%, 25% fewer and faster −1%, only past a count's own ups and downs. The market-wide
+ *               reasons (sold prices, asking prices, homes listed) add 3% at most together.
  *
  * The room is 15% at most. The opening offer is the asking price less the room, rounded down (to the thousand, or less
  * on a cheaper home), and always 2% or more under "Most to pay", so there is room to come up to it: where that is what
@@ -41,7 +48,28 @@
  */
 import { wholeOffer } from "./deal";
 
-export type OfferReasonCode = "target" | "days" | "relisted" | "pending" | "cuts" | "asks" | "falling" | "rising" | "room";
+export type OfferReasonCode = "target" | "days" | "relisted" | "pending" | "cuts" | "asks" | "falling" | "rising" | "supply" | "asking" | "room";
+
+/**
+ * The zip code's homes of the home's own type listed in the last finished month, from RentCast's market statistics
+ * (lib/data/zip-stats.ts ZipSignals): what they are ("single-family homes"), the middle of their days on the market
+ * that month, how many were listed then and the same month a year before (with their days), and their middle asking
+ * price a square foot against a year before.
+ */
+export interface ZipMarketSignals {
+  zip: string;
+  month: string;
+  label: string;
+  days: { median: number; homes: number } | null;
+  supply: { now: number; yearAgo: number; daysNow: number; daysAgo: number } | null;
+  asking: { change: number } | null;
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** "2026-11" as "November". */
+const monthName = (month: string) => MONTH_NAMES[Number(month.slice(5, 7)) - 1] ?? month;
+/** The market-wide reasons together (sold prices, asking prices, homes listed) add no more than this. */
+const MARKET_WIDE = 0.03;
 
 export interface OfferReason {
   code: OfferReasonCode;
@@ -73,6 +101,8 @@ export interface OfferSignals {
   trend: { zip: string; change: number; sales: number; clear: boolean } | null;
   /** Why the trend is not known: too few sales (the default), no zip code given, or not read here (a full analysis). */
   trendMissing?: "few" | "zip" | "elsewhere";
+  /** The zip code's market statistics, where RentCast has them: its days, its supply, its asking prices (ZipMarketSignals). */
+  zipMarket?: ZipMarketSignals | null;
 }
 
 export interface OfferAdvice {
@@ -113,11 +143,17 @@ export function offerAdvice(s: OfferSignals): OfferAdvice | null {
   const reasons: OfferReason[] = [];
   const unknown: string[] = [];
 
-  // On the market long, against the other homes for sale in its zip code.
+  // On the market long, against the zip code's homes of its type listed in the last finished month (the market
+  // statistics: the season is in them), else the other homes for sale its search read.
   const dom = s.daysOnMarket;
   const usualLong = s.listingType === "New Construction" || s.listingType === "Short Sale";
+  const zm = s.zipMarket ?? null;
   if (dom === null) unknown.push("how long it has been on the market");
-  else if (dom >= 30 && !usualLong) {
+  else if (dom >= 30 && !usualLong && zm?.days) {
+    const ratio = dom / zm.days.median;
+    const adds = ratio >= 3 ? 0.05 : ratio >= 2 ? 0.03 : ratio >= 1.5 ? 0.02 : 0;
+    if (adds > 0) reasons.push({ code: "days", adds, words: `On the market ${dom} days, ${(Math.round(ratio * 10) / 10).toString()} times as long as the ${zm.days.homes} ${zm.label} listed in ${zm.zip} in ${monthName(zm.month)} (${Math.round(zm.days.median)} days in the middle)` });
+  } else if (dom >= 30 && !usualLong) {
     const a = s.areaDays;
     if (a && a.homes >= 5 && a.median > 0) {
       const ratio = dom / a.median;
@@ -166,6 +202,34 @@ export function offerAdvice(s: OfferSignals): OfferAdvice | null {
     reasons.push({ code: "falling", adds: Math.min(0.03, -s.trend.change / 2), words: `Sold prices a square foot in ${s.trend.zip}: the last six months came in ${pct(s.trend.change)} under the six months before (${s.trend.sales} sales; part of a half year's change can be the season)` });
   } else if (s.trend.clear && s.trend.change > 0) {
     reasons.push({ code: "rising", adds: -0.01, words: `Sold prices a square foot in ${s.trend.zip}: the last six months came in ${pct(s.trend.change)} over the six months before (${s.trend.sales} sales): the seller has less reason to bargain` });
+  }
+
+  // Asking prices against a year before: only where sold prices give no trend, and only from 8% (asking prices, not
+  // sales; their middle moves with what happens to be listed).
+  if (s.trend === null && zm?.asking && Math.abs(zm.asking.change) >= 0.08) {
+    const c = zm.asking.change;
+    reasons.push(
+      c < 0
+        ? { code: "asking", adds: Math.min(0.02, -c / 2), words: `Asking prices a square foot for ${zm.label} listed in ${zm.zip}, ${monthName(zm.month)} against a year before: ${pct(c)} lower (asking prices, not sales)` }
+        : { code: "asking", adds: -0.01, words: `Asking prices a square foot for ${zm.label} listed in ${zm.zip}, ${monthName(zm.month)} against a year before: ${pct(c)} higher (asking prices, not sales): sellers ask more` },
+    );
+  }
+
+  // Homes listed against the same month a year before: many more AND slower to sell, sellers have more competition;
+  // many fewer and faster, less. The count is every listing seen that month (sold ones too), so it says nothing alone,
+  // nor where the change is within a count's own ups and downs (twice the square root of the two together).
+  if (zm?.supply) {
+    const { now, yearAgo, daysNow, daysAgo } = zm.supply;
+    const change = now / yearAgo - 1;
+    const clear = Math.abs(now - yearAgo) >= 2 * Math.sqrt(now + yearAgo);
+    const already = reasons.filter((r) => (r.code === "falling" || r.code === "asking") && r.adds > 0).reduce((sum, r) => sum + r.adds, 0);
+    const room = Math.round(Math.max(0, Math.min(0.01, MARKET_WIDE - already)) * 10_000) / 10_000;
+    const said = `${now} ${zm.label} listed in ${zm.zip} in ${monthName(zm.month)}, ${pct(change)}`;
+    // Their days moved too, by 5 days and a tenth at least: a middle of 30 listings' days moves a little by itself.
+    const moved = Math.abs(daysNow - daysAgo) >= Math.max(5, daysAgo * 0.1);
+    const days = `${Math.round(daysNow)} days in the middle against ${Math.round(daysAgo)}`;
+    if (clear && moved && change >= 0.25 && daysNow > daysAgo && room > 0) reasons.push({ code: "supply", adds: room, words: `${said} more than a year before (${yearAgo}), and they stayed on the market longer (${days}): sellers have more competition` });
+    else if (clear && moved && change <= -0.25 && daysNow < daysAgo) reasons.push({ code: "supply", adds: -0.01, words: `${said} fewer than a year before (${yearAgo}), and they went faster (${days}): sellers have less competition` });
   }
 
   reasons.sort((a, b) => b.adds - a.adds);
