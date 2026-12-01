@@ -11,8 +11,8 @@ import { NOTE_MS, SIGN_UP_NOTE_MS, browserNotes, noteFullAnalysis, sweepNotes } 
  * the analysis page takes once; for someone not signed in yet it waits half an hour, while they create their account. A
  * reload, Back, a second tab, or the same address opened from anywhere else finds no note, and the form waits for its
  * button. A GET form underneath (it works without JavaScript, the link then waiting for its button): a signed-out
- * visitor is sent to sign in and arrives where they were going (lib/auth/return-to.ts). The note under the field says
- * what the press does, and what it uses.
+ * visitor is sent to sign in and arrives where they were going (lib/auth/return-to.ts). The one line under the field says
+ * what the press uses (the design's, 2026-12-01: "Your first analysis is free. No card required.").
  *
  * Before, a tabbed box with a second form, ZIP codes for the deal finder. Browsing by ZIP code stays one small link
  * here (`findHref`, where the deal finder can search on this deployment: it needs real sold prices), to Find deals.
@@ -34,9 +34,9 @@ export function StartBox({ signedIn, free = true, button, findHref = null }: { s
     window.location.assign(signedIn ? analysis : `/sign-up?redirect_url=${encodeURIComponent(analysis)}`);
   }
   return (
-    <div className="mt-8 border-t border-[#2c342d] pt-6 text-left" data-start-box>
+    <div className="mt-8 max-w-[470px] text-left" data-start-box>
       <form action="/app/analyze" method="get" onSubmit={startHouse} data-hero-link>
-        <label htmlFor="hero-link" className="block text-sm font-semibold text-[#e5e7e0]">
+        <label htmlFor="hero-link" className="block text-[12px] text-[#c9cec6]">
           Have a property in mind?
         </label>
         <div className="mt-2.5 flex min-w-0 items-center gap-2 rounded-[12px] border border-[#3a443b] bg-[#161c17] p-1.5 pl-3.5 focus-within:border-[#ff8055]">
@@ -48,16 +48,19 @@ export function StartBox({ signedIn, free = true, button, findHref = null }: { s
             </svg>
           </button>
         </div>
-        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-          <p className="max-w-[420px] text-xs leading-relaxed text-[#a6ada6]" data-hero-link-note>
-            {signedIn ? "It opens the analysis of this listing and starts it, once: it uses one full analysis." : free ? "Create your free account and the analysis of this listing starts by itself, once. No credit card required." : "Create your account and the analysis of this listing starts by itself, once."}{" "}
-            <Link href="/app/analyze" className="font-semibold text-[#e5e7e0] underline underline-offset-2 hover:text-white">
-              No link? Use the photos and the asking price.
-            </Link>
+        {/* One short line (the design's), and on the right the other way in: homes by ZIP code where the deal finder
+            can search, the photos where it cannot. */}
+        <div className="mt-2.5 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <p className="max-w-[300px] text-[11px] leading-relaxed text-[#a6ada6]" data-hero-link-note>
+            {signedIn ? "It opens the analysis of this listing and starts it, once: it uses one full analysis." : free ? "Your first analysis is free. No card required." : "Create your account, and the analysis starts by itself."}
           </p>
-          {findHref && (
-            <Link href={findHref} className="shrink-0 self-start border-b border-[#6b766b] pb-0.5 text-xs font-semibold text-[#e5e7e0] hover:border-white hover:text-white" data-hero-browse-zip>
-              or browse homes by ZIP code
+          {findHref ? (
+            <Link href={findHref} className="shrink-0 border-b border-[#6b766b] pb-0.5 text-[11px] font-medium text-[#e5e7e0] hover:border-white hover:text-white" data-hero-browse-zip>
+              Browse homes by ZIP code
+            </Link>
+          ) : (
+            <Link href="/app/analyze" className="shrink-0 border-b border-[#6b766b] pb-0.5 text-[11px] font-medium text-[#e5e7e0] hover:border-white hover:text-white" data-hero-photos>
+              No link? Use the photos
             </Link>
           )}
         </div>

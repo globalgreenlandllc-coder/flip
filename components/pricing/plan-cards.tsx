@@ -84,7 +84,7 @@ const TONES = {
   },
 } as const;
 
-export function PlanCards({ offer, sample, tone = "dark" }: { offer: PlanOffer; sample?: { href: string; label: string }; tone?: keyof typeof TONES }) {
+export function PlanCards({ offer, sample, tone = "dark", landing = false }: { offer: PlanOffer; sample?: { href: string; label: string }; tone?: keyof typeof TONES; landing?: boolean }) {
   const { free, cards, onSale } = offer;
   const S = TONES[tone];
   const [open, setOpen] = useState(false);
@@ -105,10 +105,15 @@ export function PlanCards({ offer, sample, tone = "dark" }: { offer: PlanOffer; 
           <div className="min-w-0">
             <p className={S.freeKicker}>For new accounts</p>
             <h3 className={S.freeHeading}>{free ? free.heading : "Pay for what you analyze."}</h3>
-            <p className={S.freeAllowance} data-free-allowance>
-              {free ? free.allowance : "No free analysis just now"}
-            </p>
+            {/* On the landing, the design's banner: the heading, its one line, and the sample that is never counted
+                (2026-12-01); the allowance said again under the heading is for the workspace's Plans page. */}
+            {!landing && (
+              <p className={S.freeAllowance} data-free-allowance>
+                {free ? free.allowance : "No free analysis just now"}
+              </p>
+            )}
             <p className={S.freeLine}>{free ? free.line : "Each full analysis is a single analysis you buy or one of the monthly plan's."}</p>
+            {landing && <p className="mt-2.5 text-sm font-semibold text-[#e5e7e0]" data-free-sample>Unlimited sample exploration.</p>}
           </div>
           <div className="flex flex-col gap-2.5 sm:flex-row md:flex-col">
             <Link href={offer.start.href} className="btn-accent justify-center px-5" data-pricing-start>
