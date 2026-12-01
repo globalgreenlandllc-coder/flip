@@ -1062,6 +1062,45 @@ or a row of the list opens its card above it. The page scrolls over the map:
 homes on a plain background (the local stand). Every word in a card is set as
 text, never as markup.
 
+**Where to open** (2026-12-01, the owner: how low to offer, from days on the
+market, the history, overpricing and a falling market, "and just kind of give
+a brief explanation why"; data: "free data first", no lookup). Under "Most to
+pay" each valued home says where to open, and behind "Why" each signal with its
+own figures, and what could not be judged (`lib/engine/offer-advice.ts`, from
+`lib/data/market-signals.ts`). A signal is said only where the figures hold it
+up (the review of 2026-12-01):
+
+- on the market 30 days or more and 1.5 times as long as the other homes for
+  sale in its zip code (the search's own listings, itself left out; not for new
+  construction or a short sale);
+- taken off the market and listed again in the year before this listing (its
+  listing periods in RentCast's `history`; RentCast records no "pending" and
+  no price cuts and does not say why a listing ended, so the words do not
+  guess: "a sale that fell through, or a listing withdrawn or expired"; a
+  listing that ended in the home's own recorded sale, a flipper's purchase
+  say, is not counted; a listing with no history at all is "not known");
+- asking 95% or more of the value the same row shows, with the repair still to
+  do;
+- sold prices a square foot in its zip code, the last six months against the
+  six before, only where the change is clear (twice the spread of the two
+  middles, read off the sorted sales, and 5% at least): a flat market is
+  called "falling" or "rising" under 5% of the time, a 10% fall is caught
+  most of the time with 120 sales a year. A busy zip code's seasons can pass
+  that test, so a fall adds only half of itself (3% at most) and the words say
+  "part of a half year's change can be the season".
+
+Every listing leaves 2% of room; each signal adds its own; 15% at most. Always
+2% or more under "Most to pay" (room to come up to it): where that is what holds
+the opening offer down, the person's target is the first reason; where the target
+needs more than five points past what the signals support, it says "Needs $X ·
+a long shot" beside what they do support; past 35% off, "no realistic offer
+reaches it". What is not known (a listing kept from before its history was
+read, too few sales) is said as not known, never as "nothing says so". It is a
+rule of thumb, never a promise. The weights are a judgment, not measured: worth
+checking against real accepted offers once there are some. The exact pending
+sales and price cuts of a listing page's price history come with the full
+analysis (next).
+
 **When there is nothing to buy** (2026-11-30, the owner: "say … there is
 nothing at this time for sale that would give you opportunity to make
 money"). Homes for sale but none reaching the target: "Nothing for sale here

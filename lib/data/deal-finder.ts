@@ -9,6 +9,7 @@ import { NotAnswered, NotKept, PROVIDER, createAsker, kind, within, type Rentcas
 import type { DataStore } from "./budget";
 import type { DataSource, FactOverrides, HouseAsk, HouseData } from "./house-data";
 import { RENTCAST_PAGE, areaSalesUrl, listingFrom, listingsUrl, saleFrom, type Fetcher, type ListingRecord, type PropertyRecord, type RentcastReply } from "./rentcast";
+import { homeMarket, trendOf, zipDays, type HomeMarket } from "./market-signals";
 
 /**
  * The deal finder: the homes for sale in an area, each given a first look
@@ -103,6 +104,8 @@ export interface CheckedHome {
 export interface FoundHome {
   listing: ListingRecord;
   screen: ScreenResult;
+  /** What the search's own homes say about its market, for how low to open (market-signals.ts, offer-advice.ts). */
+  market?: HomeMarket;
   /** Why the home could not be valued, when it could not. */
   why?: string;
   checked?: CheckedHome;
@@ -337,12 +340,37 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       if (sale && !byId.has(sale.id)) byId.set(sale.id, sale);
     }
     const near = nearIndex([...byId.values()]);
+    // The market around each home, from what was read (no lookup): the zip codes' days on the market, and their sold
+    // prices a square foot over the year.
+    const days = zipDays(listings);
+    const byZip = new Map<string, Sale[]>();
+    for (const sale of byId.values()) {
+      const list = byZip.get(sale.submarket) ?? [];
+      list.push(sale);
+      byZip.set(sale.submarket, list);
+    }
+    const trends = new Map<string, ReturnType<typeof trendOf>>();
+    const trendFor = (zip: string | null) => {
+      if (!zip) return null;
+      if (!trends.has(zip)) trends.set(zip, trendOf(byZip.get(zip) ?? [], asOf));
+      return trends.get(zip) ?? null;
+    };
     const keys = new Map<Sale, string>();
     const keyOf = (s: Sale) => {
       let k = keys.get(s);
       if (k === undefined) keys.set(s, (k = addressKey(s.address ?? "")));
       return k;
     };
+    // The days each address's own sales were recorded (a listing that ended in one is not "taken off the market").
+    const salesByAddress = new Map<string, string[]>();
+    for (const sale of byId.values()) {
+      if (!sale.address) continue;
+      const k = keyOf(sale);
+      const list = salesByAddress.get(k) ?? [];
+      list.push(sale.saleDate);
+      salesByAddress.set(k, list);
+    }
+    const ownSalesOf = (address: string) => salesByAddress.get(addressKey(address)) ?? [];
     const condition = REPAIR_CONDITION[search.repair];
     const tiers = REAL_SALES_TIERS.slice(0, 3);
     const widest = tiers[tiers.length - 1];
@@ -357,7 +385,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
         continue;
       }
       if (listing.sqft === null) {
-        homes.push({ listing, why: "The listing does not give the living area, so it cannot be compared with sold homes.", screen: { heat: "unknown", arv: null, rehab: { low: 0, likely: 0, high: 0 }, profit: null, worstCaseProfit: null, maxOffer: null } });
+        const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address) });
+        homes.push({ listing, market, why: "The listing does not give the living area, so it cannot be compared with sold homes.", screen: { heat: "unknown", arv: null, rehab: { low: 0, likely: 0, high: 0 }, profit: null, worstCaseProfit: null, maxOffer: null } });
         continue;
       }
       // The home's own last sale is not one of its comps.
@@ -378,7 +407,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
             ? "No home of similar size sold within a mile of it in the last twelve months, in the zip codes searched."
             : `${similar} home${similar === 1 ? "" : "s"} of similar size sold within a mile of it, but none is close enough to it, once what differs between them is counted, to value it from.`;
       }
-      homes.push({ listing, screen, ...(why ? { why } : {}) });
+      const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address) });
+      homes.push({ listing, screen, market, ...(why ? { why } : {}) });
     }
     homes.sort(byPromise);
     return { homes: homes.slice(0, MAX_HOMES_SHOWN), inRange: homes.length, outOfRange };

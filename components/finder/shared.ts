@@ -2,6 +2,9 @@ import type { Heat } from "@/lib/engine/heat";
 import type { RepairLevel } from "@/lib/engine/screen";
 import { zillowSearchUrl } from "@/lib/finder/zillow-link";
 import type { Standing } from "@/lib/engine/deal-line";
+import { offerAdvice, type OfferAdvice } from "@/lib/engine/offer-advice";
+import type { FoundHome } from "@/lib/data/deal-finder";
+import type { ScreenResult } from "@/lib/engine/screen";
 
 /** A home for sale as the map and the list show it. */
 export interface MapHome {
@@ -19,6 +22,8 @@ export interface MapHome {
   /** Where it stands at the asking price, by the one rule (lib/engine/deal-line.ts screenStanding). Null: not valued. */
   standing: Standing | null;
   maxOffer: number | null;
+  /** Where to open, and why (lib/engine/offer-advice.ts); null when the home could not be valued or no price reaches the target. */
+  offer?: OfferAdvice | null;
   /** What similar homes sold for around it, how sure, and from how many sales. */
   /** `low`, `careful`: the low end of what similar homes sold for, and whether the first look is worked from it (weak comparable sales). */
   value: { point: number; low?: number; careful?: boolean; confidence: string; sales: number } | null;
@@ -55,4 +60,21 @@ export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "
   if (home.sqft !== null) params.set("sqft", String(home.sqft));
   if (repair) params.set("repair", repair);
   return `/app/analyze?${params.toString()}`;
+}
+
+/**
+ * Where to open on a home, from its market (what the search read: lib/data/market-signals.ts) and the "Most to pay" of
+ * the screen shown (the closer look's, once checked). Null when it could not be valued, or no price reaches the target.
+ */
+export function adviceFor(home: Pick<FoundHome, "listing" | "market">, screen: Pick<ScreenResult, "maxOffer" | "arv" | "rehab">): OfferAdvice | null {
+  if (!home.market || screen.maxOffer === null) return null;
+  return offerAdvice({
+    asking: home.listing.price,
+    maxOffer: screen.maxOffer,
+    daysOnMarket: home.listing.daysOnMarket,
+    listingType: home.listing.listingType,
+    ...home.market,
+    // The value and the repair the page shows beside it (the closer look's, once checked).
+    value: screen.arv ? { arv: screen.arv.point, repair: screen.rehab.likely } : null,
+  });
 }

@@ -204,8 +204,9 @@ export function areaSalesUrl(base: string, q: AreaSalesQuery): string {
 /**
  * A home for sale, as RentCast's sale listings give it, reduced to what flip
  * uses. The listing agent's and the office's names, phones and e-mails are in
- * the answer and are never read; nor is the listing's history. RentCast gives
- * no photos and no description for a listing (its own docs, read 2026-11-26).
+ * the answer and are never read. RentCast gives no photos and no description
+ * for a listing (its own docs, read 2026-11-26). Its history is read for its
+ * listing periods only (2026-12-01, how low to open: lib/engine/offer-advice.ts).
  */
 export interface ListingRecord {
   id: string;
@@ -232,6 +233,56 @@ export interface ListingRecord {
   mlsNumber: string | null;
   /** The monthly association fee the listing gives (`hoa.fee`), 0 when it gives 0; null when it gives none; absent on a listing kept before. */
   hoaMonthly?: number | null;
+  /**
+   * Its listing periods, oldest first (RentCast's `history`, keyed by the day each was listed: one entry a period, the
+   * price the last one it was listed at; it records no price cuts and no "pending", by its own docs, read 2026-12-01).
+   * Absent on a listing kept before.
+   */
+  periods?: ListingPeriod[];
+}
+
+export interface ListingPeriod {
+  /** YYYY-MM-DD. */
+  listed: string;
+  /** YYYY-MM-DD, or null while it is on the market. */
+  removed: string | null;
+  price: number | null;
+  days: number | null;
+}
+
+const DAY_TEXT = /^\d{4}-\d{2}-\d{2}/;
+const dayOf = (v: unknown): string | null => (typeof v === "string" && DAY_TEXT.test(v) && !Number.isNaN(Date.parse(v)) ? v.slice(0, 10) : null);
+
+/** A listing's history as periods: sale listings only, oldest first, twenty at most. */
+export function periodsFrom(raw: unknown): ListingPeriod[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const out: ListingPeriod[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const e = value as Record<string, unknown>;
+    if (typeof e.event === "string" && e.event !== "Sale Listing") continue;
+    const listed = dayOf(e.listedDate) ?? dayOf(key);
+    if (!listed) continue;
+    const days = within(e.daysOnMarket, 0, 20_000);
+    out.push({ listed, removed: dayOf(e.removedDate), price: positive(e.price, 1_000, 1_000_000_000), days: days === null ? null : Math.round(days) });
+  }
+  return out.sort((a, b) => a.listed.localeCompare(b.listed)).slice(-20);
+}
+
+/**
+ * How many times the home was taken off the market and listed again in the year before the present listing began: the
+ * periods that ended in that year (RentCast does not say why: a sale that fell through, or a listing withdrawn or
+ * expired; a period that ended years ago is not counted). `soldOn`: days the home's own sales were recorded; the last
+ * period to end before one of them, within 120 days of it and with no listing begun in between, ended in that sale (a
+ * flipper's own purchase, say), and is not counted.
+ */
+export function relistings(periods: ListingPeriod[] | undefined, listedDate: string | null, withinDays = 365, soldOn: string[] = []): number {
+  if (!periods?.length) return 0;
+  const now = listedDate ?? periods[periods.length - 1].listed;
+  const from = new Date(Date.parse(now) - withinDays * 86_400_000).toISOString().slice(0, 10);
+  const endedInSale = (removed: string) =>
+    soldOn.some((d) => d >= removed && Date.parse(d) - Date.parse(removed) <= 120 * 86_400_000 && !periods.some((q) => q.listed > removed && q.listed <= d));
+  return periods.filter((p) => p.removed !== null && p.listed < now && p.removed <= now && p.removed >= from && !endedInSale(p.removed)).length;
 }
 
 /** One sale listing of an answer, or null when it does not say where the home is or what is asked for it. */
@@ -269,6 +320,7 @@ export function listingFrom(raw: unknown): ListingRecord | null {
     mlsName: text(r.mlsName, 80),
     mlsNumber: text(r.mlsNumber, 40),
     hoaMonthly: hoaFee(r.hoa),
+    periods: periodsFrom(r.history),
   };
 }
 
