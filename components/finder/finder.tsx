@@ -124,7 +124,7 @@ export function Finder({
 
   // Arrived from Home's Browse by ZIP with the codes filled in: the button that searches is next, and nothing more.
   useEffect(() => {
-    if (startZips && connected) findButton.current?.focus();
+    if (startZips && connected) findButton.current?.focus({ preventScroll: true });
   }, [startZips, connected]);
 
   async function post<T = Answer>(path: string, body: unknown): Promise<T> {
@@ -243,37 +243,51 @@ export function Finder({
   // The saved photos by address, and the map's satellite tiles: what each card's picture is drawn from.
   const coverMap = useMemo(() => new Map(covers.map((c) => [c.key, c.url])), [covers]);
   const satellite = looks?.satellite.tiles ?? null;
-  const pictures = useMemo(() => new Map(homes.map((h) => [h.listing.id, homePicture(h.listing, coverMap, satellite)])), [homes, coverMap, satellite]);
+  const searchedKind = answer?.search.propertyType ?? null;
+  const pictures = useMemo(() => new Map(homes.map((h) => [h.listing.id, homePicture(h.listing, coverMap, satellite, h.listing.propertyType ?? searchedKind)])), [homes, coverMap, satellite, searchedKind]);
 
   const listing = view === "list" && tableFits;
-  /** A card chosen: it stands out, and its pin opens on the map. */
+  // The map is drawn beside the cards on a wide screen, under them on a phone once asked for. It is ready once MapLibre
+  // has made it (DealMap's onReady); a home chosen before that waits in `pendingPin` and opens then. A map put away
+  // (a phone's "Hide the map") is no longer ready, and nothing waits for it.
+  const mapShown = homes.length > 0 && (wide || mapOpen);
+  const mapReady = useRef(false);
+  const pendingPin = useRef<string | null>(null);
+  useEffect(() => {
+    if (mapShown) return;
+    mapReady.current = false;
+    pendingPin.current = null;
+  }, [mapShown]);
+  /** A card chosen: it stands out, and its pin opens on the map (once the map is ready). */
   const choose = (id: string) => {
     setSelected(id);
-    setPick((n) => n + 1);
+    if (mapReady.current) setPick((n) => n + 1);
+    else if (mapShown) pendingPin.current = id;
   };
-  /** A pin chosen on the map: its card stands out, drawn if it was further down, and is brought into view beside the map. */
+  const onMapReady = () => {
+    mapReady.current = true;
+    const id = pendingPin.current;
+    pendingPin.current = null;
+    if (id) setPick((n) => n + 1);
+  };
+  /**
+   * A pin chosen on the map: its card stands out. Beside the cards (a wide screen, the Cards view) the card is drawn if it
+   * was further down and brought into view; on a phone the map's own card says it all, and the page stays where it is.
+   */
   const fromMap = (id: string) => {
     setSelected(id);
+    if (!wide || listing) return;
     const at = homes.findIndex((h) => h.listing.id === id);
     if (at >= shown) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
-    if (wide && !listing) requestAnimationFrame(() => document.getElementById(`finder-home-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    requestAnimationFrame(() => document.getElementById(`finder-home-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
   };
-  /** A home chosen with "On the map" before the map was made: opened once it is. */
-  const pendingPin = useRef<string | null>(null);
   /** "On the map" on a card (a phone): the map opens, comes into view, goes to the home and opens its pin. */
   const onMap = (id: string) => {
     setSelected(id);
-    if (mapOpen) choose(id);
-    else {
-      pendingPin.current = id;
-      setMapOpen(true);
-    }
+    if (mapReady.current) setPick((n) => n + 1);
+    else pendingPin.current = id;
+    setMapOpen(true);
     requestAnimationFrame(() => mapBox.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
-  };
-  const onMapReady = () => {
-    const id = pendingPin.current;
-    pendingPin.current = null;
-    if (id) choose(id);
   };
 
   const cardProps = (h: FoundHome) => ({
@@ -303,7 +317,7 @@ export function Finder({
     );
 
   const mapBlock = homes.length > 0 && (
-    <div ref={mapBox} className={`scroll-mt-24 ${listing ? "" : "lg:sticky lg:top-[88px]"}`} data-finder-map-box>
+    <div ref={mapBox} className="scroll-mt-24" data-finder-map-box>
       {!wide && (
         <button type="button" className="btn-secondary mb-3 w-full" aria-expanded={mapOpen} onClick={() => setMapOpen((o) => !o)} data-finder-map-toggle>
           <Icon name="map" className="h-4 w-4" />
@@ -388,7 +402,7 @@ export function Finder({
           </div>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-ink-500" data-finder-cost>
-          A ZIP code and kind of home not searched today uses 2 or 3 sold-price lookups; searched again today, none. You are asked before any are used.
+          A ZIP code and kind of home not searched today uses 2 or 3 sold-price lookups; the same again today uses none, whatever the prices, profit or repair. RenoFlip says what a search may cost before it runs.
         </p>
       </form>
 
@@ -496,7 +510,7 @@ export function Finder({
                 <span className="font-semibold text-ink-700">Check the comps:</span> the same profit on weak sales, worked from their low end. <span className="font-semibold text-ink-700">Full analysis</span> reads a home&apos;s photos and uses one analysis.
               </p>
               <p className="mt-1 text-xs leading-relaxed text-ink-500" data-finder-first-look>
-                A first look from real sold prices, not a verdict: no photos are read. Check a home with a Full analysis before you offer.
+                A first look from real sold prices, by a method not yet tested against real flips: not a verdict, and no photos are read. Check a home with a Full analysis before you offer.
               </p>
               {answer.inRange > homes.length && <p className="mt-1 text-xs text-ink-500">Showing the {homes.length.toLocaleString("en-US")} most promising of {answer.inRange.toLocaleString("en-US")}.</p>}
               {answer.lookups && (
@@ -533,9 +547,9 @@ export function Finder({
                 </div>
               </details>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               {toCheck.length > 0 && !asking && (
-                <button type="button" className="btn-secondary" onClick={() => setAsking({ ids: toCheck.map((h) => h.listing.id), card: null })} disabled={Boolean(busy)} data-finder-check>
+                <button type="button" className="btn-secondary rf-wrap max-w-full" onClick={() => setAsking({ ids: toCheck.map((h) => h.listing.id), card: null })} disabled={Boolean(busy)} data-finder-check>
                   <Icon name="check" className="h-4 w-4" />
                   {checkLabel}
                 </button>
@@ -543,7 +557,10 @@ export function Finder({
               {homes.length > 0 && tableFits && (
                 <div className="inline-flex rounded-[10px] bg-[#eef0ea] p-1" role="group" aria-label="Show the homes as" data-finder-views>
                   {(["cards", "list"] as const).map((v) => (
-                    <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-sm font-semibold ${view === v ? "bg-white text-ink-950 shadow-[0_1px_3px_rgb(16_24_32_/_0.14)]" : "text-ink-700 hover:text-ink-950"}`} data-finder-view={v}>
+                    <button key={v} type="button" aria-pressed={view === v} onClick={() => {
+                        setView(v);
+                        setAsking((a) => (a?.card ? null : a));
+                      }} className={`inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-sm font-semibold ${view === v ? "bg-white text-ink-950 shadow-[0_1px_3px_rgb(16_24_32_/_0.14)]" : "text-ink-700 hover:text-ink-950"}`} data-finder-view={v}>
                       <Icon name={v === "cards" ? "grid" : "menu"} className="h-4 w-4" />
                       {v === "cards" ? "Cards" : "List"}
                     </button>
@@ -584,14 +601,15 @@ export function Finder({
           )}
 
           {homes.length > 0 ? (
-            listing ? (
-              <div className="space-y-4">
-                {mapBlock}
-                <HomesTable homes={homes} selected={selected} onChoose={choose} target={searchTarget} repair={searchRepair} asOf={answer.asOf} sources={sourcesCheck} />
-              </div>
-            ) : (
-              <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.72fr)] lg:items-start lg:gap-5">
-                <div>
+            // The List view shows the map over the table (column-reverse: the table comes first in the page's order, as the
+            // cards do); the Cards view beside them, its column held in view as the cards scroll by.
+            <div className={listing ? "flex flex-col-reverse gap-4" : "lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.72fr)] lg:gap-5"} data-finder-homes={listing ? "list" : "cards"}>
+              {listing ? (
+                <div className="min-w-0">
+                  <HomesTable homes={homes} selected={selected} onChoose={choose} target={searchTarget} repair={searchRepair} asOf={answer.asOf} sources={sourcesCheck} />
+                </div>
+              ) : (
+                <div className="min-w-0">
                   <p className="mb-3 flex items-center justify-between gap-3 text-xs font-semibold text-ink-500" data-finder-cards-head>
                     <span>Most promising first</span>
                     {homes.length > shown && (
@@ -611,9 +629,11 @@ export function Finder({
                     </button>
                   )}
                 </div>
-                <div className="mt-5 lg:mt-0">{mapBlock}</div>
+              )}
+              <div className={listing ? "" : "mt-5 lg:sticky lg:top-[88px] lg:mt-0 lg:self-start"} data-finder-map-col>
+                {mapBlock}
               </div>
-            )
+            </div>
           ) : (
             answer.connected &&
             searched.length > 0 && (

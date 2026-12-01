@@ -10,9 +10,10 @@ import type { HomePicture as Picture } from "@/lib/finder/home-picture";
  * is said on it: a satellite view is never passed off as a photo of the house. `children`: what sits over it (the badge).
  */
 export function HomePicture({ picture, children }: { picture: Picture; children?: React.ReactNode }) {
-  // A saved photo that does not load (its link has run out, the site is down): the satellite view or the panel instead.
+  // A saved photo that does not load (its link has run out, the site is down): what would stand without it, the
+  // satellite view or the panel.
   const [coverFailed, setCoverFailed] = useState(false);
-  const shown = picture.kind === "cover" && coverFailed ? ({ kind: "plain" } as const) : picture;
+  const shown = picture.kind === "cover" && coverFailed ? picture.instead : picture;
   return (
     <div className="relative h-36 overflow-hidden rounded-t-[13px] bg-gradient-to-br from-[#eef0ea] via-[#e3e7df] to-[#d7dcd6]" data-finder-picture={shown.kind}>
       {shown.kind === "cover" ? (
