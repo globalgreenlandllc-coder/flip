@@ -141,6 +141,12 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   /** Default 5. */
   maxRedirects?: number;
+  /**
+   * "follow" (the default, what every reading of a person's link uses): redirects are followed here, each one checked
+   * again. "manual": a redirect is not followed; it comes back as it is, with its status and `location` (the next
+   * address, made whole, not checked), for a caller that checks each hop by rules of its own (Admin → Listing sources).
+   */
+  redirect?: "follow" | "manual";
 }
 
 export interface SafeResponse {
@@ -151,6 +157,8 @@ export interface SafeResponse {
   /** Lower-cased; "" when the server sent none. */
   contentType: string;
   body: Buffer;
+  /** With redirect "manual", on a redirect: its next address, made whole against this one (absent when unreadable). */
+  location?: string;
 }
 
 interface Raw {
@@ -213,12 +221,21 @@ export function createSafeFetch(overrides: Partial<FetchPolicy> = {}, resolve: R
   const policy: FetchPolicy = { ...PUBLIC_ONLY, ...overrides };
   const lookup = guardedLookup(policy.isAllowedAddress, resolve);
   return async function safeFetch(input: string | URL, options: SafeFetchOptions = {}): Promise<SafeResponse> {
-    const { headers = {}, timeoutMs = 10_000, maxBytes = 5_000_000, maxRedirects = 5 } = options;
+    const { headers = {}, timeoutMs = 10_000, maxBytes = 5_000_000, maxRedirects = 5, redirect = "follow" } = options;
     const deadline = Date.now() + timeoutMs;
     let url = checkUrl(input, policy);
     for (let hop = 0; ; hop++) {
       const res = await requestOnce(url, headers, lookup, deadline - Date.now(), maxBytes);
       const location = res.headers.location;
+      if (redirect === "manual" && res.status >= 300 && res.status < 400 && location) {
+        let next: string | undefined;
+        try {
+          next = new URL(location, url).toString();
+        } catch {
+          next = undefined;
+        }
+        return { url: url.toString(), status: res.status, ok: false, contentType: String(res.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase(), body: res.body, ...(next ? { location: next } : {}) };
+      }
       if (res.status >= 300 && res.status < 400 && location) {
         if (hop >= maxRedirects) throw new Error("The address redirects too many times.");
         url = checkUrl(new URL(location, url), policy);

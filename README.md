@@ -71,6 +71,7 @@ returns a JSON 401.
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
 | `/app/admin/payments`, `/app/admin/plans` | Admins only: Stripe and Square connection and the Selling switch; prices and quotas. The third and fourth tabs of the same switch |
+| `/app/admin/sources` | Admins only: Listing sources. Which listing sites besides Estately RenoFlip's own server can read a home's listing from, by its address (see "Listing sources"). The last tab of the same switch |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
 | `POST /api/v1/evaluate` | Facts + deal terms → report |
 | `GET`, `PUT`, `DELETE /api/v1/numbers` | The person's own numbers: read, save, back to typical |
@@ -1694,6 +1695,28 @@ researched value. The copy of the server that saved a change takes it up at once
 kept); the other copies read the list at most once a minute, so a change reaches every new analysis within a minute.
 If the list cannot be read, an analysis runs on the list read last, or the researched one, and its result says which
 list it used. Quick numbers keeps the list it priced a renovation from (`Report.rehabPrices`) and says so.
+
+**Listing sources** (`/app/admin/sources`, admins only, "not found" to everyone else; 2026-11-30, step 1 of the
+owner's "Test, then add"). Zillow, Redfin, Realtor.com and Trulia turn the server away, and the only backup is Estately
+(`lib/listing/resolve.ts`). The page asks a few other sites that carry the same MLS listings whether the server can find
+one home there by its address and read its photos: Estately (for comparison), Century 21, Better Homes and Gardens,
+Coldwell Banker, Movoto and Compass (a zip code's list page, then the listing whose link names the street), and PNW
+Residences and Every Door Real Estate (a link made from the MLS number). Homes.com and Windermere are listed with no way
+to find a home there. Each answer is said in a word: works (this home's page, by `notThisHome`, with photos), blocked,
+not this home, no photos, not found, robots.txt disallows, needs the MLS number, did not answer. The sites and their link
+shapes are in `lib/listing/sources.ts` (the list pages not seen in the research are marked `verified: false`), the asking
+in `lib/listing/sources-check.ts`.
+
+The limits: only those fixed hosts, through the app's safe fetch with redirects not followed by it (`redirect:
+"manual"`, an opt-in; every other use keeps the default); each site's robots.txt first (rules for every reader, paths and
+rules written one way per RFC 9309; a path it disallows is never asked; a robots.txt that cannot be read, or that sends
+the reader to another site, stops that site), then at most two pages, 10 s each, and four requests in all. Every address
+asked, a list page's link and each hop of a redirect alike, must be https, on the site's own host, with no port of its
+own, and on a path robots.txt allows, or that site's try ends there. 45 s for the whole check; 10 checks in each clock
+hour per admin, each one a numbered slot made in the data cache with "create, or fail if it is there", so checks sent at
+once never get more (fails closed). Nothing is kept and nothing an analysis
+does changes. On Find deals an admin gets a "Sources" link on each home, which opens the page filled in with its address,
+asking price and the MLS number RentCast's listing record gives.
 
 **Not in the list.** What a level of work adds to the resale: those shares are still placeholders, marked ESTIMATE.
 A contractor's markup: the prices are installed prices.
