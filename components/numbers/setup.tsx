@@ -266,7 +266,8 @@ export function NumbersSetup({ initial, saved: wasSaved, guided }: { initial: Mo
           </section>
         ))}
 
-        <section className="card sticky bottom-3 z-10 flex flex-wrap items-center gap-3 p-4 shadow-[0_8px_30px_rgb(17_20_22/0.12)]" data-numbers-bar>
+        {/* Under 1024 px it sticks above the phone's tab bar (components/app/nav.tsx TabBar, 68 px), not under it. */}
+        <section className="card sticky bottom-[calc(80px+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center gap-3 p-4 shadow-[0_8px_30px_rgb(17_20_22/0.12)] lg:bottom-3" data-numbers-bar>
           <button type="button" className="btn-primary text-sm" disabled={!dirty || !!problem || save.status === "saving"} onClick={() => send(money)} data-numbers-save>
             {save.status === "saving" ? "Saving…" : kept ? "Save changes" : "Save my numbers"}
           </button>

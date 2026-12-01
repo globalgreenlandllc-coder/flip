@@ -78,6 +78,11 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         <p className="eyebrow mb-2.5">Your account</p>
         <h1 className="page-title">Plan &amp; billing</h1>
         <p className="page-lede max-w-2xl">What you are on, what is used, and how to get more. Payments are taken by Stripe: RenoFlip never sees or stores your card.</p>
+        {/* What each way of analyzing costs is on Plans & pricing (2026-12-01, the design's page). */}
+        <Link href="/app/plans" className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-shell-900 underline-offset-2 hover:underline" data-billing-plans>
+          See plans &amp; pricing
+          <span aria-hidden>→</span>
+        </Link>
       </div>
 
       {params.canceled && (

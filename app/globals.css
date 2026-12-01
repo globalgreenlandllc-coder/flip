@@ -80,6 +80,12 @@
 @media (prefers-reduced-motion: reduce) { .rf-menu-in, .rf-fade-in { animation: none; } }
 
 html { scroll-behavior: smooth; }
+/* Under 1024 px the workspace has the phone's tab bar fixed at the foot (components/app/nav.tsx TabBar, 68 px and the
+   safe area): what the browser brings into view (an opened panel, a focused field, an anchor) stops above it, never
+   under it. Only where the bar is: the public pages have none. */
+@media (width < 64rem) {
+  html:has([data-tab-bar]) { scroll-padding-bottom: calc(77px + env(safe-area-inset-bottom)); }
+}
 
 body {
   background: var(--color-canvas);

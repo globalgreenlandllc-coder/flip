@@ -43,7 +43,8 @@ export function MobileMenu({ counts, admin = false }: { counts?: StageCounts; ad
       <span className="truncate border-l border-desk-line pl-3 text-sm font-semibold text-ink-700">{pageName(pathname)}</span>
       {open && (
         // The sidebar's green, over the page under the top bar (the bar itself is not blurred: see app/app/layout.tsx).
-        <div id="mobile-nav" className="on-night rf-menu-in fixed inset-x-0 top-16 bottom-0 z-40 overflow-y-auto bg-shell-950 px-4 py-5" data-mobile-nav>
+        // Its foot leaves the tab bar's height free (components/app/nav.tsx TabBar), so its last links are never under it.
+        <div id="mobile-nav" className="on-night rf-menu-in fixed inset-x-0 top-16 bottom-0 z-40 overflow-y-auto bg-shell-950 px-4 pt-5 pb-[calc(5rem+env(safe-area-inset-bottom))]" data-mobile-nav>
           <AppNav counts={counts} admin={admin} onNavigate={() => setOpen(false)} />
         </div>
       )}

@@ -26,7 +26,8 @@ import { STAGE_ICON } from "@/components/deals/stage-look";
 import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 
-export const metadata = { title: "Home" };
+// "Overview", the design's name for this page (2026-12-01).
+export const metadata = { title: "Overview" };
 export const dynamic = "force-dynamic";
 
 /** What a link to the analysis carries. Links made before it had its own address (the browser button, the bookmark, the deal finder) still reach it. */
