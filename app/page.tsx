@@ -23,12 +23,20 @@ import { HeroBand } from "@/components/landing/hero-band";
 import { HeroHouse } from "@/components/landing/hero-house";
 import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
+import { Reveal } from "@/components/landing/reveal";
 import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
 import { legalContact } from "@/lib/legal";
 
 /*
- * The landing page, in the light edition of the owner's design (2026-11-27). Since 2026-11-29 it says in its first
+ * The landing page. Since 2026-12-01 it wears the owner's design concept (flip-studio-concept): a dark first screen
+ * (the bar, the headline with its peach second line, the ways in as a dark panel, the sample house half before and half
+ * after with what it leaves), then the light page with the numbers first (the sample deal) and the pictures after (which
+ * work pays, the kitchen before/after), its headings larger with a quieter second line, a dark closing band. The figures
+ * rise into place when first seen (components/landing/roll.tsx) and the sections below the first screen rise in as they
+ * are reached (components/landing/reveal.tsx); neither changes a word, and both are still under prefers-reduced-motion.
+ *
+ * Before that, the light edition of the owner's design (2026-11-27). Since 2026-11-29 it says in its first
  * screen what RenoFlip is: it finds houses for sale worth a look in the zip codes you give it, or checks one house you
  * bring, and tells you what to offer, what to renovate, what you put in and what you would make. Then: how it works,
  * the two ways in, a sample result to play with, the renovation pictured, which work pays, the pricing, the answers.
@@ -120,42 +128,43 @@ const NAV_LINKS = [
 ] as const;
 
 
+/** The landing's top bar, on the dark first screen (the redesign of 2026-12-01). */
 function Nav({ signedIn }: { signedIn: boolean }) {
   return (
-    <header className="mx-auto max-w-[1280px] px-4 sm:px-7">
-      <div className="flex h-[76px] items-center justify-between gap-3 border-b border-[#dfe3e8] sm:h-[86px] sm:gap-6">
+    <header className="on-night mx-auto max-w-[1280px] px-4 sm:px-7">
+      <div className="flex h-[76px] items-center justify-between gap-3 border-b border-[#343b34] sm:h-[86px] sm:gap-6">
         {/* Wrapped: the logo's own inline-flex would win over a hidden put on it. */}
         <span className="sm:hidden">
-          <Logo size="sm" />
+          <Logo size="sm" tone="light" />
         </span>
         <span className="hidden sm:inline-flex">
-          <Logo />
+          <Logo tone="light" />
         </span>
-        <nav aria-label="On this page" className="hidden items-center gap-7 text-sm font-medium text-[#545b68] lg:flex">
+        <nav aria-label="On this page" className="hidden items-center gap-7 text-sm font-medium text-[#c9cec6] lg:flex">
           {NAV_LINKS.map(([href, label]) => (
-            <a key={href} href={href} className="transition-colors hover:text-[#141820]">
+            <a key={href} href={href} className="transition-colors hover:text-white">
               {label}
             </a>
           ))}
         </nav>
         <div className="flex items-center gap-2 sm:gap-3">
           {signedIn ? (
-            <Link href="/app" className="btn-primary px-4 sm:px-5">
+            <Link href="/app" className="btn-accent px-4 sm:px-5">
               <span className="sm:hidden">Workspace</span>
               <span className="hidden sm:inline">Open workspace</span>
             </Link>
           ) : (
             <>
-              <Link href="/sign-in" className="hidden text-sm font-semibold text-[#3d4452] transition-colors hover:text-[#141820] sm:block">
+              <Link href="/sign-in" className="hidden text-sm font-semibold text-[#e5e7e0] transition-colors hover:text-white sm:block">
                 Sign in
               </Link>
-              <Link href="/sign-up" className="btn-primary px-3.5 sm:px-5">
+              <Link href="/sign-up" className="btn-accent px-3.5 sm:px-5">
                 Start free
               </Link>
             </>
           )}
           <details className="mnav relative lg:hidden">
-            <summary className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-[9px] border border-[#dfe3e8] bg-white text-[#141820]" aria-label="Menu">
+            <summary className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-[9px] border border-[#454d44] bg-[#1a201b] text-[#f3f3ed]" aria-label="Menu">
               <Icon name="menu" className="mnav-open h-5 w-5" />
               <Icon name="close" className="mnav-close h-5 w-5" />
             </summary>
@@ -184,13 +193,18 @@ function Eyebrow({ children, tone = "text-[#5d6574]", center = false }: { childr
 }
 
 function H2({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <h2 className={`text-balance text-[34px] font-semibold leading-[1.08] tracking-[-0.055em] text-[#141820] sm:text-[48px] ${className}`}>{children}</h2>;
+  return <h2 className={`text-balance text-[36px] font-semibold leading-[1.04] tracking-[-0.06em] text-[#141820] sm:text-[54px] ${className}`}>{children}</h2>;
+}
+
+/** A heading's second, quieter line (the concept's two-tone headings): the same size, in the page's muted green. */
+function Then({ children }: { children: React.ReactNode }) {
+  return <span className="block text-[#5f7356]">{children}</span>;
 }
 
 /** A section of the page: the same width, the same rule above, the same air. */
 function Section({ id, children, className = "" }: { id?: string; children: React.ReactNode; className?: string }) {
   return (
-    <section id={id} className={`mx-auto mt-20 max-w-[1280px] scroll-mt-6 border-t border-[#dfe3e8] px-4 pt-16 sm:mt-24 sm:px-7 sm:pt-20 ${className}`}>
+    <section id={id} className={`mx-auto mt-20 max-w-[1280px] scroll-mt-6 border-t border-[#dfe3e8] px-4 pt-16 sm:mt-24 sm:px-7 sm:pt-20 ${className}`} data-reveal>
       {children}
     </section>
   );
@@ -253,55 +267,74 @@ export default async function Landing() {
   ];
 
   return (
-    <div className="flex-1 bg-[#f7f8fa] text-[#141820]">
-      <Nav signedIn={signedIn} />
+    <div className="flex-1 bg-[#f4f4ef] text-[#141820]">
+      <Reveal />
+      <SampleDealProvider>
+        {/* The first screen, dark (the redesign of 2026-12-01, from the owner's design concept): the bar, what RenoFlip
+            is, the two ways in, and the sample house with what it leaves. */}
+        <div className="bg-[#111611] text-[#f3f3ed]">
+          <Nav signedIn={signedIn} />
+        </div>
 
-      <main>
-        <SampleDealProvider>
-          {/* Hero: what it is, for whom, and the two ways in */}
-          <section className="mx-auto grid max-w-[1280px] grid-cols-1 items-center gap-x-8 gap-y-10 px-4 pt-10 sm:px-7 sm:pt-14 lg:grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)] lg:pt-10 xl:gap-x-12 xl:pt-14" data-hero>
-            <div className="mx-auto w-full min-w-0 max-w-[900px] text-center lg:max-w-none lg:text-left">
-              <Eyebrow center tone="text-[#5d6574] lg:text-left">For house flippers, contractors and small investors</Eyebrow>
-              {/* Two lines at every width: the size follows the screen on a phone, so the longer line never wraps. */}
-              <h1 className="fade-up mt-4 whitespace-nowrap text-[clamp(30px,9.4vw,44px)] font-bold leading-[1.04] tracking-[-0.065em] sm:text-[64px] lg:text-[clamp(44px,4.5vw,66px)]" data-hero-title>
-                <span className="block">{headline[0]}</span>
-                <span className="block text-[#7a818d]">{headline[1]}</span>
-              </h1>
-              <p className="mx-auto mt-5 max-w-[700px] text-pretty text-[17px] leading-relaxed text-[#4d5562] sm:text-[18px] lg:text-[16px] xl:text-[18px]" data-hero-lede>
-                {realSales ? "RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring. " : "RenoFlip checks a house you bring. "}
-                {realSales ? "It reads the photos room by room, compares the house with homes sold nearby, and tells you " : "It reads the photos room by room, prices the work, and tells you "}
-                <strong className="font-semibold text-[#141820]">what to offer, what to renovate, how much you put in and what you would make</strong>
-                {pictures ? `. When you ask, it draws a room as it could look after the work (an AI concept, ${pictures.monthlyPictures} a month).` : "."}
-              </p>
-              <HeroBand />
-              <StartBox signedIn={signedIn} finder={realSales} free={plans.free.first > 0} />
-              <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#2a303b] lg:justify-start" data-hero-facts>
-                {[plans.free.first > 0 ? freeFirst : "Pay per analysis", "No card to start", "About a minute per house"].map((t) => (
-                  <li key={t} className="flex items-center gap-1.5">
-                    <Icon name="check" className="h-4 w-4 text-good" strokeWidth={2.4} />
-                    {t}
-                  </li>
-                ))}
-              </ul>
-              <p className="mx-auto mt-5 max-w-[700px] text-xs leading-relaxed text-[#626a77]" data-hero-honest>
-                {realSales
-                  ? "The photo reading and the sold prices are real. The resale value built on them is an estimate, and each result says how solid its own comparable sales are: High, Medium or Low confidence, with a range. Where no sold prices can be found for a house, nothing is made up: when its living area is known, you get the photo reading and the renovation's cost, and enter the resale value you expect."
-                  : "The photo reading is real; the sales behind the resale numbers are demo data, and every number built on them is marked DEMO."}
-              </p>
-            </div>
-
-            {/* The picture: a sample of what RenoFlip points out, on a made-up house */}
-            <HeroHouse />
-
-            {/* What a result tells you: the sample, to play with */}
-            <div className="mt-4 min-w-0 sm:mt-6 lg:col-span-2">
-              <div className="mx-auto mb-7 max-w-[760px] text-center">
-                <Eyebrow center>What you get back</Eyebrow>
-                <H2 className="mt-3">The deal in one line.</H2>
-                <p className="mx-auto mt-3 max-w-[640px] leading-relaxed text-[#596170]">A result puts the deal in one line: what the house is for sale at, the most to offer, what you put in, about what it sells for and about what you make. Try it on a sample house: move the price, change the renovation, and watch what is left.</p>
+        <main>
+          <div className="bg-[#111611] bg-[radial-gradient(55%_60%_at_78%_38%,#1d2a1f_0%,rgb(17_22_17_/_0)_70%)] text-[#f3f3ed]">
+            <section className="mx-auto grid max-w-[1280px] grid-cols-1 items-center gap-x-8 gap-y-10 px-4 pb-16 pt-10 sm:px-7 sm:pb-20 sm:pt-14 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:pt-12 xl:gap-x-14 xl:pt-16" data-hero>
+              <div className="mx-auto w-full min-w-0 max-w-[900px] text-center lg:max-w-none lg:text-left">
+                <p className="text-center text-xs font-bold uppercase tracking-[0.16em] text-[#aeb7aa] lg:text-left">
+                  <span className="mr-2.5 inline-block h-1.5 w-1.5 rounded-full bg-[#ff8055] align-middle" aria-hidden />
+                  For house flippers, contractors and small investors
+                </p>
+                {/* Two lines at every width: the size follows the screen on a phone, so the longer line never wraps. */}
+                <h1 className="fade-up mt-5 whitespace-nowrap text-[clamp(30px,9.4vw,46px)] font-bold leading-[1.02] tracking-[-0.065em] sm:text-[68px] lg:text-[clamp(42px,4.35vw,66px)]" data-hero-title>
+                  <span className="block text-[#f3f3ed]">{headline[0]}</span>
+                  <span className="block text-[#ffbe95]">{headline[1]}</span>
+                </h1>
+                <p className="mx-auto mt-6 max-w-[640px] text-pretty text-[17px] leading-relaxed text-[#c9cec6] sm:text-[18px] lg:mx-0 lg:text-[16px] xl:text-[18px]" data-hero-lede>
+                  {realSales ? "RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring. " : "RenoFlip checks a house you bring. "}
+                  {realSales ? "It reads the photos room by room, compares the house with homes sold nearby, and tells you " : "It reads the photos room by room, prices the work, and tells you "}
+                  <strong className="font-semibold text-white">what to offer, what to renovate, how much you put in and what you would make</strong>
+                  {pictures ? `. When you ask, it draws a room as it could look after the work (an AI concept, ${pictures.monthlyPictures} a month).` : "."}
+                </p>
+                <HeroBand />
+                <StartBox signedIn={signedIn} finder={realSales} free={plans.free.first > 0} dark />
+                <ul className="mx-auto mt-6 flex max-w-[720px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-[#e5e7e0] lg:justify-start" data-hero-facts>
+                  {[plans.free.first > 0 ? freeFirst : "Pay per analysis", "No card to start", "About a minute per house"].map((t) => (
+                    <li key={t} className="flex items-center gap-1.5">
+                      <Icon name="check" className="h-4 w-4 text-good-tint" strokeWidth={2.4} />
+                      {t}
+                    </li>
+                  ))}
+                </ul>
+                {/* The second way in: the sample result, to play with first (it is marked SAMPLE DATA where it stands). */}
+                <p className="mt-4 text-sm lg:text-left">
+                  <a href="#deal" className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-[#ffbe95] underline-offset-4 hover:underline" data-hero-sample-link>
+                    Or try the numbers on a sample house first
+                    <Icon name="arrow" className="h-4 w-4 rotate-90" />
+                  </a>
+                </p>
+                <p className="mx-auto mt-3 max-w-[700px] text-xs leading-relaxed text-[#a6ada6]" data-hero-honest>
+                  {realSales
+                    ? "The photo reading and the sold prices are real. The resale value built on them is an estimate, and each result says how solid its own comparable sales are: High, Medium or Low confidence, with a range. Where no sold prices can be found for a house, nothing is made up: when its living area is known, you get the photo reading and the renovation's cost, and enter the resale value you expect."
+                    : "The photo reading is real; the sales behind the resale numbers are demo data, and every number built on them is marked DEMO."}
+                </p>
               </div>
-              <SampleDealPanel cta={{ href: signedIn ? "/app/analyze" : primaryHref, label: "Check a real house" }} realSales={realSales} />
+
+              {/* The picture: a sample of what RenoFlip points out, on a made-up house, and what the sample leaves */}
+              <HeroHouse />
+            </section>
+          </div>
+
+          {/* What a result tells you: the sample, to play with (the numbers lead; the pictures come later). */}
+          <section className="mx-auto max-w-[1280px] scroll-mt-6 px-4 pt-16 sm:px-7 sm:pt-20" data-reveal>
+            <div className="mx-auto mb-8 max-w-[780px] text-center">
+              <Eyebrow center>What you get back</Eyebrow>
+              <H2 className="mt-3">
+                The deal in one line.
+                <Then>Before you commit.</Then>
+              </H2>
+              <p className="mx-auto mt-4 max-w-[640px] leading-relaxed text-[#596170]">A result puts the deal in one line: what the house is for sale at, the most to offer, what you put in, about what it sells for and about what you make. Try it on a sample house: move the price, change the renovation, and watch what is left.</p>
             </div>
+            <SampleDealPanel cta={{ href: signedIn ? "/app/analyze" : primaryHref, label: "Check a real house" }} realSales={realSales} />
           </section>
 
           {/* How it works */}
@@ -309,7 +342,10 @@ export default async function Landing() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1fr] lg:items-end">
               <div>
                 <Eyebrow>How it works</Eyebrow>
-                <H2 className="mt-4">From a listing to a decision, in four steps.</H2>
+                <H2 className="mt-4">
+                From a listing to a decision.
+                <Then>In four steps.</Then>
+              </H2>
               </div>
               <p className="max-w-md leading-relaxed text-[#596170] lg:justify-self-end">RenoFlip does the desk work behind an offer in about a minute, and shows it so you can check it. It does not replace walking the house.</p>
             </div>
@@ -339,7 +375,16 @@ export default async function Landing() {
           <Section id="ways">
             <div className="mx-auto max-w-2xl text-center">
               <Eyebrow center>{realSales ? "Two ways in" : "Where to start"}</Eyebrow>
-              <H2 className="mt-4">{realSales ? "Start from an area. Or from a house." : "Start from a house."}</H2>
+              <H2 className="mt-4">
+              {realSales ? (
+                <>
+                  Start from an area.
+                  <Then>Or from a house.</Then>
+                </>
+              ) : (
+                "Start from a house."
+              )}
+            </H2>
             </div>
             <div className={`mt-10 grid grid-cols-1 gap-5 ${realSales ? "lg:grid-cols-2" : "mx-auto max-w-2xl"}`} data-ways>
               {realSales && (
@@ -405,6 +450,49 @@ export default async function Landing() {
             </div>
           </Section>
 
+          {/* Numbers you can check, and what each verdict means */}
+          <Section>
+            <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
+              <div>
+                <Eyebrow>Numbers you can check</Eyebrow>
+                <H2 className="mt-4">It shows its work.</H2>
+                <p className="mt-5 max-w-md leading-relaxed text-[#596170]">A number you cannot check is a guess. Everything behind a result is on the page, and what is not proven yet says so.</p>
+              </div>
+              <div className="space-y-5 text-[15px] leading-relaxed text-[#596170]">
+                <p>
+                  <strong className="text-[#141820]">Every assumption is yours to change.</strong> The most you can offer comes from the same purchase, renovation, loan and selling-cost math as the profit. Change the target, the loan or the costs and both follow.
+                </p>
+                <p>
+                  <strong className="text-[#141820]">The unknowns stay visible.</strong> A good financial result does not check the house. {realSales ? "Nothing is made up: where no sold prices are found for a house, the result says so and asks for the resale value you expect. And where a house's comparable sales are weak, the result is worked from no more than the low end of the resale range, and says CHECK THE COMPS where it would have said GO." : "Made-up numbers stay marked DEMO."}
+                </p>
+                <p>
+                  <strong className="text-[#141820]">The bad case is always run.</strong> Every report tries a lower resale price with more renovation (resale −10%, work +20%), which can turn an attractive margin into a loss, and shows what one more month costs.
+                </p>
+              </div>
+            </div>
+            {/* With real sold prices connected, CHECK THE COMPS stands where a GO would on weak comparable sales (lib/engine/gate.ts). */}
+            <div className="mt-12 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 lg:grid-cols-4" data-verdict-key>
+              {(
+                [
+                  ["GO", "the money works, even with the resale 10% lower and the work 20% higher"],
+                  ["TIGHT", "short of the target, or fails that bad-case test"],
+                  ["PASS", "you would lose money"],
+                  ...(realSales ? ([["CHECK THE COMPS", "the numbers work, but the comparable sales are weak"]] as const) : []),
+                ] as const
+              ).map(([v, t]) => (
+                <div key={v} className="flex items-center gap-2.5 rounded-[10px] border border-[#dfe3e8] bg-white px-3 py-2.5">
+                  <VerdictBadge verdict={v} size="sm" />
+                  <span className="text-[13px] leading-snug text-[#3d4452]">{t}</span>
+                </div>
+              ))}
+            </div>
+          </Section>
+
+          {/* Which work pays: more renovation or more return, on the sample */}
+          <Section id="approach">
+            <StrategyChooser />
+          </Section>
+
           {/* The renovation, pictured: the design's before-and-after, its AI-made pictures marked as such */}
           <Section id="see">
             <div className="mb-10 grid grid-cols-1 gap-6 lg:grid-cols-[1.3fr_1fr] lg:items-end">
@@ -421,160 +509,129 @@ export default async function Landing() {
             <BeforeAfter picturesOn={pictures !== null} />
           </Section>
 
-          {/* Which work pays: more renovation or more return, on the sample */}
-          <Section id="approach">
-            <StrategyChooser />
-          </Section>
-        </SampleDealProvider>
 
-        {/* Numbers you can check, and what each verdict means */}
-        <Section>
-          <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
-            <div>
-              <Eyebrow>Numbers you can check</Eyebrow>
-              <H2 className="mt-4">It shows its work.</H2>
-              <p className="mt-5 max-w-md leading-relaxed text-[#596170]">A number you cannot check is a guess. Everything behind a result is on the page, and what is not proven yet says so.</p>
-            </div>
-            <div className="space-y-5 text-[15px] leading-relaxed text-[#596170]">
-              <p>
-                <strong className="text-[#141820]">Every assumption is yours to change.</strong> The most you can offer comes from the same purchase, renovation, loan and selling-cost math as the profit. Change the target, the loan or the costs and both follow.
-              </p>
-              <p>
-                <strong className="text-[#141820]">The unknowns stay visible.</strong> A good financial result does not check the house. {realSales ? "Nothing is made up: where no sold prices are found for a house, the result says so and asks for the resale value you expect. And where a house's comparable sales are weak, the result is worked from no more than the low end of the resale range, and says CHECK THE COMPS where it would have said GO." : "Made-up numbers stay marked DEMO."}
-              </p>
-              <p>
-                <strong className="text-[#141820]">The bad case is always run.</strong> Every report tries a lower resale price with more renovation (resale −10%, work +20%), which can turn an attractive margin into a loss, and shows what one more month costs.
+          {/* Pricing (2026-12-01): the first analysis free, then a single analysis or the monthly plan */}
+          <Section id="pricing">
+            <div className="mx-auto max-w-2xl text-center">
+              <Eyebrow center>Pricing</Eyebrow>
+              <H2 className="mt-4">
+              {plans.free.first > 0 ? (
+                <>
+                  Your first analysis is free.
+                  <Then>No card.</Then>
+                </>
+              ) : (
+                "Pay for what you analyze."
+              )}
+            </H2>
+              <p className="mt-4 leading-relaxed text-[#596170]" data-pricing-lede>
+                {onSale
+                  ? `${plans.free.first > 0 ? `${freeFirst}, once per account. ` : ""}After that, a single listing analysis when you need one, or the monthly plan when you analyze often.`
+                  : `${plans.free.first > 0 ? `${freeFirst}, once per account. ` : ""}A single listing analysis and the monthly plan come next: buying is not open yet${realSales ? ", and the resale estimate has not been measured against completed flips" : ""}.`}
               </p>
             </div>
-          </div>
-          {/* With real sold prices connected, CHECK THE COMPS stands where a GO would on weak comparable sales (lib/engine/gate.ts). */}
-          <div className="mt-12 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 lg:grid-cols-4" data-verdict-key>
-            {(
-              [
-                ["GO", "the money works, even with the resale 10% lower and the work 20% higher"],
-                ["TIGHT", "short of the target, or fails that bad-case test"],
-                ["PASS", "you would lose money"],
-                ...(realSales ? ([["CHECK THE COMPS", "the numbers work, but the comparable sales are weak"]] as const) : []),
-              ] as const
-            ).map(([v, t]) => (
-              <div key={v} className="flex items-center gap-2.5 rounded-[10px] border border-[#dfe3e8] bg-white px-3 py-2.5">
-                <VerdictBadge verdict={v} size="sm" />
-                <span className="text-[13px] leading-snug text-[#3d4452]">{t}</span>
-              </div>
-            ))}
-          </div>
-        </Section>
-
-        {/* Pricing (2026-12-01): the first analysis free, then a single analysis or the monthly plan */}
-        <Section id="pricing">
-          <div className="mx-auto max-w-2xl text-center">
-            <Eyebrow center>Pricing</Eyebrow>
-            <H2 className="mt-4">{plans.free.first > 0 ? "Your first analysis is free. No card." : "Pay for what you analyze."}</H2>
-            <p className="mt-4 leading-relaxed text-[#596170]" data-pricing-lede>
-              {onSale
-                ? `${plans.free.first > 0 ? `${freeFirst}, once per account. ` : ""}After that, a single listing analysis when you need one, or the monthly plan when you analyze often.`
-                : `${plans.free.first > 0 ? `${freeFirst}, once per account. ` : ""}A single listing analysis and the monthly plan come next: buying is not open yet${realSales ? ", and the resale estimate has not been measured against completed flips" : ""}.`}
-            </p>
-          </div>
-          <div className="mt-12 rounded-[18px] border-2 border-[#141820] bg-white p-7 sm:p-9" data-free-plan>
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_1.3fr] lg:items-center">
-              <div>
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <h3 className="text-lg font-bold">Your first analysis</h3>
-                  <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-[11px] font-bold text-good">No card needed</span>
+            <div className="mt-12 rounded-[18px] border-2 border-[#141820] bg-white p-7 sm:p-9" data-free-plan>
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_1.3fr] lg:items-center">
+                <div>
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <h3 className="text-lg font-bold">Your first analysis</h3>
+                    <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-[11px] font-bold text-good">No card needed</span>
+                  </div>
+                  <div className="mt-4 text-[44px] font-semibold leading-none tracking-[-0.05em]">
+                    $0 <span className="text-sm font-normal tracking-normal text-[#596170]">once</span>
+                  </div>
+                  <p className="mt-3 text-[15px] font-semibold text-[#2a303b]" data-free-allowance>
+                    {plans.free.first > 0 ? `${freeFirst}, once per account` : "No free analysis just now"}
+                  </p>
+                  <p className="mt-1 text-sm text-[#596170]">No card. It counts only when it gives a result; your report stays in your workspace.</p>
+                  <Link href={primaryHref} className="btn-accent mt-6">
+                    {primaryLabel}
+                  </Link>
                 </div>
-                <div className="mt-4 text-[44px] font-semibold leading-none tracking-[-0.05em]">
-                  $0 <span className="text-sm font-normal tracking-normal text-[#596170]">once</span>
-                </div>
-                <p className="mt-3 text-[15px] font-semibold text-[#2a303b]" data-free-allowance>
-                  {plans.free.first > 0 ? `${freeFirst}, once per account` : "No free analysis just now"}
-                </p>
-                <p className="mt-1 text-sm text-[#596170]">No card. It counts only when it gives a result; your report stays in your workspace.</p>
-                <Link href={primaryHref} className="btn-accent mt-6">
-                  {primaryLabel}
-                </Link>
+                <Ticks
+                  items={[
+                    "Photo reading of the listing's photos or yours, room by room",
+                    realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (an estimate, marked est.)" : "Remodel plan, deal math and stress test, on demo sales data for now",
+                    realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
+                    "Reopening a saved report and changing it in Deal Studio: never a new analysis",
+                    ...(lookups ? [`Sold-price lookups: ${lookups.budget}`, `${lookups.uses} ${lookups.runOut}`] : []),
+                    ...(pictures ? [`AI concept pictures without a plan: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
+                    "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
+                  ]}
+                />
               </div>
-              <Ticks
-                items={[
-                  "Photo reading of the listing's photos or yours, room by room",
-                  realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (an estimate, marked est.)" : "Remodel plan, deal math and stress test, on demo sales data for now",
-                  realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
-                  "Reopening a saved report and changing it in Deal Studio: never a new analysis",
-                  ...(lookups ? [`Sold-price lookups: ${lookups.budget}`, `${lookups.uses} ${lookups.runOut}`] : []),
-                  ...(pictures ? [`AI concept pictures without a plan: ${pictures.monthlyPictures} of a room after the work and ${pictures.monthlyStaging} staged, each month`] : []),
-                  "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
-                ]}
+            </div>
+            <div className="mt-10 flex flex-wrap items-baseline justify-between gap-3">
+              <h3 className="text-lg font-semibold">{onSale ? "After your free analysis" : "After your free analysis: coming soon"}</h3>
+              <p className="text-sm text-[#596170]">{onSale ? "Paid through Stripe. Cancel the monthly plan any time." : "Not on sale yet: nothing here can be bought, and no card is asked for."}</p>
+            </div>
+            <div className="mt-5" {...(onSale ? { "data-paid-plans": "" } : { "data-coming-plans": "" })}>
+              <PlanCards
+                settings={plans}
+                pictures={pictures !== null}
+                sale={onSale ? "open" : "soon"}
+                report={
+                  <Link href={into("/app/billing")} className="btn-primary" data-pricing-buy="report">
+                    Buy a single analysis
+                  </Link>
+                }
+                plan={
+                  <Link href={into("/app/billing")} className="btn-accent" data-pricing-buy="plan">
+                    Start the monthly plan
+                  </Link>
+                }
               />
             </div>
-          </div>
-          <div className="mt-10 flex flex-wrap items-baseline justify-between gap-3">
-            <h3 className="text-lg font-semibold">{onSale ? "After your free analysis" : "After your free analysis: coming soon"}</h3>
-            <p className="text-sm text-[#596170]">{onSale ? "Paid through Stripe. Cancel the monthly plan any time." : "Not on sale yet: nothing here can be bought, and no card is asked for."}</p>
-          </div>
-          <div className="mt-5" {...(onSale ? { "data-paid-plans": "" } : { "data-coming-plans": "" })}>
-            <PlanCards
-              settings={plans}
-              pictures={pictures !== null}
-              sale={onSale ? "open" : "soon"}
-              report={
-                <Link href={into("/app/billing")} className="btn-primary" data-pricing-buy="report">
-                  Buy a single analysis
-                </Link>
-              }
-              plan={
-                <Link href={into("/app/billing")} className="btn-accent" data-pricing-buy="plan">
-                  Start the monthly plan
-                </Link>
-              }
-            />
-          </div>
-          {onSale && (
-            <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[#596170]" data-pricing-honest>
-              What you buy is more of the same analysis your free one gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. RenoFlip has one daily limit for everyone together: on a very busy day analyses pause until the next day, paid ones included.
-            </p>
-          )}
-        </Section>
+            {onSale && (
+              <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[#596170]" data-pricing-honest>
+                What you buy is more of the same analysis your free one gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. RenoFlip has one daily limit for everyone together: on a very busy day analyses pause until the next day, paid ones included.
+              </p>
+            )}
+          </Section>
 
-        {/* FAQ */}
-        <section id="faq" className="mx-auto mt-20 grid max-w-[1280px] scroll-mt-6 grid-cols-1 gap-10 border-t border-[#dfe3e8] px-4 pb-20 pt-16 sm:mt-24 sm:px-7 sm:pb-24 sm:pt-20 lg:grid-cols-[0.8fr_1.2fr]">
-          <div>
-            <Eyebrow>A few clear answers</Eyebrow>
-            <H2 className="mt-4">
-              Before you
-              <br />
-              start exploring.
-            </H2>
-          </div>
-          <div className="divide-y divide-[#dfe3e8] border-y border-[#dfe3e8]">
-            {faq(realSales, pictures, plans, onSale).map((f) => (
-              <details key={f.q} className="group py-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold [&::-webkit-details-marker]:hidden">
-                  {f.q}
-                  <Icon name="plus" className="h-5 w-5 shrink-0 text-[#7b8290] transition-transform group-open:rotate-45 motion-reduce:transition-none" />
-                </summary>
-                <p className="mt-3 leading-relaxed text-[#596170]">{f.a}</p>
-              </details>
-            ))}
-          </div>
-        </section>
-
-        {/* Closing band */}
-        <section className="bg-[#141820] text-white">
-          <div className="mx-auto max-w-[1280px] px-4 py-20 text-center sm:px-7 sm:py-24">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#aab2bf]">Before your next offer</p>
-            <p className="mt-5 text-[48px] font-bold leading-none tracking-[-0.065em] sm:text-[76px]">Know the deal.</p>
-            <p className="mx-auto mt-5 max-w-md leading-relaxed text-[#c3c9d3]">{plans.free.first > 0 ? `${freeFirst}. No card.` : "No card to start."}</p>
-            <div className="on-night mt-8 flex flex-wrap items-center justify-center gap-3">
-              <Link href={primaryHref} className="btn-accent px-6 py-3.5 text-[15px]">
-                {signedIn ? "Open your workspace" : "Start free"}
-              </Link>
-              <a href="#deal" className="inline-flex min-h-11 items-center justify-center rounded-[9px] border border-[#4a5361] px-5 text-sm font-semibold text-white hover:border-white">
-                Try the sample numbers
-              </a>
+          {/* FAQ */}
+          <section id="faq" className="mx-auto mt-20 grid max-w-[1280px] scroll-mt-6 grid-cols-1 gap-10 border-t border-[#dfe3e8] px-4 pb-20 pt-16 sm:mt-24 sm:px-7 sm:pb-24 sm:pt-20 lg:grid-cols-[0.8fr_1.2fr]">
+            <div>
+              <Eyebrow>A few clear answers</Eyebrow>
+              <H2 className="mt-4">
+                Before you
+                <br />
+                start exploring.
+              </H2>
             </div>
-          </div>
-        </section>
-      </main>
+            <div className="divide-y divide-[#dfe3e8] border-y border-[#dfe3e8]">
+              {faq(realSales, pictures, plans, onSale).map((f) => (
+                <details key={f.q} className="group py-5">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold [&::-webkit-details-marker]:hidden">
+                    {f.q}
+                    <Icon name="plus" className="h-5 w-5 shrink-0 text-[#7b8290] transition-transform group-open:rotate-45 motion-reduce:transition-none" />
+                  </summary>
+                  <p className="mt-3 leading-relaxed text-[#596170]">{f.a}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+
+          {/* Closing band */}
+          <section className="bg-[#111611] bg-[radial-gradient(50%_80%_at_50%_0%,#1d2a1f_0%,rgb(17_22_17_/_0)_70%)] text-[#f3f3ed]" data-reveal>
+            <div className="mx-auto max-w-[1280px] px-4 py-20 text-center sm:px-7 sm:py-28">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#aeb7aa]">Before your next offer</p>
+              <p className="mt-5 text-[48px] font-bold leading-none tracking-[-0.065em] sm:text-[84px]">
+                Know the deal<span className="text-[#ff8055]">.</span>
+              </p>
+              <p className="mx-auto mt-5 max-w-md leading-relaxed text-[#c9cec6]">{plans.free.first > 0 ? `${freeFirst}. No card.` : "No card to start."}</p>
+              <div className="on-night mt-8 flex flex-wrap items-center justify-center gap-3">
+                <Link href={primaryHref} className="btn-accent px-6 py-3.5 text-[15px]">
+                  {signedIn ? "Open your workspace" : "Start free"}
+                </Link>
+                <a href="#deal" className="inline-flex min-h-11 items-center justify-center rounded-[9px] border border-[#454d44] px-5 text-sm font-semibold text-white hover:border-white">
+                  Try the sample numbers
+                </a>
+              </div>
+            </div>
+          </section>
+        </main>
+      </SampleDealProvider>
 
       <footer className="mx-auto max-w-[1280px] px-4 sm:px-7">
         <div className="grid grid-cols-2 gap-x-8 gap-y-10 py-12 text-sm text-[#596170] md:grid-cols-[1.6fr_1fr_1fr_1fr]">
