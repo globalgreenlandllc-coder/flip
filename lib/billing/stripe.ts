@@ -152,12 +152,13 @@ const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single listing 
 
 /**
  * The ways to pay a checkout page may offer, all settling at once: cards (with Apple Pay and Google Pay, which are
- * cards), Link, Cash App Pay and Amazon Pay; for a single analysis also Klarna and Affirm (pay later; the seller is paid
- * at once). Affirm and Klarna are not offered for the monthly plan. Stripe shows only those switched on in the account
- * and eligible for the amount, so Affirm, with its higher minimum, simply does not appear at $12.
+ * cards), Cash App Pay and Amazon Pay; for a single analysis also Klarna and Affirm (pay later; the seller is paid at
+ * once). Affirm and Klarna are not offered for the monthly plan. Stripe shows only those switched on in the account and
+ * eligible for the amount, so Affirm, with its higher minimum, simply does not appear at $12. Not Link: it texts a
+ * returning Link user a code before the card form shows (the owner, 2026-12-01: the card should appear right away).
  */
-export function instantWays(kind: "plan" | "report"): readonly ("card" | "link" | "cashapp" | "amazon_pay" | "klarna" | "affirm")[] {
-  return kind === "plan" ? ["card", "link", "cashapp", "amazon_pay"] : ["card", "link", "cashapp", "amazon_pay", "klarna", "affirm"];
+export function instantWays(kind: "plan" | "report"): readonly ("card" | "cashapp" | "amazon_pay" | "klarna" | "affirm")[] {
+  return kind === "plan" ? ["card", "cashapp", "amazon_pay"] : ["card", "cashapp", "amazon_pay", "klarna", "affirm"];
 }
 type O = Record<string, unknown>;
 const o = (v: unknown): O | null => (v && typeof v === "object" ? (v as O) : null);
@@ -207,6 +208,9 @@ export function stripeGateway(config: StripeConfig): Gateway {
           // of record. Said on every page, so an account where Stripe turns Managed Payments on by default still works:
           // with it on, Stripe refuses a list of ways to pay with a 400 (seen on the live account, 2026-12-01).
           managed_payments: { enabled: false },
+          // No Link on the page at all: with Link a returning Link user gets a "Confirm it's you" text code before the
+          // card form. Turning Link off in the dashboard did not hide it from these pages; this does.
+          wallet_options: { link: { display: "never" } },
           expires_at: p.expiresAt,
           metadata: { ...meta, credits: String(p.credits) },
           ...(p.kind === "plan" ? { subscription_data: { metadata: meta } } : { payment_intent_data: { metadata: meta } }),
