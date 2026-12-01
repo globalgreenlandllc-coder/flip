@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BOUNDS, DEFAULT_PLAN, DEFAULT_REPORT, SETTING_KEYS, checkChanges, effectWords, getSetting, money, pictureLimitsOf, pricingWords, resolveSettings, settingsFromEnv, settingsWarnings, usageLimitsOf, validValue } from "./settings.ts";
 
-test("the defaults are the owner's pricing of 2026-12-01: the first analysis free once, $79 for 20 analyses a cycle and 40 pictures, $12 for a single analysis, selling off", () => {
+test("the defaults are the owner's pricing of 2026-12-01: the first analysis free once, $79 for 20 analyses a cycle and 40 pictures, $12 for a single analysis, $15 a ZIP-code search (planned), selling off", () => {
   const s = settingsFromEnv({});
-  assert.deepEqual(s, { free: { first: 1, pictures: 10, staging: 5 }, plan: { priceCents: 7900, analyses: 20, pictures: 40, staging: 5 }, report: { priceCents: 1200, analyses: 1 }, daily: { analyses: 60, pictures: 200 }, selling: false });
+  assert.deepEqual(s, { free: { first: 1, pictures: 10, staging: 5 }, plan: { priceCents: 7900, analyses: 20, pictures: 40, staging: 5 }, report: { priceCents: 1200, analyses: 1 }, zip: { priceCents: 1500 }, daily: { analyses: 60, pictures: 200 }, selling: false });
   assert.deepEqual(DEFAULT_PLAN, s.plan);
   assert.deepEqual(DEFAULT_REPORT, s.report);
 });
@@ -103,4 +103,12 @@ test("the paid plan never gives fewer pictures than a person has without one, ho
   // Saved numbers that keep the rule: nothing to say.
   assert.deepEqual(settingsWarnings({ "plan.analyses": 60, "plan.pictures": 60 }, env), []);
   assert.deepEqual(settingsWarnings({}, {}), []);
+});
+
+test("the ZIP-code search's price is a setting: planned, $15 by default, bounded like a price, and its change said in words", () => {
+  assert.equal(getSetting(settingsFromEnv({}), "zip.priceCents"), 1500);
+  assert.equal(resolveSettings({ "zip.priceCents": 1900 }, {}).zip.priceCents, 1900);
+  assert.equal(validValue("zip.priceCents", 50), false);
+  assert.equal(validValue("zip.priceCents", 2000), true);
+  assert.match(effectWords("zip.priceCents", 1500, 1900), /from \$15 to \$19.*planned: nothing sells it yet/);
 });

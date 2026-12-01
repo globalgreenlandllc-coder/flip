@@ -9,7 +9,8 @@
  *   - a single listing analysis, $12 (kept as "report" in the records and the keys);
  *   - the monthly plan, $79 for 20 full analyses in each billing cycle, no rollover;
  *   - AI pictures as before: a small allowance each month without a plan, more with it.
- * (Browse by ZIP, $15 a search, is a later part: nothing here sells it yet.)
+ * (Browse by ZIP, $15 a search, is a later part: its price is a setting (`zip.priceCents`) so the pricing page states the
+ * launch price, but nothing sells it yet: ZIP searches stay free while it is planned.)
  *
  * Where a number comes from, first that has it:
  *   1. what an admin saved on Admin → Plans & limits (the PlanSetting table, read through store.ts);
@@ -32,6 +33,11 @@ export interface PlanSettings {
   plan: { priceCents: number; analyses: number; pictures: number; staging: number };
   /** A single listing analysis, bought once: its price in cents and the full analyses it gives. */
   report: { priceCents: number; analyses: number };
+  /**
+   * A ZIP-code search session (Browse by ZIP), PLANNED (2026-12-01): its launch price, shown on the pricing page as the
+   * price it will have. Nothing sells it yet and Find deals stays free while it is planned.
+   */
+  zip: { priceCents: number };
   /** The most in one day (UTC), everyone together: what bounds a day's bill whatever the number of accounts. */
   daily: { analyses: number; pictures: number };
   /** The owner's switch. Off: nobody but an admin sees a way to buy, whatever key is connected. */
@@ -49,6 +55,7 @@ export const SETTING_KEYS = [
   "plan.staging",
   "report.priceCents",
   "report.analyses",
+  "zip.priceCents",
   "daily.analyses",
   "daily.pictures",
   "selling",
@@ -61,6 +68,8 @@ export type SavedSettings = Partial<Record<SettingKey, SettingValue>>;
 /** The owner's choice of 2026-12-01: $79 a month for 20 analyses (and 40 pictures, 5 staged), $12 for a single analysis. */
 export const DEFAULT_PLAN = { priceCents: 7900, analyses: 20, pictures: 40, staging: 5 };
 export const DEFAULT_REPORT = { priceCents: 1200, analyses: 1 };
+/** The owner's choice of 2026-12-01: a ZIP-code search session, $15 (planned: not on sale yet). */
+export const DEFAULT_ZIP = { priceCents: 1500 };
 
 /** A single listing analysis bought is good for this long after the purchase. */
 export const REPORT_CREDIT_MONTHS = 12;
@@ -79,6 +88,7 @@ export const BOUNDS: Record<NumberKey, { min: number; max: number; label: string
   "plan.staging": { min: 0, max: 1_000, label: "Monthly plan: staged pictures each billing cycle", unit: "count" },
   "report.priceCents": { min: 100, max: 50_000, label: "Single listing analysis: price", unit: "cents" },
   "report.analyses": { min: 1, max: 20, label: "Single listing analysis: full analyses it gives", unit: "count" },
+  "zip.priceCents": { min: 100, max: 50_000, label: "ZIP-code search (planned): price", unit: "cents" },
   "daily.analyses": { min: 0, max: 5_000, label: "Everyone together: full analyses a day", unit: "count" },
   "daily.pictures": { min: 0, max: 20_000, label: "Everyone together: AI pictures a day", unit: "count" },
 };
@@ -115,6 +125,7 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
     free: { first: usage.first ?? DEFAULT_FIRST_ANALYSES, pictures: pictures.monthlyPictures, staging: pictures.monthlyStaging },
     plan: { ...DEFAULT_PLAN },
     report: { ...DEFAULT_REPORT },
+    zip: { ...DEFAULT_ZIP },
     daily: { analyses: usage.dailyAnalysesAll, pictures: pictures.dailyAll },
     selling: false,
   };
@@ -226,6 +237,8 @@ export function effectWords(key: SettingKey, from: SettingValue, to: SettingValu
       return `The monthly plan's price goes from ${was} to ${now} for NEW subscribers only. Everyone already subscribed keeps paying the price they signed up at.`;
     case "report.priceCents":
       return `A single listing analysis's price goes from ${was} to ${now} for purchases from now on. Analyses already bought are not touched.`;
+    case "zip.priceCents":
+      return `The ZIP-code search's price on the pricing page goes from ${was} to ${now}. It is planned: nothing sells it yet, and Find deals stays free until it does.`;
     case "report.analyses":
       return `A single listing analysis bought from now on gives ${analysesWords(to as number)} (it was ${was}). Ones already bought keep what they gave.`;
     case "free.first":
