@@ -108,5 +108,8 @@ export function mergeListings(mine: ListingInfo, theirs: ListingInfo): ListingIn
     readFrom: theirs.readFrom ?? mine.readFrom,
     // The price history: the one read from a page's data before one read from its text; else the first reading's.
     history: theirs.history?.source === "data" && mine.history?.source !== "data" ? theirs.history : (mine.history ?? theirs.history),
+    // Find deals' market of the home: whichever reading carries it.
+    market: mine.market ?? theirs.market,
+    marketLeft: mine.marketLeft ?? theirs.marketLeft,
   };
 }

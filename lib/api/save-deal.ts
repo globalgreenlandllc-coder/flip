@@ -22,6 +22,8 @@ import type { RenovationPlan } from "@/lib/engine/renovation";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { isResultId } from "@/lib/pictures/result-id";
 import { cleanHistory } from "@/lib/api/inputs";
+import { cleanMarket, cleanMarketLeft, type ListingMarket } from "@/lib/listing/listing-market";
+import { marketSealed } from "@/lib/listing/market-seal";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
 import { verifiedPhotoSources } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
@@ -43,6 +45,16 @@ export async function listOfPlan(plan: RenovationPlan | null | undefined): Promi
   } catch (err) {
     console.error("[deals] could not read the price list a plan names", err);
     return null;
+  }
+}
+
+/** Whether a market's seal is this person's for this home and these figures, under the key held or, failing that, a fresh read of it. */
+async function marketSealedFor(userId: string, address: string | undefined, market: ListingMarket): Promise<boolean> {
+  try {
+    if (marketSealed([await resultSealKey()], userId, address, market)) return true;
+    return marketSealed([await resultSealKey({ fresh: true })], userId, address, market);
+  } catch {
+    return false;
   }
 }
 
@@ -156,7 +168,12 @@ export async function storeDeal(userId: string, payload: DealPayload, scenario?:
   const ofResult = resultId ? pictures.filter((p) => !p.result || p.result === resultId) : pictures;
   // The listing's price history, held to the shape the reader makes (lib/api/inputs.ts cleanHistory): a malformed one is
   // none, never a saved deal whose page cannot be shown.
-  const listing = noPictures.listing && typeof noPictures.listing === "object" ? { ...noPictures.listing, history: cleanHistory(noPictures.listing.history) } : noPictures.listing;
+  // Find deals' market of the home, as the analysis kept it: only where its seal is this person's for this home and these
+  // figures (lib/listing/market-seal.ts), whatever the browser put there.
+  const market = noPictures.listing && typeof noPictures.listing === "object" ? cleanMarket(noPictures.listing.market) : undefined;
+  const sealedMarket = market && (await marketSealedFor(userId, noPictures.listing?.address, market)) ? market : undefined;
+  const left = noPictures.listing && typeof noPictures.listing === "object" ? cleanMarketLeft(noPictures.listing.marketLeft) : undefined;
+  const listing = noPictures.listing && typeof noPictures.listing === "object" ? { ...noPictures.listing, history: cleanHistory(noPictures.listing.history), market: sealedMarket, marketLeft: sealedMarket ? undefined : left } : noPictures.listing;
   const base: DealPayload = { ...noPictures, listing, ...core, provider, ...(ofResult.length ? { pictures: ofResult } : {}), ...(photoSources ? { photoSources } : {}), ...(resultId ? { resultId } : {}) };
   let toStore: DealPayload = base;
   // A scenario needs a deal to be a scenario of: one with no resale value yet has none.

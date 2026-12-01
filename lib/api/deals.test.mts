@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCheckHandler, createFindHandler, readSearch } from "./deals.ts";
+import { marketSealed } from "../listing/market-seal.ts";
+import { marketOfHome } from "../listing/listing-market.ts";
 import { MemoryDataStore } from "../data/budget.ts";
 import { createDealFinder } from "../data/deal-finder.ts";
 import { createHouseData } from "../data/house-data.ts";
@@ -133,4 +135,24 @@ test("deals: a search where no zip code could be read is not noted as a search, 
   const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(GOOD) }));
   assert.equal(res.status, 200);
   assert.equal((await res.json()).areas[0].status, "ok");
+});
+
+test("deals: each home's market is sealed for the person who searched, so its full analysis can carry it; no key, no seals", async () => {
+  const KEY = "m".repeat(64);
+  const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 })], [listing(501, { asking: 250_000, north: 0.1 }), listing(502, { asking: 480_000, east: 0.1 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } });
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+  const call = async (deps: Parameters<typeof createFindHandler>[0]) => {
+    const res = await createFindHandler(deps)(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(GOOD) }));
+    return (await res.json()) as { asOf: string; homes: { listing: { address: string; zip: string | null; daysOnMarket: number | null; listingType?: string | null }; market?: never; marketSeal?: string }[] };
+  };
+  const answer = await call({ userId: async () => "ann", finder, marketKey: async () => KEY });
+  assert.ok(answer.homes.length >= 2);
+  for (const h of answer.homes) {
+    const m = marketOfHome(h.listing, h.market, answer.asOf)!;
+    assert.ok(marketSealed([KEY], "ann", h.listing.address, { ...m, seal: h.marketSeal }), h.listing.address);
+    assert.equal(marketSealed([KEY], "bob", h.listing.address, { ...m, seal: h.marketSeal }), false);
+  }
+  assert.ok((await call({ userId: async () => "ann", finder })).homes.every((h) => h.marketSeal === undefined));
 });

@@ -4,6 +4,7 @@ import { LISTING_VIAS, type ListingInfo, type ListingVia } from "@/lib/listing/f
 import { FACT_SOURCES, MAX_DESCRIPTION_CHARS, MAX_DETAILS, NUMBER_FACTS, TEXT_FACTS, detailLabel, saneFact, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "@/lib/listing/listing-facts";
 import { IMAGE_MEDIA_TYPES, sniffImage, type ImageMediaType } from "@/lib/vision/image-type";
 import { HISTORY_KINDS, MAX_HISTORY_EVENTS, MAX_HISTORY_PRICE, type HistoryEvent, type HistoryKind, type PriceHistory } from "@/lib/listing/price-history";
+import { cleanMarket } from "@/lib/listing/listing-market";
 
 /**
  * What the two API routes accept. Everything a caller sends is checked here
@@ -288,6 +289,7 @@ export function readListing(value: unknown, maxPhotos: number, now: Date = new D
     details: details.length ? details : undefined,
     read: via ? { at: readAt(r!.at, now), via, ...(also.length ? { with: also } : {}) } : undefined,
     history: cleanHistory(l.history),
+    market: cleanMarket(l.market),
   };
 }
 

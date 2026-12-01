@@ -1,3 +1,4 @@
+import { marketFromParams } from "./listing-market";
 import { dedupePhotos, parsePastedListing, type ListingInfo } from "./fetch-listing";
 import { hostOf } from "./house";
 import { saneFact } from "./listing-facts";
@@ -76,6 +77,8 @@ function fromFinder(one: (k: string) => string | undefined, now: Date): Prefill 
     photos: [],
     facts,
     read: { at: now.toISOString(), via: "finder" },
+    // Its zip code's market, as the search read it (lib/listing/listing-market.ts): held to its shape, or none.
+    ...((market) => (market ? { market } : {}))(marketFromParams(one)),
   };
   const repair = one("repair");
   return { photos: [], price: listing.price, beds: listing.beds, baths: listing.baths, sqft: listing.sqft, address: listing.address, listing, ...(repair === "light" || repair === "medium" || repair === "heavy" ? { repair } : {}) };

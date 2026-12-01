@@ -92,7 +92,8 @@ export function trendOf(sales: Pick<Sale, "price" | "sqft" | "saleDate">[], asOf
   if (recent.length < HALF_MIN || before.length < HALF_MIN) return null;
   const r = median(recent)!;
   const b = median(before)!;
-  const change = r / b - 1;
+  // To four places, where it is made: the figure a link carries into a full analysis is this one, not a rounding of it.
+  const change = Math.round((r / b - 1) * 10_000) / 10_000;
   const noise = Math.hypot(middleSpread(recent, r), middleSpread(before, b));
   return { change, sales: recent.length + before.length, clear: Math.abs(change) >= Math.max(0.05, 2 * noise) };
 }
@@ -104,10 +105,13 @@ export function trendOf(sales: Pick<Sale, "price" | "sqft" | "saleDate">[], asOf
  */
 export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string, { id: string; days: number }[]>; trend: { change: number; sales: number; clear: boolean } | null; ownSales?: string[] }): HomeMarket {
   const l = input.listing;
+  const trend = input.trend && Math.abs(input.trend.change) <= 0.5 ? input.trend : null;
   return {
     areaDays: l.zip ? othersDays(input.zipDays.get(l.zip), l.id) : null,
-    relisted: !l.periods?.length ? null : relistings(l.periods, l.listedDate, 365, input.ownSales ?? []),
-    trend: input.trend && l.zip ? { zip: l.zip, ...input.trend } : null,
-    ...(input.trend === null || !l.zip ? { trendMissing: l.zip ? ("few" as const) : ("zip" as const) } : {}),
+    // Held to the bounds a full analysis keeps (lib/listing/listing-market.ts cleanMarket), so both say the same: twenty
+    // relistings at most, and a half-year swing of more than half is the few sales', not the market's.
+    relisted: !l.periods?.length ? null : Math.min(20, relistings(l.periods, l.listedDate, 365, input.ownSales ?? [])),
+    trend: trend && l.zip ? { zip: l.zip, ...trend } : null,
+    ...(trend === null || !l.zip ? { trendMissing: l.zip ? ("few" as const) : ("zip" as const) } : {}),
   };
 }
