@@ -272,7 +272,7 @@ const PAGE_NAMES: Record<string, string> = {
   "/sign-up": "Sign-up form",
   // The workspace's start page is called Home in the workspace; here it stands beside the public "Home page".
   "/app": "Workspace home",
-  "/app/analyze": "Check a house",
+  "/app/analyze": "Analyze a house",
   "/app/deals": "My deals",
   "/app/deals/[id]": "A saved deal",
   "/app/find": "Find deals",

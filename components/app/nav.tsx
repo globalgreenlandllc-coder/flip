@@ -12,24 +12,29 @@ interface Item {
   exact?: boolean;
   /** Also lit for these addresses. */
   also?: string[];
+  /** Carries the saved deals' count. */
+  count?: boolean;
 }
 
 /**
- * The workspace's links, in the order the product is used (2026-11-30): home, the two ways to bring a house (find
- * some for sale, or check one you found), then the deals you saved. The tools follow.
+ * The workspace's links (the design concept of 2026-12-01, the owner's choice): the workspace in the order it is used
+ * (home, bring a house in by its link or find some for sale, then work its numbers), the deals kept, then the account.
+ * Deal Studio opens the deal saved last (app/app/studio/page.tsx), or the analysis when there is none: never a sample.
  */
 export const WORKSPACE: Item[] = [
   { href: "/app", label: "Home", icon: "grid", exact: true },
+  { href: "/app/analyze", label: "Analyze a house", icon: "plus" },
   { href: "/app/find", label: "Find deals", icon: "map" },
-  { href: "/app/analyze", label: "Check a house", icon: "sparkle" },
-  { href: "/app/deals", label: "My deals", icon: "home" },
-];
-export const TOOLS: Item[] = [
+  { href: "/app/studio", label: "Deal Studio", icon: "sliders" },
   { href: "/app/quick", label: "Quick numbers", icon: "calculator" },
   // How the person pays for a flip and what it costs them to buy, hold and sell (lib/numbers).
-  { href: "/app/numbers", label: "My numbers", icon: "sliders" },
-  { href: "/app/extension", label: "Browser button", icon: "puzzle" },
+  { href: "/app/numbers", label: "My numbers", icon: "tool" },
+];
+/** The deals kept. Their stages (offer planned, offer made, renovating, completed) come with their own change. */
+export const DEALS: Item[] = [{ href: "/app/deals", label: "All deals", icon: "bookmark", count: true }];
+export const ACCOUNT: Item[] = [
   { href: "/app/billing", label: "Plan & billing", icon: "layers" },
+  { href: "/app/extension", label: "Browser button", icon: "puzzle" },
 ];
 /**
  * Shown only to an admin (lib/admin/access.ts). It opens the live Traffic view (who is on the site, on a map,
@@ -44,6 +49,7 @@ const isActive = (item: Item, pathname: string) =>
 /** What the top bar calls the page you are on. */
 export function pageName(pathname: string): string {
   if (/^\/app\/deals\/[^/]+$/.test(pathname)) return "Deal";
+  if (pathname === "/app/deals") return "My deals";
   // All the admin's views keep the rail's Admin item lit; the top bar says which view it is.
   if (pathname === "/app/admin/traffic") return "Admin · Traffic";
   if (pathname === "/app/admin") return "Admin · Statistics";
@@ -53,48 +59,50 @@ export function pageName(pathname: string): string {
   if (pathname === "/app/admin/plans") return "Admin · Plans & limits";
   if (pathname === "/app/admin/sources") return "Admin · Listing sources";
   if (pathname.startsWith("/app/billing")) return "Plan & billing";
-  const item = [...WORKSPACE, ...TOOLS, ...ADMIN].find((i) => isActive(i, pathname));
+  const item = [...WORKSPACE, ...DEALS, ...ACCOUNT, ...ADMIN].find((i) => isActive(i, pathname));
   return item?.label ?? "Workspace";
 }
 
-function Count({ n, rail }: { n?: number; rail: boolean }) {
+type Variant = "rail" | "list";
+
+function Count({ n, variant }: { n?: number; variant: Variant }) {
   if (typeof n !== "number" || n <= 0) return null;
+  // On the narrow rail (medium screens) the count sits on the icon's corner; with names, at the row's end.
+  const at = variant === "rail" ? "absolute right-1 top-1 xl:static xl:ml-auto" : "ml-auto";
   return (
-    <span
-      className={rail ? "absolute right-2 top-1.5 min-w-[18px] rounded-full bg-orange px-1 text-center text-[10px] font-bold leading-[18px] text-[#111416]" : "rounded-full bg-orange px-2 text-xs font-bold leading-5 text-[#111416]"}
-      data-deal-count
-    >
+    <span className={`${at} min-w-[21px] rounded-[5px] bg-shell-chip px-1.5 text-center text-[11px] font-bold leading-5 text-[#e4efe6]`} data-deal-count>
       {n}
     </span>
   );
 }
 
 /**
- * The workspace's links. `rail`: the dark rail on the left of a wide screen, each link an icon over its name (the
- * design's rail). `list`: the phone menu, each link a row.
+ * One section's links. `rail`: the sidebar of a wide screen, a row with its icon and name (on a medium screen the
+ * name folds away and the rail is the icons, each named on hover and to a screen reader). `list`: the phone menu.
  */
-function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: Item[]; pathname: string; dealCount?: number; onNavigate?: () => void; variant: "rail" | "list" }) {
+function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: Item[]; pathname: string; dealCount?: number; onNavigate?: () => void; variant: Variant }) {
   const rail = variant === "rail";
   return (
-    <ul className={rail ? "flex flex-col items-center gap-1.5" : "flex flex-col gap-1"}>
+    <ul className="flex flex-col gap-1">
       {items.map((item) => {
         const active = isActive(item, pathname);
         return (
-          <li key={item.href} className={rail ? "w-full" : undefined}>
+          <li key={item.href}>
             <Link
               href={item.href}
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
+              title={rail ? item.label : undefined}
               data-nav={item.label}
-              className={
-                rail
-                  ? `relative mx-auto flex w-[76px] flex-col items-center gap-1.5 rounded-[9px] px-1 py-2.5 text-center text-[11px] leading-tight transition-colors ${active ? "bg-[#26323b] font-semibold text-white before:absolute before:-left-[10px] before:top-1/2 before:h-7 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-orange" : "text-[#8f9ca2] hover:bg-[#1c2731] hover:text-white"}`
-                  : `flex min-h-11 items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm transition-colors ${active ? "bg-[#26323b] font-bold text-white" : "font-medium text-[#b3bdc2] hover:bg-[#1c2731] hover:text-white"}`
-              }
+              className={`group relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-[13.5px] transition-colors duration-150 motion-reduce:transition-none ${rail ? "justify-center xl:justify-start" : ""} ${
+                active
+                  ? "bg-shell-700 font-bold text-white before:absolute before:inset-y-2.5 before:left-0 before:w-[3px] before:rounded-full before:bg-orange"
+                  : "font-medium text-shell-text hover:bg-shell-800 hover:text-white"
+              }`}
             >
-              <Icon name={item.icon} className={rail ? "h-[21px] w-[21px]" : "h-[18px] w-[18px]"} />
-              <span className={rail ? "block" : "flex-1"}>{item.label}</span>
-              {item.href === "/app/deals" && <Count n={dealCount} rail={rail} />}
+              <Icon name={item.icon} className={`h-[19px] w-[19px] shrink-0 ${active ? "text-[#f7a17d]" : "text-shell-muted group-hover:text-white"}`} />
+              <span className={rail ? "sr-only xl:not-sr-only xl:flex-1" : "flex-1"}>{item.label}</span>
+              {item.count && <Count n={dealCount} variant={variant} />}
             </Link>
           </li>
         );
@@ -103,20 +111,28 @@ function NavList({ items, pathname, dealCount, onNavigate, variant }: { items: I
   );
 }
 
-/** The workspace's links: the workspace in the order it is used, then the tools, and for an admin the admin pages. */
-export function AppNav({ dealCount, admin = false, onNavigate, variant = "list" }: { dealCount?: number; admin?: boolean; onNavigate?: () => void; variant?: "rail" | "list" }) {
+/** The workspace's links: the workspace, the deals kept, the account, and for an admin the admin pages. */
+export function AppNav({ dealCount, admin = false, onNavigate, variant = "list" }: { dealCount?: number; admin?: boolean; onNavigate?: () => void; variant?: Variant }) {
   const pathname = usePathname();
   const rail = variant === "rail";
-  const heading = (text: string, first = false) =>
-    rail ? <div className={`mx-auto w-9 border-t border-[#2b3640] ${first ? "hidden" : "my-3"}`} aria-hidden /> : <p className={`eyebrow mx-3.5 mb-3 text-[11px] text-[#7f8c92] ${first ? "mt-2" : "mt-7"}`}>{text}</p>;
+  const heading = (text: string, first = false) => (
+    <p className={`px-3 text-[10.5px] font-bold uppercase tracking-[0.13em] text-shell-muted ${first ? "mb-2.5" : "mb-2.5 mt-7"} ${rail ? "hidden xl:block" : ""}`}>{text}</p>
+  );
+  // On the narrow rail the sections are told apart by a line instead of their names.
+  const rule = () => (rail ? <div className="mx-auto my-4 w-8 border-t border-shell-line xl:hidden" aria-hidden /> : null);
   return (
     <nav aria-label="Workspace" className="flex flex-col">
       {heading("Your workspace", true)}
-      <NavList items={WORKSPACE} pathname={pathname} dealCount={dealCount} onNavigate={onNavigate} variant={variant} />
-      {heading("Tools")}
-      <NavList items={TOOLS} pathname={pathname} onNavigate={onNavigate} variant={variant} />
+      <NavList items={WORKSPACE} pathname={pathname} onNavigate={onNavigate} variant={variant} />
+      {rule()}
+      {heading("My deals")}
+      <NavList items={DEALS} pathname={pathname} dealCount={dealCount} onNavigate={onNavigate} variant={variant} />
+      {rule()}
+      {heading("Account")}
+      <NavList items={ACCOUNT} pathname={pathname} onNavigate={onNavigate} variant={variant} />
       {admin && (
         <>
+          {rule()}
           {heading("Owner")}
           <NavList items={ADMIN} pathname={pathname} onNavigate={onNavigate} variant={variant} />
         </>
@@ -142,5 +158,25 @@ export function Crumb() {
       <span className="text-ink-300" aria-hidden>/</span>
       <span className="truncate font-semibold text-ink-900" data-crumb>{name}</span>
     </nav>
+  );
+}
+
+/**
+ * "Analyze a house" in the top bar of every workspace page (the design's), but not on the analysis page itself,
+ * where the form is the page. A plus on a phone, its words from a small screen up.
+ */
+export function TopAnalyze() {
+  const pathname = usePathname();
+  if (pathname === "/app/analyze") return null;
+  return (
+    <Link
+      href="/app/analyze"
+      aria-label="Analyze a house"
+      className="inline-flex h-10 shrink-0 items-center gap-2 rounded-[7px] bg-shell-900 px-3 text-sm font-bold text-white transition-colors duration-150 hover:bg-shell-800 motion-reduce:transition-none sm:px-4"
+      data-top-analyze
+    >
+      <Icon name="plus" className="h-4 w-4" />
+      <span className="hidden sm:inline">Analyze a house</span>
+    </Link>
   );
 }

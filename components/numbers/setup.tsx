@@ -242,7 +242,7 @@ export function NumbersSetup({ initial, saved: wasSaved, guided }: { initial: Mo
           {save.status === "saved" && !dirty && (
             <p className="mt-3 flex flex-wrap gap-2">
               <Link href="/app/analyze" className="btn-primary text-sm">
-                Check a house
+                Analyze a house
               </Link>
               <Link href="/app/find" className="btn-secondary text-sm">
                 Find deals

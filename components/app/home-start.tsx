@@ -11,47 +11,83 @@ import { linkBoxNote } from "@/lib/usage/progress";
 import type { NextRun } from "@/lib/usage/limits";
 
 /**
- * Home's "Start here": the two ways a house comes into RenoFlip, side by side, each a form that works.
+ * Home's start box (the design concept of 2026-12-01: "Start with a listing. Or explore an area."): the two ways a
+ * house comes into RenoFlip as two tabs, each a form that works.
  *
- *   Find flips in my area    ZIP codes, then Find deals opens with them filled in. Nothing is searched from here:
- *                            the search (and what it may use) is Find deals' own button.
- *   Check a house I found    a listing link, then the analysis opens with it and starts, once: the press here is the
- *                            run, as it has been since the Overview's box (lib/finder/hand-off.ts). It uses one of the
- *                            month's full analyses, and the button and the line under it say so.
+ *   Paste a link     a listing link, then the analysis opens with it and starts, once: the press here is the run, as
+ *                    it has been since the Overview's box (lib/finder/hand-off.ts). It uses a full analysis (the free
+ *                    one, the plan's, or a single analysis bought), and the line under it says which.
+ *   Browse by ZIP    ZIP codes, then Find deals opens with them filled in. Nothing is searched from here: the search
+ *                    (and what it may use) is Find deals' own button. A ZIP search sold on its own is not built: this
+ *                    opens today's Find deals, as it says.
  *
- * `finder`: real sold prices are connected, so Find deals can search. `left`: the full analyses left this month, when
- * the month could be read. `off`: full analyses are switched off on this site (a month of 0), which is not "used up".
+ * `finder`: real sold prices are connected, so Find deals can search. `left`: the full analyses left, when they could
+ * be read. `off`: full analyses are switched off on this site, which is not "used up".
  */
 export function HomeStart({ finder, left, off = false, next = null, returning }: { finder: boolean; left: number | null; off?: boolean; next?: NextRun | null; returning: boolean }) {
+  const [tab, setTab] = useState<"check" | "find">("check");
+  const tabs: { key: "check" | "find"; label: string; icon: IconName }[] = [
+    { key: "check", label: "Paste a link", icon: "link" },
+    { key: "find", label: "Browse by ZIP", icon: "pin" },
+  ];
+  // Left and right move between the tabs, as in any tab list.
+  function onKey(e: React.KeyboardEvent) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const other = tab === "check" ? "find" : "check";
+    setTab(other);
+    document.getElementById(`home-tab-${other}`)?.focus();
+  }
   return (
-    <section id="start" aria-labelledby="start-title" className="scroll-mt-24" data-home-start>
-      <div className="mb-4">
-        <h2 id="start-title" className="text-xl font-bold tracking-tight text-ink-900">
+    <section id="start" aria-labelledby="start-title" className="scroll-mt-24 overflow-hidden rounded-[16px] border border-desk-line bg-white" data-home-start>
+      <div className="px-5 pb-5 pt-6 sm:px-7">
+        <p id="start-title" className="text-[13px] font-bold text-ink-500">
           {returning ? "Start another house" : "Start here"}
-        </h2>
-        <p className="mt-1 text-sm text-ink-500">Two ways to bring a house in. Pick the one that fits.</p>
+        </p>
+        <p className="mt-2 text-[24px] font-bold leading-tight tracking-[-0.04em] text-ink-950 sm:text-[28px]">
+          Start with a listing.{" "}
+          <span className="text-ink-500">Or explore an area.</span>
+        </p>
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <FindWay finder={finder} />
+      <div role="tablist" aria-label="Ways to bring a house in" className="flex gap-1 border-y border-desk-line bg-desk px-3 sm:px-5" onKeyDown={onKey}>
+        {tabs.map((t) => {
+          const on = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              id={`home-tab-${t.key}`}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              aria-controls={`home-panel-${t.key}`}
+              tabIndex={on ? 0 : -1}
+              onClick={() => setTab(t.key)}
+              className={`relative -mb-px inline-flex min-h-12 items-center gap-2 border-b-[3px] px-4 text-sm font-bold transition-colors duration-150 motion-reduce:transition-none ${on ? "border-shell-900 text-ink-950" : "border-transparent text-ink-500 hover:text-ink-950"}`}
+              data-home-tab={t.key}
+            >
+              <Icon name={t.icon} className="h-4 w-4" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+      <div id="home-panel-check" role="tabpanel" aria-labelledby="home-tab-check" hidden={tab !== "check"} className="rf-fade-in">
         <CheckWay left={left} off={off} next={next} />
+      </div>
+      <div id="home-panel-find" role="tabpanel" aria-labelledby="home-tab-find" hidden={tab !== "find"} className="rf-fade-in">
+        <FindWay finder={finder} />
       </div>
     </section>
   );
 }
 
-function WayCard({ way, icon, title, what, children }: { way: "find" | "check"; icon: IconName; title: string; what: string; children: React.ReactNode }) {
+/** One tab's panel: what it does in a line, then its form. */
+function WayCard({ way, title, what, children }: { way: "find" | "check"; title: string; what: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-home-way={way}>
-      <div className="flex items-start gap-3.5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-[#fff1ea] text-[#b9411d]">
-          <Icon name={icon} className="h-[22px] w-[22px]" />
-        </span>
-        <div className="min-w-0">
-          <h3 className="text-[19px] font-bold leading-snug tracking-[-0.03em] text-ink-900">{title}</h3>
-          <p className="mt-1.5 text-sm leading-relaxed text-ink-700">{what}</p>
-        </div>
-      </div>
-      <div className="mt-5 flex flex-1 flex-col justify-end">{children}</div>
+    <div className="min-w-0 px-5 py-6 sm:px-7" data-home-way={way}>
+      <h3 className="text-[16px] font-bold leading-snug tracking-[-0.02em] text-ink-900">{title}</h3>
+      <p className="mt-1 max-w-3xl text-sm leading-relaxed text-ink-700">{what}</p>
+      <div className="mt-5">{children}</div>
     </div>
   );
 }
@@ -75,7 +111,6 @@ function FindWay({ finder }: { finder: boolean }) {
   return (
     <WayCard
       way="find"
-      icon="map"
       title="Find flips in my area"
       what="RenoFlip lists homes for sale in your ZIP codes and gives each a first look: what homes like it sold for, and what that would leave you at the asking price."
     >
@@ -145,7 +180,6 @@ function CheckWay({ left, off, next }: { left: number | null; off: boolean; next
   return (
     <WayCard
       way="check"
-      icon="link"
       title="Check a house I found"
       what="Paste the listing's link. RenoFlip reads its photos room by room and tells you what to offer, what to put in and what you would make."
     >

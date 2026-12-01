@@ -9,7 +9,7 @@ import { NumbersNudge } from "@/components/numbers/nudge";
 import { numbersOf } from "@/lib/numbers/store";
 import { MyNumbersProvider } from "@/components/numbers/use-my-numbers";
 
-export const metadata = { title: "Check a house" };
+export const metadata = { title: "Analyze a house" };
 export const dynamic = "force-dynamic";
 
 /** Where this person's month stands. A database that cannot say is no reason to not show the page. */
@@ -38,7 +38,7 @@ export default async function CheckHousePage({ searchParams }: { searchParams: P
     <div>
       <div className="mb-6">
         <p className="eyebrow mb-2.5">One house, checked</p>
-        <h1 className="page-title">Check a house</h1>
+        <h1 className="page-title">Analyze a house</h1>
         <p className="page-lede max-w-2xl">Paste the listing and add its photos. RenoFlip reads the photos, prices the work, finds what homes like it sold for, and works out what is left for you and the most you can offer.</p>
       </div>
       {/* Offered once to a person who has saved no numbers of their own (lib/numbers); it never blocks the form. */}

@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { Logo } from "@/components/ui/logo";
+import Link from "next/link";
+import { Mark } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
 import { AppNav, pageName } from "./nav";
 
@@ -30,15 +31,19 @@ export function MobileMenu({ dealCount, admin = false }: { dealCount?: number; a
         aria-expanded={open}
         aria-controls={open ? "mobile-nav" : undefined}
         aria-label={open ? "Close the menu" : "Open the menu"}
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-950"
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 motion-reduce:transition-none ${open ? "border-shell-900 bg-shell-900 text-white" : "border-desk-line bg-white text-ink-950"}`}
         data-mobile-menu
       >
         <Icon name={open ? "close" : "menu"} className="h-5 w-5" />
       </button>
-      <Logo href="/app" size="sm" />
-      <span className="truncate border-l border-ink-200 pl-3 text-sm font-semibold text-ink-700">{pageName(pathname)}</span>
+      {/* The mark alone on a phone, so that the page's name keeps its room beside it. */}
+      <Link href="/app" aria-label="RenoFlip workspace" className="shrink-0">
+        <Mark className="h-7 w-7" />
+      </Link>
+      <span className="truncate border-l border-desk-line pl-3 text-sm font-semibold text-ink-700">{pageName(pathname)}</span>
       {open && (
-        <div id="mobile-nav" className="on-night fixed inset-x-0 top-16 bottom-0 z-40 overflow-y-auto bg-ink-950 px-4 py-5" data-mobile-nav>
+        // The sidebar's green, over the page under the top bar (the bar itself is not blurred: see app/app/layout.tsx).
+        <div id="mobile-nav" className="on-night rf-menu-in fixed inset-x-0 top-16 bottom-0 z-40 overflow-y-auto bg-shell-950 px-4 py-5" data-mobile-nav>
           <AppNav dealCount={dealCount} admin={admin} onNavigate={() => setOpen(false)} />
         </div>
       )}
