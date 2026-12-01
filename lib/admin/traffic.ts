@@ -186,6 +186,9 @@ export interface Journey {
   place: string;
   lat: number | null;
   lng: number | null;
+  country: string | null;
+  region: string | null;
+  city: string | null;
   source: Source;
 }
 
@@ -232,6 +235,9 @@ export function journeys(rows: TrafficRow[], now: Date, accounts: Map<string, Da
       place: placeName(spot),
       lat: spot.lat,
       lng: spot.lng,
+      country: spot.country,
+      region: spot.region,
+      city: spot.city,
       source: journeySource(list),
     });
   }
@@ -369,23 +375,34 @@ export function topSource(cards: SourceCard[]): { label: string; count: number }
 export const MAX_PINS = 400;
 
 /**
- * One pin per visitor with a place, newest first, at most MAX_PINS. Visitors in the same city share its middle, so
- * each is moved a little (always the same way for the same visitor) to keep them apart.
+ * One pin per visitor with a place, newest first, at most MAX_PINS. Each stands at their town's middle as Vercel read
+ * it; visitors in the same town share that spot, and the map lays them out around it (components/admin/world-map.tsx).
  */
 export function mapPins(list: Journey[]): { pins: MapPin[]; cut: boolean } {
   const placed = list.filter((j) => j.lat !== null && j.lng !== null);
-  const pins = placed.slice(0, MAX_PINS).map((j) => {
-    const [a, b] = nudgeOf(j.id);
-    return { visitor: j.id, lat: (j.lat as number) + a, lng: (j.lng as number) + b, stage: j.stage, ad: j.source.ad, now: j.onSiteNow, place: j.place, source: j.source.label };
-  });
+  const pins = placed.slice(0, MAX_PINS).map(
+    (j): MapPin => ({
+      visitor: j.id,
+      lat: j.lat as number,
+      lng: j.lng as number,
+      stage: j.stage,
+      ad: j.source.ad,
+      now: j.onSiteNow,
+      place: j.place,
+      source: j.source.label,
+      country: j.country,
+      region: j.region,
+      city: j.city,
+      campaign: j.source.campaign,
+      firstAt: j.firstAt.toISOString(),
+      lastAt: j.lastAt.toISOString(),
+      pageCount: j.pages.length,
+      lastPage: pageName(j.pages[j.pages.length - 1]?.path ?? "/"),
+      device: j.device,
+      browser: j.browser,
+    }),
+  );
   return { pins, cut: placed.length > MAX_PINS };
-}
-
-/** A small move, always the same for the same id: up to ±0.015° each way (a string hash, FNV-1a). */
-function nudgeOf(id: string): [number, number] {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0;
-  return [((h & 0xffff) / 0xffff - 0.5) * 0.03, ((h >>> 16) / 0xffff - 0.5) * 0.03];
 }
 
 /** "Prospects": everyone not using the app as a member. */

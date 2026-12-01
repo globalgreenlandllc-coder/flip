@@ -201,42 +201,16 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 }
 .rf-land { animation: rf-land 1.4s ease-out both; }
 
-/* The admin's maps (components/admin/traffic-map.tsx, visit-map.tsx). A pin that arrives on a refresh eases in; the
-   others are not redrawn. A city with many visitors is one badge with their number; pressed, it lays them out. A pin
-   and a badge can be reached with the keyboard, and show where the focus is. */
-@keyframes rf-pin-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-.rf-pin-in { animation: rf-pin-in 480ms ease-out both; }
-.rf-map-badge > div {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 9999px;
-  border: 3px solid #fff;
-  background: var(--color-ink-950);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgb(16 24 32 / 0.35);
-}
-.rf-map-badge > div[data-open="true"] { width: 22px; height: 22px; margin: 7px; border-width: 2px; font-size: 14px; background: #fff; color: var(--color-ink-950); border-color: var(--color-ink-950); }
-[data-traffic-map] path.leaflet-interactive:focus-visible,
+/* The Statistics view's map (components/admin/visit-map.tsx): a pin can be reached with the keyboard and shows where
+   the focus is. The Traffic view's map has its own styles (components/admin/world-map.module.css). */
 [data-visit-map] path.leaflet-interactive:focus-visible { outline: 3px solid #b9411d; outline-offset: 2px; }
-.rf-map-badge > div:focus-visible { outline: 3px solid #b9411d; outline-offset: 2px; }
-[data-traffic-map]:focus-visible,
 [data-visit-map]:focus-visible { outline: 3px solid #b9411d; outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .fade-up { animation: none; }
   .rf-tick, .rf-land { animation: none; }
-  .rf-pulse, .rf-live-dot, .rf-pin-in { animation: none; }
+  .rf-pulse, .rf-live-dot { animation: none; }
   .btn-primary:hover:not(:disabled), .btn-secondary:hover:not(:disabled), .btn-lime:hover:not(:disabled), .btn-soft:hover:not(:disabled), .btn-accent:hover:not(:disabled) { transform: none; }
 }
 
