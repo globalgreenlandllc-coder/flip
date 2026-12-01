@@ -56,6 +56,9 @@ export function createMap(L: L, el: HTMLElement, tiles: MapTiles | null, view: {
     minZoom: 2,
     maxZoom: view.maxZoom,
   }).setView(view.center, view.zoom);
+  // Leaflet's own credit, as a plain link: its default one carries a small flag beside the name, which the owner took
+  // for the map's own (2026-11-30). The map data's credit (OpenStreetMap, CARTO) is the tile layer's, below.
+  map.attributionControl?.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noreferrer noopener">Leaflet</a>');
   if (tiles) L.tileLayer(tiles.url, { attribution: tiles.attribution, maxZoom: view.maxZoom }).addTo(map);
   return map;
 }

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The Find deals map's worker, copied from maplibre-gl after every install (scripts/maplibre-worker.mjs).
+    "public/maplibre/**",
   ]),
 ]);
 

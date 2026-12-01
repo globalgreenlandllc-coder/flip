@@ -9,7 +9,7 @@ import { parseMoney } from "@/lib/finder/money";
 import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { keepEarlierChecks } from "@/lib/finder/checked";
-import { DealMap, type MapTiles } from "./deal-map";
+import { DealMap, type MapLooks } from "./deal-map";
 import { HEAT_WORDS, analyzeHref, money, zillowHref, type MapHome } from "./shared";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
@@ -44,7 +44,7 @@ const shownScreen = (h: FoundHome): ScreenResult => (h.checked?.status === "ok" 
  * searched until the person searches. `target`: the person's own (My numbers): the profit field starts on its dollars,
  * and where they also hold a share of the resale, a home is held to the greater (the rule under the results says so).
  */
-export function Finder({ connected, tiles, startZips = "", target: mine = { dollars: 60_000, share: 0, saved: false }, sourcesCheck = false }: { connected: boolean; tiles: MapTiles | null; startZips?: string; target?: { dollars: number; share: number; saved: boolean }; /** An admin: each home gets a "Sources" link to Admin → Listing sources. */ sourcesCheck?: boolean }) {
+export function Finder({ connected, looks, startZips = "", target: mine = { dollars: 60_000, share: 0, saved: false }, sourcesCheck = false }: { connected: boolean; looks: MapLooks | null; startZips?: string; target?: { dollars: number; share: number; saved: boolean }; /** An admin: each home gets a "Sources" link to Admin → Listing sources. */ sourcesCheck?: boolean }) {
   const [zips, setZips] = useState(startZips);
   const [min, setMin] = useState("150000");
   const [max, setMax] = useState("600000");
@@ -55,6 +55,12 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
   const [error, setError] = useState<string | null>(null);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Counted up each time a home is chosen in the list, the same one again too: the map opens its card again.
+  const [pick, setPick] = useState(0);
+  const choose = (id: string) => {
+    setSelected(id);
+    setPick((n) => n + 1);
+  };
   const [confirming, setConfirming] = useState(false);
   /** A search that may cost lookups, waiting for the person's yes: what it is, and what it may cost. */
   const [pending, setPending] = useState<{ body: Record<string, unknown>; estimate: DealSearchEstimate } | null>(null);
@@ -167,6 +173,10 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
     [homes, searchTarget],
   );
   const count = (heat: Heat) => mapHomes.filter((h) => h.heat === heat).length;
+  // The zip codes that were searched: a zip code that could not be (lookups used up, the service down) says so in its
+  // own notice, and is never said to have "nothing for sale" (2026-11-30: a search that never ran read "0 homes").
+  const searched = answer ? answer.areas.filter((a) => a.status === "ok").map((a) => a.zip) : [];
+  const zipWords = (zips: string[]) => (zips.length > 1 ? `${zips.slice(0, -1).join(", ")} and ${zips[zips.length - 1]}` : zips[0] ?? "");
 
   return (
     <div className="space-y-6">
@@ -283,9 +293,15 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
 
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="text-sm text-ink-700" data-finder-summary>
-              <span className="font-medium text-ink-950">
-                {homes.length} home{homes.length === 1 ? "" : "s"} for sale between {money(answer.search.price[0])} and {money(answer.search.price[1])}
-              </span>
+              {searched.length > 0 ? (
+                <span className="font-medium text-ink-950">
+                  {homes.length} home{homes.length === 1 ? "" : "s"} for sale between {money(answer.search.price[0])} and {money(answer.search.price[1])}
+                </span>
+              ) : (
+                <span className="font-medium text-ink-950" data-finder-not-searched>
+                  Nothing was searched this time.
+                </span>
+              )}
               {homes.length > 0 && ` · ${count("hot")} hot${count("check") > 0 ? ` · ${count("check")} to check the comps` : ""} · ${count("warm")} warm`}
               <span className="block text-xs text-ink-500" data-finder-rule>
                 Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}, on solid comparable sales: 5 or more homes like it sold within a mile in the last year, at prices close together. Check the comps: the same profit, but on weaker sales (fewer of them, or prices far apart), so it is worked from the low end of what they sold for; checking it looks again the way a full analysis does, wider where there are few sales. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one of your analyses for the month. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
@@ -328,7 +344,29 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
             </div>
           )}
 
-          {homes.length > 0 && <DealMap homes={mapHomes} selected={selected} onSelect={setSelected} tiles={tiles} repair={answer.search.repair} />}
+          {/* Homes for sale, but none that makes the target at the asking price (hot) or may on weak sales (check the comps):
+              said plainly, before the list (the owner, 2026-11-30: "say … there is nothing at this time for sale that
+              would give you opportunity to make money"). */}
+          {homes.length > 0 && count("hot") === 0 && count("check") === 0 && (
+            <p className="rounded-lg border border-ink-200 bg-white p-3 text-sm text-ink-700" data-finder-no-deal>
+              {count("warm") + count("cold") > 0 ? (
+                <>
+                  <span className="font-medium text-ink-950">Nothing for sale here right now would make you money at your target.</span>{" "}
+                  {count("warm") + count("cold") === 1 ? "The one home RenoFlip could value" : `None of the ${(count("warm") + count("cold")).toLocaleString("en-US")} homes RenoFlip could value`} between {money(answer.search.price[0])} and {money(answer.search.price[1])}{" "}
+                  {count("warm") + count("cold") === 1 ? "does not make" : "make"} your target at the asking price
+                  {count("warm") > 0 ? ` (${count("warm").toLocaleString("en-US")} ${count("warm") === 1 ? "makes" : "make"} some profit, short of it)` : ""}
+                  {count("unknown") > 0 ? `; ${count("unknown").toLocaleString("en-US")} could not be valued from the sales nearby` : ""}.
+                </>
+              ) : (
+                <>
+                  <span className="font-medium text-ink-950">RenoFlip could not value {homes.length === 1 ? "this home" : `any of these ${homes.length.toLocaleString("en-US")} homes`} from the sales nearby,</span> so it cannot say whether {homes.length === 1 ? "it" : "any"} would make you money.
+                </>
+              )}{" "}
+              New homes come up for sale every week: search again in a few days, or try a wider price range{count("warm") + count("cold") > 0 ? ", a lower target" : ""} or the zip codes next to {searched.length > 1 ? "these" : "this one"}.
+            </p>
+          )}
+
+          {homes.length > 0 && <DealMap homes={mapHomes} selected={selected} pick={pick} onSelect={setSelected} looks={looks} repair={answer.search.repair} />}
 
           {homes.length > 0 ? (
             <>
@@ -354,7 +392,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                       const standing = screenStanding(s, l.price, searchTarget);
                       const heat = heatShown(s);
                       return (
-                        <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={heat} onClick={() => setSelected(l.id)}>
+                        <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={heat} onClick={() => choose(l.id)}>
                           <td className="px-3 py-2">
                             <HeatBadge heat={heat} />
                           </td>
@@ -401,7 +439,7 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
                   const standing = screenStanding(s, l.price, searchTarget);
                   const heat = heatShown(s);
                   return (
-                    <li key={l.id} className={`card p-4 text-sm ${selected === l.id ? "ring-2 ring-ink-950" : ""}`} data-finder-card={heat} onClick={() => setSelected(l.id)}>
+                    <li key={l.id} className={`card p-4 text-sm ${selected === l.id ? "ring-2 ring-ink-950" : ""}`} data-finder-card={heat} onClick={() => choose(l.id)}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="font-medium">{l.address}</div>
@@ -425,7 +463,12 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
               </ul>
             </>
           ) : (
-            answer.connected && <p className="text-sm text-ink-700" data-finder-empty>No homes for sale in that price range in {answer.search.zips.join(", ")}.</p>
+            answer.connected &&
+            searched.length > 0 && (
+              <p className="rounded-lg border border-ink-200 bg-white p-3 text-sm text-ink-700" data-finder-empty>
+                <span className="font-medium text-ink-950">Nothing for sale right now in {zipWords(searched)} between {money(answer.search.price[0])} and {money(answer.search.price[1])},</span> so no deal to make money on here today. New homes come up for sale every week: search again in a few days, or try a wider price range or the zip codes next to {searched.length > 1 ? "these" : "this one"}.
+              </p>
+            )
           )}
         </section>
       )}

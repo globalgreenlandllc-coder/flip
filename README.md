@@ -174,8 +174,9 @@ outlines): no map service, no key, nothing fetched from anyone else, and only th
   flight before the map is removed, and a drag has no glide. Leaving the map up to 260 ms after a +, a double click or
   a Ctrl-wheel zoom was tried in a test harness and by `walk-maps` with no error; that is what is proven.
 
-The Find deals map (`components/finder/deal-map.tsx`) is not on these rules yet: it still fits to the homes whenever
-they change, so a closer look ("Check the hot ones") takes back a map that was dragged.
+The Find deals map (`components/finder/deal-map.tsx`) is MapLibre's, not on these rules: it fits to the homes whenever
+they change, so a closer look ("Check the hot ones") takes back a map that was dragged. The Statistics map's credit
+names Leaflet as a plain link (its default one carries a small flag the owner took for the map's own).
 
 ### The look
 
@@ -1044,13 +1045,30 @@ analyses, as any run with a result does. A finder link without a repair (from
 a page before it) ends before the AI as it did, at no cost, and says why. The
 data the closer look read is used again at no cost.
 
-**The map** (`components/finder/deal-map.tsx`, Leaflet). Its background is
-CARTO's Voyager map when `MAP_TILES_CARTO_KEY` is set (free for commercial
-use up to a million tiles a month, by CARTO's own terms; it needs a CARTO
-account), and OpenStreetMap's own tiles otherwise, which its policy allows
-for light use and says may be withdrawn from commercial services at any
-time. `MAP_TILES=off` shows the pins alone (the local stand). Every word in a
-pin's popup is set as text, never as markup.
+**The map** (`components/finder/deal-map.tsx`, MapLibre GL since 2026-11-30;
+the owner: "more modern and interactive", "legit and better map"). A vector
+map drawn in the browser on OpenFreeMap's light "positron" style
+(openfreemap.org: free, commercial use allowed, no key, no limit on map views;
+OpenStreetMap data through OpenMapTiles, credited on the map), and a
+Satellite switch to the USGS National Map's aerial photos (USDA NAIP, public
+domain, the lower 48), credited too (`lib/map-tiles.ts mapLooks`;
+`MAP_STYLE_URL`, an https MapLibre style, takes the map's place). Each home is
+a price tag in the colour of its heat, as on a real-estate site; pressing one
+or a row of the list opens its card above it. The page scrolls over the map:
+⌘/Ctrl and the wheel, or two fingers, move it. MapLibre's worker is copied to
+`public/maplibre/` after every install (`scripts/maplibre-worker.mjs`, from
+`postinstall`), as the bundle cannot place it. `MAP_TILES=off` draws the
+homes on a plain background (the local stand). Every word in a card is set as
+text, never as markup.
+
+**When there is nothing to buy** (2026-11-30, the owner: "say … there is
+nothing at this time for sale that would give you opportunity to make
+money"). Homes for sale but none reaching the target: "Nothing for sale here
+right now would make you money at your target", how many were valued, and
+what to try. Nothing for sale in the range: "Nothing for sale right now in
+98036 between … so no deal to make money on here today". A zip code that
+could not be searched (lookups used up, the service down) says so in its own
+notice and is never said to have nothing for sale.
 
 Not built yet: saved searches checked every morning, and an e-mail when a
 new hot home appears (part two, on the owner's word); areas other than zip
