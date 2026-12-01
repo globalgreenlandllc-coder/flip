@@ -1707,10 +1707,14 @@ not this home, no photos, not found, robots.txt disallows, needs the MLS number,
 shapes are in `lib/listing/sources.ts` (the list pages not seen in the research are marked `verified: false`), the asking
 in `lib/listing/sources-check.ts`.
 
-The limits: only those fixed hosts, through the app's safe fetch; each site's robots.txt first (rules for every reader;
-a path it disallows is never asked; a robots.txt that cannot be read stops that site), then at most two pages, 10 s
-each; a link is followed only on the same host, and a redirect to another site ends that site's try; 45 s for the whole
-check; 10 checks an hour per admin, counted in the data cache (fails closed). Nothing is kept and nothing an analysis
+The limits: only those fixed hosts, through the app's safe fetch with redirects not followed by it (`redirect:
+"manual"`, an opt-in; every other use keeps the default); each site's robots.txt first (rules for every reader, paths and
+rules written one way per RFC 9309; a path it disallows is never asked; a robots.txt that cannot be read, or that sends
+the reader to another site, stops that site), then at most two pages, 10 s each, and four requests in all. Every address
+asked, a list page's link and each hop of a redirect alike, must be https, on the site's own host, with no port of its
+own, and on a path robots.txt allows, or that site's try ends there. 45 s for the whole check; 10 checks in each clock
+hour per admin, each one a numbered slot made in the data cache with "create, or fail if it is there", so checks sent at
+once never get more (fails closed). Nothing is kept and nothing an analysis
 does changes. On Find deals an admin gets a "Sources" link on each home, which opens the page filled in with its address,
 asking price and the MLS number RentCast's listing record gives.
 

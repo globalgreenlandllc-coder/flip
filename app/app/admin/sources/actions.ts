@@ -2,8 +2,8 @@
 
 import { currentUser } from "@clerk/nextjs/server";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
-import { takeSourcesCheck } from "@/lib/admin/sources-limit";
-import { prismaDataStore } from "@/lib/data/prisma-data-store";
+import { takeSourcesCheck, type SlotStore } from "@/lib/admin/sources-limit";
+import { db } from "@/lib/db";
 import { safeFetch } from "@/lib/net/safe-fetch";
 import { checkSources } from "@/lib/listing/sources-check";
 import { sourceHome } from "@/lib/listing/sources";
@@ -17,6 +17,19 @@ import type { SourceRow } from "@/lib/listing/source-words";
  *
  * A result, not a throw: the message of an error thrown from a server action never reaches the browser.
  */
+/** The hour's slots in the data cache: a row made, or the database's own "it is there already" (P2002, its unique key). */
+const slots: SlotStore = {
+  async claim(entry) {
+    try {
+      await db.dataCache.create({ data: entry });
+      return true;
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === "P2002") return false;
+      throw err;
+    }
+  },
+};
+
 export type SourcesAnswer = { ok: true; rows: SourceRow[]; left: number; at: string } | { ok: false; error: string };
 
 export async function checkListingSources(input: unknown): Promise<SourcesAnswer> {
@@ -26,7 +39,7 @@ export async function checkListingSources(input: unknown): Promise<SourcesAnswer
   const home = sourceHome(given);
   if ("error" in home) return { ok: false, error: home.error };
   const now = new Date();
-  const limit = await takeSourcesCheck(prismaDataStore, user.id, now);
+  const limit = await takeSourcesCheck(slots, user.id, now);
   if (!limit.ok) return { ok: false, error: limit.why };
   try {
     const rows = await checkSources(home, { fetch: safeFetch });

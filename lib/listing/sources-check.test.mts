@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkSources, type SourceFetch } from "./sources-check.ts";
+import { MAX_REQUESTS, checkSources, type SourceFetch } from "./sources-check.ts";
 import { SOURCE_SITES, sourceHome, type SourceHome, type SourceSite } from "./sources.ts";
 
 const HOME = sourceHome({ address: "608 Sample St NE, Fixture Falls, WA 98000", price: 549_000 }) as SourceHome;
@@ -15,18 +15,22 @@ function listingPage(address: string, price: number, photos = 3): string {
   return `<!doctype html><html><head><title>${address} | Listing</title><meta property="og:title" content="${address}">${imgs[0] ? `<meta property="og:image" content="${imgs[0]}">` : ""}<script type="application/ld+json">${JSON.stringify(ld)}</script></head><body><h1>${address}</h1><p>$${price.toLocaleString("en-US")}</p>${imgs.map((p) => `<img src="${p}" alt="">`).join("")}</body></html>`;
 }
 
-type Page = { status?: number; body?: string; url?: string } | Error;
+type Page = { status?: number; body?: string; location?: string } | Error;
 
-/** A fetch that answers from a table of pages, and keeps the order it was asked in. */
+/**
+ * A fetch that answers from a table of pages, and keeps the order it was asked in. Like the app's safe fetch with
+ * redirect "manual" (which the check always asks for): a redirect comes back as it is, its location made whole.
+ */
 function fakeFetch(pages: Record<string, Page>): SourceFetch & { asked: string[] } {
   const asked: string[] = [];
-  const f = (async (url: string) => {
+  const f = (async (url: string, options?: { redirect?: string }) => {
+    assert.equal(options?.redirect, "manual", "the check follows redirects itself");
     asked.push(url);
     const p = pages[url];
     if (p instanceof Error) throw p;
     if (!p) return { url, status: 404, ok: false, contentType: "text/html", body: Buffer.from("not found") };
-    const status = p.status ?? 200;
-    return { url: p.url ?? url, status, ok: status >= 200 && status < 300, contentType: "text/html", body: Buffer.from(p.body ?? "") };
+    const status = p.status ?? (p.location ? 302 : 200);
+    return { url, status, ok: status >= 200 && status < 300, contentType: "text/html", body: Buffer.from(p.body ?? ""), ...(p.location ? { location: new URL(p.location, url).toString() } : {}) };
   }) as SourceFetch & { asked: string[] };
   f.asked = asked;
   return f;
@@ -89,12 +93,69 @@ test("sources check: a challenge page or a 403 is blocked; another home's page i
   assert.equal((await checkSources(HOME, { fetch: nophotos, sites: [site("century21")] }))[0].verdict, "no-photos");
 });
 
-test("sources check: a redirect to another site is not followed further", async () => {
-  const fetch = fakeFetch({ "https://www.century21.com/robots.txt": { body: "" }, [C21_LIST]: { url: "https://elsewhere.example/list" } });
+test("sources check: a redirect is followed here, each hop checked: another site, plain http or another port is never asked", async () => {
+  for (const [to, words] of [
+    ["https://elsewhere.example/list", /another site \(elsewhere\.example\)/],
+    ["http://www.century21.com/homes/list/zip/wa/98000", /a plain http address/],
+    ["https://www.century21.com:8443/homes/list/zip/wa/98000", /another port \(8443\)/],
+  ] as const) {
+    const fetch = fakeFetch({ "https://www.century21.com/robots.txt": { body: "" }, [C21_LIST]: { location: to } });
+    const [row] = await checkSources(HOME, { fetch, sites: [site("century21")] });
+    assert.equal(row.verdict, "failed", to);
+    assert.match(row.why, words);
+    assert.deepEqual(fetch.asked, ["https://www.century21.com/robots.txt", C21_LIST], to);
+  }
+});
+
+test("sources check: a redirect on the site to a path its robots.txt disallows is never asked", async () => {
+  const fetch = fakeFetch({
+    "https://www.century21.com/robots.txt": { body: "User-agent: *\nDisallow: /search\n" },
+    [C21_LIST]: { location: "/search?zip=98000" },
+  });
+  const [row] = await checkSources(HOME, { fetch, sites: [site("century21")] });
+  assert.equal(row.verdict, "robots");
+  assert.match(row.why, /sent the reader to \/search, which its robots\.txt asks readers not to open/);
+  assert.deepEqual(fetch.asked, ["https://www.century21.com/robots.txt", C21_LIST]);
+});
+
+test("sources check: a redirect on the site to an allowed path is followed, and counted", async () => {
+  const fetch = fakeFetch({
+    "https://www.century21.com/robots.txt": { body: "" },
+    [C21_LIST]: { status: 301, location: `${C21_LIST}/` },
+    [`${C21_LIST}/`]: { body: `<a href="/homes/detail/wa/fixture-falls/608-sample-st-ne/lid-P00800000ABC">608</a>` },
+    [C21_HOME]: { body: listingPage("608 Sample St NE, Fixture Falls, WA 98000", 549_000) },
+  });
+  const [row] = await checkSources(HOME, { fetch, sites: [site("century21")] });
+  assert.equal(row.verdict, "works", row.why);
+  assert.equal(row.requests, 3);
+  assert.ok(row.requests <= MAX_REQUESTS);
+});
+
+test("sources check: a page that keeps redirecting stops after two hops", async () => {
+  const fetch = fakeFetch({
+    "https://www.century21.com/robots.txt": { body: "" },
+    [C21_LIST]: { location: "/a" },
+    "https://www.century21.com/a": { location: "/b" },
+    "https://www.century21.com/b": { location: "/c" },
+  });
   const [row] = await checkSources(HOME, { fetch, sites: [site("century21")] });
   assert.equal(row.verdict, "failed");
-  assert.match(row.why, /another site/);
-  assert.equal(fetch.asked.length, 2);
+  assert.match(row.why, /redirected too many times/);
+  assert.ok(!fetch.asked.includes("https://www.century21.com/c"));
+});
+
+test("sources check: robots.txt sent to another site is unreadable, and nothing else is asked; on its own site it is followed", async () => {
+  const away = fakeFetch({ "https://www.century21.com/robots.txt": { location: "https://cdn.elsewhere.example/robots.txt" } });
+  const [row] = await checkSources(HOME, { fetch: away, sites: [site("century21")] });
+  assert.equal(row.verdict, "robots");
+  assert.match(row.why, /another site \(cdn\.elsewhere\.example\)/);
+  assert.deepEqual(away.asked, ["https://www.century21.com/robots.txt"]);
+  const moved = fakeFetch({
+    "https://www.century21.com/robots.txt": { location: "/robots-2.txt" },
+    "https://www.century21.com/robots-2.txt": { body: "User-agent: *\nDisallow: /homes/list/\n" },
+  });
+  assert.equal((await checkSources(HOME, { fetch: moved, sites: [site("century21")] }))[0].verdict, "robots");
+  assert.deepEqual(moved.asked, ["https://www.century21.com/robots.txt", "https://www.century21.com/robots-2.txt"]);
 });
 
 test("sources check: the MLS sites need the number, and are asked once with it", async () => {
@@ -145,5 +206,5 @@ test("sources check: every site's own host only, all of them in one go", async (
   assert.equal(rows.length, SOURCE_SITES.length);
   const hosts = new Set(SOURCE_SITES.map((s) => s.host));
   assert.ok(fetch.asked.every((u) => hosts.has(new URL(u).hostname)), fetch.asked.join(" "));
-  for (const r of rows) assert.ok(r.requests <= 2, `${r.id}: ${r.requests}`);
+  for (const r of rows) assert.ok(r.requests <= MAX_REQUESTS, `${r.id}: ${r.requests}`);
 });

@@ -168,6 +168,32 @@ test("follows a few redirects and no more", async () => {
   });
 });
 
+test("redirect manual: a redirect comes back as it is, with its next address made whole; the default still follows", async () => {
+  await withServer((req, res) => {
+    if (req.url === "/away") {
+      res.writeHead(301, { location: "http://elsewhere.example/x?y=1" });
+      return res.end();
+    }
+    if (req.url === "/here") {
+      res.writeHead(302, { location: "/there" });
+      return res.end();
+    }
+    res.end("arrived");
+  }, async (base, hits) => {
+    const away = await localFetch(`${base}/away`, { redirect: "manual" });
+    assert.equal(away.status, 301);
+    assert.equal(away.ok, false);
+    assert.equal(away.location, "http://elsewhere.example/x?y=1");
+    assert.equal(away.url, `${base}/away`);
+    const here = await localFetch(`${base}/here`, { redirect: "manual" });
+    assert.equal(here.location, `${base}/there`);
+    assert.equal(hits(), 2, "nothing was followed");
+    const followed = await localFetch(`${base}/here`);
+    assert.equal(followed.body.toString(), "arrived");
+    assert.equal(followed.location, undefined);
+  });
+});
+
 test("a redirect cannot lead somewhere the first address could not go", async () => {
   await withServer((req, res) => {
     const to: Record<string, string> = {

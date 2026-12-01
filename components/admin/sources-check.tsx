@@ -144,7 +144,7 @@ function Row({ r }: { r: SourceRow }) {
       <td className="px-4 py-3 text-right tabular-nums">{r.photos || "—"}</td>
       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-ink-500">
         {r.requests ? seconds(r.ms) : "—"}
-        {r.requests ? <div className="text-xs">{r.requests} page{r.requests === 1 ? "" : "s"}</div> : null}
+        {r.requests ? <div className="text-xs">{r.requests} request{r.requests === 1 ? "" : "s"}</div> : null}
       </td>
     </tr>
   );

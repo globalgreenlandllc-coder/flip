@@ -87,7 +87,8 @@ export const SOURCE_SITES: SourceSite[] = [
     label: "Estately",
     host: "www.estately.com",
     method: "Its links are the address (today's backup)",
-    find: { kind: "direct", urls: (h) => estatelyCandidates(h.address).slice(0, 2) },
+    // Its links end in the five-digit zip code: a ZIP+4 typed in the form is given as its first five.
+    find: { kind: "direct", urls: (h) => estatelyCandidates(`${h.streetLine}, ${h.city}, ${h.st} ${h.zip}`).slice(0, 2) },
   },
   {
     id: "century21",
@@ -165,20 +166,30 @@ export const SOURCE_SITES: SourceSite[] = [
   },
 ];
 
-/** The listing links of a page on `host`, with the street part `detail` captures, in page order, each once. */
+/**
+ * A web address on the site `host` itself, or null: https, that host exactly, no port of its own, no user name. Every
+ * address the check asks (a list page's link, each hop of a redirect) passes this first.
+ */
+export function onSite(raw: string, host: string, base?: string): URL | null {
+  let url: URL;
+  try {
+    url = base === undefined ? new URL(raw) : new URL(raw, base);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.port !== "" || url.username || url.password || url.hostname.toLowerCase() !== host) return null;
+  return url;
+}
+
+/** The listing links of a page on `host` (https, its own host, no port), with the street part `detail` captures, in page order, each once. */
 export function listingLinks(html: string, pageUrl: string, host: string, detail: RegExp): { url: string; street: string }[] {
   const out: { url: string; street: string }[] = [];
   const seen = new Set<string>();
   // Links in the page's HTML, and in its embedded data (written with escaped slashes).
   const text = html.replace(/\\u002[Ff]/g, "/").replace(/\\\//g, "/");
   for (const m of text.matchAll(/(?:href\s*=\s*["']|["'(\s])((?:https?:\/\/[A-Za-z0-9.-]+)?\/[^"'\s<>()]{3,300})/g)) {
-    let url: URL;
-    try {
-      url = new URL(m[1].replace(/&amp;/g, "&"), pageUrl);
-    } catch {
-      continue;
-    }
-    if (url.hostname.toLowerCase() !== host) continue;
+    const url = onSite(m[1].replace(/&amp;/g, "&"), host, pageUrl);
+    if (!url) continue;
     const re = new RegExp(detail.source, detail.flags.replace("g", ""));
     const d = url.pathname.match(re);
     if (!d) continue;
@@ -206,12 +217,32 @@ export interface RobotsRule {
   pattern: string;
 }
 
-/** The rules robots.txt gives every reader ("User-agent: *"), in its own order. */
+const UNRESERVED = /^[A-Za-z0-9\-._~]$/;
+
+/**
+ * A path or a rule written one way (RFC 9309 2.2.2): a %XX of an unreserved character (letters, digits, - . _ ~) is the
+ * character itself, any other %xx is written in capitals, and a character beyond ASCII is its UTF-8 bytes, %-encoded.
+ * So /%7Euser/ is /~user/, /%68omes/ is /homes/, and "/café" is /caf%C3%A9.
+ */
+export function robotsNormal(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    if (ch.charCodeAt(0) < 0x80) out += ch;
+    else for (const b of new TextEncoder().encode(ch)) out += `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => {
+    const c = String.fromCharCode(parseInt(hex, 16));
+    return UNRESERVED.test(c) ? c : `%${hex.toUpperCase()}`;
+  });
+}
+
+/** The rules robots.txt gives every reader ("User-agent: *"), in its own order, each written one way (robotsNormal). */
 export function robotsRules(text: string): RobotsRule[] {
   const rules: RobotsRule[] = [];
   let agents: string[] = [];
   let inRules = false;
-  for (const raw of text.split(/\r?\n/)) {
+  // Lines end in CRLF, LF or a lone CR.
+  for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = raw.replace(/#.*$/, "").trim();
     if (!line) continue;
     const m = line.match(/^([A-Za-z-]+)\s*:\s*(.*)$/);
@@ -229,7 +260,7 @@ export function robotsRules(text: string): RobotsRule[] {
       if (!agents.includes("*")) continue;
       // An empty Disallow allows everything: no rule.
       if (field === "disallow" && value === "") continue;
-      if (value) rules.push({ allow: field === "allow", pattern: value });
+      if (value) rules.push({ allow: field === "allow", pattern: robotsNormal(value) });
     }
   }
   return rules;
@@ -247,9 +278,10 @@ function patternMatches(pattern: string, path: string): boolean {
  * matching rule allows it (the robots.txt standard, RFC 9309).
  */
 export function robotsAllows(rules: RobotsRule[], pathAndQuery: string): boolean {
+  const path = robotsNormal(pathAndQuery);
   let best: RobotsRule | null = null;
   for (const rule of rules) {
-    if (!patternMatches(rule.pattern, pathAndQuery)) continue;
+    if (!patternMatches(rule.pattern, path)) continue;
     if (!best || rule.pattern.length > best.pattern.length || (rule.pattern.length === best.pattern.length && rule.allow && !best.allow)) best = rule;
   }
   return best ? best.allow : true;

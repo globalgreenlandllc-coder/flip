@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SOURCE_SITES, linkIsThisStreet, listingLinks, looksBlocked, robotsAllows, robotsRules, sourceHome, type SourceHome } from "./sources.ts";
+import { SOURCE_SITES, linkIsThisStreet, listingLinks, looksBlocked, onSite, robotsAllows, robotsNormal, robotsRules, sourceHome, type SourceHome } from "./sources.ts";
 
 const HOME = sourceHome({ address: "608 Sample St NE, Fixture Falls, WA 98000", mls: "2571668", price: 549_000 }) as SourceHome;
 
@@ -38,6 +38,12 @@ test("sources: each site asks only its own host, and its links are made from the
   const estately = by("estately");
   assert.ok(estately.kind === "direct" && estately.urls(HOME).length <= 2);
   assert.equal(by("homes").kind, "none");
+  // A ZIP+4 typed in the form: Estately's links end in the five digits.
+  const plus4 = sourceHome({ address: "608 Sample St NE, Fixture Falls, WA 98000-1234" }) as SourceHome;
+  assert.equal(plus4.zip, "98000");
+  const urls = estately.kind === "direct" ? estately.urls(plus4) : [];
+  assert.ok(urls.length > 0, "Estately has links for a ZIP+4 address");
+  assert.ok(urls.every((u) => u.endsWith("-fixture-falls-wa-98000")), urls.join(" "));
   assert.equal(by("windermere").kind, "none");
 });
 
@@ -47,6 +53,8 @@ test("sources: a list page's listing links, on its own host only, each once, wit
     <a href="https://www.century21.com/homes/detail/wa/fixture-falls/610-sample-st-ne/lid-P00800000DEF">610</a>
     <a href="/homes/detail/wa/fixture-falls/608-sample-st-ne/lid-P00800000ABC?x=1">again</a>
     <a href="https://evil.example/homes/detail/wa/fixture-falls/608-sample-st-ne/lid-P00800000XYZ">elsewhere</a>
+    <a href="http://www.century21.com/homes/detail/wa/fixture-falls/608-sample-st-ne/lid-P00800000HTTP">plain http</a>
+    <a href="https://www.century21.com:8443/homes/detail/wa/fixture-falls/608-sample-st-ne/lid-P00800000PORT">a port</a>
     <script>{"url":"\\/homes\\/detail\\/wa\\/fixture-falls\\/12-other-rd\\/lid-P0080000GHI"}</script>`;
   const detail = (SOURCE_SITES.find((s) => s.id === "century21")!.find as { detail: RegExp }).detail;
   const links = listingLinks(html, "https://www.century21.com/homes/list/zip/wa/98000", "www.century21.com", detail);
@@ -63,6 +71,36 @@ test("sources: a list page's listing links, on its own host only, each once, wit
   assert.equal(linkIsThisStreet("610-sample-st-ne", HOME), false);
   assert.equal(linkIsThisStreet("608-other-st-ne", HOME), false);
   assert.equal(linkIsThisStreet("608-sample-st-ne-fixture-falls-wa-98000", HOME), true, "Movoto's links carry the city too");
+});
+
+test("sources: an address on the site is https, its own host, no port, no user name", () => {
+  assert.equal(onSite("https://www.century21.com/x", "www.century21.com")?.toString(), "https://www.century21.com/x");
+  assert.equal(onSite("/x", "www.century21.com", "https://www.century21.com/list")?.toString(), "https://www.century21.com/x");
+  for (const bad of ["http://www.century21.com/x", "https://www.century21.com:8443/x", "https://user:pw@www.century21.com/x", "https://century21.com/x", "https://www.century21.com.evil.example/x", "ftp://www.century21.com/x", "not a url"]) {
+    assert.equal(onSite(bad, "www.century21.com"), null, bad);
+  }
+});
+
+test("sources: robots.txt paths and rules written one way before matching (RFC 9309 2.2.2)", () => {
+  assert.equal(robotsNormal("/%7Euser/"), "/~user/");
+  assert.equal(robotsNormal("/%68omes/x"), "/homes/x");
+  assert.equal(robotsNormal("/a%2fb%3f"), "/a%2Fb%3F", "reserved characters stay encoded, in capitals");
+  assert.equal(robotsNormal("/café"), "/caf%C3%A9");
+  const rules = robotsRules("User-agent: *\nDisallow: /~user/\nDisallow: /homes/\nDisallow: /café\nDisallow: /a%2fb");
+  assert.equal(robotsAllows(rules, "/%7Euser/page"), false);
+  assert.equal(robotsAllows(rules, "/%68omes/x"), false);
+  assert.equal(robotsAllows(rules, "/caf%C3%A9/menu"), false);
+  assert.equal(robotsAllows(rules, "/caf%c3%a9"), false, "lower-case escapes too");
+  assert.equal(robotsAllows(rules, "/a%2Fb/c"), false);
+  assert.equal(robotsAllows(rules, "/a/b/c"), true, "an encoded slash is not a slash");
+});
+
+test("sources: robots.txt lines end in CRLF, LF or a lone CR", () => {
+  for (const nl of ["\r\n", "\n", "\r"]) {
+    const rules = robotsRules(["User-agent: *", "Disallow: /private/", "Allow: /private/ok"].join(nl));
+    assert.equal(robotsAllows(rules, "/private/x"), false, JSON.stringify(nl));
+    assert.equal(robotsAllows(rules, "/private/ok"), true, JSON.stringify(nl));
+  }
 });
 
 test("sources: robots.txt for every reader, the longest rule deciding (RFC 9309)", () => {
