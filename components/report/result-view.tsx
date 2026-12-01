@@ -372,20 +372,23 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
 /**
  * The way through a result, in three steps (2026-12-01, the owner's design): check the deal, plan the renovation,
  * review and save. Each step jumps to a part the page already has (the deal, the renovation budget, the save); the step
- * the page is at is marked, and the last is ticked once the deal is saved. Nothing new is worked out here.
+ * last chosen is marked, and the last is ticked once the deal is saved, as long as the screen holds what was saved (a
+ * dragged price or any change since saving takes the tick away until it is saved or put back). Nothing new is worked
+ * out here.
  */
-function ResultSteps({ at, saved, onGo }: { at: 1 | 2 | 3; saved: boolean; onGo: (step: 1 | 2 | 3) => void }) {
+function ResultSteps({ at, saved, unsaved, onGo }: { at: 1 | 2 | 3; saved: boolean; unsaved: boolean; onGo: (step: 1 | 2 | 3) => void }) {
   const steps: { n: 1 | 2 | 3; label: string; note: string }[] = [
     { n: 1, label: "Check the deal", note: "The price, the offer and what you make" },
     { n: 2, label: "Plan the renovation", note: "What to do, room by room, and its cost" },
-    { n: 3, label: "Review & save", note: saved ? "Saved to My deals" : "Keep it in My deals" },
+    { n: 3, label: "Review & save", note: unsaved ? "Saved: your changes are not" : saved ? "Saved to My deals" : "Keep it in My deals" },
   ];
   return (
     <nav aria-label="Steps through this result" className="print:hidden" data-result-steps>
       <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {steps.map((s) => {
           const current = s.n === at;
-          const done = s.n === 3 && saved;
+          const done = s.n === 3 && saved && !unsaved;
+          const changes = s.n === 3 && unsaved;
           return (
             <li key={s.n}>
               <button
@@ -394,6 +397,7 @@ function ResultSteps({ at, saved, onGo }: { at: 1 | 2 | 3; saved: boolean; onGo:
                 aria-current={current ? "step" : undefined}
                 className={`flex w-full items-center gap-3 rounded-[12px] border px-3.5 py-2.5 text-left transition-colors duration-200 motion-reduce:transition-none ${current ? "border-ink-950 bg-white" : "border-ink-200 bg-white/60 hover:border-ink-400"}`}
                 data-result-step={s.n}
+                data-result-step-saved={s.n === 3 ? (changes ? "changes" : saved ? "saved" : "no") : undefined}
               >
                 <span
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? "bg-good text-white" : current ? "bg-ink-950 text-white" : "bg-[#eef2ef] text-ink-700"}`}
@@ -403,7 +407,9 @@ function ResultSteps({ at, saved, onGo }: { at: 1 | 2 | 3; saved: boolean; onGo:
                 </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-bold text-ink-950">{s.label}</span>
-                  <span className="block truncate text-xs text-ink-500" data-result-step-note>{s.note}</span>
+                  <span className={`block truncate text-xs ${changes ? "font-semibold text-thin" : "text-ink-500"}`} data-result-step-note>
+                    {s.note}
+                  </span>
                 </span>
               </button>
             </li>
@@ -532,10 +538,54 @@ export function ResultView(p: ResultViewProps) {
     },
     [go],
   );
+  // The current part follows the scrolling: the last of the deal, the rooms and the tabs whose top has passed under the
+  // bar. (Read on scroll, throttled to a frame: three boxes, no observer to keep in step with the tabs.)
+  const readSection = useCallback(() => {
+    // A part is reached when its top has passed under the bar (the jumps stop a little under it: scroll-mt-36).
+    const line = 200;
+    const top = (sel: string) => document.querySelector(sel)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
+    const tabs = top(`[role="tablist"][aria-label="Parts of the analysis"]`);
+    const rooms = top("[data-renovation-section]");
+    // A short last panel cannot be scrolled up to the bar: at the bottom of the page the tabs are where the page is.
+    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    setSection((was) => {
+      const next: SectionKey = tabs <= line || (atBottom && tabs < window.innerHeight) ? tab : rooms <= line ? "rooms" : "deal";
+      return next === was ? was : next;
+    });
+  }, [tab]);
+  useEffect(() => {
+    let frame = 0;
+    const onScroll = () => {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          readSection();
+        });
+    };
+    // The first read in the next frame too, as a scroll's would be.
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [readSection]);
+  // The step the three steps mark: their own, set by their clicks (the scrolling moves the bar above, never the step).
+  // On first load it follows what opens: a saved scenario is at "Review & save", the renovation budget at step 2, else
+  // step 1; and the scenario bar already in view (a short result) is at step 3.
+  const [stepAt, setStepAt] = useState<1 | 2 | 3>(() => (p.scenario ? 3 : tab === "plan" ? 2 : 1));
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const bar = document.querySelector("[data-scenario-bar]")?.getBoundingClientRect();
+      if (bar && bar.top < window.innerHeight && bar.bottom > 0) setStepAt(3);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   // The three steps' jumps: the deal, the renovation budget, and where the deal is saved (the scenario bar at the foot of
   // the result, or the Save button at its top where there is no bar).
   const goStep = useCallback(
     (step: 1 | 2 | 3) => {
+      setStepAt(step);
       if (step === 1) return goSection("deal");
       if (step === 2) return go("plan");
       const bar = document.querySelector<HTMLElement>("[data-scenario-bar]");
@@ -546,38 +596,12 @@ export function ResultView(p: ResultViewProps) {
         void bar.offsetWidth;
         bar.classList.add("rf-land");
       }
-      setSection("overview");
+      // Where nothing scrolls (the bar in view already), no scroll comes to move the bar above: it is read once here,
+      // so it names the panel shown.
+      requestAnimationFrame(readSection);
     },
-    [go, goSection],
+    [go, goSection, readSection],
   );
-  // The current part follows the scrolling: the last of the deal, the rooms and the tabs whose top has passed under the
-  // bar. (Read on scroll, throttled to a frame: three boxes, no observer to keep in step with the tabs.)
-  useEffect(() => {
-    let frame = 0;
-    const read = () => {
-      frame = 0;
-      // A part is reached when its top has passed under the bar (the jumps stop a little under it: scroll-mt-36).
-      const line = 200;
-      const top = (sel: string) => document.querySelector(sel)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
-      const tabs = top(`[role="tablist"][aria-label="Parts of the analysis"]`);
-      const rooms = top("[data-renovation-section]");
-      // A short last panel cannot be scrolled up to the bar: at the bottom of the page the tabs are where the page is.
-      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-      setSection((was) => {
-        const next: SectionKey = tabs <= line || (atBottom && tabs < window.innerHeight) ? tab : rooms <= line ? "rooms" : "deal";
-        return next === was ? was : next;
-      });
-    };
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(read);
-    };
-    read();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [tab]);
   // The rooms' AI pictures: those the deal keeps, and those made on this screen (kept with the deal when it is saved).
   const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
   const [pictureAllowance, setPictureAllowance] = useState<PictureAllowance | null>(p.pictures?.allowance ?? null);
@@ -622,6 +646,13 @@ export function ResultView(p: ResultViewProps) {
     });
   // A new result once saved: the deal it became, and the scenario it holds (null: the analysis' own numbers).
   const [savedAs, setSavedAs] = useState<{ id: string; kept: OpenScenario | null; pictures?: string[] } | null>(p.save?.kind === "new" && p.save.kept ? { id: p.save.kept, kept: null, pictures: [] } : null);
+  // What the scenario bar's Save last kept, for the deal it kept it in (the three steps' tick follows it).
+  const [barHeld, setBarHeld] = useState<{ dealId: string; held: OpenScenario | null } | null>(null);
+  const savedId = p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null);
+  const held = barHeld && barHeld.dealId === savedId ? barHeld.held : p.save?.kind === "saved" ? (p.scenario ?? null) : (savedAs?.kept ?? null);
+  // Saved, and the screen holds something else (a dragged price, any change since saving): the scenario bar says
+  // "Changes since saving", and step 3 says the changes are not saved (components/report/studio.tsx SaveScenarioButton).
+  const unsavedChanges = !!savedId && studio.editable && !!studio.inputs && !!studio.analysed && !studio.holds(held);
   const pictureKit: PictureKit | undefined = p.pictures
     ? {
         enabled: p.pictures.enabled,
@@ -743,7 +774,7 @@ export function ResultView(p: ResultViewProps) {
         )}
       </section>
 
-      <ResultSteps at={section === "deal" || section === "comps" ? 1 : section === "rooms" || section === "plan" ? 2 : 3} saved={p.save?.kind === "saved" || !!savedAs} onGo={goStep} />
+      <ResultSteps at={stepAt} saved={!!savedId} unsaved={unsavedChanges} onGo={goStep} />
 
       <Tabs id={tabsId} tabs={tabs} active={tab} onChange={setTab} />
 
@@ -883,9 +914,9 @@ export function ResultView(p: ResultViewProps) {
           </p>
           <div className="sm:ml-auto">
             {p.save?.kind === "saved" ? (
-              <SaveScenarioButton dealId={p.save.dealId} studio={studio} kept={p.scenario ?? null} />
+              <SaveScenarioButton dealId={p.save.dealId} studio={studio} kept={p.scenario ?? null} onHeld={setBarHeld} />
             ) : savedAs ? (
-              <SaveScenarioButton key={savedAs.id} dealId={savedAs.id} studio={studio} kept={savedAs.kept} />
+              <SaveScenarioButton key={savedAs.id} dealId={savedAs.id} studio={studio} kept={savedAs.kept} onHeld={setBarHeld} />
             ) : p.save?.kind === "new" ? (
               <p className="text-sm text-ink-500" data-bar-save-hint>{studio.changed ? "Save the deal (top right) to keep this scenario." : "Save the deal (top right) to keep it."}</p>
             ) : null}

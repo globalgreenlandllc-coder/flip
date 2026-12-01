@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Report } from "@/lib/engine/types";
 import { dealSentences, dealStanding, meetsTarget, offerGap, pendingSentences, priceWords, toneOf, toneWords, wholeOffer, type DealTone, type ResaleKind } from "@/lib/engine/deal-line";
 import { lineView, offerTrack, snapOffer, trackAt, viewWords, type LineView, type LineViewKey } from "@/lib/engine/line-views";
@@ -14,6 +14,13 @@ import { money } from "@/components/ui/format";
 import { TONE, ToneChip } from "@/components/ui/tone";
 import { resaleIsEstimate, resaleWords } from "./resale";
 import type { Studio } from "./studio";
+
+const VIEW_KEYS: LineViewKey[] = ["base", "downside", "month"];
+
+/** Why a view of the deal cannot be shown: said on the card beside its greyed-out chip. */
+function chipWhy(k: LineViewKey): string {
+  return k === "month" ? "+1 month: this deal cannot be worked again here." : k === "downside" ? "Downside: this deal keeps no stress test." : "";
+}
 
 /** Where a step of the line jumps to: the price field, one of the result's tabs, or (no sold prices) the field the
  *  person's own resale value is entered in. */
@@ -160,6 +167,8 @@ export function DealLine({
 }) {
   // Which view of the deal the line shows: as planned, the downside, or one month longer (lib/engine/line-views.ts).
   const [viewKey, setViewKey] = useState<LineViewKey>("base");
+  // The reasons a chip cannot be chosen, said to a screen reader as well as on hover.
+  const whyId = useId();
   if (needsResale(deal)) return <PendingLine deal={deal} priceKind={priceKind} go={go} />;
   const own = deal.resaleBasis === "own";
   const editable = studio.editable && !!studio.inputs;
@@ -195,6 +204,17 @@ export function DealLine({
       {view.key === "downside" ? "Downside" : "+1 month"}
     </span>
   ) : null;
+  /** The arrow keys in the chips: choose the next chip that can be chosen (round the ends), and move the focus to it. */
+  const moveChip = (e: KeyboardEvent<HTMLDivElement>) => {
+    const keys = VIEW_KEYS.filter((k) => views[k]);
+    const at = keys.indexOf(view.key);
+    const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1 + keys.length, ArrowUp: at - 1 + keys.length, Home: 0, End: keys.length - 1 }[e.key];
+    if (to === undefined || !keys.length) return;
+    e.preventDefault();
+    const next = keys[to % keys.length];
+    setViewKey(next);
+    e.currentTarget.querySelector<HTMLButtonElement>(`[data-line-view-chip="${next}"]`)?.focus();
+  };
   const margin = view.resale > 0 ? `${((view.profit / view.resale) * 100).toFixed(1)}%` : "—";
   const resale = resaleWords(deal);
   // The resale rests on placeholder shares of what each part adds (a scope's estimate, or a plan that leaves part of
@@ -252,18 +272,22 @@ export function DealLine({
   return (
     <div className="@container mt-6" data-deal-line data-line-tone={tone} data-line-standing={standing} data-line-view={view.key}>
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 print:hidden">
-        <div role="radiogroup" aria-label="See the deal" className="inline-flex rounded-full border border-[#dce4de] bg-white p-0.5" data-line-views>
-          {(["base", "downside", "month"] as const).map((k) => {
+        <div role="radiogroup" aria-label="See the deal" className="inline-flex rounded-full border border-[#dce4de] bg-white p-0.5" data-line-views onKeyDown={moveChip}>
+          {VIEW_KEYS.map((k) => {
             const v = views[k];
             const on = view.key === k;
+            const why = v ? null : chipWhy(k);
             return (
               <button
                 key={k}
                 type="button"
                 role="radio"
                 aria-checked={on}
+                // One stop for the Tab key: the chip chosen; the arrow keys move between the others (a radio group).
+                tabIndex={on ? 0 : -1}
                 disabled={!v}
-                title={v ? viewWords(v) : k === "month" ? "This deal cannot be worked again here, so the month after cannot be shown" : "This deal keeps no stress test to show"}
+                aria-describedby={why ? `${whyId}-${k}` : undefined}
+                title={v ? viewWords(v) : (why ?? undefined)}
                 onClick={() => setViewKey(k)}
                 className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors duration-200 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-40 ${on ? "bg-ink-950 text-white" : "text-ink-700 hover:bg-[#eef2ef] hover:text-ink-950"}`}
                 data-line-view-chip={k}
@@ -273,8 +297,16 @@ export function DealLine({
             );
           })}
         </div>
+        {VIEW_KEYS.filter((k) => !views[k]).map((k) => (
+          // A chip that cannot be chosen says why in words on the card (and to a screen reader, aria-describedby).
+          <span key={k} id={`${whyId}-${k}`} className="text-xs text-ink-500" data-line-view-why={k}>
+            {chipWhy(k)}
+          </span>
+        ))}
         <span className="text-xs text-ink-700" aria-live="polite" data-line-view-note>
-          {viewed ? `${viewWords(view)}. The offer stays the plan's.` : "Base, the downside, or one month longer: the same deal, worked by the same numbers."}
+          {viewed
+            ? `${viewWords(view)}. Offer up to stays the Base figure${sameAsAnalysed ? "." : `; worked at your price of ${money(deal.purchasePrice)}.`}`
+            : "Base, the downside, or one month longer: the same deal, worked by the same numbers."}
         </span>
       </div>
       <ol className="grid grid-cols-1 overflow-hidden rounded-[12px] border border-[#dce4de] bg-[#f4f7f3] @4xl:grid-cols-5" aria-label="The deal, step by step">
