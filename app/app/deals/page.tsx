@@ -40,7 +40,7 @@ export default async function DealsPage() {
         </div>
         <Link href="/app/analyze" className="btn-primary">
           <Icon name="plus" className="h-4 w-4" />
-          Check a house
+          Analyze a house
         </Link>
       </div>
 

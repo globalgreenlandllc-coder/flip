@@ -52,6 +52,33 @@
   --color-bad-tint: #ffb0a4;
 }
 
+/*
+ * ── The workspace shell (2026-12-01, the owner's chosen design concept) ──────────────────────────────────────────
+ * The signed-in workspace's frame: a forest-green sidebar, a white top bar and a pale green-grey desk. Only the
+ * frame is green: the verdict colours above (good / thin / bad) stay the money's own, so a green profit is never
+ * read against a green ground (the sidebar holds no money figures; the desk is near-white). Text on the sidebar is
+ * 10:1 on its ground (shell-text on shell-950), the section labels 7:1; the desk keeps every text colour above 4.5:1.
+ */
+@theme {
+  --color-shell-950: #14291f;
+  --color-shell-900: #173c2e;
+  --color-shell-850: #1d3527;
+  --color-shell-800: #223e2e;
+  --color-shell-700: #294333;
+  --color-shell-line: #2b4535;
+  --color-shell-chip: #3b5142;
+  --color-shell-text: #c9d8ce;
+  --color-shell-muted: #9cb5a5;
+  --color-desk: #f6f8f5;
+  --color-desk-line: #dde4df;
+}
+/* The phone menu opens with a short drop; the start box's tabs swap with a short fade. None when motion is reduced. */
+@keyframes rf-menu-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes rf-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.rf-menu-in { animation: rf-menu-in 160ms ease-out; }
+.rf-fade-in { animation: rf-fade-in 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .rf-menu-in, .rf-fade-in { animation: none; } }
+
 html { scroll-behavior: smooth; }
 
 body {

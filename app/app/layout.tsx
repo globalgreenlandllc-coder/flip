@@ -3,7 +3,7 @@ import { UserButton } from "@clerk/nextjs";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { Mark, Wordmark } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
-import { AppNav, Crumb } from "@/components/app/nav";
+import { AppNav, Crumb, TopAnalyze } from "@/components/app/nav";
 import { MobileMenu } from "@/components/app/mobile-menu";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
 import { db } from "@/lib/db";
@@ -37,16 +37,21 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const onPlan = usage?.plan === "plan";
 
   return (
-    <div className="flex flex-1">
-      {/* The design's dark rail: the mark, each page an icon over its name, the account at the foot. */}
-      <aside className="on-night hidden w-[96px] shrink-0 bg-ink-950 lg:block print:hidden">
-        <div className="sticky top-0 flex h-screen flex-col items-center overflow-y-auto pb-5 pt-5">
-          <Link href="/app" aria-label="RenoFlip workspace" className="mb-7">
-            <Mark className="h-11 w-11" />
+    <div className="flex flex-1 bg-desk">
+      {/* The design's forest-green sidebar (2026-12-01): the brand, the workspace's sections with their names, the
+          account at the foot. On a medium screen it folds to its icons; a phone has the menu in the top bar instead. */}
+      <aside className="on-night hidden w-[76px] shrink-0 border-r border-shell-line bg-shell-950 lg:block xl:w-[216px] print:hidden">
+        <div className="sticky top-0 flex h-screen flex-col overflow-y-auto px-2.5 pb-5 pt-6 xl:px-3.5">
+          <Link href="/app" aria-label="RenoFlip workspace" className="mb-8 flex items-center justify-center gap-2.5 px-1 xl:justify-start xl:px-2">
+            <Mark className="h-9 w-9 shrink-0" />
+            <span className="hidden xl:inline">
+              <Wordmark size="sm" tone="light" />
+            </span>
           </Link>
           <AppNav dealCount={dealCount} admin={admin} variant="rail" />
-          <div className="mt-auto flex flex-col items-center gap-2 pt-6" title={name}>
+          <div className="mt-auto flex items-center justify-center gap-3 border-t border-shell-line px-1 pt-5 xl:justify-start xl:px-2" title={name}>
             <UserButton />
+            <span className="hidden min-w-0 truncate text-[13px] font-semibold text-shell-text xl:block">{name}</span>
           </div>
         </div>
       </aside>
@@ -54,23 +59,20 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* A solid header, no backdrop blur: a backdrop filter would make the header the frame of the phone menu's
             fixed panel, and the panel would open with no height (the review of 2026-11-27). */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-ink-200 bg-canvas px-4 sm:px-6 lg:h-[72px] lg:px-10 print:hidden">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-desk-line bg-white px-4 sm:px-6 lg:h-[72px] lg:px-10 print:hidden">
           <div className="min-w-0 lg:hidden">
             <MobileMenu dealCount={dealCount} admin={admin} />
           </div>
           <div className="hidden min-w-0 items-center gap-5 lg:flex">
-            <Link href="/app" aria-label="RenoFlip workspace" className="shrink-0">
-              <Wordmark size="sm" />
-            </Link>
             <Crumb />
           </div>
-          <div className="flex items-center gap-3">
-            <Link href="/app/billing" className="hidden items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-500 hover:text-ink-900 sm:inline-flex" data-plan-chip>
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+            <Link href="/app/billing" className="hidden items-center gap-1.5 rounded-full border border-desk-line bg-desk px-3 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:border-ink-300 hover:text-ink-950 md:inline-flex" data-plan-chip>
               <Icon name="info" className="h-3.5 w-3.5" />
               {/* The people who run the site have a month of their own (lib/usage/limits.ts limitsFor); a subscriber is on the monthly plan (lib/billing/allowance.ts); everyone else has the free analysis, then single analyses. */}
               {adminMonth ? "Admin" : onPlan ? "Monthly plan" : usage ? allowanceWords(usage) : "Plan & billing"}
             </Link>
-            <span className="hidden max-w-[200px] truncate text-sm font-semibold text-ink-900 xl:block">{name}</span>
+            <TopAnalyze />
             <div className="lg:hidden">
               <UserButton />
             </div>

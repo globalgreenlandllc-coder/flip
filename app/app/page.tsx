@@ -19,6 +19,7 @@ import { HomePath } from "@/components/app/home-path";
 import { NumbersNudge } from "@/components/numbers/nudge";
 import { numbersOf } from "@/lib/numbers/store";
 import { MiniDeal } from "@/components/app/mini-deal";
+import { dealGroups, type DealGroups } from "@/lib/usage/deal-groups";
 import { DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 
@@ -125,6 +126,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   // The Admin strip shows to whoever the Admin link shows to; the pages themselves check again.
   const admin = isAdmin(user, adminEmails());
   const pct = month.bar ? Math.min(100, Math.round((month.bar.used / month.bar.limit) * 100)) : 0;
+  // The "My deals" strip: the saved deals by where each stands today, only when there are some.
+  const groups = deals && deals.total > 0 ? dealGroups(list, deals.total) : null;
   // What a DEMO mark means, once, in a line over the deals it concerns. The marks themselves stay on each figure.
   const demoLine = (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-ink-500" data-home-demo-line>
@@ -135,21 +138,27 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 
   return (
     <div className="space-y-9" data-home={returning ? "returning" : "new"}>
+      {/* The design's heading (2026-12-01): the workspace's name, then what RenoFlip does for you in one line. */}
       <header>
-        <p className="kicker text-ink-500">Home</p>
-        <h1 className="mt-4 max-w-3xl text-[28px] font-bold leading-[1.12] tracking-[-0.045em] text-ink-950 sm:text-[34px]" data-home-line>
-          {finder ? "Find a flip and know the numbers before you offer." : "Check a flip and know the numbers before you offer."}
-        </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-500">Bring a house in, read what to offer and what you would make, tune the plan, and keep the ones worth a second look.</p>
+        <div className="min-w-0">
+          <p className="eyebrow text-[11px] text-ink-500">A clearer path to your next deal</p>
+          <h1 className="mt-3 text-[34px] font-bold leading-[1.05] tracking-[-0.055em] text-ink-950 sm:text-[46px]">
+            Your deal workspace<span className="text-orange">.</span>
+          </h1>
+          <p className="mt-3 max-w-2xl text-[15px] font-semibold leading-relaxed text-ink-900" data-home-line>
+            {finder ? "Find a flip and know the numbers before you offer." : "Check a flip and know the numbers before you offer."}
+          </p>
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-500">Bring a house in, read what to offer and what you would make, tune the plan, and keep the ones worth a second look.</p>
+        </div>
       </header>
 
       {admin && (
-        <Link href="/app/admin/traffic" className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-ink-950 px-5 py-4 text-white transition-colors hover:bg-[#1c2731]" data-home-admin>
+        <Link href="/app/admin/traffic" className="on-night flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-shell-950 px-5 py-4 text-white transition-colors hover:bg-shell-850" data-home-admin>
           <span className="flex min-w-0 items-center gap-3">
             <span className="rf-live-dot h-2.5 w-2.5 shrink-0 rounded-full bg-orange" aria-hidden />
             <span className="min-w-0">
               <span className="block text-sm font-bold">Admin · Live traffic</span>
-              <span className="block text-xs text-[#c3ccd0]">Who is on RenoFlip right now, on a map with a pin for each visitor. It updates every 15 seconds.</span>
+              <span className="block text-xs text-shell-text">Who is on RenoFlip right now, on a map with a pin for each visitor. It updates every 15 seconds.</span>
             </span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 text-sm font-bold">
@@ -163,6 +172,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           Your saved deals could not be read just now. Reload the page in a minute.
         </p>
       )}
+
+      {groups && <DealStrip groups={groups} latestOnly={(deals?.total ?? 0) > list.length} />}
 
       {latest && (
         <section aria-labelledby="continue-title" className="space-y-4" data-home-continue>
@@ -262,5 +273,47 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * "My deals" (the design concept's strip, 2026-12-01): the person's saved deals counted by where each stands today,
+ * coloured by the deal line's rule. Only what exists: their stages come with their own change.
+ */
+function DealStrip({ groups, latestOnly }: { groups: DealGroups; latestOnly: boolean }) {
+  const tiles: { key: string; label: string; n: number; tone: string; dot: string }[] = [
+    { key: "saved", label: "Saved deals", n: groups.saved, tone: "text-ink-950", dot: "bg-ink-300" },
+    { key: "on-target", label: "On target", n: groups.onTarget, tone: "text-good", dot: "bg-good" },
+    { key: "short", label: "Short of target", n: groups.short, tone: "text-thin", dot: "bg-thin" },
+    { key: "to-check", label: "To check", n: groups.toCheck, tone: "text-thin", dot: "bg-thin" },
+    { key: "no-profit", label: "No profit at asking", n: groups.noProfit, tone: "text-bad", dot: "bg-bad" },
+  ];
+  return (
+    <section aria-labelledby="strip-title" className="rounded-[16px] border border-desk-line bg-white p-5 sm:p-6" data-home-strip>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="strip-title" className="text-xl font-bold tracking-tight text-ink-900">My deals</h2>
+          <p className="mt-1 text-sm text-ink-500">
+            Your saved deals by where each stands today{latestOnly ? " (your latest 200)" : ""}.
+          </p>
+        </div>
+        <Link href="/app/deals" className="inline-flex items-center gap-1 text-sm font-bold text-ink-950 underline-offset-4 hover:underline">
+          View all <Icon name="chevron-right" className="h-4 w-4" />
+        </Link>
+      </div>
+      <ul className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        {tiles.map((t) => (
+          <li key={t.key} className="rounded-[12px] border border-desk-line bg-desk px-4 py-3.5" data-home-strip-tile={t.key}>
+            <p className="flex items-center gap-2 text-[12.5px] font-semibold text-ink-700">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${t.dot}`} aria-hidden />
+              {t.label}
+            </p>
+            <p className={`mt-1.5 text-[26px] font-bold leading-none tracking-[-0.04em] tabular-nums ${t.n > 0 ? t.tone : "text-ink-400"}`} data-home-strip-n>
+              {t.n}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
