@@ -1,8 +1,10 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Report } from "@/lib/engine/types";
 import { dealSentences, dealStanding, meetsTarget, offerGap, pendingSentences, priceWords, toneOf, toneWords, wholeOffer, type DealTone, type ResaleKind } from "@/lib/engine/deal-line";
+import { lineView, offerTrack, snapOffer, trackAt, viewWords, type LineView, type LineViewKey } from "@/lib/engine/line-views";
+import { Count } from "./count";
 import { needsResale } from "@/lib/engine/own-resale";
 import { confidenceSaid } from "@/lib/engine/confidence";
 import { ConfidenceMark } from "./confidence";
@@ -34,6 +36,7 @@ function Step({
   label,
   tags,
   value,
+  amount,
   valueData,
   under,
   hint,
@@ -49,6 +52,8 @@ function Step({
   label: string;
   tags?: ReactNode;
   value: string;
+  /** The figure as a number, where it counts to a new value as the offer moves (components/report/count.tsx). */
+  amount?: number;
   /** Extra data attributes on the number (the walks and the print read them). */
   valueData?: Record<string, string>;
   under?: ReactNode;
@@ -77,14 +82,23 @@ function Step({
         )}
       </span>
       <strong className={`tabular shrink-0 text-right text-[22px] font-bold leading-tight tracking-[-0.045em] @4xl:order-2 @4xl:text-left @4xl:text-[24px] @5xl:text-[28px] @6xl:text-[32px] ${valueTone}`} data-line-value {...valueData}>
-        {/* Keyed on what it says: a changed number is a new element, and settles in (never counts through others). */}
-        <span key={value} className="rf-tick">
-          {value}
-        </span>
+        {typeof amount === "number" && Number.isFinite(amount) ? (
+          // A figure that moves with the offer counts to its new value (never on the first render, never with less
+          // motion asked for, never in an automated browser: then it is simply the value).
+          <span>
+            <Count value={amount} format={money} />
+          </span>
+        ) : (
+          // Keyed on what it says: a changed number is a new element, and settles in (never counts through others).
+          <span key={value} className="rf-tick">
+            {value}
+          </span>
+        )}
       </strong>
     </>
   );
-  const shape = `group relative flex h-full w-full items-center justify-between gap-3 p-4 text-left @4xl:flex-col @4xl:items-stretch @4xl:justify-start @4xl:gap-1.5 @5xl:p-5 ${ground}`;
+  // The ground changes colour with the deal (the profit's green, amber or red) in a short fade, never a jump.
+  const shape = `group relative flex h-full w-full items-center justify-between gap-3 p-4 text-left transition-colors duration-300 motion-reduce:transition-none @4xl:flex-col @4xl:items-stretch @4xl:justify-start @4xl:gap-1.5 @5xl:p-5 ${ground}`;
   return (
     <li className={`relative min-w-0 ${first ? "" : "border-t border-[#dce4de] @4xl:border-l @4xl:border-t-0"}`}>
       {!first && (
@@ -144,6 +158,8 @@ export function DealLine({
   priceKind: "asking" | "entered";
   go: (to: LineJump) => void;
 }) {
+  // Which view of the deal the line shows: as planned, the downside, or one month longer (lib/engine/line-views.ts).
+  const [viewKey, setViewKey] = useState<LineViewKey>("base");
   if (needsResale(deal)) return <PendingLine deal={deal} priceKind={priceKind} go={go} />;
   const own = deal.resaleBasis === "own";
   const editable = studio.editable && !!studio.inputs;
@@ -162,7 +178,24 @@ export function DealLine({
   const called = priceWords({ price: deal.purchasePrice, analysedPrice: analysed.purchasePrice, priceKind });
   const Called = called[0].toUpperCase() + called.slice(1);
   const months = studio.inputs?.months ?? deal.terms?.holdingMonths;
-  const margin = deal.arv > 0 ? `${((deal.profit / deal.arv) * 100).toFixed(1)}%` : "—";
+  // The view the line shows: each figure the engine's own (lib/engine/line-views.ts); "one month longer" needs Deal
+  // Studio's numbers, the downside the deal's stress grid. A view that cannot be had falls back to the plan.
+  const views: Record<LineViewKey, LineView | null> = {
+    base: lineView("base", deal, months, studio.live),
+    downside: lineView("downside", deal, months, studio.live),
+    month: lineView("month", deal, months, studio.live),
+  };
+  const view: LineView = (viewKey !== "base" ? views[viewKey] : null) ?? views.base!;
+  const viewed = view.key !== "base";
+  // The profit's colour in the view shown (the plan's is the line's own, data-line-tone).
+  const viewTone = toneOf(view.standing);
+  const vt = TONE[viewTone];
+  const viewTag = viewed ? (
+    <span className="rounded bg-ink-950 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-white" data-line-view-tag>
+      {view.key === "downside" ? "Downside" : "+1 month"}
+    </span>
+  ) : null;
+  const margin = view.resale > 0 ? `${((view.profit / view.resale) * 100).toFixed(1)}%` : "—";
   const resale = resaleWords(deal);
   // The resale rests on placeholder shares of what each part adds (a scope's estimate, or a plan that leaves part of
   // the house below par): every figure solved from it says ESTIMATE, the offer included.
@@ -214,10 +247,36 @@ export function DealLine({
     careful: deal.careful ? { middle: deal.careful.middle } : null,
   });
   // How far the profit is toward the target, for the bar under it (a picture of the words beside it, nothing more).
-  const toward = typeof target === "number" && target > 0 ? Math.min(1, Math.max(0, deal.profit / target)) : meetsTarget(deal) ? 1 : 0;
+  const toward = typeof target === "number" && target > 0 ? Math.min(1, Math.max(0, view.profit / target)) : view.standing === "makes" ? 1 : 0;
 
   return (
-    <div className="@container mt-6" data-deal-line data-line-tone={tone} data-line-standing={standing}>
+    <div className="@container mt-6" data-deal-line data-line-tone={tone} data-line-standing={standing} data-line-view={view.key}>
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 print:hidden">
+        <div role="radiogroup" aria-label="See the deal" className="inline-flex rounded-full border border-[#dce4de] bg-white p-0.5" data-line-views>
+          {(["base", "downside", "month"] as const).map((k) => {
+            const v = views[k];
+            const on = view.key === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                disabled={!v}
+                title={v ? viewWords(v) : k === "month" ? "This deal cannot be worked again here, so the month after cannot be shown" : "This deal keeps no stress test to show"}
+                onClick={() => setViewKey(k)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors duration-200 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-40 ${on ? "bg-ink-950 text-white" : "text-ink-700 hover:bg-[#eef2ef] hover:text-ink-950"}`}
+                data-line-view-chip={k}
+              >
+                {k === "base" ? "Base" : k === "downside" ? "Downside" : "+1 month"}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-xs text-ink-700" aria-live="polite" data-line-view-note>
+          {viewed ? `${viewWords(view)}. The offer stays the plan's.` : "Base, the downside, or one month longer: the same deal, worked by the same numbers."}
+        </span>
+      </div>
       <ol className="grid grid-cols-1 overflow-hidden rounded-[12px] border border-[#dce4de] bg-[#f4f7f3] @4xl:grid-cols-5" aria-label="The deal, step by step">
         <Step
           step="price"
@@ -225,6 +284,7 @@ export function DealLine({
           tone={tone}
           label={sameAsAnalysed ? (priceKind === "asking" ? "For sale at" : "Your price") : "Your price"}
           value={money(deal.purchasePrice)}
+          amount={deal.purchasePrice}
           under={
             <span className={`${small} text-ink-500`} data-line-price-note>
               {sameAsAnalysed ? (priceKind === "asking" ? "What the listing asks" : "The price you entered") : priceKind === "asking" ? `The listing asks ${money(analysed.purchasePrice)}` : `You entered ${money(analysed.purchasePrice)}`}
@@ -259,8 +319,14 @@ export function DealLine({
           step="work"
           tone={tone}
           label="Put in"
-          tags={workMarks}
-          value={money(deal.rehabWithReserve)}
+          tags={
+            <>
+              {workMarks}
+              {view.key === "downside" && viewTag}
+            </>
+          }
+          value={money(view.putIn)}
+          amount={view.putIn}
           row={{ "data-card-row": "Renovation + reserve" }}
           under={
             <>
@@ -281,8 +347,14 @@ export function DealLine({
           step="resale"
           tone={tone}
           label={own ? "Sells for" : "Sells for about"}
-          tags={marks}
-          value={money(deal.arv)}
+          tags={
+            <>
+              {marks}
+              {view.key === "downside" && viewTag}
+            </>
+          }
+          value={money(view.resale)}
+          amount={view.resale}
           row={{ "data-card-row": "Resale value", "data-resale-basis": deal.resaleBasis ?? "saved" }}
           under={
             <>
@@ -296,28 +368,34 @@ export function DealLine({
         <Step
           step="profit"
           variant="profit"
-          tone={tone}
+          tone={viewTone}
           hatch={demo}
           label="You make about"
-          tags={marks}
-          value={money(deal.profit)}
-          valueData={{ "data-verdict-profit": "" }}
+          tags={
+            <>
+              {marks}
+              {viewTag}
+            </>
+          }
+          value={money(view.profit)}
+          amount={view.profit}
+          valueData={{ "data-verdict-profit": "", "data-line-view-profit": view.key }}
           under={
             <>
-              <ToneChip tone={tone} standing={standing} words={toneWords(standing, targetIsYours)} />
+              <ToneChip tone={viewTone} standing={view.standing} words={toneWords(view.standing, targetIsYours)} />
               <span className={`${small} text-ink-700`}>
                 <span className="tabular font-bold text-ink-950" data-profit-margin>
                   {margin}
                 </span>{" "}
-                margin{typeof months === "number" ? ` · ${months} month${months === 1 ? "" : "s"}` : ""}
+                margin{typeof view.months === "number" ? ` · ${view.months} month${view.months === 1 ? "" : "s"}` : ""}
               </span>
               {/* ink-700, not the notes' ink-500: on a coloured ground the lighter grey falls under 4.5:1. */}
               <span className={`${small} text-ink-700`} data-line-at>
                 {sameAsAnalysed ? (priceKind === "asking" ? "At the asking price" : "At the price you entered") : `At your price of ${money(deal.purchasePrice)}`}, before tax
               </span>
-              {tone !== "bad" && (
+              {viewTone !== "bad" && (
                 <span aria-hidden className="block h-1.5 overflow-hidden rounded-full bg-white/80" data-line-meter>
-                  <span className={`block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${t.bar}`} style={{ width: `${Math.round(toward * 100)}%` }} />
+                  <span className={`block h-full rounded-full transition-[width,background-color] duration-300 motion-reduce:transition-none ${vt.bar}`} style={{ width: `${Math.round(toward * 100)}%` }} />
                 </span>
               )}
             </>
@@ -326,6 +404,8 @@ export function DealLine({
           onGo={() => go("overview")}
         />
       </ol>
+
+      {editable && <OfferDrag deal={deal} analysed={analysed} studio={studio} priceKind={priceKind} marks={offerMarks ? (demo ? <DemoTag /> : <EstMark />) : null} />}
 
       <p className={`mt-4 border-l-4 pl-4 text-[15px] leading-relaxed text-ink-900 ${t.edge}`} data-deal-sentence>
         {sentences.join(" ")}
@@ -344,6 +424,94 @@ export function DealLine({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+const OFFER_RANGE_CSS =
+  ".rf-offer-range::-webkit-slider-runnable-track{background:transparent;height:24px}" +
+  ".rf-offer-range::-moz-range-track{background:transparent}" +
+  ".rf-offer-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;margin-top:1px;width:22px;height:22px;border-radius:9999px;background:#fff;border:2px solid #101820;box-shadow:0 1px 3px rgba(16,24,32,.25);cursor:grab;transition:transform .15s ease}" +
+  ".rf-offer-range::-moz-range-thumb{width:20px;height:20px;border-radius:9999px;background:#fff;border:2px solid #101820;box-shadow:0 1px 3px rgba(16,24,32,.25);cursor:grab}" +
+  ".rf-offer-range:active::-webkit-slider-thumb{cursor:grabbing;transform:scale(1.1)}" +
+  ".rf-offer-range:focus{outline:none}" +
+  ".rf-offer-range:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(255,106,61,.4)}" +
+  ".rf-offer-range:focus-visible::-moz-range-thumb{box-shadow:0 0 0 4px rgba(255,106,61,.4)}" +
+  "@media (prefers-reduced-motion:reduce){.rf-offer-range::-webkit-slider-thumb{transition:none}.rf-offer-range:active::-webkit-slider-thumb{transform:none}}";
+
+/**
+ * Your offer, moved along a track (2026-12-01, the owner's design: "drag the offer"): from about half the analysed price
+ * to 10% above it, in $1,000 steps, with the most to offer marked on it. It moves Deal Studio's own price
+ * (studio.set("purchase")), so every figure on the line is the engine's at that price, the same as Deal Studio's price
+ * field and slider show, and nothing is saved: the deal as analysed stays the saved one unless the person keeps a
+ * scenario (Save this scenario). A price outside the track (typed in Deal Studio) is shown as it is, with the handle at
+ * the nearest end.
+ */
+function OfferDrag({ deal, analysed, studio, priceKind, marks }: { deal: Report["deal"]; analysed: Report["deal"]; studio: Studio; priceKind: "asking" | "entered"; marks: ReactNode }) {
+  const track = offerTrack(analysed.purchasePrice);
+  if (!track) return null;
+  const price = deal.purchasePrice;
+  const at = snapOffer(price, track);
+  const same = Math.abs(price - analysed.purchasePrice) < 0.5;
+  const none = deal.maxAllowableOffer < 0;
+  const offer = wholeOffer(deal.maxAllowableOffer);
+  const offerAt = none ? null : trackAt(offer, track);
+  const askingAt = trackAt(analysed.purchasePrice, track);
+  const fill = ((at - track.min) / (track.max - track.min)) * 100;
+  const asking = priceKind === "asking" ? "the asking price" : "the price you entered";
+  const tone = TONE[toneOf(dealStanding(deal))];
+  return (
+    <div className="mt-4 rounded-[12px] border border-[#dce4de] bg-white px-4 pb-3 pt-4 print:hidden" data-offer-drag>
+      {/* The handle's own look (kept here, with the one control that uses it). */}
+      <style href="rf-offer-range" precedence="default">{OFFER_RANGE_CSS}</style>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <label htmlFor="offer-drag" className="text-sm font-bold text-ink-900">
+          {same ? `Drag your offer: now at ${asking}` : "Your offer"}
+        </label>
+        <span className="tabular text-lg font-bold tracking-tight text-ink-950" data-offer-drag-value>
+          <Count value={price} format={money} />
+        </span>
+      </div>
+      <div className="relative mt-3 h-6">
+        {/* The track: filled up to the handle, with the most to offer and the analysed price marked on it. */}
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-[#e6ece8]" />
+        <span aria-hidden className={`pointer-events-none absolute left-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full transition-[width,background-color] duration-200 motion-reduce:transition-none ${tone.bar}`} style={{ width: `${fill}%` }} />
+        {offerAt !== null && <span aria-hidden className="pointer-events-none absolute top-0 h-6 w-0.5 -translate-x-1/2 rounded bg-good" style={{ left: `${offerAt * 100}%` }} data-offer-drag-max-mark title={`The most to offer: ${money(offer)}`} />}
+        {askingAt !== null && <span aria-hidden className="pointer-events-none absolute top-0 h-6 w-0.5 -translate-x-1/2 rounded bg-ink-300" style={{ left: `${askingAt * 100}%` }} data-offer-drag-asking-mark />}
+        <input
+          id="offer-drag"
+          type="range"
+          min={track.min}
+          max={track.max}
+          step={track.step}
+          value={at}
+          aria-valuetext={`${money(price)}${same ? `, ${asking}` : ""}${none ? "" : `. The most to offer is ${money(offer)}`}`}
+          onChange={(e) => studio.set("purchase", snapOffer(Number(e.target.value), track))}
+          className="rf-offer-range absolute inset-0 h-6 w-full cursor-pointer appearance-none bg-transparent"
+          data-offer-drag-range
+        />
+      </div>
+      <div className="mt-1 flex justify-between gap-3 text-[11px] text-ink-500">
+        <span>{money(track.min)}</span>
+        {/* The most to offer beyond either end of the track: said at that end, so it is never lost. */}
+        {!none && offerAt === null && (
+          <span className="text-center font-semibold text-good" data-offer-drag-max-beyond>
+            {offer > track.max ? `The most to offer, ${money(offer)}, is above this range →` : `← The most to offer, ${money(offer)}, is below this range`}
+          </span>
+        )}
+        <span>{money(track.max)}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button type="button" className="btn-secondary px-3 py-1.5 text-xs" disabled={none} onClick={() => studio.set("purchase", offer)} data-drag-use-max>
+          {none ? "No offer makes the target" : `Use maximum offer: ${money(offer)}`}
+        </button>
+        {marks}
+        <span className="text-[11px] leading-snug text-ink-500">
+          <span className="mr-1 inline-block h-2.5 w-0.5 rounded bg-good align-middle" aria-hidden />
+          the most to offer · <span className="mr-1 inline-block h-2.5 w-0.5 rounded bg-ink-300 align-middle" aria-hidden />
+          {asking}. Only your offer moves: the resale, the work and your numbers stay. Nothing is saved until you save a scenario.
+        </span>
+      </div>
     </div>
   );
 }
@@ -382,6 +550,10 @@ function PendingLine({ deal, priceKind, go }: { deal: Report["deal"]; priceKind:
       </ol>
       <p className="mt-4 border-l-4 border-ink-300 pl-4 text-[15px] leading-relaxed text-ink-900" data-deal-sentence>
         {sentences.join(" ")}
+      </p>
+      {/* No resale value, no offer to move: said once, plainly. */}
+      <p className="mt-2 text-xs text-ink-500 print:hidden" data-offer-drag-off>
+        Dragging your offer opens once the resale value is in: an offer is worked from what the house sells for.
       </p>
     </div>
   );

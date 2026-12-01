@@ -369,6 +369,51 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
   );
 }
 
+/**
+ * The way through a result, in three steps (2026-12-01, the owner's design): check the deal, plan the renovation,
+ * review and save. Each step jumps to a part the page already has (the deal, the renovation budget, the save); the step
+ * the page is at is marked, and the last is ticked once the deal is saved. Nothing new is worked out here.
+ */
+function ResultSteps({ at, saved, onGo }: { at: 1 | 2 | 3; saved: boolean; onGo: (step: 1 | 2 | 3) => void }) {
+  const steps: { n: 1 | 2 | 3; label: string; note: string }[] = [
+    { n: 1, label: "Check the deal", note: "The price, the offer and what you make" },
+    { n: 2, label: "Plan the renovation", note: "What to do, room by room, and its cost" },
+    { n: 3, label: "Review & save", note: saved ? "Saved to My deals" : "Keep it in My deals" },
+  ];
+  return (
+    <nav aria-label="Steps through this result" className="print:hidden" data-result-steps>
+      <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {steps.map((s) => {
+          const current = s.n === at;
+          const done = s.n === 3 && saved;
+          return (
+            <li key={s.n}>
+              <button
+                type="button"
+                onClick={() => onGo(s.n)}
+                aria-current={current ? "step" : undefined}
+                className={`flex w-full items-center gap-3 rounded-[12px] border px-3.5 py-2.5 text-left transition-colors duration-200 motion-reduce:transition-none ${current ? "border-ink-950 bg-white" : "border-ink-200 bg-white/60 hover:border-ink-400"}`}
+                data-result-step={s.n}
+              >
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? "bg-good text-white" : current ? "bg-ink-950 text-white" : "bg-[#eef2ef] text-ink-700"}`}
+                  aria-hidden
+                >
+                  {done ? <Icon name="check" className="h-3.5 w-3.5" strokeWidth={3} /> : s.n}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold text-ink-950">{s.label}</span>
+                  <span className="block truncate text-xs text-ink-500" data-result-step-note>{s.note}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
 /** Four tabs in the design's style; the keyboard's arrow keys move between them. */
 function Tabs({ id, tabs, active, onChange }: { id: string; tabs: { key: TabKey; label: string; count?: number }[]; active: TabKey; onChange: (key: TabKey) => void }) {
   return (
@@ -486,6 +531,24 @@ export function ResultView(p: ResultViewProps) {
       go(key);
     },
     [go],
+  );
+  // The three steps' jumps: the deal, the renovation budget, and where the deal is saved (the scenario bar at the foot of
+  // the result, or the Save button at its top where there is no bar).
+  const goStep = useCallback(
+    (step: 1 | 2 | 3) => {
+      if (step === 1) return goSection("deal");
+      if (step === 2) return go("plan");
+      const bar = document.querySelector<HTMLElement>("[data-scenario-bar]");
+      const target = bar ?? document.querySelector<HTMLElement>("[data-result-title]");
+      target?.scrollIntoView({ block: bar ? "center" : "start" });
+      if (bar) {
+        bar.classList.remove("rf-land");
+        void bar.offsetWidth;
+        bar.classList.add("rf-land");
+      }
+      setSection("overview");
+    },
+    [go, goSection],
   );
   // The current part follows the scrolling: the last of the deal, the rooms and the tabs whose top has passed under the
   // bar. (Read on scroll, throttled to a frame: three boxes, no observer to keep in step with the tabs.)
@@ -679,6 +742,8 @@ export function ResultView(p: ResultViewProps) {
           </>
         )}
       </section>
+
+      <ResultSteps at={section === "deal" || section === "comps" ? 1 : section === "rooms" || section === "plan" ? 2 : 3} saved={p.save?.kind === "saved" || !!savedAs} onGo={goStep} />
 
       <Tabs id={tabsId} tabs={tabs} active={tab} onChange={setTab} />
 
