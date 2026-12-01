@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_LIMITS, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, monthStart, usageSummary, type UsageStore } from "./limits.ts";
+import { DEFAULT_LIMITS, FIRST_HOLD_MINUTES, STARTED_COUNTS_FOR_MINUTES, admit, dayStart, monthStart, usageSummary, type UsageStore } from "./limits.ts";
 
 /**
  * The same counting rules, against a real Postgres. Opt-in: it writes rows, so
@@ -118,6 +118,61 @@ test("the database store's free first analysis (2026-12-01): taken once however 
     await db.usageRun.deleteMany({ where: { userId: { in: [who, other] } } });
     assert.equal(await db.freeAnalysisUse.count({ where: { userId: { in: [who, other] } } }), 0);
   } finally {
+    await db.$disconnect();
+  }
+});
+
+test("the database store (review of 2026-12-01): a run's end and its free analysis in one transaction; a hold whose run gave a result is used and never cleared; an earlier result on record means the free one is used; a hold lasts 3 minutes", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false }, async () => {
+  process.env.DATABASE_URL = url;
+  process.env.DATABASE_URL_UNPOOLED = url;
+  const { prismaUsageStore: store } = (await import("./prisma-store.ts")) as { prismaUsageStore: UsageStore };
+  const { db } = await import("../db.ts");
+  const base = `hold_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const people = ["a", "b", "c", "d"].map((x) => `${base}_${x}`);
+  const [ann, bob, cy, dee] = people;
+  try {
+    const at = new Date();
+    const plus = (s: number) => new Date(at.getTime() + s * 1000);
+    const noPlan = { ...DEFAULT_LIMITS, monthlyAnalyses: 0, first: 1, analysesPerWindow: 99, attemptsPerWindow: 99, dailyAnalysesAll: 1_000_000 };
+
+    // The end of a run: its status and its free analysis' are written together.
+    const g = await admit(store, noPlan, { userId: ann, kind: "analyze", at });
+    assert.equal(g.ok, true);
+    if (g.ok) await store.finish(g.runId, { status: "ok", ms: 1_000 });
+    const done = await db.usageRun.findFirstOrThrow({ where: { userId: ann }, include: { freeUse: true } });
+    assert.deepEqual([done.status, done.freeUse?.status], ["ok", "used"]);
+    // A finish that cannot be written writes nothing (a run that is not there: the transaction is refused whole).
+    await assert.rejects(store.finish("no-such-run", { status: "ok" }));
+
+    // A hold whose run is recorded "ok" but still marked "reserved" (as if its second write were lost): used, and kept
+    // however old it gets; the person is not given a second free analysis.
+    const h = await admit(store, noPlan, { userId: bob, kind: "analyze", at });
+    assert.equal(h.ok, true);
+    if (h.ok) await db.usageRun.update({ where: { id: h.runId }, data: { status: "ok" } });
+    const later = plus(FIRST_HOLD_MINUTES * 60 + 60);
+    assert.deepEqual((await usageSummary(store, noPlan, bob, later)).first, { allowance: 1, used: 1 });
+    const again = await admit(store, noPlan, { userId: bob, kind: "analyze", at: later });
+    assert.equal(!again.ok && again.reason, "monthly");
+    assert.deepEqual(await db.freeAnalysisUse.findMany({ where: { userId: bob }, select: { runId: true, status: true } }), [{ runId: h.ok ? h.runId : "", status: "reserved" }]);
+
+    // A result on record from before the pricing (or between its migration and its code), and nothing on record of the
+    // free analysis: it was the free one. Written down when the person next asks, as "used".
+    const old = await db.usageRun.create({ data: { userId: cy, kind: "analyze", status: "ok", createdAt: new Date(at.getTime() - 3 * 86_400_000) } });
+    const cyGate = await admit(store, noPlan, { userId: cy, kind: "analyze", at });
+    assert.equal(!cyGate.ok && cyGate.reason, "monthly");
+    assert.match(!cyGate.ok ? cyGate.message : "", /^Your free analysis is used\./);
+    assert.deepEqual(await db.freeAnalysisUse.findMany({ where: { userId: cy }, select: { runId: true, status: true } }), [{ runId: old.id, status: "used" }]);
+
+    // A run still going holds it: another tab is told it is running. One that died lets go after FIRST_HOLD_MINUTES.
+    const first = await admit(store, noPlan, { userId: dee, kind: "analyze", at });
+    assert.equal(first.ok, true);
+    const tab = await admit(store, noPlan, { userId: dee, kind: "analyze", at: plus(60) });
+    assert.equal(!tab.ok && tab.reason, "running");
+    const after = await admit(store, noPlan, { userId: dee, kind: "analyze", at: plus(FIRST_HOLD_MINUTES * 60 + 1) });
+    assert.equal(after.ok && after.usage.usedFirst, true);
+    assert.deepEqual((await db.freeAnalysisUse.findMany({ where: { userId: dee }, select: { runId: true } })).map((r) => r.runId), [after.ok ? after.runId : ""]);
+  } finally {
+    await db.usageRun.deleteMany({ where: { userId: { in: people } } });
     await db.$disconnect();
   }
 });

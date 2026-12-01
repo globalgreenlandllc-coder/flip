@@ -222,7 +222,7 @@ test("S2: past due, no fresh month: what was left of the paid month, the refusal
   assert.equal(personPlan({ settings, subs: [s], admin: false, now: new Date(failedAt.getTime() + 3 * DAY + 1), buying: open, env: {} }).plan, "free");
 });
 
-test("after a plan ended this month, its pictures count from when it ended; analyses go to the free first one (if unused), then single analyses", async () => {
+test("after a plan ended this month, its pictures count from when it ended; analyses go to single analyses (results on the plan mean the free one is used)", async () => {
   const { usage, billing, store } = stores();
   const ended = new Date("2026-12-15T00:00:00Z");
   const now = new Date("2026-12-20T12:00:00Z");
@@ -233,12 +233,12 @@ test("after a plan ended this month, its pictures count from when it ended; anal
   await report(billing, 1, now);
   const free = personPlan({ settings, subs: [gone], admin: false, now, buying: open, env: {} });
   assert.deepEqual([free.plan, free.usage.period, free.pictures.period?.start.toISOString(), free.pictures.period?.end.toISOString()], ["free", undefined, ended.toISOString(), "2027-01-01T00:00:00.000Z"]);
-  // The free first analysis is still theirs (runs on the plan took none), so it comes before the credit.
+  // An account with a full analysis that gave a result has used its free one (2026-12-01, the migration's rule, kept
+  // by the store for an account with nothing on record): runs on the plan count, so the run goes to the single analysis.
   const g = await run(store, free.usage, now);
-  assert.deepEqual([g.ok, g.ok && g.usage.usedFirst, g.ok && g.usage.usedCredit], [true, true, undefined]);
-  assert.equal(await billing.creditsLeft({ userId: "ann", mode: "live", at: now }), 1);
-  const h = await run(store, free.usage, new Date(now.getTime() + 1000));
-  assert.equal(h.ok && h.usage.usedCredit, true);
+  assert.deepEqual([g.ok, g.ok && g.usage.usedFirst, g.ok && g.usage.usedCredit], [true, undefined, true]);
+  assert.equal(await billing.creditsLeft({ userId: "ann", mode: "live", at: now }), 0);
+  assert.deepEqual(usage.firsts.map((f) => [f.runId, f.status]), [["on_plan_0", "used"]]);
   // A plan that never gave anything (never paid, a duplicate) changes nothing; nor does one that ended last month.
   assert.equal(planEndedAt([sub({ status: "incomplete_expired", eventAt: ended })], now), null);
   assert.equal(planEndedAt([sub({ duplicateOf: "x", status: "canceled", eventAt: ended })], now), null);

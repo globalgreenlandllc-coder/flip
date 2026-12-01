@@ -6,8 +6,13 @@ import type { CountQuery, RunCounts, RunKind, RunOutcome, UsageStore } from "./l
 const paid = (startedSince: Date): Prisma.UsageRunWhereInput => ({ OR: [{ status: { in: ["ok", "failed"] } }, { status: "started", createdAt: { gte: startedSince } }] });
 /** Uses the person's allowance: a result, or still in flight and recent (limits.ts countsToward). */
 const toward = (startedSince: Date): Prisma.UsageRunWhereInput => ({ OR: [{ status: "ok" }, { status: "started", createdAt: { gte: startedSince } }] });
-/** A free first analysis that is used, or held by a run still in flight (a hold older than that is a run that died). */
-const firstHeld = (userId: string, startedSince: Date): Prisma.FreeAnalysisUseWhereInput => ({ userId, OR: [{ status: "used" }, { status: "reserved", at: { gte: startedSince } }] });
+/**
+ * A free first analysis that is used: marked so, or held by a run recorded "ok" (the two are written in one transaction,
+ * finish; this holds whatever happened to a row).
+ */
+const firstUsedWhere = (userId: string): Prisma.FreeAnalysisUseWhereInput => ({ userId, OR: [{ status: "used" }, { status: "reserved", run: { status: "ok" } }] });
+/** Held by a run still in flight (a hold older than `heldSince` is a run that died, limits.ts FIRST_HOLD_MINUTES). */
+const firstHeldWhere = (userId: string, heldSince: Date): Prisma.FreeAnalysisUseWhereInput => ({ userId, status: "reserved", at: { gte: heldSince }, run: { status: { not: "ok" } } });
 
 /** The runs in Postgres (model UsageRun), and the free first analyses (model FreeAnalysisUse). The rules live in limits.ts; MemoryUsageStore mirrors these queries. */
 export const prismaUsageStore: UsageStore = {
@@ -34,20 +39,24 @@ export const prismaUsageStore: UsageStore = {
   },
 
   async finish(id: string, outcome: RunOutcome): Promise<void> {
-    await db.usageRun.update({
-      where: { id },
-      data: {
-        status: outcome.status,
-        photos: outcome.photos ?? undefined,
-        model: outcome.model ?? undefined,
-        inputTokens: outcome.inputTokens ?? undefined,
-        outputTokens: outcome.outputTokens ?? undefined,
-        ms: outcome.ms === undefined ? undefined : Math.round(outcome.ms),
-      },
-    });
-    // A free first analysis this run held: kept with a result, given back otherwise.
-    if (outcome.status === "ok") await db.freeAnalysisUse.updateMany({ where: { runId: id, status: "reserved" }, data: { status: "used", usedAt: new Date() } });
-    else await db.freeAnalysisUse.deleteMany({ where: { runId: id } });
+    // How the run ended and the free first analysis it held (kept with a result, given back otherwise) are written in
+    // one transaction: both, or neither.
+    await db.$transaction([
+      db.usageRun.update({
+        where: { id },
+        data: {
+          status: outcome.status,
+          photos: outcome.photos ?? undefined,
+          model: outcome.model ?? undefined,
+          inputTokens: outcome.inputTokens ?? undefined,
+          outputTokens: outcome.outputTokens ?? undefined,
+          ms: outcome.ms === undefined ? undefined : Math.round(outcome.ms),
+        },
+      }),
+      outcome.status === "ok"
+        ? db.freeAnalysisUse.updateMany({ where: { runId: id, status: "reserved" }, data: { status: "used", usedAt: new Date() } })
+        : db.freeAnalysisUse.deleteMany({ where: { runId: id } }),
+    ]);
   },
 
   async discard(id: string): Promise<void> {
@@ -61,10 +70,18 @@ export const prismaUsageStore: UsageStore = {
         // One person's free analyses are taken one at a time (the lock is let go when this transaction ends): two tabs
         // or two devices never take the same one.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`renoflip:first:${q.userId}`}, 0))`;
-        const held = await tx.freeAnalysisUse.count({ where: firstHeld(q.userId, q.startedSince) });
-        if (held >= q.allowance) return false;
-        // A hold left by a run that died is cleared first, so its run id can be given to nothing else.
-        await tx.freeAnalysisUse.deleteMany({ where: { userId: q.userId, status: "reserved", at: { lt: q.startedSince } } });
+        // No free analysis on record, and a full analysis that gave a result: theirs is used (the migration's rule, for a
+        // first result that came after the migration ran and before this code was live). Written down now.
+        if ((await tx.freeAnalysisUse.count({ where: { userId: q.userId } })) === 0) {
+          const earlier = await tx.usageRun.findFirst({ where: { userId: q.userId, kind: "analyze", status: "ok" }, orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } });
+          if (earlier) await tx.freeAnalysisUse.create({ data: { runId: earlier.id, userId: q.userId, at: earlier.createdAt, status: "used", usedAt: earlier.createdAt } });
+        }
+        const used = await tx.freeAnalysisUse.count({ where: firstUsedWhere(q.userId) });
+        const held = await tx.freeAnalysisUse.count({ where: firstHeldWhere(q.userId, q.heldSince) });
+        if (used + held >= q.allowance) return false;
+        // A hold left by a run that died is cleared first, so its run id can be given to nothing else. One whose run
+        // gave a result is never cleared: it is a used free analysis.
+        await tx.freeAnalysisUse.deleteMany({ where: { userId: q.userId, status: "reserved", at: { lt: q.heldSince }, run: { status: { not: "ok" } } } });
         await tx.freeAnalysisUse.create({ data: { runId: q.runId, userId: q.userId, at: q.at } });
         return true;
       },
@@ -72,7 +89,8 @@ export const prismaUsageStore: UsageStore = {
     );
   },
 
-  async firstUsed(q) {
-    return db.freeAnalysisUse.count({ where: firstHeld(q.userId, q.startedSince) });
+  async firstCount(q) {
+    const [used, held] = await Promise.all([db.freeAnalysisUse.count({ where: firstUsedWhere(q.userId) }), db.freeAnalysisUse.count({ where: firstHeldWhere(q.userId, q.heldSince) })]);
+    return { used, held };
   },
 };

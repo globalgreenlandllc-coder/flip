@@ -45,6 +45,8 @@ interface AnalyzeResponse {
   photoSources?: PhotoSource[];
   /** The analysis' seal on a result worked out from real sold prices, sent back when it is saved (lib/api/result-seal.ts). */
   seal?: string;
+  /** A run on the free analysis: the deal the server kept its report as, by itself (lib/api/analyze.ts keptFree). */
+  saved?: { dealId: string };
   assessment: PhotoAssessment;
   plan: RenovationPlan;
   /** Absent when no sold prices could be had for the house: then `noSales` and `base` come in its place. */
@@ -576,7 +578,20 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
       {/* The free analysis was this run's (2026-12-01): said once, small, above the report. */}
       {result && usage?.usedFirst && (
         <p className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-700" data-used-first>
-          <span className="font-semibold text-ink-900">Your free analysis is used.</span> Save this report to keep it in My deals: reopening it, and changing it in Deal Studio, never use an analysis.
+          {/* The server kept the report as a deal before it answered (lib/api/analyze.ts keptFree). */}
+          {result.saved ? (
+            <>
+              <span className="font-semibold text-ink-900">Your free analysis is used. Your report is saved</span> in{" "}
+              <Link href={`/app/deals/${result.saved.dealId}`} className="font-semibold text-ink-900 underline underline-offset-2" data-used-first-deal>
+                My deals
+              </Link>
+              : reopening it, and changing it in Deal Studio, never use an analysis.
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-ink-900">Your free analysis is used.</span> Save this report to keep it in My deals: reopening it, and changing it in Deal Studio, never use an analysis.
+            </>
+          )}
         </p>
       )}
 
@@ -599,7 +614,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           noPhotos={noPhotosSaid}
           // Keyed on the analysis, not on its numbers: the resale value the person enters works the same result again.
           key={`${result.base.subject.id}-${result.base.askingPrice}-${result.base.asOf}-own`}
-          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources, ...(result.resultId ? { resultId: result.resultId } : {}) } }}
+          save={{ kind: "new", payload: { plan: result.plan, assessment: result.assessment, listing: result.listing, subjectSources: result.subjectSources, photoSources: result.photoSources, ...(result.resultId ? { resultId: result.resultId } : {}) }, ...(result.saved ? { kept: result.saved.dealId } : {}) }}
         />
       )}
       {result && result.report && !result.noSales && (
@@ -622,7 +637,7 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           noPhotos={noPhotosSaid}
           // Keyed on the result: a new analysis opens the Studio on its own numbers, not the last one's scenario.
           key={`${result.report.subject.id}-${result.report.deal.purchasePrice}-${result.report.deal.profit}`}
-          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) } }}
+          save={{ kind: "new", payload: { report: result.report, plan: result.plan, assessment: result.assessment, listing: result.listing, provider: result.provider, subjectSources: result.subjectSources, data: result.data, photoSources: result.photoSources, ...(result.seal ? { seal: result.seal } : {}), ...(result.resultId ? { resultId: result.resultId } : {}) }, ...(result.saved ? { kept: result.saved.dealId } : {}) }}
         />
       )}
     </div>

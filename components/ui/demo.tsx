@@ -99,7 +99,7 @@ export function NoSalesNote({ why, quick = false, worked = false }: { why?: stri
         {quick
           ? NO_SALES_NOTE.quick
           : worked
-            ? "Nothing here is made up in their place. The photo reading and the renovation's cost are real; the resale value is the one you entered, and the offer and the profit are worked from it. This analysis counted toward your month: the photos were read."
+            ? "Nothing here is made up in their place. The photo reading and the renovation's cost are real; the resale value is the one you entered, and the offer and the profit are worked from it. This run counted as a full analysis: the photos were read."
             : NO_SALES_NOTE.analysis}
       </p>
     </div>

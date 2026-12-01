@@ -5,6 +5,7 @@
  * Nothing here throws for a database or a Stripe that cannot answer: the person is then on the free plan as far as
  * this can tell, which is what they had before anything could be bought.
  */
+import { cache } from "react";
 import { isAdminId } from "@/lib/admin/who";
 import { planSettings } from "@/lib/plans/store";
 import type { PlanSettings } from "@/lib/plans/settings";
@@ -51,17 +52,34 @@ const planDeps: PlanReadDeps = {
   },
 };
 
-/** The plan this person is on and the limits it gives, with a plan that may be stale asked of Stripe first. */
-export async function myPlan(userId: string, now: Date = new Date()): Promise<PersonPlan> {
-  return readPlan(planDeps, userId, now, { refresh: true });
+/**
+ * Read once per request (React's cache: the workspace's layout and its page ask for the same person in one render, and
+ * share the answer; outside a render, as in a route, every call reads).
+ */
+const planOnce = cache((userId: string) => readPlan(planDeps, userId, new Date(), { refresh: true }));
+
+/**
+ * The plan this person is on and the limits it gives, with a plan that may be stale asked of Stripe first. `now`: a
+ * moment of the caller's own, read for it alone; without one, the request's one read.
+ */
+export async function myPlan(userId: string, now?: Date): Promise<PersonPlan> {
+  return now ? readPlan(planDeps, userId, now, { refresh: true }) : planOnce(userId);
 }
 
 /** For the picture routes: the picture limits from the plan as stored, never asking Stripe (plan-read.ts). */
 export const myPictureLimits = storedPictureLimits(planDeps);
 
+/** Where the person's allowance stands, read once per request (as myPlan). */
+const usageOnce = cache((userId: string) => usageOf(userId, undefined));
+
 /** Where the person's allowance stands: the period's, the free first analyses, and single analyses bought. */
-export async function myUsage(userId: string, now: Date = new Date()): Promise<UsageSummary> {
-  const plan = await myPlan(userId, now);
+export async function myUsage(userId: string, now?: Date): Promise<UsageSummary> {
+  return now ? usageOf(userId, now) : usageOnce(userId);
+}
+
+async function usageOf(userId: string, at: Date | undefined): Promise<UsageSummary> {
+  const plan = await myPlan(userId, at);
+  const now = at ?? new Date();
   const store = appUsageStore();
   const summary = await usageSummary(store, plan.usage, userId, now);
   const credits = await store.creditsLeft?.({ userId, at: now });

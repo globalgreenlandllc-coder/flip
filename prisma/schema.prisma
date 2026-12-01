@@ -62,7 +62,11 @@ model UsageRun {
 /// "reserved" while the run is in flight, "used" once it gave a result. A run that ends any other way, or is taken off
 /// the record, gives it back: the row is deleted, and it goes with its run (onDelete: Cascade). Taken one person at a
 /// time under a lock (lib/usage/prisma-store.ts), so two tabs never take the same free analysis.
-/// Filled at its creation for every account that already had a successful full analysis: theirs is used.
+/// Filled at its creation for every account that already had a successful full analysis: theirs is used; an account
+/// with no row and a successful full analysis is marked so when it next asks for one (a success between the migration
+/// and the code going live). A hold whose run is "ok" counts as used, and is never cleared.
+/// A FUTURE CLEAN-UP OF UsageRun must not delete a run a FreeAnalysisUse row points to (the cascade would delete the row,
+/// and with it the fact that the free analysis was used), or must keep that fact some other way.
 model FreeAnalysisUse {
   runId  String    @id
   run    UsageRun  @relation(fields: [runId], references: [id], onDelete: Cascade)

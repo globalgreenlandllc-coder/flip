@@ -19,7 +19,7 @@ export function usageWithCredits(base: UsageStore, billing: BillingStore, mode: 
     counts: (q) => base.counts(q),
     monthUsed: (q) => base.monthUsed(q),
     takeFirst: base.takeFirst ? (q) => base.takeFirst!(q) : undefined,
-    firstUsed: base.firstUsed ? (q) => base.firstUsed!(q) : undefined,
+    firstCount: base.firstCount ? (q) => base.firstCount!(q) : undefined,
     async finish(id, outcome) {
       await base.finish(id, outcome);
       // No result: the credit is the person's again.

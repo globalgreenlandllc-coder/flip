@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { RETIRED_KEYS, historyWords } from "./settings.ts";
 
 /**
  * The plan settings against a real Postgres: saved values win, every change leaves a line of history, a refused change
@@ -38,6 +39,11 @@ test("plan settings in the database: what is saved wins, with who and when; out 
     // The switch is a setting like the rest.
     const on = await saveSettings({ selling: true }, admin);
     assert.equal(on.ok && on.settings.selling, true);
+    // A retired setting's line (the migration of 2026-12-02 clears the free month with one) stays in the history,
+    // readable: its last value, then "retired".
+    await db.planSettingChange.create({ data: { id: `retired_${admin.userId}`, key: "free.analyses", oldValue: "5", newValue: "null", byUserId: admin.userId, byName: "Test Owner" } });
+    const retired = (await settingHistory(20)).find((h) => h.key === "free.analyses" && h.byName === "Test Owner");
+    assert.deepEqual(retired && [retired.from, retired.to, historyWords(retired.key, retired.from), historyWords(retired.key, retired.to), RETIRED_KEYS["free.analyses"]], [5, null, "5", "retired", "No plan: free full analyses a month (retired)"]);
   } finally {
     await db.planSettingChange.deleteMany({ where: { byUserId: admin.userId } });
     await db.planSetting.deleteMany({});

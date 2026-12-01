@@ -86,6 +86,21 @@ export const BOUNDS: Record<NumberKey, { min: number; max: number; label: string
 const isNumberKey = (key: string): key is NumberKey => key in BOUNDS;
 export const isSettingKey = (key: string): key is SettingKey => (SETTING_KEYS as readonly string[]).includes(key);
 
+/**
+ * Keys that were settings once and are no longer, with what Admin → Plans & limits calls them in the history of
+ * changes: the free month, retired by the pricing of 2026-12-01 (its saved value was cleared by the migration of that
+ * day, with a line of history).
+ */
+export const RETIRED_KEYS = { "free.analyses": "No plan: free full analyses a month (retired)" } as const;
+export type RetiredKey = keyof typeof RETIRED_KEYS;
+export const isRetiredKey = (key: string): key is RetiredKey => Object.prototype.hasOwnProperty.call(RETIRED_KEYS, key);
+
+/** A value in the history of changes, in words: a retired key's last value, or "retired" where it was cleared. */
+export function historyWords(key: SettingKey | RetiredKey, value: SettingValue | null): string {
+  if (isRetiredKey(key)) return typeof value === "number" ? value.toLocaleString("en-US") : "retired";
+  return value === null ? "none" : valueWords(key, value);
+}
+
 /** Is this a value the key may hold? */
 export function validValue(key: SettingKey, value: unknown): value is SettingValue {
   if (key === "selling") return typeof value === "boolean";

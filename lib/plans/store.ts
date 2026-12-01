@@ -6,7 +6,7 @@
  * before there was anything to save.
  */
 import { db } from "@/lib/db";
-import { SETTING_KEYS, checkChanges, getSetting, isSettingKey, resolveSettings, settingsWarnings, type PlanSettings, type SavedSettings, type SettingKey, type SettingValue, type SettingsProblem } from "./settings";
+import { SETTING_KEYS, checkChanges, getSetting, isRetiredKey, isSettingKey, resolveSettings, settingsWarnings, type PlanSettings, type RetiredKey, type SavedSettings, type SettingKey, type SettingValue, type SettingsProblem } from "./settings";
 
 const KEPT_MS = 30_000;
 /**
@@ -84,9 +84,11 @@ export async function saveSettings(changes: Record<string, unknown>, by: { userI
 
 export interface HistoryLine {
   at: Date;
-  key: SettingKey;
-  from: SettingValue;
-  to: SettingValue;
+  /** A setting, or one that was retired (the free month, 2026-12-01): its history stays readable. */
+  key: SettingKey | RetiredKey;
+  /** Null: a retired setting's value cleared. */
+  from: SettingValue | null;
+  to: SettingValue | null;
   byName: string | null;
 }
 
@@ -95,9 +97,9 @@ export async function settingHistory(limit = 30): Promise<HistoryLine[]> {
   const rows = await db.planSettingChange.findMany({ orderBy: { at: "desc" }, take: limit });
   const lines: HistoryLine[] = [];
   for (const row of rows) {
-    if (!isSettingKey(row.key)) continue;
+    if (!isSettingKey(row.key) && !isRetiredKey(row.key)) continue;
     try {
-      lines.push({ at: row.at, key: row.key, from: JSON.parse(row.oldValue) as SettingValue, to: JSON.parse(row.newValue) as SettingValue, byName: row.byName });
+      lines.push({ at: row.at, key: row.key, from: JSON.parse(row.oldValue) as SettingValue | null, to: JSON.parse(row.newValue) as SettingValue | null, byName: row.byName });
     } catch {
       /* skipped */
     }

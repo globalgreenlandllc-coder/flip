@@ -3,7 +3,7 @@ import { AdminSwitch } from "@/components/admin/admin-switch";
 import { PlansForm } from "@/components/admin/plans-form";
 import { adminUser } from "@/lib/admin/me";
 import { picturesSetUp } from "@/lib/pictures/setup";
-import { BOUNDS, valueWords, type NumberKey } from "@/lib/plans/settings";
+import { BOUNDS, RETIRED_KEYS, historyWords, isRetiredKey, type NumberKey } from "@/lib/plans/settings";
 import { planSettings, planWarnings, savedKeys, settingHistory, type HistoryLine } from "@/lib/plans/store";
 import { DEFAULT_ADMIN_MONTHLY_ANALYSES } from "@/lib/usage/limits";
 import { reviewPlanChanges, savePlanChanges } from "./actions";
@@ -12,7 +12,7 @@ export const metadata = { title: "Admin · Plans & limits" };
 export const dynamic = "force-dynamic";
 
 const when = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles", timeZoneName: "short" });
-const what = (line: HistoryLine) => (line.key === "selling" ? "Selling" : BOUNDS[line.key as NumberKey].label);
+const what = (line: HistoryLine) => (line.key === "selling" ? "Selling" : isRetiredKey(line.key) ? RETIRED_KEYS[line.key] : BOUNDS[line.key as NumberKey].label);
 
 /**
  * The prices and quotas, for the people who run the site to change (the owner's ask of 2026-11-30): the free first analyses, the
@@ -65,7 +65,7 @@ export default async function PlansAdminPage() {
             {history.map((line, i) => (
               <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5" data-history-line={line.key}>
                 <span className="text-ink-900">
-                  {what(line)}: <span className="tabular">{valueWords(line.key, line.from)}</span> → <span className="tabular font-semibold">{valueWords(line.key, line.to)}</span>
+                  {what(line)}: <span className="tabular">{historyWords(line.key, line.from)}</span> → <span className="tabular font-semibold">{historyWords(line.key, line.to)}</span>
                 </span>
                 <span className="text-xs text-ink-500">
                   {line.byName ?? "An admin"} · {when(line.at)}

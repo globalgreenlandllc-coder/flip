@@ -42,6 +42,12 @@ export type RunStatus = "started" | "ok" | "failed" | "free" | "refused";
 /** A function runs for two minutes at most. After this long a "started" row is a run that died, not one in flight. */
 export const STARTED_COUNTS_FOR_MINUTES = 15;
 
+/**
+ * How long a free first analysis held by a run in flight stays held (2026-12-01): a run lasts two minutes at most (the
+ * route's maxDuration, 120 s), so a hold older than this is a run that died, and the free analysis is the person's again.
+ */
+export const FIRST_HOLD_MINUTES = 3;
+
 export interface UsageLimits {
   /**
    * Full analyses per period: a subscriber's billing cycle (`period`), or an admin's calendar month (UTC). 0 for
@@ -211,12 +217,17 @@ export interface UsageStore {
   discard(id: string): Promise<void>;
   /**
    * The free first analyses (lib/usage, 2026-12-01): take one for this run if the person has one left of `allowance`
-   * (used ones, and ones held by a run still in flight since `startedSince`). One person's are taken one at a time, so
-   * two tabs or two devices never take the same free analysis twice. True: this run has it.
+   * (used ones, and ones held by a run still in flight since `heldSince`). One person's are taken one at a time, so two
+   * tabs or two devices never take the same free analysis twice. A person with no free analysis on record who already
+   * has a full analysis that gave a result has used theirs (as the migration of 2026-12-02 marks it): it is written down
+   * then. True: this run has it.
    */
-  takeFirst?(q: { userId: string; runId: string; at: Date; allowance: number; startedSince: Date }): Promise<boolean>;
-  /** How many of the person's free first analyses are used or held by a run in flight. */
-  firstUsed?(q: { userId: string; startedSince: Date }): Promise<number>;
+  takeFirst?(q: { userId: string; runId: string; at: Date; allowance: number; heldSince: Date }): Promise<boolean>;
+  /**
+   * The person's free first analyses: `used` (a run gave a result; a hold whose run is recorded "ok" counts as used too)
+   * and `held` (a run still in flight since `heldSince`).
+   */
+  firstCount?(q: { userId: string; heldSince: Date }): Promise<{ used: number; held: number }>;
   /**
    * Report credits (lib/billing), where the store has them. Asked only for a run past the period's own allowance:
    * "quota" when the run is within it after all (earlier runs were on credits), "credit" when one of the person's
@@ -236,6 +247,7 @@ export const nextMonthStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(
 export const dayStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
 export const nextDayStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1));
 const startedSince = (at: Date) => new Date(at.getTime() - STARTED_COUNTS_FOR_MINUTES * 60_000);
+const heldSince = (at: Date) => new Date(at.getTime() - FIRST_HOLD_MINUTES * 60_000);
 
 /**
  * Whether a run cost RenoFlip money as of `since` (the query's startedSince): what the short window and the day's
@@ -314,7 +326,8 @@ export function analysesLeft(u: Pick<UsageSummary, "used" | "limit" | "first" | 
   return period + first + (u.credits ?? 0);
 }
 
-export type LimitReason = "monthly" | "window" | "daily";
+/** "running": the person's free analysis is held by a run still going in another tab or window. */
+export type LimitReason = "monthly" | "running" | "window" | "daily";
 
 export type Admission =
   | { ok: true; runId: string; usage: UsageSummary }
@@ -350,7 +363,7 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
   let settled: "quota" | "first" | "credit" | "none" | null = null;
   let onCredit = 0;
   let credits: number | undefined;
-  let firstUsed: number | undefined;
+  let firsts: { used: number; held: number } | undefined;
   const since = startedSince(at);
   try {
     counts = await store.counts({
@@ -363,13 +376,13 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
     });
     if (run.kind === "analyze" && counts.month > limits.monthlyAnalyses) {
       // The free first analysis comes before anything bought.
-      if (limits.first !== undefined && limits.first > 0 && store.takeFirst && (await store.takeFirst({ userId: run.userId, runId, at, allowance: limits.first, startedSince: since }))) settled = "first";
+      if (limits.first !== undefined && limits.first > 0 && store.takeFirst && (await store.takeFirst({ userId: run.userId, runId, at, allowance: limits.first, heldSince: heldSince(at) }))) settled = "first";
       else if (store.settle) settled = await store.settle({ userId: run.userId, runId, at, periodStart, quota: limits.monthlyAnalyses, startedSince: since });
       else settled = "none";
       if (store.onCredit) onCredit = await store.onCredit({ userId: run.userId, since: periodStart });
       credits = await store.creditsLeft?.({ userId: run.userId, at });
     }
-    if (run.kind === "analyze" && limits.first !== undefined) firstUsed = (await store.firstUsed?.({ userId: run.userId, startedSince: since })) ?? (settled === "first" ? 1 : 0);
+    if (run.kind === "analyze" && limits.first !== undefined) firsts = (await store.firstCount?.({ userId: run.userId, heldSince: heldSince(at) })) ?? { used: 0, held: settled === "first" ? 1 : 0 };
   } catch (err) {
     await store.discard(runId).catch(() => {});
     throw err;
@@ -390,6 +403,13 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
   const wait = "Give it a few minutes and try again.";
   if (run.kind === "quick") {
     if (counts.windowAll > limits.quickPerWindow) refusal = { reason: "window", message: `That is a lot of runs in ${limits.windowMinutes} minutes. ${wait}`, retryAfterSeconds: windowSeconds };
+  } else if (!covered && limits.first !== undefined && firsts && firsts.held > 0 && firsts.used < limits.first) {
+    // Not used: held by a run still going in another tab or window. It is not "used" until that run gives a result.
+    refusal = {
+      reason: "running",
+      message: `Your free analysis is running in another tab or window. Its result shows there, and is saved in My deals. ${wait}`,
+      retryAfterSeconds: FIRST_HOLD_MINUTES * 60,
+    };
   } else if (!covered) {
     const keep = "Your saved reports stay open, and Quick numbers still works.";
     let message: string;
@@ -428,7 +448,7 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
     return {
       ok: true,
       runId,
-      usage: { ...summary(counts.month, firstUsed), ...(settled === "credit" ? { usedCredit: true as const } : {}), ...(settled === "first" ? { usedFirst: true as const } : {}) },
+      usage: { ...summary(counts.month, firsts ? firsts.used + firsts.held : undefined), ...(settled === "credit" ? { usedCredit: true as const } : {}), ...(settled === "first" ? { usedFirst: true as const } : {}) },
     };
   }
   // If it cannot be taken back it stays "started", and stops counting by itself (STARTED_COUNTS_FOR_MINUTES). A store
@@ -436,7 +456,8 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
   // first analysis comes back with it (the store's discard).
   await store.discard(runId).catch(() => {});
   if (settled === "credit" && credits !== undefined) credits += 1;
-  const firstAfter = settled === "first" && firstUsed !== undefined ? Math.max(0, firstUsed - 1) : firstUsed;
+  const firstNow = firsts ? firsts.used + firsts.held : undefined;
+  const firstAfter = settled === "first" && firstNow !== undefined ? Math.max(0, firstNow - 1) : firstNow;
   // The count above included this run; turned away, it is not one of theirs.
   const usage = summary(counts.month - (run.kind === "analyze" ? 1 : 0) + (settled === "credit" ? 1 : 0) + (settled === "first" ? 1 : 0), firstAfter);
   return { ok: false, ...refusal, usage: { ...usage, ...(credits !== undefined ? { credits } : {}), ...(refusal.reason === "monthly" && limits.offers ? { offers: limits.offers } : {}) } };
@@ -446,7 +467,8 @@ export async function admit(store: UsageStore, limits: UsageLimits, run: { userI
 export async function usageSummary(store: UsageStore, limits: UsageLimits, userId: string, at: Date): Promise<UsageSummary> {
   const since = limits.period?.start ?? monthStart(at);
   const paid = await store.monthUsed({ userId, monthStart: since, startedSince: startedSince(at) });
-  const firstUsed = limits.first !== undefined ? ((await store.firstUsed?.({ userId, startedSince: startedSince(at) })) ?? 0) : 0;
+  const firsts = limits.first !== undefined ? await store.firstCount?.({ userId, heldSince: heldSince(at) }) : undefined;
+  const firstUsed = firsts ? firsts.used + firsts.held : 0;
   // Runs on a single analysis bought are not the period's own; asked only where the store has them and the count is past the allowance.
   const onCredit = paid > limits.monthlyAnalyses ? ((await store.onCredit?.({ userId, since })) ?? 0) : 0;
   return {
@@ -505,13 +527,29 @@ export class MemoryUsageStore implements UsageStore {
     this.firsts = this.firsts.filter((f) => f.runId !== id);
   }
 
-  private held(userId: string, since: Date) {
-    return this.firsts.filter((f) => f.userId === userId && (f.status === "used" || f.at >= since)).length;
+  /** A hold whose run is recorded "ok" is used, whatever the hold's own row says (the database store's rule too). */
+  private runOk(runId: string) {
+    return this.runs.find((r) => r.id === runId)?.outcome.status === "ok";
   }
 
-  takeFirst(q: { userId: string; runId: string; at: Date; allowance: number; startedSince: Date }): Promise<boolean> {
+  private count(userId: string, since: Date) {
+    const mine = this.firsts.filter((f) => f.userId === userId);
+    const used = mine.filter((f) => f.status === "used" || this.runOk(f.runId)).length;
+    const held = mine.filter((f) => f.status === "reserved" && !this.runOk(f.runId) && f.at >= since).length;
+    return { used, held };
+  }
+
+  takeFirst(q: { userId: string; runId: string; at: Date; allowance: number; heldSince: Date }): Promise<boolean> {
     const turn = this.queue.then(async () => {
-      if (this.held(q.userId, q.startedSince) >= q.allowance) return false;
+      // No free analysis on record, and a full analysis that gave a result: theirs is used (the migration's rule).
+      if (!this.firsts.some((f) => f.userId === q.userId)) {
+        const earlier = this.runs.filter((r) => r.userId === q.userId && r.kind === "analyze" && r.outcome.status === "ok").sort((a, b) => a.at.getTime() - b.at.getTime())[0];
+        if (earlier) this.firsts.push({ runId: earlier.id, userId: q.userId, at: earlier.at, status: "used" });
+      }
+      const { used, held } = this.count(q.userId, q.heldSince);
+      if (used + held >= q.allowance) return false;
+      // A hold left by a run that died is cleared first; one whose run gave a result is never cleared.
+      this.firsts = this.firsts.filter((f) => !(f.userId === q.userId && f.status === "reserved" && f.at < q.heldSince && !this.runOk(f.runId)));
       this.firsts.push({ runId: q.runId, userId: q.userId, at: q.at, status: "reserved" });
       return true;
     });
@@ -519,7 +557,7 @@ export class MemoryUsageStore implements UsageStore {
     return turn;
   }
 
-  async firstUsed(q: { userId: string; startedSince: Date }): Promise<number> {
-    return this.held(q.userId, q.startedSince);
+  async firstCount(q: { userId: string; heldSince: Date }): Promise<{ used: number; held: number }> {
+    return this.count(q.userId, q.heldSince);
   }
 }

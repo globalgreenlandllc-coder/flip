@@ -32,7 +32,7 @@ export function OwnResult({
   why?: string;
   whyCode?: string;
   quick?: boolean;
-  save: { kind: "new"; payload: Omit<DealPayload, "report" | "noSales" | "ownResale" | "provider"> } | { kind: "saved"; dealId: string };
+  save: { kind: "new"; payload: Omit<DealPayload, "report" | "noSales" | "ownResale" | "provider">; kept?: string } | { kind: "saved"; dealId: string };
 }) {
   const [resale, setResale] = useState<number | null>(initial);
   const [saving, setSaving] = useState<{ status: "idle" | "saving" | "saved" | "error"; message?: string }>({ status: "idle" });
@@ -67,6 +67,7 @@ export function OwnResult({
               kind: "new",
               // The base and the number, never a report: the server works the deal out from them (lib/deals.ts dealReport).
               payload: { ...save.payload, provider: "none", noSales: { why: why ? { code: whyCode ?? "", message: why } : null, base }, ...(resale !== null ? { ownResale: resale } : {}) },
+              ...(save.kept ? { kept: save.kept } : {}),
             }
       }
     />

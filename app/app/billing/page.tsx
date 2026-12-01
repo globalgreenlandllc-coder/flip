@@ -54,8 +54,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const settings = await planSettings();
   const mode = billingMode();
   const [plan, usage, buy, purchases, customer, pictureUse] = await Promise.all([
-    myPlan(userId, now),
-    read("the month", () => myUsage(userId, now)),
+    myPlan(userId),
+    read("the month", () => myUsage(userId)),
     buyingFor(userId, settings),
     mode ? read("the purchases", () => prismaBillingStore.purchasesOf(userId, mode)) : Promise.resolve<Purchase[] | null>([]),
     mode ? read("the customer", () => prismaBillingStore.customerOf(userId, mode)) : Promise.resolve(null),

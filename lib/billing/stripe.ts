@@ -124,6 +124,12 @@ export interface Gateway {
   /** `fresh`: a word that makes a new customer even within a day of the last one (the stored one is gone at Stripe). */
   createCustomer(p: { userId: string; email: string | null; mode: StripeMode; fresh?: string }): Promise<string>;
   createProduct(p: { kind: "plan" | "report"; mode: StripeMode }): Promise<string>;
+  /**
+   * Give a product made before the name it has now (the single report was renamed "RenoFlip single listing analysis"
+   * on 2026-12-01): what Checkout shows comes from the product. Asked when a new price is made on a product kept from
+   * before. Absent (a test's Stripe): not asked.
+   */
+  nameProduct?(p: { productId: string; kind: "plan" | "report" }): Promise<void>;
   createPrice(p: { kind: "plan" | "report"; productId: string; amountCents: number; mode: StripeMode }): Promise<string>;
   createCheckout(p: CheckoutAsk): Promise<{ id: string; url: string }>;
   /** The billing portal's configuration: exactly what RenoFlip handles (cancel at the month's end, the card, invoices). */
@@ -163,6 +169,9 @@ export function stripeGateway(config: StripeConfig): Gateway {
     async createProduct(p) {
       const made = await stripe.products.create({ name: NAMES[p.kind], metadata: { app: APP_MARK, kind: p.kind } }, { idempotencyKey: `renoflip:product:${p.mode}:${p.kind}` });
       return made.id;
+    },
+    async nameProduct(p) {
+      await stripe.products.update(p.productId, { name: NAMES[p.kind] });
     },
     async createPrice(p) {
       const made = await stripe.prices.create(

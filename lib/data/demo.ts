@@ -95,7 +95,7 @@ export const REAL_NOTE = {
 
 /** What a result with no sold prices behind it says of itself. */
 export const NO_SALES_NOTE = {
-  analysis: "No sold prices could be found for this house, so RenoFlip has not estimated its resale value, and nothing here is made up in their place. What you see is the photo reading and the renovation's cost. Enter the resale value you expect after the work to see what to offer and what you would make. This analysis counted toward your month: the photos were read.",
+  analysis: "No sold prices could be found for this house, so RenoFlip has not estimated its resale value, and nothing here is made up in their place. What you see is the photo reading and the renovation's cost. Enter the resale value you expect after the work to see what to offer and what you would make. This run counted as a full analysis: the photos were read.",
   comps: "There are no comparable sales for this house",
   quick: "Your own numbers. RenoFlip looked nothing up for these: the resale value and the renovation are the ones you entered, so nothing here is checked against sold homes.",
 };

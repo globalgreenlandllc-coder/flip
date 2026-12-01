@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_FIRST_ANALYSES, DEFAULT_LIMITS, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, allowanceWords, analysesLeft, dayStart, hoursUntil, limitsFor, limitsFromEnv, monthStart, nextMonthStart, nextRunUses, offerWords, usageSummary, type Offers, type UsageLimits } from "./limits.ts";
+import { DEFAULT_ADMIN_MONTHLY_ANALYSES, DEFAULT_FIRST_ANALYSES, DEFAULT_LIMITS, FIRST_HOLD_MINUTES, MemoryUsageStore, STARTED_COUNTS_FOR_MINUTES, admit, allowanceWords, analysesLeft, dayStart, hoursUntil, limitsFor, limitsFromEnv, monthStart, nextMonthStart, nextRunUses, offerWords, usageSummary, type Offers, type UsageLimits } from "./limits.ts";
 
 const at = (iso: string) => new Date(iso);
 /** A person with room in a period (a plan's billing cycle, or an admin's month): what most tests here run on. */
@@ -107,6 +107,60 @@ test("the free first analysis is taken once however many tabs ask at the same mo
   assert.equal(three.filter((g) => g.ok).length, 3);
   // None free: nothing to take.
   assert.equal((await admit(store, noPlan({ first: 0 }), { userId: "cy", kind: "analyze", at: when })).ok, false);
+});
+
+test("while the free analysis is held by a run still going, another tab is told it is running, not used; a hold lasts 3 minutes", async () => {
+  const store = new MemoryUsageStore();
+  const t0 = at("2026-12-02T10:00:00Z");
+  const offers: Offers = { href: "/app/billing", report: { price: "$12", analyses: 1 }, plan: { price: "$79", analyses: 20 }, open: false, test: false };
+  const plus = (s: number) => new Date(t0.getTime() + s * 1000);
+  const first = await admit(store, noPlan({ offers }), { userId: "ann", kind: "analyze", at: t0 });
+  assert.equal(first.ok && first.usage.usedFirst, true);
+  const second = await admit(store, noPlan({ offers }), { userId: "ann", kind: "analyze", at: plus(20) });
+  assert.equal(!second.ok && second.reason, "running");
+  assert.equal(!second.ok && second.message, "Your free analysis is running in another tab or window. Its result shows there, and is saved in My deals. Give it a few minutes and try again.");
+  assert.equal(!second.ok && second.retryAfterSeconds, FIRST_HOLD_MINUTES * 60);
+  // Not "Choose how to continue": nothing is used up yet.
+  assert.equal(second.usage.offers, undefined);
+  // The first run gives a result: now it is used, and the next is told so, with how to continue.
+  if (first.ok) await store.finish(first.runId, { status: "ok" });
+  const third = await admit(store, noPlan({ offers }), { userId: "ann", kind: "analyze", at: plus(90) });
+  assert.equal(!third.ok && third.reason, "monthly");
+  assert.match(!third.ok ? third.message : "", /^Your free analysis is used\. .*Choose how to continue: a single listing analysis for \$12/);
+  // A run that died: its hold stops counting after FIRST_HOLD_MINUTES (a run lasts two minutes at most), and the free
+  // analysis is the person's again; the dead hold is cleared.
+  assert.equal(FIRST_HOLD_MINUTES, 3);
+  const died = await admit(store, noPlan(), { userId: "bob", kind: "analyze", at: t0 });
+  assert.equal(died.ok, true);
+  assert.equal((await admit(store, noPlan(), { userId: "bob", kind: "analyze", at: plus(170) })).ok, false);
+  const after = await admit(store, noPlan(), { userId: "bob", kind: "analyze", at: plus(FIRST_HOLD_MINUTES * 60 + 1) });
+  assert.equal(after.ok && after.usage.usedFirst, true);
+  assert.deepEqual(store.firsts.filter((f) => f.userId === "bob").map((f) => f.runId), [after.ok ? after.runId : ""]);
+});
+
+test("a hold whose run is recorded 'ok' is a used free analysis, never cleared; an account with a result and nothing on record has used its free one", async () => {
+  const store = new MemoryUsageStore();
+  const t0 = at("2026-12-02T10:00:00Z");
+  const later = new Date(t0.getTime() + 10 * 60_000);
+  const g = await admit(store, noPlan(), { userId: "ann", kind: "analyze", at: t0 });
+  assert.equal(g.ok, true);
+  // The run's end is written and its hold's is not (the database store writes both in one transaction; this holds anyway).
+  const run = store.runs.find((r) => g.ok && r.id === g.runId)!;
+  run.outcome = { status: "ok" };
+  assert.deepEqual((await usageSummary(store, noPlan(), "ann", later)).first, { allowance: 1, used: 1 });
+  assert.equal((await admit(store, noPlan(), { userId: "ann", kind: "analyze", at: later })).ok, false);
+  assert.deepEqual(store.firsts.filter((f) => f.userId === "ann").map((f) => f.runId), [run.id]);
+  // A result from before the pricing (or between its migration and its code going live), and no free analysis on
+  // record: it was the free one. Written down when the person next asks.
+  store.runs.push({ id: "old_ok", userId: "bob", kind: "analyze", source: null, at: at("2026-11-20T10:00:00Z"), outcome: { status: "ok" } });
+  const bob = await admit(store, noPlan(), { userId: "bob", kind: "analyze", at: t0 });
+  assert.equal(!bob.ok && bob.reason, "monthly");
+  assert.match(!bob.ok ? bob.message : "", /^Your free analysis is used\./);
+  assert.deepEqual(store.firsts.filter((f) => f.userId === "bob").map((f) => [f.runId, f.status]), [["old_ok", "used"]]);
+  // A run that failed gave no result: it used nothing.
+  store.runs.push({ id: "old_failed", userId: "cy", kind: "analyze", source: null, at: at("2026-11-20T10:00:00Z"), outcome: { status: "failed" } });
+  const cy = await admit(store, noPlan(), { userId: "cy", kind: "analyze", at: t0 });
+  assert.equal(cy.ok && cy.usage.usedFirst, true);
 });
 
 test("what the next run uses, and the allowance in a few words", () => {
