@@ -47,6 +47,7 @@ export function pageName(pathname: string): string {
   // All the admin's views keep the rail's Admin item lit; the top bar says which view it is.
   if (pathname === "/app/admin/traffic") return "Admin · Traffic";
   if (pathname === "/app/admin") return "Admin · Statistics";
+  if (pathname === "/app/admin/signups") return "Admin · Sign-ups";
   if (pathname === "/app/admin/prices") return "Admin · Renovation prices";
   if (pathname === "/app/admin/payments") return "Admin · Payments";
   if (pathname === "/app/admin/plans") return "Admin · Plans & limits";

@@ -6,6 +6,7 @@ import { adminIds } from "@/lib/visits/keep";
 import { LIVE_WINDOW_MS, activeIn, inRail, isProspect, journeySource, journeys, mapPins, pageName, sourceCards, stageCounts, summary, tiles, topSource, withoutOwnerRows, type Journey, type TrafficRow } from "./traffic";
 import { STAGE_LABEL, railOf, spanOf, type MapPin, type RailKey, type SourceCard, type Stage, type StageCounts } from "./traffic-shared";
 import { areaDay } from "@/lib/visits/visit";
+import { sourceWords, type SignupSourceFact } from "@/lib/visits/signup-source";
 
 /**
  * The Traffic view's data, read from the database and the sign-in service and shaped by lib/admin/traffic.ts. Only an
@@ -67,6 +68,11 @@ export interface RailPerson {
    * Only a name, said as likely: the fingerprint can be another person's on the same network, so no page of it is shown.
    */
   probablyFrom: string | null;
+  /**
+   * Where the account came from as kept with it (lib/visits/signup-source.ts): said as a fact, where one is kept. Null:
+   * none kept yet, and the rail falls back to `probablyFrom`.
+   */
+  cameFrom: string | null;
 }
 
 export interface TrafficData {
@@ -256,7 +262,12 @@ export async function loadTraffic(q: TrafficQuery, viewerId: string, now = new D
       }
       return out;
     });
-    railPeople = made.map((p) => ({ id: p.id, name: p.name, email: p.email, createdAt: p.createdAt.toISOString(), probablyFrom: sources?.get(p.id) ?? null }));
+    const kept = await read("where the sign-ups came from, as kept", async () => {
+      const ids = made.map((p) => p.id).slice(0, 200);
+      const rows = ids.length ? await db.signupSource.findMany({ where: { userId: { in: ids } } }) : [];
+      return new Map(rows.map((r) => [r.userId, sourceWords({ ...r, how: r.how as SignupSourceFact["how"] })]));
+    });
+    railPeople = made.map((p) => ({ id: p.id, name: p.name, email: p.email, createdAt: p.createdAt.toISOString(), probablyFrom: sources?.get(p.id) ?? null, cameFrom: kept?.get(p.id) ?? null }));
   }
 
   // Visitors (devices) in the half hour, as "on the site now" counts them; a person who signed up in it is one visitor

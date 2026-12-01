@@ -66,6 +66,9 @@ test("the site a visitor came from is kept as its host, and this site's own page
   assert.equal(referrerHost("https://renoflip.app/", "www.renoflip.app"), null);
   assert.equal(referrerHost("https://accounts.renoflip.app/sign-in", "www.renoflip.app"), null);
   assert.equal(referrerHost("https://healthy-feline-5387.accounts.dev/sign-in", "www.renoflip.app"), null);
+  // Back from signing in with Google is not a visit Google sent (2026-12-01): every Google sign-up would read so.
+  assert.equal(referrerHost("https://accounts.google.com/", "www.renoflip.app"), null);
+  assert.equal(referrerHost("https://www.google.com/", "www.renoflip.app"), "google.com");
   assert.equal(referrerHost("http://localhost:3417/", "localhost:3417"), null);
   for (const bad of ["", "not a link", "javascript:alert(1)", "file:///etc/passwd", 7, null]) assert.equal(referrerHost(bad, "www.renoflip.app"), null, String(bad));
 });

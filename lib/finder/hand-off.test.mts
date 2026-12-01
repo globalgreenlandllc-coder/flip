@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NOTE_MS, NOTE_PREFIX, noteFullAnalysis, takeFullAnalysis, takeFullAnalysisOnce, type NoteLocks, type NoteStore } from "./hand-off.ts";
+import { NOTE_MS, NOTE_PREFIX, SIGN_UP_NOTE_MS, sweepNotes, noteFullAnalysis, takeFullAnalysis, takeFullAnalysisOnce, type NoteLocks, type NoteStore } from "./hand-off.ts";
 
 /** A browser's storage, in memory, with whatever else a page keeps there. */
 function memory(): NoteStore & { map: Map<string, string> } {
@@ -143,4 +143,49 @@ test("two long links that share their first 160 characters are two notes; the sa
   const address = `${"1 Long Name Of A Street ".repeat(10)}, Seattle, WA 98103`;
   noteFullAnalysis(store, address, 4_000);
   assert.equal(takeFullAnalysis(store, address.slice(0, 160), 4_500), true);
+});
+
+test("the landing page's box: a note that waits while the person signs up, then starts the analysis once", () => {
+  const s = memory();
+  const LINK = "https://www.zillow.com/homedetails/12-Hero-Ln-Tacoma-WA-98402/1_zpid/";
+  noteFullAnalysis(s, LINK, T, SIGN_UP_NOTE_MS);
+  // Twenty-five minutes of signing up (an email code) later, the analysis page takes it, once.
+  assert.equal(takeFullAnalysis(s, LINK, T + 25 * 60_000), true);
+  assert.equal(takeFullAnalysis(s, LINK, T + 25 * 60_000 + 1), false, "a reload, Back or a second tab finds none");
+  // Past its half hour it is no note, and a note may not ask to wait longer than that.
+  noteFullAnalysis(s, LINK, T, SIGN_UP_NOTE_MS);
+  assert.equal(takeFullAnalysis(s, LINK, T + SIGN_UP_NOTE_MS), false);
+  noteFullAnalysis(s, LINK, T, 10 * SIGN_UP_NOTE_MS);
+  assert.equal(takeFullAnalysis(s, LINK, T + SIGN_UP_NOTE_MS + 1), false);
+  // A long note does not keep the two-minute ones alive past their time, and they do not cut it short.
+  noteFullAnalysis(s, HOME, T);
+  noteFullAnalysis(s, LINK, T + NOTE_MS + 1, SIGN_UP_NOTE_MS);
+  assert.deepEqual(notes(s).length, 1);
+  assert.equal(takeFullAnalysis(s, LINK, T + NOTE_MS + 20 * 60_000), true);
+  // A two-minute note written the old way still reads as one.
+  s.map.set(`${NOTE_PREFIX}${HOME.toLowerCase()}`, String(T));
+  assert.equal(takeFullAnalysis(s, HOME, T + NOTE_MS - 1), true);
+  // A value that is not a note's is no note.
+  s.map.set(`${NOTE_PREFIX}${HOME.toLowerCase()}`, `${T}:x`);
+  assert.equal(takeFullAnalysis(s, HOME, T + 1), false);
+});
+
+test("notes whose time is up are removed when notes are read, not only when one is written", () => {
+  const s = memory();
+  const LINK = "https://www.zillow.com/homedetails/9-Old-Ln-Tacoma-WA-98402/9_zpid/";
+  noteFullAnalysis(s, LINK, T, SIGN_UP_NOTE_MS);
+  noteFullAnalysis(s, HOME, T);
+  // A page that opens sweeps: the two-minute note is gone, the half-hour one stays, and nothing else is touched.
+  sweepNotes(s, T + NOTE_MS + 1);
+  assert.deepEqual([notes(s).length, s.map.get("theme")], [1, "dark"]);
+  // Past its half hour, the landing page's note goes too.
+  sweepNotes(s, T + SIGN_UP_NOTE_MS);
+  assert.deepEqual(notes(s), []);
+  // Taking one note sweeps the others whose time is up.
+  noteFullAnalysis(s, NEXT_DOOR, T);
+  noteFullAnalysis(s, HOME, T + NOTE_MS + 5, SIGN_UP_NOTE_MS);
+  s.map.set(`${NOTE_PREFIX}${NEXT_DOOR.toLowerCase()}`, String(T));
+  assert.equal(takeFullAnalysis(s, HOME, T + NOTE_MS + 10), true);
+  assert.deepEqual([notes(s), s.map.get("theme")], [[], "dark"]);
+  sweepNotes(null, T);
 });

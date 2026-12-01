@@ -462,7 +462,7 @@ export function TrafficLive({ initial }: { initial: TrafficData | null }) {
                   </p>
                   {p.email && p.name && <p className="break-all text-xs text-ink-500">{p.email}</p>}
                   <p className="mt-1 text-xs text-ink-700" data-rail-from>
-                    {p.probablyFrom ? `Probably from ${p.probablyFrom}` : "Where from: not seen"}
+                    {p.cameFrom ? `From ${p.cameFrom}` : p.probablyFrom ? `Probably from ${p.probablyFrom}` : "Where from: not seen"}
                   </p>
                 </li>
               ))}

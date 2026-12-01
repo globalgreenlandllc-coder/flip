@@ -28,10 +28,16 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
  *     day (address and browser; address alone), the city centre to about a kilometre, which network's click id (never
  *     the id), the account when signed in, kept VISIT_KEEP_DAYS; the route reads the address to make the codes
  *     (app/api/visit/route.ts);
+ *   - where an account first came from (lib/visits/signup-source.ts, prisma/schema.prisma SignupSource, 2026-12-01): read
+ *     once from the visit the account was made on and kept with the account: the source's name, the campaign tags,
+ *     which network's click id (never the id), the site that sent it, the first page and its time; no address, no code
+ *     of the day; deleted with the account's data on request;
  *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time;
  *   - Stripe: the card stays at Stripe; RenoFlip keeps the Stripe customer id, plans and purchases (lib/billing,
  *     prisma/schema.prisma Billing*);
- *   - browser storage: two notes (lib/finder/hand-off.ts, components/numbers/nudge.tsx); no RenoFlip cookie;
+ *   - browser storage: two kinds of note (lib/finder/hand-off.ts: a pressed Full analysis or Home's box for two minutes,
+ *     the landing page's box pressed signed out for up to 30 minutes with the listing link, removed once used or when
+ *     its time is up, at the next of those pages to open; components/numbers/nudge.tsx); no RenoFlip cookie;
  *   - map pictures from OpenStreetMap or CARTO (lib/map-tiles.ts); no third-party advertising or analytics code
  *     (package.json);
  *   - no handler for a deleted Clerk account: deleting the sign-in leaves RenoFlip's records and a plan, so the page
@@ -99,6 +105,12 @@ const sections: LegalSection[] = [
         />
         <p>
           Counting visits never stores your internet address and sets no cookie. Our host and our sign-in provider see your internet address in their own logs, as on any site.
+        </p>
+        <p data-privacy-signup-source>
+          <strong>Where you first came from.</strong> When you create an account, RenoFlip keeps with it where the visit you signed up on came from: the site that sent you, the campaign tags of the
+          link you came by (the ad campaign&apos;s name, for example), which ad network&apos;s click id the link carried (never the id itself), and the first page of that visit and its time. It is read
+          once from that visit&apos;s pages and not changed after. It keeps no internet address and none of the day&apos;s codes. We use it to know which of our ads and posts bring people who find
+          RenoFlip useful. It is kept with your account and deleted with your account&apos;s data when you ask us.
         </p>
         <p>
           <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single reports you bought,
@@ -204,8 +216,12 @@ const sections: LegalSection[] = [
           tracking cookie.
         </p>
         <p>
-          RenoFlip keeps two small notes in your browser&apos;s storage: that you just pressed &ldquo;Full analysis&rdquo; in Find deals (for two minutes, so the analysis can start by itself), and that you
-          chose not to be reminded to set your own numbers.
+          RenoFlip keeps small notes in your browser&apos;s storage: that you just pressed &ldquo;Full analysis&rdquo; in Find deals or a house&apos;s button on your workspace&apos;s home (for two minutes,
+          so the analysis can start by itself), and that you chose not to be reminded to set your own numbers.
+        </p>
+        <p data-privacy-landing-note>
+          When you press the button in the link box on our home page before you are signed in, the listing link you pasted is kept in your browser for up to 30 minutes, so its analysis can start
+          once after you create your account or sign in. It is removed when it is used, or once the 30 minutes are up, the next time you open RenoFlip.
         </p>
       </>
     ),
@@ -221,6 +237,7 @@ const sections: LegalSection[] = [
           "Other photos you upload are read and not kept. A saved deal keeps the addresses of a listing's photos, not the photos.",
           "Public-record answers from our data provider: from one day to 30 days, shared by everyone and kept with no account on them.",
           `Visits: ${VISIT_KEEP_DAYS} days (about ${months(VISIT_KEEP_DAYS)} months), then deleted.`,
+          "Where you first came from: with your account, until you delete your account's data.",
           `Records of use and of payments: as long as we need them to count allowances and report credits (a report credit lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
           "Backups made by our providers can keep a copy for a short time after something is deleted.",
         ]}

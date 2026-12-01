@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/ui/logo";
-import { LEGAL, LEGAL_TITLES, LEGAL_UPDATED, legalContact, legalName, type LegalPage } from "@/lib/legal";
+import { LEGAL, LEGAL_TITLES, LEGAL_UPDATED_ON, legalContact, legalName, type LegalPage } from "@/lib/legal";
 
 /**
  * The frame of a policy page (/terms, /privacy, /refunds; lib/legal.ts): the landing page's look (its ink, greys,
@@ -83,7 +83,7 @@ export function LegalPageFrame({ page, intro, sections }: { page: LegalPage; int
           {LEGAL_TITLES[page]}
         </h1>
         <p className="mt-4 text-sm text-[#596170]" data-legal-updated>
-          Last updated: {LEGAL_UPDATED}
+          Last updated: {LEGAL_UPDATED_ON[page]}
         </p>
 
         <div className="mt-8 space-y-4 text-[16px] leading-relaxed text-[#2a303b]">{intro}</div>

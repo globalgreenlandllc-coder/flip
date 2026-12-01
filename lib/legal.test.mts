@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CONTACT_EMAIL, CREDIT_REFUND_DAYS, LEGAL, LEGAL_TITLES, LEGAL_UPDATED, legalContact, legalName } from "./legal.ts";
+import { CONTACT_EMAIL, CREDIT_REFUND_DAYS, LEGAL, LEGAL_TITLES, LEGAL_UPDATED, LEGAL_UPDATED_ON, legalContact, legalName } from "./legal.ts";
 import { disputedWords } from "./billing/checkout.ts";
 
 test("the three policy pages and their names", () => {
   assert.deepEqual(LEGAL, { terms: "/terms", privacy: "/privacy", refunds: "/refunds" });
   assert.deepEqual(LEGAL_TITLES, { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" });
   assert.equal(LEGAL_UPDATED, "November 30, 2026");
+  // The Privacy Policy changed on 2026-12-01 (where an account first came from is kept); the other two did not.
+  assert.deepEqual(LEGAL_UPDATED_ON, { terms: "November 30, 2026", privacy: "December 1, 2026", refunds: "November 30, 2026" });
   // The owner's "Standard" refunds (2026-11-30).
   assert.equal(CREDIT_REFUND_DAYS, 14);
 });

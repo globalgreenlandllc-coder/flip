@@ -8,7 +8,7 @@ import { addressFromUrl, parseFetchedListing, parsePastedListing, type ListingIn
 import { detectExtension, fetchViaExtension } from "@/lib/listing/extension";
 import Link from "next/link";
 import type { Prefill } from "@/lib/listing/prefill";
-import { browserNotes, takeFullAnalysisOnce } from "@/lib/finder/hand-off";
+import { browserNotes, sweepNotes, takeFullAnalysisOnce } from "@/lib/finder/hand-off";
 import { analysisStarted, browserRead, formFromPrefill, houseLearned, linkGiven, linkPasted, listingToSend, pagePasted, photoLinksAdded, type HouseForm } from "@/lib/listing/form";
 import { webLink } from "@/lib/listing/house";
 import { ResultView } from "@/components/report/result-view";
@@ -279,6 +279,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   // a second tab, or a link from anywhere else finds no note: the form is filled and waits for the button.
   const autoRan = useRef(false);
   useEffect(() => {
+    // Notes whose time is up go when this page opens, taken one or not (lib/finder/hand-off.ts sweepNotes).
+    sweepNotes(browserNotes(), Date.now());
     const key = house.read?.read?.via === "finder" ? house.read.address : startLink && house.link === startLink ? startLink : undefined;
     if (autoRan.current || !key) return;
     autoRan.current = true;

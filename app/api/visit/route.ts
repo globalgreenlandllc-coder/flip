@@ -3,6 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { kind } from "@/lib/data/asker";
 import { DayOver, adminIds, keyOfTheDay } from "@/lib/visits/keep";
+import { noteSignupSource } from "@/lib/visits/signup-source-store";
 import { MAX_BODY, MAX_VISITS_AN_ADDRESS, MAX_VISITS_A_DAY, addressId, areaDay, browserOf, campaignFrom, cleanPath, clientAddress, deviceOf, fromOwnPage, looksLikeAProgram, placeFromHeaders, referrerHost, visitorId, visitsPerDay } from "@/lib/visits/visit";
 
 const DAY_MS = 86_400_000;
@@ -60,6 +61,8 @@ export async function POST(req: Request) {
       if ((await db.visit.count({ where: { source } })) >= MAX_VISITS_AN_ADDRESS) return;
       if ((await db.visit.count({ where: { createdAt: { gte: new Date(at.getTime() - DAY_MS) } } })) >= visitsPerDay()) return;
       await db.visit.create({ data: { createdAt: at, path, visitor, source, own, signedIn: Boolean(userId), userId: userId ?? null, device, browser, referrer, ...campaign, ...place } });
+      // A signed-in page: keep where the account first came from, once (lib/visits/signup-source.ts). Not the owner's.
+      if (userId && !own) await noteSignupSource(userId, at);
     } catch (err) {
       if (!(err instanceof DayOver)) console.error("[visit] not kept", kind(err));
     }

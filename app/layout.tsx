@@ -5,7 +5,6 @@ import { VisitBeacon } from "@/components/visit-beacon";
 import { authLocalization } from "@/lib/auth/copy";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { siteWords } from "@/lib/site";
-import { planSettings } from "@/lib/plans/store";
 import "./globals.css";
 
 // Plus Jakarta Sans, kept with the app (SIL Open Font License, app/fonts/OFL.txt): nothing is fetched to build or show it.
@@ -51,16 +50,14 @@ export function generateMetadata(): Metadata {
   };
 }
 
-export default async function RootLayout({ children }: LayoutProps<"/">) {
-  // The free plan's number as it is enforced: the plan settings in force (lib/plans), which never throw.
-  const freeAnalyses = (await planSettings()).free.analyses;
+export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${jakarta.variable} h-full`}>
       <body className="flex min-h-full flex-col">
         <ClerkProvider
-          // The first step of the sign-in and sign-up forms says RenoFlip's words, with the free plan's number that is
-          // enforced; every other step keeps Clerk's own (lib/auth/copy.ts).
-          localization={authLocalization(freeAnalyses)}
+          // The first step of the sign-in and sign-up forms says RenoFlip's words; every other step keeps Clerk's own
+          // (lib/auth/copy.ts).
+          localization={authLocalization()}
           appearance={{
             variables: {
               // The sign-in button in the design's orange with ink letters, set by Clerk's own colour settings (a

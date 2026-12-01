@@ -125,8 +125,18 @@ export function placeFromHeaders(get: (name: string) => string | null): Place {
 const ownRoot = (host: string | null) => (host ?? "").toLowerCase().split(":")[0].replace(/^www\./, "");
 
 /**
- * The site the visitor came from: its host, when it is another site. This site's own pages and its sign-in pages
- * (Clerk's, on accounts.dev or on a part of this domain) are not "another site".
+ * A sign-in service's own pages: Clerk's (accounts.dev while the site is on its development instance) and Google's
+ * account pages, which a person passes through when they sign in with Google. Coming back from one is not "coming from
+ * another site": kept as a referrer, every sign-up with Google would read as a visitor Google sent (2026-12-01).
+ */
+export function isSignInHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^www\./, "");
+  return h === "accounts.dev" || h.endsWith(".accounts.dev") || h === "accounts.google.com";
+}
+
+/**
+ * The site the visitor came from: its host, when it is another site. This site's own pages and the sign-in pages
+ * (Clerk's, on accounts.dev or on a part of this domain; Google's account pages) are not "another site".
  */
 export function referrerHost(ref: unknown, ownHost: string | null): string | null {
   if (typeof ref !== "string" || !ref || ref.length > 1_000) return null;
@@ -141,7 +151,7 @@ export function referrerHost(ref: unknown, ownHost: string | null): string | nul
   const own = ownRoot(ownHost);
   if (!host || host.length > 100) return null;
   if (own && (host === own || host.endsWith(`.${own}`))) return null;
-  if (host === "accounts.dev" || host.endsWith(".accounts.dev")) return null;
+  if (isSignInHost(host)) return null;
   return host;
 }
 
