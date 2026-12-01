@@ -6,7 +6,8 @@ import { wholeOffer } from "@/lib/engine/deal";
 import { dealSentences, dealStanding, meetsTarget, offerGap, toneOf, toneWords, type Standing, type ToneInput } from "@/lib/engine/deal-line";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
 import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, termsFromMoney } from "@/lib/engine/money";
-import { liveNumbers, type StudioInputs } from "@/lib/engine/studio";
+import { dealInputs, liveNumbers, type StudioInputs } from "@/lib/engine/studio";
+import { costsAt } from "@/lib/engine/deal";
 import type { Condition, DealResult } from "@/lib/engine/types";
 import { RESEARCHED_LIST, rehabLaborFor } from "@/lib/engine/prices";
 import { Icon } from "@/components/ui/icon";
@@ -102,6 +103,28 @@ interface Scenario {
   /** What one more month of holding and loan interest costs in that downside, and what is left after it. */
   monthCost: number;
   downsideLater: number;
+  /** The three cases of the landing's explorer (base, downside, downside a month late), from the engine's own costs. */
+  cases: SampleCase[];
+}
+
+/**
+ * One case of the landing's financial explorer ("See the upside. Make room for the downside."): what the sample leaves
+ * in it and where the sale price goes, from the engine's own functions, never typed. The base case is the deal itself;
+ * the downside is the engine's stress corner (resale 10% lower, the work with its reserve 20% higher, the loan as sized on
+ * the expected numbers: lib/engine/studio.ts liveNumbers); "Downside +1 month" is that downside held one month longer (the
+ * engine's downsideWithMonth). `carry`: what one more month of holding and loan interest costs in that case.
+ */
+export interface SampleCase {
+  id: "base" | "downside" | "later";
+  name: string;
+  profit: number;
+  resale: number;
+  purchase: number;
+  work: number;
+  /** Buying, loan, holding and selling costs (and any partner's share): what the sale price pays besides the house and the work. */
+  other: number;
+  months: number;
+  carry: number;
 }
 
 const T = DEFAULT_DEAL_TERMS;
@@ -136,9 +159,23 @@ function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const downside = deal.worstCaseProfit;
   const downsideLater = live.downsideWithMonth;
   const otherCosts = deal.holdingCost + deal.financingCost + deal.closingBuy + deal.closingSell;
+  // The explorer's three cases (engine costs at the stress corner and a month later; the loan sized on the expected numbers).
+  const d = dealInputs(rehab, inputs);
+  const sized = { resale: deal.arv, rehab: deal.rehabWithReserve };
+  const longer = { ...d, holdingMonths: strategy.months + 1 };
+  const at = (resale: number, work: number, x: typeof d) => costsAt(price, resale, work, x, sized);
+  const baseLater = at(deal.arv, deal.rehabWithReserve, longer);
+  const down = at(deal.arv * 0.9, deal.rehabWithReserve * 1.2, d);
+  const downLater = at(deal.arv * 0.9, deal.rehabWithReserve * 1.2, longer);
+  const caseOf = (id: SampleCase["id"], name: string, resale: number, work: number, profit: number, months: number, carry: number): SampleCase => ({ id, name, profit, resale, purchase: price, work, other: resale - profit - price - work, months, carry });
+  const cases: SampleCase[] = [
+    caseOf("base", "Base case", deal.arv, deal.rehabWithReserve, deal.profit, strategy.months, deal.profit - baseLater.profit),
+    caseOf("downside", "Downside", deal.arv * 0.9, deal.rehabWithReserve * 1.2, down.profit, strategy.months, down.profit - downLater.profit),
+    caseOf("later", "Downside +1 month", deal.arv * 0.9, deal.rehabWithReserve * 1.2, downLater.profit, strategy.months + 1, down.profit - downLater.profit),
+  ];
   // The month's cost as the difference of the two figures shown, in whole dollars, so the sentence that names all
   // three adds up as it is read.
-  return { strategy, target: inputs.targetProfit, deal, standing: dealStanding(toneInput(deal)), rehab, reserve: deal.rehabWithReserve - rehab, cash: live.cashNeeded, otherCosts, downside, monthCost: Math.round(downside) - Math.round(downsideLater), downsideLater };
+  return { strategy, target: inputs.targetProfit, deal, standing: dealStanding(toneInput(deal)), rehab, reserve: deal.rehabWithReserve - rehab, cash: live.cashNeeded, otherCosts, downside, monthCost: Math.round(downside) - Math.round(downsideLater), downsideLater, cases };
 }
 
 interface Sample {
@@ -169,6 +206,17 @@ export function useSampleNow(): { price: number; asking: number; level: string; 
   const { price, plan, crew } = useSample();
   const s = scenario(price, STRATEGIES.find((x) => x.id === plan) ?? STRATEGIES[1], crew);
   return { price, asking: ASKING, level: s.strategy.name, months: s.strategy.months, deal: s.deal, standing: s.standing };
+}
+
+/**
+ * The sample as it stands now, for the landing's financial explorer (components/landing/explorer.tsx): its three cases,
+ * the target, the most to offer for it (the base case's, as a result's), the price and the asking price. The panel's own
+ * figures, from the panel's own function, so the explorer and the panel cannot disagree.
+ */
+export function useSampleCases(): { cases: SampleCase[]; target: number; maxOffer: number; price: number; asking: number; level: string; standing: Standing; downsideLater: number; downside: number; monthCost: number } {
+  const { price, plan, crew } = useSample();
+  const s = scenario(price, STRATEGIES.find((x) => x.id === plan) ?? STRATEGIES[1], crew);
+  return { cases: s.cases, target: s.target, maxOffer: s.deal.maxAllowableOffer, price, asking: ASKING, level: s.strategy.name, standing: s.standing, downsideLater: s.downsideLater, downside: s.downside, monthCost: s.monthCost };
 }
 
 /** Holds the sample's choices, so the panel at the top and the strategies further down move together. */

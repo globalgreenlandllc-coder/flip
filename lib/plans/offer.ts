@@ -1,0 +1,181 @@
+/**
+ * What the pricing says (2026-12-01, the owner's design concept: "Straightforward pricing. Start free. Choose what you
+ * need next."), as plain words for components/pricing/plan-cards.tsx: the first listing analysis free, then three
+ * cards, a single analysis, a ZIP-code search (PLANNED) and the monthly plan, and "How allowances, searches and estimates
+ * work" folded under them. The landing page shows it, and a Plans & pricing page in the workspace can show the same
+ * words unchanged.
+ *
+ * Every price and count is the setting the server enforces (lib/plans/settings.ts): nothing here is typed. What may be
+ * bought is `onSale` (lib/billing/rules.ts buying: a live Stripe key AND the owner's Selling switch); off, the cards say
+ * so and have no way to buy. The ZIP-code search is planned either way: nothing sells it yet.
+ *
+ * Pure: no database, no request. The caller reads the settings and says what this deployment has.
+ */
+import { withReturn } from "../auth/return-to";
+import type { LookupWords } from "../data/lookup-words";
+import type { PictureLimits } from "../usage/pictures";
+import { analysesWords, firstWords, money, pricingWords, type PlanSettings } from "./settings";
+
+export interface PlanCard {
+  key: "report" | "zip" | "plan";
+  kicker: string;
+  name: string;
+  price: string;
+  per: string;
+  text: string;
+  ticks: string[];
+  /** The card's details button: it opens the fold at the card's part, never a checkout. */
+  details: string;
+  note: string;
+  /** Nothing sells it yet, whatever is on sale (the ZIP-code search). */
+  planned?: boolean;
+  /** The way to buy, shown only when on sale. */
+  buyHref?: string;
+  buyLabel?: string;
+}
+
+/** One part of "How allowances, searches and estimates work". */
+export interface PlanFoldPart {
+  id: "first" | "report" | "zip" | "plan" | "estimates";
+  title: string;
+  lines: string[];
+}
+
+export interface PlanOffer {
+  /** The first free analyses (null: none free just now): the card's heading, its exact allowance words, its line. */
+  free: { heading: string; allowance: string; line: string } | null;
+  cards: PlanCard[];
+  onSale: boolean;
+  /** Under the cards: "Buying opens soon. …" when nothing can be bought, else what is bought, said honestly. */
+  line: string;
+  fold: PlanFoldPart[];
+  /** The free card's button. */
+  start: { href: string; label: string };
+}
+
+export interface OfferContext {
+  signedIn: boolean;
+  onSale: boolean;
+  /** Real sold prices connected: the deal finder works, and results rest on real sales. */
+  realSales: boolean;
+  /** AI pictures set up here (null: not). */
+  pictures: PictureLimits | null;
+  /** The sold-price lookups as enforced (lib/data/lookup-words.ts), where real sold prices are connected. */
+  lookups: LookupWords | null;
+}
+
+/** "1 free listing analysis" / "3 free listing analyses". */
+export function freeListingWords(n: number): string {
+  return n === 1 ? "1 free listing analysis" : `${n} free listing analyses`;
+}
+
+export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
+  const into = (path: "/app/analyze" | "/app/billing") => (o.signedIn ? path : withReturn("/sign-up", path));
+  const words = pricingWords(plans, o.pictures !== null);
+  const n = plans.free.first;
+  const zipPrice = money(plans.zip.priceCents);
+  const reportPrice = money(plans.report.priceCents);
+  const planPrice = money(plans.plan.priceCents);
+  const cards: PlanCard[] = [
+    {
+      key: "report",
+      kicker: "Pay as you go",
+      name: "Single analysis",
+      price: reportPrice,
+      per: plans.report.analyses === 1 ? "/ listing analysis" : `/ ${analysesWords(plans.report.analyses)}`,
+      text: "Take a closer look at an individual property.",
+      ticks: [plans.report.analyses === 1 ? "One complete listing analysis" : `${analysesWords(plans.report.analyses)}, bought together`, "No monthly subscription", "Purchase only when you need another analysis"],
+      details: "View analysis details",
+      note: "A separate purchase for each additional analysis.",
+      buyHref: into("/app/billing"),
+      buyLabel: "Buy a single analysis",
+    },
+    {
+      key: "zip",
+      kicker: "Find opportunities",
+      name: "ZIP-code search",
+      price: zipPrice,
+      per: "/ search",
+      text: "Explore an area using your property and deal criteria.",
+      ticks: ["Search by ZIP code and your criteria", "Individual listing analyses are separate", "Not included in the monthly analysis allowance"],
+      details: "View search details",
+      note: o.realSales ? "Coming with checkout. Until then, Find deals is free with an account." : "Coming with checkout.",
+      planned: true,
+    },
+    {
+      key: "plan",
+      kicker: "For regular analysis",
+      name: "Monthly plan",
+      price: planPrice,
+      per: "/month",
+      text: "Keep a monthly allowance for comparing more properties.",
+      ticks: [
+        `${analysesWords(plans.plan.analyses).replace("full analys", "listing analys")} per billing month`,
+        `ZIP-code searches are separate at ${zipPrice} each`,
+        ...(o.pictures ? [`${plans.plan.pictures} renovation pictures and ${plans.plan.staging} staged each billing month`] : []),
+        "Unused analyses do not roll over",
+      ],
+      details: "View plan details",
+      note: `After ${plans.plan.analyses}: choose a ${reportPrice} analysis or wait for renewal.`,
+      buyHref: into("/app/billing"),
+      buyLabel: "Start the monthly plan",
+    },
+  ];
+  const fold: PlanFoldPart[] = [
+    {
+      id: "first",
+      title: n > 0 ? "Your first analysis" : "What a full analysis gives",
+      lines: [
+        ...(n > 0 ? [`${firstWords(n)}, once per account. No card. It counts only when it gives a result; your report stays in your workspace.`] : []),
+        "Photo reading of the listing's photos or yours, room by room",
+        o.realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (an estimate, marked est.)" : "Remodel plan, deal math and stress test, on demo sales data for now",
+        o.realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
+        "Reopening a saved report and changing it in Deal Studio: never a new analysis",
+        ...(o.lookups ? [`Sold-price lookups: ${o.lookups.budget}`, `${o.lookups.uses} ${o.lookups.runOut}`] : []),
+        ...(o.pictures ? [`AI concept pictures without a plan: ${o.pictures.monthlyPictures} of a room after the work and ${o.pictures.monthlyStaging} staged, each month`] : []),
+        "Deal Studio on every result: change the price, the plan and the timeline; save, export and print",
+      ],
+    },
+    { id: "report", title: "Single analysis", lines: [`${reportPrice}: ${words.report.gives}`] },
+    {
+      id: "zip",
+      title: "ZIP-code search (planned)",
+      lines: [
+        `${zipPrice} a search, once checkout opens: one ZIP code's homes for sale, worked out against your criteria and kept as a saved set you can reopen. Nothing sells it yet.`,
+        ...(o.realSales ? ["Until then, Find deals searches are free with an account and use up no analysis."] : []),
+      ],
+    },
+    { id: "plan", title: "Monthly plan", lines: [`${planPrice} a month: ${words.plan.gives}`] },
+    {
+      id: "estimates",
+      title: "How the estimates work",
+      lines: [
+        "Every assumption is yours to change. The most you can offer comes from the same purchase, renovation, loan and selling-cost math as the profit: change the target, the loan or the costs and both follow.",
+        o.realSales
+          ? "Nothing is made up: where no sold prices are found for a house, the result says so and asks for the resale value you expect. Where its comparable sales are weak, it is worked from no more than the low end of the resale range, and says CHECK THE COMPS where it would have said GO."
+          : "Made-up numbers stay marked DEMO.",
+        "The bad case is always run: every report tries a lower resale price with more renovation (resale −10%, work +20%), and shows what one more month costs.",
+        "What is sold is more of the same analysis: its resale estimate has not been measured against completed flips yet. RenoFlip has one daily limit for everyone together: on a very busy day analyses pause until the next day, paid ones included.",
+      ],
+    },
+  ];
+  return {
+    free:
+      n > 0
+        ? {
+            heading: n === 1 ? "Your first listing analysis is free." : `Your first ${n} listing analyses are free.`,
+            allowance: `${firstWords(n)}, once per account`,
+            line: `${freeListingWords(n)} per new account. No credit card required. This is a one-time allowance, not a monthly free plan.`,
+          }
+        : null,
+    cards,
+    onSale: o.onSale,
+    line: o.onSale
+      ? "Paid through Stripe; cancel the monthly plan any time. What you buy is more of the same analysis your free one gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer."
+      : n > 0
+        ? `Buying opens soon. Today ${n === 1 ? "your first listing analysis is" : `your first ${n} listing analyses are`} free.`
+        : "Buying opens soon.",
+    fold,
+    start: o.signedIn ? { href: "/app/analyze", label: "Analyze a listing" } : { href: into("/app/analyze"), label: n > 0 ? "Analyze one listing free" : "Create an account" },
+  };
+}

@@ -10,6 +10,7 @@ const GROUPS: { title: string; note: string; keys: NumberKey[] }[] = [
   { title: "No plan", note: "Everyone without a paid plan: the free full analyses are once per account, for life (not a month); the pictures are counted over the calendar month.", keys: ["free.first", "free.pictures", "free.staging"] },
   { title: "Monthly plan", note: "Counted over each subscriber's billing cycle, no rollover. A quota change reaches every subscriber from now on. A new price is for new subscribers only: everyone already subscribed keeps the price they signed up at.", keys: ["plan.priceCents", "plan.analyses", "plan.pictures", "plan.staging"] },
   { title: "Single listing analysis", note: "Bought once, used one per full analysis (after a plan's own are spent), good for 12 months.", keys: ["report.priceCents", "report.analyses"] },
+  { title: "ZIP-code search (planned)", note: "The launch price the pricing page shows for one ZIP-code search. Planned: nothing sells it yet, and Find deals stays free until it does.", keys: ["zip.priceCents"] },
   { title: "Everyone together, per day", note: "What bounds one day's bill, whatever the number of accounts. Past it, that thing closes for everyone until the next day (UTC).", keys: ["daily.analyses", "daily.pictures"] },
 ];
 const NUMBER_KEYS = SETTING_KEYS.filter((k): k is NumberKey => k !== "selling");
@@ -23,6 +24,7 @@ const SHORT: Record<NumberKey, string> = {
   "plan.staging": "Staged pictures each billing cycle",
   "report.priceCents": "Price",
   "report.analyses": "Full analyses it gives",
+  "zip.priceCents": "Price a search (planned)",
   "daily.analyses": "Full analyses a day",
   "daily.pictures": "AI pictures a day",
 };
