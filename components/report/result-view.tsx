@@ -2,7 +2,7 @@
 
 import { listDay, pricesWords } from "@/lib/pricing/words";
 import { REPAIR_RECIPES } from "@/lib/engine/prices";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { Report } from "@/lib/engine/types";
 import type { RenovationPlan } from "@/lib/engine/renovation";
@@ -142,13 +142,30 @@ type TabKey = "overview" | "plan" | "comps" | "risk";
 /** The address of each step and part of a result (2026-12-01): a plain `#name`, so a reload or a link opens on it. */
 const STEP_HASH: Record<1 | 2 | 3, string> = { 1: "check-the-deal", 2: "plan-the-renovation", 3: "review-and-save" };
 const TAB_HASH: Record<TabKey, string> = { plan: "renovation-budget", comps: "resale-and-comps", overview: "deal-math", risk: "property-checks" };
+/** The rooms ("See the renovation", above the tabs) and the stress test under Deal math. */
+const ROOMS_HASH = "see-the-renovation";
+const DOWNSIDE_HASH = "test-the-downside";
+const ourHash = (name: string) => Object.values(STEP_HASH).includes(name) || Object.values(TAB_HASH).includes(name) || name === ROOMS_HASH || name === DOWNSIDE_HASH;
 
-/** Keeps `#name` in the address without a jump or a new history entry (the page scrolls itself). */
-function keepHash(name: string) {
+/**
+ * The names this page has written into the address or already followed ("path#name"), for as long as it is loaded: a
+ * result opened later on the same page (a second analysis, a new Quick numbers run) is never sent to the step the last
+ * one was left on. A reload starts afresh, and so follows the address it opens on.
+ */
+const usedHashes = new Set<string>();
+
+/**
+ * Puts `#name` in the address, or takes it out (null), without a jump or a new history entry (the page scrolls itself).
+ * The history state is left to Next (null): it then takes the address as its own, so a router.refresh() (the stage
+ * control) keeps it, instead of putting back the address the page was opened on.
+ */
+function keepHash(name: string | null) {
   try {
     const url = new URL(window.location.href);
-    url.hash = name;
-    window.history.replaceState(window.history.state, "", url);
+    url.hash = name ?? "";
+    if (name) usedHashes.add(`${url.pathname}#${name}`);
+    if (url.href === window.location.href) return;
+    window.history.replaceState(null, "", url);
   } catch {
     /* an address that cannot be rewritten: the page works the same without it */
   }
@@ -345,7 +362,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
         {studio.live && studio.live.oneMoreMonth.cost > 0 && (
           <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-ink-700 sm:col-span-2" data-card-row="One more month">
             <span data-card-month-line>
-              {deal.worstCaseProfit > 0 && deal.worstCaseProfit < studio.live.oneMoreMonth.cost
+              {deal.worstCaseProfit > 0 && studio.live.downsideWithMonth < 0
                 ? `One extra month could erase the downside cushion: it costs about ${money(studio.live.oneMoreMonth.cost)}.`
                 : `One extra month costs about ${money(studio.live.oneMoreMonth.cost)} in holding costs and interest.`}
               {demo ? <DemoTag className="ml-1.5 align-middle" /> : null}
@@ -416,7 +433,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
 function ResultSteps({ at, saved, unsaved, onGo }: { at: 1 | 2 | 3; saved: boolean; unsaved: boolean; onGo: (step: 1 | 2 | 3) => void }) {
   // The design's "Your next 3 steps" (2026-12-01): each step says what it is for and what pressing it does.
   const steps: { n: 1 | 2 | 3; label: string; copy: string; action: string; note: string | null }[] = [
-    { n: 1, label: "Check the deal", copy: "Confirm the price, the resale and the financing.", action: "Edit assumptions", note: null },
+    { n: 1, label: "Check the deal", copy: "Confirm the price, the resale and the financing.", action: "See the deal card", note: null },
     { n: 2, label: "Plan the renovation", copy: "Choose a plan, then adjust the scope and costs.", action: "Open renovation budget", note: null },
     { n: 3, label: "Review & save", copy: "Check the resale, the downside and open issues.", action: "Review the scenario", note: unsaved ? "Saved: your changes are not" : saved ? "Saved to My deals" : "Keep it in My deals" },
   ];
@@ -667,6 +684,8 @@ export function ResultView(p: ResultViewProps) {
       const bar = document.querySelector<HTMLElement>("[data-scenario-bar]");
       const target = review ?? bar ?? document.querySelector<HTMLElement>("[data-result-title]");
       target?.scrollIntoView({ block: "start" });
+      // The focus goes with it, as steps 1 and 2 take it to the deal and to the tab.
+      review?.focus({ preventScroll: true });
       const ring = bar ?? review;
       if (ring) {
         ring.classList.remove("rf-land");
@@ -681,7 +700,7 @@ export function ResultView(p: ResultViewProps) {
   );
   // "Test the downside" (the design's follow-on link): the deal math, at its stress test.
   const goDownside = useCallback(() => {
-    keepHash("test-the-downside");
+    keepHash(DOWNSIDE_HASH);
     go("overview");
     requestAnimationFrame(() => {
       const grid = document.querySelector<HTMLElement>("[data-sensitivity]");
@@ -701,27 +720,75 @@ export function ResultView(p: ResultViewProps) {
     },
     [go],
   );
-  // An address that names a step, a part or the downside goes there: on arrival (a reload, a link), once the page is
-  // drawn, and when only the name changes on the open page (a link to another step pasted into the same tab). The
-  // steps' own jumps replace the name without a hashchange, so they are not followed twice.
-  const followHash = useCallback(() => {
-    const hash = window.location.hash.slice(1);
-    if (!hash) return;
-    const step = (Object.keys(STEP_HASH) as unknown as ("1" | "2" | "3")[]).find((k) => STEP_HASH[Number(k) as 1 | 2 | 3] === hash);
-    if (step) return goStep(Number(step) as 1 | 2 | 3);
-    const part = (Object.keys(TAB_HASH) as TabKey[]).find((k) => TAB_HASH[k] === hash);
-    if (part) return go(part);
-    if (hash === "test-the-downside") goDownside();
-  }, [goStep, go, goDownside]);
+  // Every other way to a part keeps the address in step too: the tabs themselves, the bar above, and the deal card's
+  // and the comps' links (the price and the resale are step 1's).
+  const chooseTab = useCallback((to: TabKey) => {
+    keepHash(TAB_HASH[to]);
+    setTab(to);
+  }, []);
+  const barGo = useCallback(
+    (key: SectionKey) => {
+      keepHash(key === "deal" ? STEP_HASH[1] : key === "rooms" ? ROOMS_HASH : TAB_HASH[key]);
+      goSection(key);
+    },
+    [goSection],
+  );
+  const jump = useCallback(
+    (to: LineJump) => {
+      keepHash(to === "price" || to === "resale" ? STEP_HASH[1] : TAB_HASH[to]);
+      go(to);
+    },
+    [go],
+  );
+  // An address that names a step, a part or the downside goes there: when the page is opened on it (a reload, a link),
+  // once the page is drawn, and when only the name changes on the open page (a link to another step pasted into the
+  // same tab). Each is followed once per page load (usedHashes): a result opened later on the same page starts at its
+  // own top. The page's own jumps replace the name without a hashchange, so they are not followed twice.
+  const follow = useCallback(
+    (name: string) => {
+      usedHashes.add(`${window.location.pathname}#${name}`);
+      const step = (Object.keys(STEP_HASH) as unknown as ("1" | "2" | "3")[]).find((k) => STEP_HASH[Number(k) as 1 | 2 | 3] === name);
+      if (step) return goStep(Number(step) as 1 | 2 | 3);
+      const part = (Object.keys(TAB_HASH) as TabKey[]).find((k) => TAB_HASH[k] === name);
+      if (part) return go(part);
+      if (name === ROOMS_HASH) return goSection("rooms");
+      if (name === DOWNSIDE_HASH) goDownside();
+    },
+    [goStep, go, goSection, goDownside],
+  );
   useEffect(() => {
-    window.addEventListener("hashchange", followHash);
-    return () => window.removeEventListener("hashchange", followHash);
-  }, [followHash]);
+    const onHash = () => {
+      const name = window.location.hash.slice(1);
+      if (ourHash(name)) follow(name);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [follow]);
+  // The address this result was opened on, read once: kept here, so the development double mount (which runs the
+  // clean-up below in between) still goes there.
+  const arrival = useRef<string | null>(null);
   useEffect(() => {
-    const frame = requestAnimationFrame(followHash);
+    if (arrival.current === null) arrival.current = window.location.hash.slice(1);
+    const name = arrival.current;
+    if (!ourHash(name)) return;
+    // Already followed or written on this page load (the last result's step, or Back to a deal left on a step): the
+    // result opens at its top, and the address says so.
+    if (usedHashes.has(`${window.location.pathname}#${name}`)) {
+      if (window.location.hash.slice(1) === name) keepHash(null);
+      return;
+    }
+    const frame = requestAnimationFrame(() => follow(name));
     return () => cancelAnimationFrame(frame);
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A result that goes (a new analysis, a new run) takes its step out of the address with it. Only on the same page:
+  // when the page itself is left, the address is already the next page's.
+  useEffect(() => {
+    const path = window.location.pathname;
+    return () => {
+      if (window.location.pathname === path && ourHash(window.location.hash.slice(1))) keepHash(null);
+    };
   }, []);
   // The rooms' AI pictures: those the deal keeps, and those made on this screen (kept with the deal when it is saved).
   const [pictureList, setPictureList] = useState<PictureRef[]>(p.pictures?.list ?? []);
@@ -845,7 +912,7 @@ export function ResultView(p: ResultViewProps) {
       {p.beneath}
 
       {/* The parts of the result, in view while the page scrolls (2026-11-30): the comps and the rest are one press away. */}
-      <SectionBar current={section} onGo={goSection} />
+      <SectionBar current={section} onGo={barGo} />
 
       {/* What the numbers are, said once at the top. Made-up sales (a deployment with no data provider): DEMO. No sold
           prices for this house: that, and why. A result on real sold prices has no note here (2026-11-30): how solid
@@ -856,14 +923,14 @@ export function ResultView(p: ResultViewProps) {
       {/* The design's "Your next 3 steps" (2026-12-01), first under the house: where to start, and where each step is. */}
       <ResultSteps at={stepAt} saved={!!savedId} unsaved={unsavedChanges} onGo={goStep} />
 
-      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={go} />
+      <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={jump} />
 
       {/* Right under the deal: the sold homes its resale rests on (the owner, 2026-11-30: "dont see comps that use to be
           there"); where there are none, that, why, and the field for the person's own resale value. */}
       {own ? (
         <OwnResaleCard resale={own.resale} why={own.why} quick={own.quick} saving={own.saving} onSet={(value) => own.set(value, p.save?.kind === "saved" ? p.save.dealId : (savedAs?.id ?? null))} />
       ) : (
-        <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => go("comps")} />
+        <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => jump("comps")} />
       )}
 
       {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} listing={p.priceWhat ? null : p.listing} />}
@@ -899,7 +966,7 @@ export function ResultView(p: ResultViewProps) {
         )}
       </section>
 
-      <Tabs id={tabsId} tabs={tabs} active={tab} onChange={setTab} />
+      <Tabs id={tabsId} tabs={tabs} active={tab} onChange={chooseTab} />
 
       <div {...panel("overview")} className="space-y-8">
         <h3 className="hidden text-xl font-bold text-ink-950 print:block">Deal math</h3>
@@ -1041,7 +1108,7 @@ export function ResultView(p: ResultViewProps) {
         <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
           {[
             { key: "comps", icon: "home" as const, title: "Resale & comps", copy: own ? "Your resale value, and why there are no sold homes behind it." : "Check the evidence for your resale value.", onClick: () => goTab("comps") },
-            { key: "downside", icon: "chart" as const, title: "Test the downside", copy: "Try a lower sale, higher costs or a delay.", onClick: goDownside },
+            { key: "downside", icon: "chart" as const, title: "Test the downside", copy: "Try a lower sale or higher costs.", onClick: goDownside },
             { key: "risk", icon: "shield" as const, title: "Property checks", copy: report.riskFlags.length ? `${report.riskFlags.length} to answer before you offer.` : "Nothing came up in the listing, the photos or the record.", onClick: () => goTab("risk") },
           ].map((c) => (
             <button key={c.key} type="button" onClick={c.onClick} className="group flex items-start gap-3 rounded-[12px] border border-ink-200 px-3.5 py-3 text-left transition-colors hover:border-ink-400" data-review-link={c.key}>
