@@ -21,6 +21,7 @@ import type { PriceList } from "@/lib/engine/prices";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { cleanPictureRefs } from "@/lib/api/pictures";
 import { isResultId } from "@/lib/pictures/result-id";
+import { cleanHistory } from "@/lib/api/inputs";
 import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-photo";
 import { verifiedPhotoSources } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
@@ -153,7 +154,10 @@ export async function storeDeal(userId: string, payload: DealPayload, scenario?:
   // kept with the deal.
   const resultId = isResultId(rest.resultId) ? rest.resultId : undefined;
   const ofResult = resultId ? pictures.filter((p) => !p.result || p.result === resultId) : pictures;
-  const base: DealPayload = { ...noPictures, ...core, provider, ...(ofResult.length ? { pictures: ofResult } : {}), ...(photoSources ? { photoSources } : {}), ...(resultId ? { resultId } : {}) };
+  // The listing's price history, held to the shape the reader makes (lib/api/inputs.ts cleanHistory): a malformed one is
+  // none, never a saved deal whose page cannot be shown.
+  const listing = noPictures.listing && typeof noPictures.listing === "object" ? { ...noPictures.listing, history: cleanHistory(noPictures.listing.history) } : noPictures.listing;
+  const base: DealPayload = { ...noPictures, listing, ...core, provider, ...(ofResult.length ? { pictures: ofResult } : {}), ...(photoSources ? { photoSources } : {}), ...(resultId ? { resultId } : {}) };
   let toStore: DealPayload = base;
   // A scenario needs a deal to be a scenario of: one with no resale value yet has none.
   if (scenario !== undefined && scenario !== null && !waiting) {

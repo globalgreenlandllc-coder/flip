@@ -3,6 +3,7 @@ import type { DealInputs, PropertyFacts, Sale } from "@/lib/engine/types";
 import { LISTING_VIAS, type ListingInfo, type ListingVia } from "@/lib/listing/fetch-listing";
 import { FACT_SOURCES, MAX_DESCRIPTION_CHARS, MAX_DETAILS, NUMBER_FACTS, TEXT_FACTS, detailLabel, saneFact, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "@/lib/listing/listing-facts";
 import { IMAGE_MEDIA_TYPES, sniffImage, type ImageMediaType } from "@/lib/vision/image-type";
+import { HISTORY_KINDS, MAX_HISTORY_EVENTS, MAX_HISTORY_PRICE, type HistoryEvent, type HistoryKind, type PriceHistory } from "@/lib/listing/price-history";
 
 /**
  * What the two API routes accept. Everything a caller sends is checked here
@@ -172,6 +173,31 @@ const someText = (v: unknown, max: number): string | undefined => {
   return text.trim() ? text : undefined;
 };
 
+/**
+ * A price history the caller's browser read (lib/listing/price-history.ts), as the reader makes one: every event a real
+ * day of a sane year and a kind flip knows, oldest first, the newest MAX_HISTORY_EVENTS of them. One event that is not
+ * is no history at all: an event dropped from the middle (a sale, say) would change what the rest says. A price that is
+ * not sane is no price. Also checked where a deal is saved (app/app/deals/actions.ts), whatever the browser put there.
+ */
+export function cleanHistory(value: unknown): PriceHistory | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const h = value as { events?: unknown; source?: unknown };
+  if ((h.source !== "data" && h.source !== "text") || !Array.isArray(h.events) || h.events.length === 0) return undefined;
+  const events: HistoryEvent[] = [];
+  for (const e of h.events.slice(-MAX_HISTORY_EVENTS)) {
+    if (!e || typeof e !== "object") return undefined;
+    const { date, kind, price } = e as { date?: unknown; kind?: unknown; price?: unknown };
+    // A real day of a sane year: "2026-09-31" parses, as the first of October.
+    if (typeof date !== "string" || !/^(?:19|20)\d{2}-\d{2}-\d{2}$/.test(date) || date > "2100-12-31" || Number.isNaN(Date.parse(date))) return undefined;
+    if (new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return undefined;
+    if (!HISTORY_KINDS.includes(kind as HistoryKind)) return undefined;
+    const sane = typeof price === "number" && Number.isFinite(price) && price >= 1_000 && price < MAX_HISTORY_PRICE;
+    events.push({ date, kind: kind as HistoryKind, price: sane ? Math.round(price) : null });
+  }
+  const ordered = events.every((e, i) => i === 0 || events[i - 1].date <= e.date);
+  return ordered ? { events, source: h.source } : undefined;
+}
+
 /** When a caller's browser may say it read the page: within the last week, and not in the future. */
 const READ_AT_PAST_MS = 7 * 24 * 3_600_000;
 const READ_AT_AHEAD_MS = 5 * 60_000;
@@ -261,6 +287,7 @@ export function readListing(value: unknown, maxPhotos: number, now: Date = new D
     facts: Object.keys(facts).length ? facts : undefined,
     details: details.length ? details : undefined,
     read: via ? { at: readAt(r!.at, now), via, ...(also.length ? { with: also } : {}) } : undefined,
+    history: cleanHistory(l.history),
   };
 }
 

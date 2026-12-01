@@ -158,13 +158,14 @@ function homePhotos(property: Record<string, unknown>): string[] {
 }
 
 /**
- * The gallery of the home the page is about, in the page's order, or [] when the page's data gives none for it.
+ * The answers about the home the page is about, in the page's order: each answer's `property` whose zpid is that
+ * home's (the link's, or where the link names none, the page's own). [] when the link names one home and the page's
+ * data another, or the page names none. Also read for the home's price history (price-history.ts).
  * `pageUrl`: the listing's link as it was asked for (a pasted page's, when there is one).
  */
-export function pageGallery(html: string, pageUrl: string): string[] {
+export function subjectProperties(html: string, pageUrl: string): Record<string, unknown>[] {
   const fromLink = zpidFromUrl(pageUrl);
-  const out: string[] = [];
-  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
   for (const data of pageData(html)) {
     const own = pageZpid(data);
     // The link names one home and the page's data another: neither is taken for the other.
@@ -175,13 +176,25 @@ export function pageGallery(html: string, pageUrl: string): string[] {
       for (const answer of Object.values(cache).slice(0, MAX_ANSWERS)) {
         if (!isObject(answer)) continue;
         const property = isObject(answer.property) ? answer.property : null;
-        if (!property || zpidOf(property.zpid) !== subject) continue;
-        for (const link of homePhotos(property)) {
-          if (seen.has(link) || out.length >= MAX_GALLERY) continue;
-          seen.add(link);
-          out.push(link);
-        }
+        if (property && zpidOf(property.zpid) === subject) out.push(property);
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * The gallery of the home the page is about, in the page's order, or [] when the page's data gives none for it.
+ * `pageUrl`: the listing's link as it was asked for (a pasted page's, when there is one).
+ */
+export function pageGallery(html: string, pageUrl: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const property of subjectProperties(html, pageUrl)) {
+    for (const link of homePhotos(property)) {
+      if (seen.has(link) || out.length >= MAX_GALLERY) continue;
+      seen.add(link);
+      out.push(link);
     }
   }
   return out;

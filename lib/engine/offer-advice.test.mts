@@ -56,9 +56,17 @@ test("days on the market: 30 days at least, against the other homes when there a
 });
 
 test("pending and back is said where a listing page says it, instead of 'listed again'; price cuts with their figures", () => {
-  const a = offerAdvice({ ...base, relisted: 3, pendings: 3, cuts: { count: 2, from: 899_000 } })!;
+  const a = offerAdvice({ ...base, relisted: 0, pendings: 3, cuts: { count: 2, from: 899_000 } })!;
   assert.deepEqual(a.reasons.map((r) => [r.code, r.adds]), [["pending", 0.05], ["cuts", 0.02], ["room", 0.02]]);
-  assert.equal(a.reasons[0].words, "Went under contract 3 times and came back on the market: those sales fell through");
+  assert.equal(a.reasons[0].words, "Went under contract and came back on the market 3 times in the past year: those sales fell through");
+  assert.equal(offerAdvice({ ...base, pendings: 1, relisted: 0 })!.reasons[0].words, "Went under contract and came back on the market once in the past year: the sale fell through");
+  // A listing page's history: a listing pulled and listed again is said beside the sales that fell through, over the past year.
+  const both = offerAdvice({ ...base, pendings: 1, relisted: 1, relistedSpan: "past-year" })!;
+  assert.deepEqual(both.reasons.map((r) => r.code), ["pending", "relisted", "room"]);
+  assert.equal(both.reasons[1].words, "Taken off the market and listed again once in the past year (the page does not say why: withdrawn, expired, or listed afresh to start its days on the market again)");
+  // Pending sales read, the rest of the history not: nothing said as not known about it.
+  assert.deepEqual(offerAdvice({ ...base, pendings: 2, relisted: null })!.unknown, []);
+  assert.deepEqual(offerAdvice({ ...base, trend: null, trendMissing: "elsewhere" })!.unknown, ["where sold prices nearby are going (see Find deals for its zip code)"]);
   assert.equal(a.reasons[1].words, "Price cut twice, from $899,000 to $845,000");
   assert.equal(offerAdvice({ ...base, relisted: 5 })!.reasons[0].adds, 0.04);
   // The history not read: said as not known, never as nothing there.

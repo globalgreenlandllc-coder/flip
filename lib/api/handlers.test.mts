@@ -686,6 +686,18 @@ test("analyze: a listing's reading is kept when sane and left out when not, fiel
   // A description is told to be cut when it was; the two flags a reader sets are kept, and nothing else rides along.
   assert.deepEqual(readListing({ url: "", photos: [], description: { text: "d".repeat(9_000), source: "data", unsure: true, extra: "x" } }, 16, now).description, { text: "d".repeat(6_000), source: "data", cut: true, unsure: true });
   assert.deepEqual(readListing({ url: "", photos: [], facts: { yearBuilt: { value: 1987, source: "text", loose: true, extra: 1 } } }, 16, now).facts, { yearBuilt: { value: 1987, source: "text", loose: true } });
+  // A price history: kept as the reader makes one, a price that is not sane as no price, nothing else riding along.
+  const sent = { source: "data", events: [{ date: "2019-06-02", kind: "sold", price: 402_000 }, { date: "2026-09-14", kind: "listed", price: 569_000.4 }, { date: "2026-10-20", kind: "pending", price: null, extra: 1 }, { date: "2026-11-03", kind: "price", price: 5 }, { date: "2026-11-04", kind: "price", price: 2_000_000_000 }] };
+  assert.deepEqual(readListing({ url: "", photos: [], history: sent }, 16, now).history, { source: "data", events: [{ date: "2019-06-02", kind: "sold", price: 402_000 }, { date: "2026-09-14", kind: "listed", price: 569_000 }, { date: "2026-10-20", kind: "pending", price: null }, { date: "2026-11-03", kind: "price", price: null }, { date: "2026-11-04", kind: "price", price: null }] });
+  // A price a server would not take as an asking price but a page can give (over $100 million) is kept as the reader keeps it.
+  assert.equal(readListing({ url: "", photos: [], history: { source: "data", events: [{ date: "2026-09-14", kind: "listed", price: 150_000_000 }] } }, 16, now).history?.events[0].price, 150_000_000);
+  // One event that is not a day, a year or a kind flip knows: no history at all (a sale dropped from the middle would move the last sale back).
+  for (const bad of [{ date: "2026-09-31", kind: "pending", price: null }, { date: "0001-01-01", kind: "sold", price: null }, { date: "2026-10-01", kind: "rented", price: 2_000 }, "junk"]) {
+    assert.equal(readListing({ url: "", photos: [], history: { ...sent, events: [...sent.events.slice(0, 2), bad, ...sent.events.slice(2)] } }, 16, now).history, undefined, JSON.stringify(bad));
+  }
+  assert.equal(readListing({ url: "", photos: [], history: { ...sent, source: "guess" } }, 16, now).history, undefined);
+  assert.equal(readListing({ url: "", photos: [], history: { source: "text", events: [{ date: "2026-10-20", kind: "sold", price: null }, { date: "2026-09-14", kind: "listed", price: null }] } }, 16, now).history, undefined);
+  assert.equal(readListing({ url: "", photos: [], history: "junk" }, 16, now).history, undefined);
   // The year was nonsense, so the record's stands, and is said to be the record's.
   assert.equal(res.body.subjectSources.yearBuilt, "record");
   // A description with no known source is not kept either.

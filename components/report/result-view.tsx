@@ -647,7 +647,7 @@ export function ResultView(p: ResultViewProps) {
         <CompsSummary report={report} careful={shown.deal.careful} resale={shown.deal.arv} data={p.data} demo={demo} untested={untested} onSeeAll={() => go("comps")} />
       )}
 
-      {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} />}
+      {!pending && <OfferLab studio={studio} report={report} demo={demo} untested={untested} priceWhat={p.priceWhat ?? "What the listing asks"} listing={p.priceWhat ? null : p.listing} />}
       {/* No box of reasons under the verdict (the owner, 2026-11-30: "don't show this banner and don't show anything like
           that"). Why a verdict is not a GO is said where it belongs: weak comparable sales on the resale's confidence, a
           resale typed above the fully renovated value in the card's resale note, the person's own number in its card. */}

@@ -106,5 +106,7 @@ export function mergeListings(mine: ListingInfo, theirs: ListingInfo): ListingIn
     details: details.length ? details : undefined,
     read: first ? { at: first.at, via: first.via, ...(others.length ? { with: others } : {}) } : undefined,
     readFrom: theirs.readFrom ?? mine.readFrom,
+    // The price history: the one read from a page's data before one read from its text; else the first reading's.
+    history: theirs.history?.source === "data" && mine.history?.source !== "data" ? theirs.history : (mine.history ?? theirs.history),
   };
 }
