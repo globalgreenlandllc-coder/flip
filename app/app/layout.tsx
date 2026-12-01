@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { UserButton } from "@clerk/nextjs";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { Mark, Wordmark } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
 import { AppNav, Crumb, TabBar, TopAnalyze, TopPlans } from "@/components/app/nav";
 import { MobileMenu } from "@/components/app/mobile-menu";
+import { AccountMenu } from "@/components/app/account-menu";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
 import { stageCountsOf } from "@/lib/deal-stages-store";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
@@ -18,6 +18,10 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   // The saved deals by stage, for the rail's My deals (a database that cannot say leaves the numbers off).
   const counts = (await stageCountsOf(userId)) ?? undefined;
   const name = user?.firstName ?? user?.username ?? user?.primaryEmailAddress?.emailAddress ?? "Your workspace";
+  // The account menu's own look (components/app/account-menu.tsx): the full name, the email, the picture signed in with.
+  const fullName = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || name;
+  const email = user?.primaryEmailAddress?.emailAddress ?? null;
+  const image = user?.hasImage ? user.imageUrl : null;
   // The Admin link shows only to an admin; the page itself checks again (app/app/admin/page.tsx).
   const admin = isAdmin(user, adminEmails());
   // The plan the header names comes from where the limits come from (lib/admin/who.ts isAdminId, which the analysis
@@ -30,19 +34,21 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   return (
     <div className="flex flex-1 bg-desk">
       {/* The design's forest-green sidebar (2026-12-01): the brand, the workspace's sections with their names, the
-          account at the foot. On a medium screen it folds to its icons; a phone has the menu in the top bar instead. */}
+          account at the foot. On a medium screen it folds to its icons; a phone has the menu in the top bar instead.
+          The sections scroll on a short window; the brand and the account (Sign out) always stay in sight. */}
       <aside className="on-night hidden w-[76px] shrink-0 border-r border-shell-line bg-shell-950 lg:block xl:w-[216px] print:hidden">
-        <div className="sticky top-0 flex h-screen flex-col overflow-y-auto px-2.5 pb-5 pt-6 xl:px-3.5">
-          <Link href="/app" aria-label="RenoFlip workspace" className="mb-8 flex items-center justify-center gap-2.5 px-1 xl:justify-start xl:px-2">
+        <div className="sticky top-0 flex h-screen flex-col pb-5 pt-6">
+          <Link href="/app" aria-label="RenoFlip workspace" className="mx-2.5 mb-8 flex shrink-0 items-center justify-center gap-2.5 px-1 xl:mx-3.5 xl:justify-start xl:px-2">
             <Mark className="h-9 w-9 shrink-0" />
             <span className="hidden xl:inline">
               <Wordmark size="sm" tone="light" />
             </span>
           </Link>
-          <AppNav counts={counts} admin={admin} variant="rail" />
-          <div className="mt-auto flex items-center justify-center gap-3 border-t border-shell-line px-1 pt-5 xl:justify-start xl:px-2" title={name}>
-            <UserButton />
-            <span className="hidden min-w-0 truncate text-[13px] font-semibold text-shell-text xl:block">{name}</span>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3 xl:px-3.5">
+            <AppNav counts={counts} admin={admin} variant="rail" />
+          </div>
+          <div className="mx-2.5 shrink-0 border-t border-shell-line pt-4 xl:mx-3.5">
+            <AccountMenu name={fullName} email={email} image={image} place="rail" />
           </div>
         </div>
       </aside>
@@ -69,7 +75,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             </Link>
             <TopAnalyze />
             <div className="lg:hidden">
-              <UserButton />
+              <AccountMenu name={fullName} email={email} image={image} place="top" />
             </div>
           </div>
         </header>
