@@ -184,13 +184,13 @@ export const SECTIONS: { key: SectionKey; label: string }[] = [
   { key: "comps", label: "Comps" },
   { key: "plan", label: "Renovation" },
   { key: "rooms", label: "Rooms & pictures" },
-  { key: "overview", label: "Full math" },
+  { key: "overview", label: "Deal math" },
   { key: "risk", label: "Checks" },
 ];
 
 /**
  * The parts of a result, as a bar that stays in view under the workspace's header while the page scrolls (2026-11-30):
- * Deal · Comps · Renovation · Rooms & pictures · Full math · Checks. Four of them are the result's own tabs (it opens
+ * Deal · Comps · Renovation · Rooms & pictures · Deal math · Checks. Four of them are the result's own tabs (it opens
  * the tab and goes to it: the tabs stay the one system, this is a second way to reach them); Deal and Rooms are parts
  * of the page above the tabs. The current one is marked. On a phone it is one row that scrolls sideways inside the
  * screen. Not printed.
