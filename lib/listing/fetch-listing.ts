@@ -11,6 +11,7 @@ import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./ht
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
 import { houseEnd, isParagraph } from "./zone";
 import { THIN_GALLERY, pageGallery } from "./page-gallery";
+import { readHistory, type PriceHistory } from "./price-history";
 import { cutText } from "./cut";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
@@ -45,6 +46,11 @@ export interface ListingInfo {
    * so the result can say what the copy it used held. Absent on listings read before.
    */
   readFrom?: { host: string; url: string; reason: string; photos?: number; price?: number | null };
+  /**
+   * The page's price history (lib/listing/price-history.ts, 2026-12-01): listed, price changes, pending, removed,
+   * sold, oldest first, from the page's data or its text. Absent: the page gave none, or it was read before.
+   */
+  history?: PriceHistory;
 }
 
 type Headline = { price?: number; beds?: number; baths?: number; sqft?: number; address?: string };
@@ -387,6 +393,7 @@ function readHtml(url: string, raw: string): { info: ListingInfo; text: string }
     description: page.description ?? (summary.length >= 40 ? { text: summary, source: "meta" } : undefined),
     facts: someFacts(facts),
     details: page.details.length ? page.details : undefined,
+    history: readHistory({ html, url, text }) ?? undefined,
   };
   return { info, text };
 }
@@ -1191,7 +1198,14 @@ export function parsePastedListing(html: string, text: string, pageUrl?: string)
   const address = theirs ?? (linkAddress && mentionsHouse(z, linkAddress) ? undefined : ownAddress(z, said, own.at, price?.at));
   const lead = mergeFacts(headlineFacts({ address, price: price?.value }, "text"), own.rooms);
   const facts = mergeFacts(lead, withoutStatedRooms(contradicts(page.data, lead) ? withoutData(page.facts) : page.facts), headlineFacts({ address: linkAddress }, "link"));
-  return { ...headlineOf(facts), photos, description: page.description, facts: someFacts(facts), details: page.details.length ? page.details : undefined };
+  return {
+    ...headlineOf(facts),
+    photos,
+    description: page.description,
+    facts: someFacts(facts),
+    details: page.details.length ? page.details : undefined,
+    history: readHistory({ html, url: pageUrl, text: visible }) ?? undefined,
+  };
 }
 
 /**

@@ -37,6 +37,10 @@ import { money } from "@/components/ui/format";
 import { TONE, lossText } from "@/components/ui/tone";
 import { dealTone, meetsTarget, offerGap, wholeOffer } from "@/lib/engine/deal-line";
 import { resaleWords } from "./resale";
+import { OpenAt } from "@/components/finder/open-at";
+import { offerAdvice } from "@/lib/engine/offer-advice";
+import { listingOffer } from "@/lib/listing/listing-offer";
+import type { ListingInfo } from "@/lib/listing/fetch-listing";
 
 /** Deal Studio's renovation advisor for one result (null: Quick numbers, or a plan saved before the advisor). */
 export interface AdvisorUi {
@@ -363,7 +367,7 @@ function Figure({ label, value, sub, tag, est, data }: { label: string; value: s
  * the timeline, and what one more month costs; the target and every assumption, to change. All worked in the browser:
  * nothing here asks the server.
  */
-export function OfferLab({ studio, report, demo, untested = false, priceWhat }: { studio: Studio; report: Report; demo: boolean; /** Real sold prices: what rests on the resale estimate carries "est." (not a resale the person typed, nor their own value). */ untested?: boolean; priceWhat: string }) {
+export function OfferLab({ studio, report, demo, untested = false, priceWhat, listing = null }: { studio: Studio; report: Report; demo: boolean; /** The listing the asking price is from: where to open is worked from it (lib/listing/listing-offer.ts). Absent: a price typed in. */ listing?: ListingInfo | null; /** Real sold prices: what rests on the resale estimate carries "est." (not a resale the person typed, nor their own value). */ untested?: boolean; priceWhat: string }) {
   const [open, setOpen] = useState(false);
   const asking = report.deal.purchasePrice;
   // The resale's own words: the analysis', or (a changed scope) where it comes from now.
@@ -398,6 +402,17 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat }: 
   // How the price stands against the most to offer: the same comparison as the deal line's (lib/engine/deal-line.ts).
   const gap = offerGap(x.purchase, maxOffer, meetsTarget(live.deal));
   const atAsking = Math.abs(x.purchase - asking) < 0.5;
+  // Where to open (2026-12-01): from the listing's own asking price and page, under the most to offer as it stands now.
+  // "What similar homes sold for" is said of the resale only where it comes from sold prices (not the person's own).
+  const resaleFromSales = studio.shown.deal.resaleChoice !== "mine" && studio.shown.deal.resaleBasis !== "own";
+  const opening = listing && !demo ? listingOffer({ listing, maxOffer, value: resaleFromSales ? { arv: live.deal.arv, repair: live.deal.rehabWithReserve } : null, asOf: report.asOf }) : null;
+  const openAdvice = opening && "signals" in opening ? offerAdvice(opening.signals) : null;
+  // Said beside it: the asking price it is worked from, where that is not the price analysed; a copy's, where it is one.
+  const listed = opening && "signals" in opening ? opening.signals.asking : null;
+  const openNotes = [
+    ...(listed !== null && Math.abs(listed - asking) > asking * 0.005 ? [`Worked from the listing's asking price, ${money(listed)}, not the ${money(asking)} analysed here.`] : []),
+    ...(listing?.readFrom ? [`That price is from a copy of the listing on ${listing.readFrom.host}, which may be out of date.`] : []),
+  ];
   return (
     <section className="rounded-[14px] border border-ink-200 bg-white p-5 sm:p-6" data-price-bar data-offer-lab>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
@@ -450,6 +465,17 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat }: 
               {open ? "Hide target & assumptions" : "Edit target & assumptions"}
             </button>
           </div>
+          {opening && "notFor" in opening ? (
+            <p className="mt-4 rounded-[12px] border border-ink-200 p-4 text-sm text-ink-700" data-lab-open-not>
+              Where to open: {opening.from === "status" ? "the listing says" : "its price history says"} it is {opening.notFor}, so there is no opening offer to suggest.
+            </p>
+          ) : listing && !demo && !opening ? (
+            <p className="mt-4 rounded-[12px] border border-ink-200 p-4 text-sm text-ink-700" data-lab-open-not>
+              Where to open: the listing gives no asking price to open from.
+            </p>
+          ) : (
+            <OpenAt advice={openAdvice} look="lab" notes={openNotes} />
+          )}
         </div>
 
         <div className="min-w-0 space-y-5">

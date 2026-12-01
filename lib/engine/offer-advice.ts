@@ -18,8 +18,9 @@
  *               construction or a short sale, where long days are the usual thing.
  *   relisted    taken off the market and listed again in the year before this listing (its listing's history; the
  *               record does not say why, and the words do not guess): +2% each, 4% at most.
- *   pending     went under contract and came back (a listing page's price history, read in a full analysis): +2.5%
- *               each, 5% at most. Said instead of "relisted" where it is known.
+ *   pending     went under contract and came back on the market within weeks (a listing page's price history, read in
+ *               a full analysis: lib/listing/price-history.ts): +2.5% each, 5% at most. A page's listings taken off
+ *               the market and listed again are said beside it, apart from those.
  *   cuts        price cuts (the listing page's price history): +1% each, 3% at most.
  *   asks a lot  asking 95% or more of what similar homes sold for (the value the page shows), with the repair still to
  *               do: +3%, or +5% at or over that value.
@@ -61,6 +62,8 @@ export interface OfferSignals {
   areaDays: { homes: number; median: number } | null;
   /** Listing periods that ended in the year before this listing; null when its history was not read. */
   relisted: number | null;
+  /** What `relisted` counts over: the year before this listing (RentCast's periods, the default), or the past year (a listing page's history). */
+  relistedSpan?: "before-listing" | "past-year";
   /** From the listing page's price history (a full analysis): pending sales that came back, and price cuts. */
   pendings?: number | null;
   cuts?: { count: number; from: number } | null;
@@ -68,8 +71,8 @@ export interface OfferSignals {
   value: { arv: number; repair: number } | null;
   /** Sold prices a square foot in its zip code: the change, whether it is clear (trendOf); null: not known. */
   trend: { zip: string; change: number; sales: number; clear: boolean } | null;
-  /** Why the trend is not known: too few sales (the default), or no zip code given. */
-  trendMissing?: "few" | "zip";
+  /** Why the trend is not known: too few sales (the default), no zip code given, or not read here (a full analysis). */
+  trendMissing?: "few" | "zip" | "elsewhere";
 }
 
 export interface OfferAdvice {
@@ -125,14 +128,18 @@ export function offerAdvice(s: OfferSignals): OfferAdvice | null {
     }
   }
 
-  // Pending and back, where a listing page says so; else listing periods that ended in the year before this one.
-  const pendings = s.pendings ?? null;
-  if (pendings !== null && pendings > 0) {
-    reasons.push({ code: "pending", adds: Math.min(0.05, 0.025 * pendings), words: `Went under contract ${times(pendings)} and came back on the market: those sales fell through` });
-  } else if (s.relisted === null) {
-    unknown.push("its listing history");
+  // Pending and back, where a listing page says so; and listings taken off the market and listed again (a page's, over
+  // the past year, apart from those; RentCast's, periods that ended in the year before this listing, whatever ended them).
+  const pendings = s.pendings ?? 0;
+  if (pendings > 0) {
+    reasons.push({ code: "pending", adds: Math.min(0.05, 0.025 * pendings), words: `Went under contract and came back on the market ${times(pendings)} in the past year: ${pendings > 1 ? "those sales" : "the sale"} fell through` });
+  }
+  if (s.relisted === null) {
+    if (!(pendings > 0)) unknown.push("its listing history");
   } else if (s.relisted > 0) {
-    reasons.push({ code: "relisted", adds: Math.min(0.04, 0.02 * s.relisted), words: `Taken off the market and listed again ${times(s.relisted)} in the year before this listing (the record does not say why: a sale that fell through, or a listing withdrawn or expired)` });
+    const page = s.relistedSpan === "past-year";
+    const why = page ? "the page does not say why: withdrawn, expired, or listed afresh to start its days on the market again" : "the record does not say why: a sale that fell through, or a listing withdrawn or expired";
+    reasons.push({ code: "relisted", adds: Math.min(0.04, 0.02 * s.relisted), words: `Taken off the market and listed again ${times(s.relisted)} ${page ? "in the past year" : "in the year before this listing"} (${why})` });
   }
 
   // Price cuts.
@@ -153,7 +160,8 @@ export function offerAdvice(s: OfferSignals): OfferAdvice | null {
   }
 
   // Where sold prices in its zip code are going, only where the change is past their usual ups and downs.
-  if (s.trend === null) unknown.push(`where sold prices nearby are going (${s.trendMissing === "zip" ? "its zip code is not given" : "too few sales"})`);
+  const trendWhy = s.trendMissing === "zip" ? "its zip code is not given" : s.trendMissing === "elsewhere" ? "see Find deals for its zip code" : "too few sales";
+  if (s.trend === null) unknown.push(`where sold prices nearby are going (${trendWhy})`);
   else if (s.trend.clear && s.trend.change < 0) {
     reasons.push({ code: "falling", adds: Math.min(0.03, -s.trend.change / 2), words: `Sold prices a square foot in ${s.trend.zip}: the last six months came in ${pct(s.trend.change)} under the six months before (${s.trend.sales} sales; part of a half year's change can be the season)` });
   } else if (s.trend.clear && s.trend.change > 0) {

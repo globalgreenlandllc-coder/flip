@@ -1111,9 +1111,50 @@ a long shot" beside what they do support; past 35% off, "no realistic offer
 reaches it". What is not known (a listing kept from before its history was
 read, too few sales) is said as not known, never as "nothing says so". It is a
 rule of thumb, never a promise. The weights are a judgment, not measured: worth
-checking against real accepted offers once there are some. The exact pending
-sales and price cuts of a listing page's price history come with the full
-analysis (next).
+checking against real accepted offers once there are some.
+
+**Where to open in a full analysis** (2026-12-01, the same ask: "look at the
+history if it's been pending or not"). The purchase price panel says where to
+open under the most to offer as it stands (it follows the target), with the
+same Why, from the listing's own asking price (never a price typed to
+analyse). A listing page's price history is read where the page brought it
+(`lib/listing/price-history.ts`): Zillow's page data for the home the page is
+about (never another home's in the same data; rentals left out, marked, or a
+rent-sized price under a tenth of what the history asks for the home), else the rows under a "Price history",
+"Sale history" or "Property history" heading in a page's text that keeps its
+lines; a page in one run of words gives none. Since the home last sold, each
+counted where it ends in the year before the analysis
+(`lib/listing/listing-offer.ts`):
+
+- a sale that fell through: under contract, then listed for sale again within
+  120 days of the contract's last step at no more than 10% over the price before (+2.5% each, 5% at most,
+  counted once however many steps). Back much later or much higher is most
+  likely a sale the record does not show (sold off the market, a state that
+  keeps sale prices private): nothing is said, and the prices before it are
+  another owner's. A price changed under contract is the contract's;
+- taken off the market (from a listing for sale) and listed again, said
+  beside it (back at much more than before: most likely an unrecorded sale,
+  and nothing is said);
+- price cuts, "from $X to" the asking price only where the history ends at
+  that price.
+
+Days on the market come from the page's own line ("12 days on Zillow"), not
+for new construction or a short sale. A listing the page says is pending,
+under contract, sold or off the market gets no opening offer, and says why;
+where the page has no status line, its price history's last entry says it (a
+contract with only a price agreed in escrow after it, a sale, a removal). Where
+the price analysed is not the listing's, or the listing was read from a copy
+on another site, the box says which price it works from.
+"Asking close to what similar homes sold for" is said only where the resale
+comes from sold prices, never of the person's own figure. Where sold prices
+nearby are going is read by Find deals for a whole zip code and is said as not
+known here, pointing there; the panel says Find deals' figure can differ.
+Quick numbers (a typed price, no listing) shows none; a listing without a
+history says its history is not known. A history sent from the browser is held
+to the reader's shape on the server (`lib/api/inputs.ts cleanHistory`), when
+analysed and when a deal is saved. The generated pages (`corpus-pages.mts`)
+check the history on every page too: the rich page's three rows, wherever its
+lines are kept, and nothing elsewhere.
 
 **When there is nothing to buy** (2026-11-30, the owner: "say … there is
 nothing at this time for sale that would give you opportunity to make

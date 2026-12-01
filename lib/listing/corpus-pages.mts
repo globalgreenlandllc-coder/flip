@@ -277,6 +277,7 @@ export interface Reading {
   sqft?: number;
   address?: string;
   facts?: { yearBuilt?: { value: number | string; loose?: boolean }; daysOnMarket?: { value: number | string; loose?: boolean } };
+  history?: { events: { date: string; kind: string; price: number | null }[] };
 }
 
 /** The reader's four entrances. */
@@ -309,8 +310,13 @@ export const WAYS: Record<string, { read: (reader: Reader, page: Page, preview: 
  * gives something that is not the house's, `missing` when the page states
  * the house's and the reading has nothing.
  */
-export function faults(house: House, body: Body, page: Page, way: (typeof WAYS)[string], got: Reading): { field: Field; kind: "wrong" | "missing"; value: unknown }[] {
-  const out: { field: Field; kind: "wrong" | "missing"; value: unknown }[] = [];
+export function faults(house: House, body: Body, page: Page, way: (typeof WAYS)[string], got: Reading): { field: Field | "history"; kind: "wrong" | "missing"; value: unknown }[] {
+  const out: { field: Field | "history"; kind: "wrong" | "missing"; value: unknown }[] = [];
+  // The price history (2026-12-01, price-history.ts): the rich page's three rows, oldest first, wherever the page keeps
+  // its lines; nothing from the other pages (whatever their similar homes say), and nothing from one run of words.
+  const history = got.history?.events.map((e) => `${e.date} ${e.kind} ${e.price}`).join(", ");
+  const truth = body === "rich" && !way.run ? `2019-06-02 sold ${rounded(house.price * 0.73, 1000)}, 2026-09-14 listed ${rounded(house.price * 1.036, 1000)}, 2026-11-03 price ${house.price}` : undefined;
+  if (history !== truth) out.push({ field: "history", kind: history === undefined ? "missing" : "wrong", value: history });
   for (const field of FIELDS) {
     const fact = field === "yearBuilt" || field === "daysOnMarket" ? got.facts?.[field] : undefined;
     const value = field === "yearBuilt" || field === "daysOnMarket" ? (fact && !fact.loose ? fact.value : undefined) : got[field];
