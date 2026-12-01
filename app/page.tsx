@@ -8,7 +8,8 @@ import type { PictureLimits } from "@/lib/usage/pictures";
 import { planSettings } from "@/lib/plans/store";
 import { analysesWords, firstWords, money, pictureLimitsOf, type PlanSettings } from "@/lib/plans/settings";
 import { freeListingWords, planOffer } from "@/lib/plans/offer";
-import { billingMode } from "@/lib/billing/me";
+import { billingMode, myUsage } from "@/lib/billing/me";
+import { nextRunUses } from "@/lib/usage/limits";
 import { buying } from "@/lib/billing/rules";
 import { withReturn } from "@/lib/auth/return-to";
 import { siteWords } from "@/lib/site";
@@ -254,6 +255,11 @@ export default async function Landing() {
   const pictures = picturesSetUp() ? pictureLimitsOf(plans) : null;
   /** A page of the workspace: a signed-out visitor creates an account first, and lands there after. */
   const into = (path: "/app/find" | "/app/analyze" | "/app/quick" | "/app/extension" | "/app/billing") => (signedIn ? path : withReturn("/sign-up", path));
+  // The link field's button says what its press uses (2026-12-01: never "Preview", since the press starts a full
+  // analysis): "Analyze free" for someone new (when the first analyses are free) or someone whose free analysis is still
+  // waiting (the server's own count, lib/usage/limits.ts nextRunUses), else "Analyze".
+  const freeWaiting = userId ? await myUsage(userId).then((u) => nextRunUses(u) === "first").catch(() => false) : plans.free.first > 0;
+  const startWord = freeWaiting ? "Analyze free" : "Analyze";
 
   // From a listing to a plan: the design's three steps, said as RenoFlip does them here.
   const steps: { title: string; text: string }[] = [
@@ -344,7 +350,7 @@ export default async function Landing() {
                   <span className="inline-block h-1 w-1 shrink-0 rounded-full bg-[#aeb7aa]" aria-hidden />
                   {plans.free.first > 0 ? `${freeListingWords(plans.free.first)} per new account · No card required` : "No card required to create an account"}
                 </p>
-                <StartBox signedIn={signedIn} free={plans.free.first > 0} findHref={realSales ? into("/app/find") : null} />
+                <StartBox signedIn={signedIn} free={plans.free.first > 0} button={startWord} findHref={realSales ? into("/app/find") : null} />
                 <p className="mt-4 text-left text-[11px] leading-relaxed text-[#8f988f]" data-hero-honest>
                   {realSales
                     ? "The photo reading and the sold prices are real. The resale value built on them is an estimate, and each result says how solid its own comparable sales are: High, Medium or Low confidence, with a range. Where no sold prices can be found for a house, nothing is made up: when its living area is known, you get the photo reading and the renovation's cost, and enter the resale value you expect."

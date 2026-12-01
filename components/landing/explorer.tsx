@@ -12,8 +12,9 @@ import { useSampleCases, type SampleCase } from "./sample-deal";
  * The landing's financial explorer (2026-12-01, the owner's design concept: "The numbers, in perspective. See the upside.
  * Make room for the downside."). The sample house as it stands in the sample panel (its price, its level of work, its
  * crew), in three cases: the base case, the downside (resale 10% lower, the work 20% higher) and the downside a month
- * late. Every figure is the sample panel's own, from the engine's functions (components/landing/sample-deal.tsx
- * useSampleCases): nothing here is typed. Marked SAMPLE DATA, as the panel is.
+ * late ("Downside +1 month": never the bare "+1 month", which on a result is the plan as expected held a month longer,
+ * components/report/deal-line.tsx). Every figure is the sample panel's own, from the engine's functions
+ * (components/landing/sample-deal.tsx useSampleCases): nothing here is typed. Marked SAMPLE DATA, as the panel is.
  */
 
 const money = (n: number) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
@@ -73,7 +74,7 @@ export function Explorer({ studioHref }: { studioHref: string }) {
                   role="tab"
                   aria-selected={on}
                   onClick={() => setPick(x.id)}
-                  className={`min-h-10 rounded-[8px] px-2 text-[13px] font-semibold motion-safe:transition-colors ${on ? "bg-[#33473a] text-white" : "text-[#aeb7aa] hover:text-white"}`}
+                  className={`min-h-10 rounded-[8px] px-2 py-1 text-[13px] font-semibold leading-tight motion-safe:transition-colors ${on ? "bg-[#33473a] text-white" : "text-[#aeb7aa] hover:text-white"}`}
                   data-explorer-tab={x.id}
                 >
                   {x.name}
@@ -226,7 +227,7 @@ export function Explorer({ studioHref }: { studioHref: string }) {
 
         <button type="button" onClick={() => setPick("later")} className="mt-6 block w-full rounded-[12px] border border-[#5b4a2e] bg-[#1c1913] p-4 text-left hover:border-[#8a6f42]" data-explorer-later>
           <span className="flex items-center justify-between gap-3 text-xs text-[#d8d2c4]">
-            What if the sale takes one more month?
+            On the downside, what if the sale takes one more month?
             <span aria-hidden>↗</span>
           </span>
           <span className={`tabular mt-2 block text-[32px] font-semibold tracking-[-0.04em] ${Math.round(later.profit) < 0 ? "text-[#ff9c8a]" : "text-[#f3f3ed]"}`}>{signed(later.profit)}</span>

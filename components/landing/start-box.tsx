@@ -16,8 +16,11 @@ import { NOTE_MS, SIGN_UP_NOTE_MS, browserNotes, noteFullAnalysis, sweepNotes } 
  *
  * Before, a tabbed box with a second form, ZIP codes for the deal finder. Browsing by ZIP code stays one small link
  * here (`findHref`, where the deal finder can search on this deployment: it needs real sold prices), to Find deals.
+ *
+ * `button`: the button's word, from the server: "Analyze free" while the press would use a free analysis, else
+ * "Analyze" (never "Preview": the press starts a full analysis).
  */
-export function StartBox({ signedIn, free = true, findHref = null }: { signedIn: boolean; free?: boolean; findHref?: string | null }) {
+export function StartBox({ signedIn, free = true, button, findHref = null }: { signedIn: boolean; free?: boolean; button: string; findHref?: string | null }) {
   // A note whose time is up is removed when this page opens (lib/finder/hand-off.ts sweepNotes): the Privacy Policy says so.
   useEffect(() => sweepNotes(browserNotes(), Date.now()), []);
   /** The press is the run: the note that starts it on the analysis page, then the page (a whole load: signing in may come first). */
@@ -39,7 +42,7 @@ export function StartBox({ signedIn, free = true, findHref = null }: { signedIn:
         <div className="mt-2.5 flex min-w-0 items-center gap-2 rounded-[12px] border border-[#3a443b] bg-[#161c17] p-1.5 pl-3.5 focus-within:border-[#ff8055]">
           <input id="hero-link" name="link" type="url" required inputMode="url" placeholder="Paste a property listing link" className="min-w-0 flex-1 bg-transparent py-2 text-[15px] text-[#f3f3ed] outline-none placeholder:text-[#8d958c]" />
           <button type="submit" className="flex min-h-10 shrink-0 items-center gap-2 rounded-[9px] bg-[#26332a] px-4 text-sm font-semibold text-[#f3f3ed] hover:bg-[#30402f]" data-hero-start>
-            Preview
+            {button}
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M5 12h14m-6-6 6 6-6 6" />
             </svg>

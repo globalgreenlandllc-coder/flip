@@ -111,7 +111,7 @@ interface Scenario {
  * One case of the landing's financial explorer ("See the upside. Make room for the downside."): what the sample leaves
  * in it and where the sale price goes, from the engine's own functions, never typed. The base case is the deal itself;
  * the downside is the engine's stress corner (resale 10% lower, the work with its reserve 20% higher, the loan as sized on
- * the expected numbers: lib/engine/studio.ts liveNumbers); "+1 month" is that downside held one month longer (the
+ * the expected numbers: lib/engine/studio.ts liveNumbers); "Downside +1 month" is that downside held one month longer (the
  * engine's downsideWithMonth). `carry`: what one more month of holding and loan interest costs in that case.
  */
 export interface SampleCase {
@@ -171,7 +171,7 @@ function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const cases: SampleCase[] = [
     caseOf("base", "Base case", deal.arv, deal.rehabWithReserve, deal.profit, strategy.months, deal.profit - baseLater.profit),
     caseOf("downside", "Downside", deal.arv * 0.9, deal.rehabWithReserve * 1.2, down.profit, strategy.months, down.profit - downLater.profit),
-    caseOf("later", "+1 month", deal.arv * 0.9, deal.rehabWithReserve * 1.2, downLater.profit, strategy.months + 1, down.profit - downLater.profit),
+    caseOf("later", "Downside +1 month", deal.arv * 0.9, deal.rehabWithReserve * 1.2, downLater.profit, strategy.months + 1, down.profit - downLater.profit),
   ];
   // The month's cost as the difference of the two figures shown, in whole dollars, so the sentence that names all
   // three adds up as it is read.
