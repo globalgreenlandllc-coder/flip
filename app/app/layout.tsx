@@ -3,7 +3,7 @@ import { UserButton } from "@clerk/nextjs";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { Mark, Wordmark } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
-import { AppNav, Crumb, TopAnalyze } from "@/components/app/nav";
+import { AppNav, Crumb, TabBar, TopAnalyze, TopPlans } from "@/components/app/nav";
 import { MobileMenu } from "@/components/app/mobile-menu";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
 import { stageCountsOf } from "@/lib/deal-stages-store";
@@ -47,7 +47,9 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Under 1024 px the phone's tab bar sits at the foot (components/app/nav.tsx TabBar): the column leaves its height,
+          and the safe area under it, free, so the page's last buttons and the footer are never under it. */}
+      <div className="flex min-w-0 flex-1 flex-col pb-[calc(77px+env(safe-area-inset-bottom))] lg:pb-0 print:pb-0">
         {/* A solid header, no backdrop blur: a backdrop filter would make the header the frame of the phone menu's
             fixed panel, and the panel would open with no height (the review of 2026-11-27). */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-desk-line bg-white px-4 sm:px-6 lg:h-[72px] lg:px-10 print:hidden">
@@ -58,6 +60,8 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             <Crumb />
           </div>
           <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+            {/* The design's order: Plans, the plan chip, Analyze a house. */}
+            <TopPlans />
             <Link href="/app/billing" className="hidden items-center gap-1.5 rounded-full border border-desk-line bg-desk px-3 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:border-ink-300 hover:text-ink-950 md:inline-flex" data-plan-chip>
               <Icon name="info" className="h-3.5 w-3.5" />
               {/* The people who run the site have a month of their own (lib/usage/limits.ts limitsFor); a subscriber is on the monthly plan (lib/billing/allowance.ts); everyone else has the free analysis, then single analyses. */}
@@ -78,6 +82,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
           <ContactLine />
         </footer>
       </div>
+      <TabBar />
     </div>
   );
 }
