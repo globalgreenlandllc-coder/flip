@@ -32,7 +32,13 @@ model Deal {
   stageChangedAt DateTime?
   /// JSON: what the person entered at each stage, all of it optional (lib/deal-stages.ts StageFacts), or null.
   stageFacts     String?
+  /// Raised by every move and every save of a stage's figures: a move or a save is written only while it is still the
+  /// version the page showed, so a stale tab never writes over newer figures (lib/deal-stages.ts moveStage).
+  stageVersion   Int       @default(0)
   stageEvents    DealStageEvent[]
+  /// The card's photo in My deals: the first listing photo the deal's analysis read, from the server-checked top-level
+  /// photoSources when the deal was saved (lib/api/save-deal.ts); null when it has none. Signed for its owner when shown.
+  coverUrl       String?
 
   @@index([userId, createdAt])
   @@index([userId, stage])

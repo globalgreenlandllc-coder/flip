@@ -28,6 +28,7 @@ import { cleanPhotoSources, type PhotoSource } from "@/lib/pictures/listing-phot
 import { verifiedPhotoSources } from "@/lib/pictures/listing-photo-sign";
 import { listingPhotoKey } from "@/lib/pictures/listing-photo-store";
 import { keepDealRow } from "@/lib/api/deal-row";
+import { firstWebPhoto } from "@/lib/deal-cover-photo";
 
 export const MAX_PAYLOAD_CHARS = 900_000;
 
@@ -150,6 +151,9 @@ export async function storeDeal(userId: string, payload: DealPayload, scenario?:
   // Where the photos came from: addresses only, and only those an analysis of this person's read (the signature the
   // server gave them checks out), the signatures dropped. Anything else the browser put there keeps its place, empty.
   const photoSources = await keptPhotoSources(userId, rest.photoSources);
+  // The card's photo in My deals: the first of those addresses (checked just above), kept in its own column so the list
+  // never reads it out of the payload, where the browser's own keys are too.
+  const coverUrl = firstWebPhoto(photoSources);
   const { pictures: _sent, photoSources: _sources, report: _report, noSales: _noSales, ownResale: _ownResale, resultId: _result, seal: _seal, ...noPictures } = rest;
   void _seal;
   void _sent;
@@ -202,6 +206,7 @@ export async function storeDeal(userId: string, payload: DealPayload, scenario?:
       profit: columns.profit,
       provider,
       payload: stored,
+      coverUrl,
     },
   });
   if (!kept.ok) return { ok: false, error: kept.error };

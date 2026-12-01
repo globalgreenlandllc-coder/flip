@@ -3,22 +3,31 @@
  * with its history row (DealStageEvent) in the same transaction, and the counts of a person's deals by stage. Only the
  * stage columns are written: the analysis (the payload, its seal, the columns it wrote) is never touched here.
  *
+ * A deal keeps its latest HISTORY_KEPT history rows: each write drops the older ones in the same transaction, so saving
+ * the same details over and over never grows the table without end (nothing else is limited: a person is never turned
+ * away from moving their own deal).
+ *
  * Server only.
  */
 import { db } from "./db";
 import { stageCountsFrom, type Stage, type StageStore } from "./deal-stages";
 
+/** The history rows a deal keeps: its latest moves and saves. */
+export const HISTORY_KEPT = 100;
+
 /** The store on the database: the move written only while the deal is still where the page saw it, with its history row. */
 export function prismaStageStore(): StageStore {
   return {
     async read(userId, dealId) {
-      return db.deal.findFirst({ where: { id: dealId, userId }, select: { stage: true, stageFacts: true } });
+      return db.deal.findFirst({ where: { id: dealId, userId }, select: { stage: true, stageFacts: true, stageVersion: true } });
     },
-    async write({ userId, dealId, from, to, stageFacts, facts, at }) {
+    async write({ userId, dealId, from, to, version, stageFacts, facts, at }) {
       return db.$transaction(async (tx) => {
-        const moved = await tx.deal.updateMany({ where: { id: dealId, userId, stage: from }, data: { stage: to, stageChangedAt: at, stageFacts } });
+        const moved = await tx.deal.updateMany({ where: { id: dealId, userId, stage: from, stageVersion: version }, data: { stage: to, stageFacts, stageVersion: { increment: 1 }, ...(from !== to ? { stageChangedAt: at } : {}) } });
         if (moved.count !== 1) return false;
-        await tx.dealStageEvent.create({ data: { dealId, userId, from, to, at, facts: Object.keys(facts).length > 0 ? JSON.stringify(facts) : null } });
+        await tx.dealStageEvent.create({ data: { dealId, userId, from, to, at, facts: facts === null ? null : JSON.stringify(facts) } });
+        const older = await tx.dealStageEvent.findMany({ where: { dealId }, orderBy: [{ at: "desc" }, { id: "desc" }], skip: HISTORY_KEPT, select: { id: true } });
+        if (older.length > 0) await tx.dealStageEvent.deleteMany({ where: { id: { in: older.map((e) => e.id) } } });
         return true;
       });
     },

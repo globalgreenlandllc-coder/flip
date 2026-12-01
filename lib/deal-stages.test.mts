@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FACT_FIELDS, PIPELINE, STAGES, STAGE_TABS, checkFacts, howItWent, isStage, moveStage, readDay, readMoney, readStageFacts, stageCounts, stageCountsFrom, stageOf, stageTabOf, withFacts, type StageStore } from "./deal-stages.ts";
-import { firstWebPhoto, parseList } from "./deal-cover-photo.ts";
+import { readFileSync } from "node:fs";
+import { FACT_FIELDS, PIPELINE, STAGES, STAGE_TABS, checkFacts, howItWent, isStage, keptFor, moveStage, readDay, readMoney, readStageFacts, stageCounts, stageCountsFrom, stageOf, stageTabOf, withFacts, type StageStore } from "./deal-stages.ts";
+import { firstWebPhoto } from "./deal-cover-photo.ts";
 
 const TODAY = new Date("2026-12-01T18:00:00Z");
 
@@ -58,9 +59,9 @@ test("the facts sent with a move: only the stage's own fields, empty ones left o
   for (const s of STAGES) for (const f of FACT_FIELDS[s]) assert.ok(f.label && f.short && (f.kind === "money" || f.kind === "date"));
 });
 
-test("kept facts are read again safely: bad values and unknown stages dropped; a broken text is none", () => {
-  const kept = JSON.stringify({ "offer-made": { offer: 400000, date: "2026-11-02" }, completed: { sale: "x", cost: 90000 }, nope: { a: 1 }, saved: { offer: 3 } });
-  assert.deepEqual(readStageFacts(kept, TODAY), { "offer-made": { offer: 400000, date: "2026-11-02" } });
+test("kept facts are read again safely: bad values and unknown stages dropped; a stage saved empty stays so; a broken text is none", () => {
+  const kept = JSON.stringify({ "offer-made": { offer: 400000, date: "2026-11-02" }, completed: { sale: "x", cost: 90000 }, nope: { a: 1 }, saved: { offer: 3 }, "offer-planned": {}, renovating: [1] });
+  assert.deepEqual(readStageFacts(kept, TODAY), { "offer-made": { offer: 400000, date: "2026-11-02" }, "offer-planned": {} });
   assert.deepEqual(readStageFacts("{broken", TODAY), {});
   assert.deepEqual(readStageFacts(null, TODAY), {});
   assert.deepEqual(readStageFacts("[1,2]", TODAY), {});
@@ -68,11 +69,25 @@ test("kept facts are read again safely: bad values and unknown stages dropped; a
   assert.deepEqual(readStageFacts(JSON.stringify({ renovating: { start: "2027-11-30" } }), TODAY), { renovating: { start: "2027-11-30" } });
 });
 
-test("withFacts replaces one stage's facts when some were entered, and keeps them when none were", () => {
-  const kept = { "offer-planned": { offer: 390000 } };
-  assert.deepEqual(withFacts(kept, "offer-made", { offer: 400000 }), { "offer-planned": { offer: 390000 }, "offer-made": { offer: 400000 } });
-  assert.deepEqual(withFacts(kept, "offer-planned", {}), kept);
-  assert.deepEqual(withFacts(kept, "offer-planned", { offer: 395000 }), { "offer-planned": { offer: 395000 } });
+test("withFacts: a form sent replaces that stage's figures (an emptied field is gone); no form keeps them", () => {
+  const kept = { "offer-planned": { offer: 390000 }, completed: { sale: 650000, paid: 440000 } };
+  assert.deepEqual(withFacts(kept, "offer-made", { offer: 400000 }), { ...kept, "offer-made": { offer: 400000 } });
+  assert.deepEqual(withFacts(kept, "offer-planned", null), kept);
+  assert.deepEqual(withFacts(kept, "offer-planned", { offer: 395000 }), { ...kept, "offer-planned": { offer: 395000 } });
+  // Clearing: the price paid emptied at Completed is no longer kept; an emptied form keeps the stage, saved with nothing.
+  assert.deepEqual(withFacts(kept, "completed", { sale: 650000 }), { ...kept, completed: { sale: 650000 } });
+  assert.deepEqual(withFacts(kept, "offer-planned", {}), { ...kept, "offer-planned": {} });
+  // A stage with no fields keeps nothing.
+  assert.deepEqual(withFacts(kept, "passed", {}), kept);
+});
+
+test("Completed's form starts from Renovating's price paid only until Completed's details are first saved", () => {
+  assert.deepEqual(keptFor("completed", { renovating: { paid: 398500, start: "2026-11-01" } }), { paid: 398500 });
+  assert.deepEqual(keptFor("completed", { renovating: { paid: 398500 }, completed: { sale: 650000 } }), { sale: 650000 });
+  // Saved with the price paid cleared: it stays cleared, not filled again.
+  assert.deepEqual(keptFor("completed", { renovating: { paid: 398500 }, completed: {} }), {});
+  assert.equal(keptFor("completed", {}), undefined);
+  assert.deepEqual(keptFor("offer-made", { "offer-made": { offer: 1 } }), { offer: 1 });
 });
 
 test("the counts: every stage, and All deals as the pipeline (passed left out)", () => {
@@ -88,49 +103,57 @@ test("the counts: every stage, and All deals as the pipeline (passed left out)",
   assert.equal(g["offer-made"], 0);
 });
 
-test("how it went: only what was entered is compared; the spread only with all three; what is missing is named", () => {
-  const est = { resale: 640000, price: 450000, renovation: 70000 };
+test("how it went: only Completed's own figures are compared, against the asking price and the renovation with reserve", () => {
+  const est = { resale: 640000, price: 450000, renovation: 77000 };
   const none = howItWent(est, {});
-  assert.deepEqual(none.rows.map((r) => [r.key, r.actual]), [["resale", null], ["price", null], ["renovation", null]]);
-  assert.equal(none.missing.length, 3);
+  assert.deepEqual(none.rows.map((r) => [r.key, r.label, r.estimate, r.actual]), [["resale", "Sold for", 640000, null], ["price", "Asking price", 450000, null], ["renovation", "Renovation, with reserve", 77000, null]]);
+  assert.deepEqual(none.missing, ["the sale price", "what the renovation cost", "the price you paid"]);
   const some = howItWent(est, { completed: { sale: 655000 } });
   assert.equal(some.rows.find((r) => r.key === "resale")?.actual, 655000);
   assert.equal(some.rows.some((r) => r.key === "spread"), false);
   assert.deepEqual(some.missing, ["what the renovation cost", "the price you paid"]);
-  assert.deepEqual(none.missing, ["the sale price", "what the renovation cost", "the price you paid"]);
-  const all = howItWent(est, { completed: { sale: 655000, cost: 82000 }, renovating: { paid: 440000 } });
+  // Renovating's price paid is never taken: it only fills Completed's form.
+  const renovatingOnly = howItWent(est, { completed: { sale: 655000, cost: 82000 }, renovating: { paid: 440000 } });
+  assert.equal(renovatingOnly.rows.find((r) => r.key === "price")?.actual, null);
+  assert.deepEqual(renovatingOnly.missing, ["the price you paid"]);
+  const all = howItWent(est, { completed: { sale: 655000, cost: 82000, paid: 440000 }, renovating: { paid: 1 } });
   const spread = all.rows.find((r) => r.key === "spread");
-  assert.deepEqual(spread && [spread.estimate, spread.actual], [120000, 133000]);
+  assert.deepEqual(spread && [spread.estimate, spread.actual, spread.note], [113000, 133000, "Before the costs of buying, holding, financing and selling"]);
   assert.deepEqual(all.missing, []);
-  // The price paid noted at Completed is the one compared (a deal moved straight there); else Renovating's.
-  const direct = howItWent(est, { completed: { sale: 655000, cost: 82000, paid: 445000 }, renovating: { paid: 440000 } });
-  assert.deepEqual(direct.rows.find((r) => r.key === "price")?.actual, 445000);
-  assert.deepEqual(direct.rows.find((r) => r.key === "spread")?.actual, 128000);
+});
+
+test("how it went on a deal saved without some estimate: that row says so (null), the others compare, nothing is asked of a field that is not there", () => {
+  const older = howItWent({ resale: 600000, price: 400000, renovation: null }, { completed: { sale: 650000, cost: 80000, paid: 390000 } });
+  assert.deepEqual(older.rows.map((r) => [r.key, r.estimate, r.actual]), [["resale", 600000, 650000], ["price", 400000, 390000], ["renovation", null, 80000], ["spread", null, 180000]]);
+  const waiting = howItWent({ resale: null, price: 400000, renovation: 90000 }, {});
+  assert.equal(waiting.rows[0].estimate, null);
+  assert.deepEqual(waiting.missing, ["the sale price", "what the renovation cost", "the price you paid"]);
 });
 
 test("a card's photo: the first web address among the kept sources; uploads and unknown addresses passed over", () => {
   assert.equal(firstWebPhoto([{ from: "upload", n: 0 }, { from: "listing", url: "" }, { from: "listing", url: "https://photos.example/a.jpg" }]), "https://photos.example/a.jpg");
+  assert.equal(firstWebPhoto([{ from: "link", url: "http://photos.example/b.jpg" }]), "http://photos.example/b.jpg");
   assert.equal(firstWebPhoto([{ from: "upload", n: 0 }]), null);
   assert.equal(firstWebPhoto(undefined), null);
   assert.equal(firstWebPhoto([{ from: "listing", url: "javascript:alert(1)" }]), null);
-  assert.deepEqual(parseList('[{"from":"listing","url":"https://x.example/1.jpg"}]'), [{ from: "listing", url: "https://x.example/1.jpg" }]);
-  assert.equal(parseList("[{broken"), undefined);
-  assert.equal(parseList(null), undefined);
+  assert.equal(firstWebPhoto([{ from: "listing", url: null }]), null);
 });
 
-/** A store in memory, with deals by owner. */
-function memoryStore(rows: Record<string, { userId: string; stage: string; stageFacts: string | null }>) {
+type Row = { userId: string; stage: string; stageFacts: string | null; stageVersion: number };
+/** A store in memory, with deals by owner, as the database's conditional write behaves. */
+function memoryStore(rows: Record<string, Row>) {
   const events: { dealId: string; from: string; to: string; facts: unknown }[] = [];
   const store: StageStore = {
     async read(userId, dealId) {
       const r = rows[dealId];
-      return r && r.userId === userId ? { stage: r.stage, stageFacts: r.stageFacts } : null;
+      return r && r.userId === userId ? { stage: r.stage, stageFacts: r.stageFacts, stageVersion: r.stageVersion } : null;
     },
-    async write({ userId, dealId, from, to, stageFacts, facts }) {
+    async write({ userId, dealId, from, to, version, stageFacts, facts }) {
       const r = rows[dealId];
-      if (!r || r.userId !== userId || r.stage !== from) return false;
+      if (!r || r.userId !== userId || r.stage !== from || r.stageVersion !== version) return false;
       r.stage = to;
       r.stageFacts = stageFacts;
+      r.stageVersion++;
       events.push({ dealId, from, to, facts });
       return true;
     },
@@ -139,77 +162,102 @@ function memoryStore(rows: Record<string, { userId: string; stage: string; stage
 }
 
 test("moving a deal: its owner moves it, with facts or without; another person cannot; a stale page is told, nothing written", async () => {
-  const { store, events, rows } = memoryStore({ d1: { userId: "ann", stage: "saved", stageFacts: null }, d2: { userId: "bob", stage: "saved", stageFacts: null } });
-  // Signed out, someone else's deal, a stage that does not exist: refused.
-  assert.equal((await moveStage(store, null, { dealId: "d1", from: "saved", to: "offer-planned" }, TODAY)).ok, false);
-  const other = await moveStage(store, "ann", { dealId: "d2", from: "saved", to: "offer-planned" }, TODAY);
+  const { store, events, rows } = memoryStore({ d1: { userId: "ann", stage: "saved", stageFacts: null, stageVersion: 0 }, d2: { userId: "bob", stage: "saved", stageFacts: null, stageVersion: 0 } });
+  const v = () => rows.d1.stageVersion;
+  // Signed out, someone else's deal, a stage that does not exist, a page with no version: refused.
+  assert.equal((await moveStage(store, null, { dealId: "d1", from: "saved", to: "offer-planned", version: 0 }, TODAY)).ok, false);
+  const other = await moveStage(store, "ann", { dealId: "d2", from: "saved", to: "offer-planned", version: 0 }, TODAY);
   assert.deepEqual(other, { ok: false, error: "That deal could not be found." });
   assert.equal(rows.d2.stage, "saved");
-  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "sold" }, TODAY)).ok, false);
-  // Without facts.
-  const m1 = await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "offer-planned" }, TODAY);
-  assert.deepEqual(m1, { ok: true, stage: "offer-planned", facts: {} });
-  // With facts: kept, and the earlier stage's kept beside them.
-  await moveStage(store, "ann", { dealId: "d1", from: "offer-planned", to: "offer-planned", facts: { offer: "$390,000" } }, TODAY);
-  const m2 = await moveStage(store, "ann", { dealId: "d1", from: "offer-planned", to: "offer-made", facts: { offer: 400000, date: "2026-11-29" } }, TODAY);
-  assert.deepEqual(m2, { ok: true, stage: "offer-made", facts: { "offer-planned": { offer: 390000 }, "offer-made": { offer: 400000, date: "2026-11-29" } } });
+  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "sold", version: 0 }, TODAY)).ok, false);
+  assert.match((await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "offer-planned" }, TODAY) as { error: string }).error, /out of date/);
+  // Without facts (Skip): nothing kept for the stage.
+  assert.deepEqual(await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "offer-planned", version: 0 }, TODAY), { ok: true, stage: "offer-planned", facts: {}, version: 1 });
+  // Its details, saved; then the next stage with its own, the earlier stage's kept beside them.
+  await moveStage(store, "ann", { dealId: "d1", from: "offer-planned", to: "offer-planned", facts: { offer: "$390,000" }, version: v() }, TODAY);
+  const m2 = await moveStage(store, "ann", { dealId: "d1", from: "offer-planned", to: "offer-made", facts: { offer: 400000, date: "2026-11-29" }, version: v() }, TODAY);
+  assert.deepEqual(m2, { ok: true, stage: "offer-made", facts: { "offer-planned": { offer: 390000 }, "offer-made": { offer: 400000, date: "2026-11-29" } }, version: 3 });
   // A page drawn before that move tries to move it from saved: refused, and nothing written.
   const before = events.length;
-  const stale = await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "passed" }, TODAY);
-  assert.equal(stale.ok, false);
+  const stale = await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "passed", version: 0 }, TODAY);
   assert.match(!stale.ok ? stale.error : "", /moved to Offer made in another tab/);
   assert.equal(events.length, before);
   assert.equal(rows.d1.stage, "offer-made");
   // A bad fact refuses the move, nothing written.
-  const bad = await moveStage(store, "ann", { dealId: "d1", from: "offer-made", to: "completed", facts: { sale: "a lot" } }, TODAY);
-  assert.equal(bad.ok, false);
+  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "offer-made", to: "completed", facts: { sale: "a lot" }, version: v() }, TODAY)).ok, false);
   assert.equal(rows.d1.stage, "offer-made");
-  // Staying put with nothing entered writes nothing.
+  // Staying put with no form sent writes nothing; Skip on a move keeps that stage's earlier figures.
   const n = events.length;
-  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "offer-made", to: "offer-made" }, TODAY)).ok, true);
+  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "offer-made", to: "offer-made", version: v() }, TODAY)).ok, true);
   assert.equal(events.length, n);
-  // Passed and back.
-  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "offer-made", to: "passed" }, TODAY)).ok, true);
-  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "passed", to: "saved" }, TODAY)).ok, true);
+  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "offer-made", to: "offer-planned", version: v() }, TODAY)).ok, true);
+  assert.deepEqual(JSON.parse(rows.d1.stageFacts ?? "{}")["offer-planned"], { offer: 390000 });
+  // Clearing: the planned offer's form sent empty removes the figure.
+  const cleared = await moveStage(store, "ann", { dealId: "d1", from: "offer-planned", to: "offer-planned", facts: { offer: "" }, version: v() }, TODAY);
+  assert.equal(cleared.ok, true);
+  assert.deepEqual(JSON.parse(rows.d1.stageFacts ?? "{}")["offer-planned"], {});
+  assert.deepEqual(events.at(-1)?.facts, {});
+  // Passed and back: nothing of its figures lost.
+  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "offer-planned", to: "passed", version: v() }, TODAY)).ok, true);
+  assert.equal((await moveStage(store, "ann", { dealId: "d1", from: "passed", to: "saved", version: v() }, TODAY)).ok, true);
   assert.equal(rows.d1.stage, "saved");
-  // The facts kept through it all.
   assert.deepEqual(JSON.parse(rows.d1.stageFacts ?? "{}")["offer-made"], { offer: 400000, date: "2026-11-29" });
 });
 
-test("a move between the read and the write (another tab at the same moment) is refused with where the deal now is", async () => {
-  const rows: Record<string, { userId: string; stage: string; stageFacts: string | null }> = { d1: { userId: "ann", stage: "saved", stageFacts: null } };
+test("two tabs on the same stage: the second save, drawn before the first, is told and writes nothing over the newer figures", async () => {
+  const { store, rows, events } = memoryStore({ d1: { userId: "ann", stage: "completed", stageFacts: JSON.stringify({ completed: { sale: 600000 } }), stageVersion: 4 } });
+  // Tab A saves the cost; tab B, still showing version 4, saves only the sale price.
+  const a = await moveStage(store, "ann", { dealId: "d1", from: "completed", to: "completed", facts: { sale: "600000", cost: "80000" }, version: 4 }, TODAY);
+  assert.deepEqual(a.ok && [a.version, a.facts.completed], [5, { sale: 600000, cost: 80000 }]);
+  const b = await moveStage(store, "ann", { dealId: "d1", from: "completed", to: "completed", facts: { sale: "610000" }, version: 4 }, TODAY);
+  assert.deepEqual(b, { ok: false, error: "This deal's details were changed in another tab or window. Reload the page to see them." });
+  assert.deepEqual(JSON.parse(rows.d1.stageFacts ?? "{}").completed, { sale: 600000, cost: 80000 });
+  assert.equal(events.length, 1);
+});
+
+test("a write that loses the race (another tab between the read and the write) is told where the deal now is", async () => {
+  const rows: Record<string, Row> = { d1: { userId: "ann", stage: "saved", stageFacts: null, stageVersion: 0 } };
+  let moveTo: string | null = "renovating";
   const store: StageStore = {
     async read(userId, dealId) {
       const r = rows[dealId];
-      return r && r.userId === userId ? { stage: r.stage, stageFacts: r.stageFacts } : null;
+      return r && r.userId === userId ? { ...r } : null;
     },
     async write() {
-      // Someone else moved it just before this write.
-      rows.d1.stage = "renovating";
+      // Someone else wrote just before this write: a move, or (moveTo null) a save of the same stage's details.
+      if (moveTo) rows.d1.stage = moveTo;
+      rows.d1.stageVersion++;
       return false;
     },
   };
-  const r = await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "offer-planned" }, TODAY);
-  assert.equal(r.ok, false);
+  const r = await moveStage(store, "ann", { dealId: "d1", from: "saved", to: "offer-planned", version: 0 }, TODAY);
   assert.match(!r.ok ? r.error : "", /moved to Renovating in another tab/);
+  rows.d1 = { userId: "ann", stage: "completed", stageFacts: null, stageVersion: 0 };
+  moveTo = null;
+  const s = await moveStage(store, "ann", { dealId: "d1", from: "completed", to: "completed", facts: { sale: "1" }, version: 0 }, TODAY);
+  assert.match(!s.ok ? s.error : "", /details were changed in another tab/);
 });
 
 /**
  * Against a real Postgres (opt-in, as the other database tests): the conditional update and the history row in one
- * transaction; another person's deal untouched; the analysis' columns and payload never changed by a move.
+ * transaction; another person's deal untouched; the analysis' columns and payload never changed by a move; the history
+ * kept to its latest rows; the cards' photos signed as covers; the migration's backfill of the cover column.
  */
 const url = process.env.FLIP_TEST_DATABASE_URL;
 const local = url ? ["127.0.0.1", "localhost", "::1", "[::1]"].includes(new URL(url).hostname) : false;
 const skip = !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL must be a database on this machine" : false;
 
-test("the database store: moves, history, owner only, stale refused, the analysis untouched, the history goes with the deal", { skip }, async () => {
+test("the database store: moves, history, owner only, stale refused, the analysis untouched, the history kept short and gone with the deal", { skip }, async () => {
   process.env.DATABASE_URL = url;
   process.env.DATABASE_URL_UNPOOLED = url;
-  const { prismaStageStore, stageCountsOf } = await import("./deal-stages-store.ts");
+  const { prismaStageStore, stageCountsOf, HISTORY_KEPT } = await import("./deal-stages-store.ts");
   const { dealCovers } = await import("./deal-covers.ts");
+  const { photoUrlSigned } = await import("./pictures/listing-photo-sign.ts");
+  const { listingPhotoKey } = await import("./pictures/listing-photo-store.ts");
   const { db } = await import("./db.ts");
   const user = `test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const payload = JSON.stringify({ report: { deal: { verdict: "GO" } }, seal: "s" });
+  const payload = JSON.stringify({ report: { deal: { verdict: "GO" } } });
+  const version = async (id: string) => (await db.deal.findUnique({ where: { id }, select: { stageVersion: true } }))?.stageVersion ?? -1;
   try {
     await db.deal.createMany({
       data: [
@@ -218,11 +266,12 @@ test("the database store: moves, history, owner only, stale refused, the analysi
       ],
     });
     const store = prismaStageStore();
-    assert.equal((await db.deal.findUnique({ where: { id: `${user}_a` } }))?.stage, "saved");
-    const m = await moveStage(store, user, { dealId: `${user}_a`, from: "saved", to: "offer-made", facts: { offer: 400000, date: "2026-11-29" } }, TODAY);
+    const fresh = await db.deal.findUnique({ where: { id: `${user}_a` } });
+    assert.deepEqual([fresh?.stage, fresh?.stageVersion, fresh?.coverUrl], ["saved", 0, null]);
+    const m = await moveStage(store, user, { dealId: `${user}_a`, from: "saved", to: "offer-made", facts: { offer: 400000, date: "2026-11-29" }, version: 0 }, TODAY);
     assert.equal(m.ok, true);
     const a = await db.deal.findUnique({ where: { id: `${user}_a` } });
-    assert.equal(a?.stage, "offer-made");
+    assert.deepEqual([a?.stage, a?.stageVersion], ["offer-made", 1]);
     assert.ok(a?.stageChangedAt);
     assert.deepEqual(JSON.parse(a?.stageFacts ?? "{}"), { "offer-made": { offer: 400000, date: "2026-11-29" } });
     // The analysis: the payload and the columns as they were.
@@ -230,39 +279,81 @@ test("the database store: moves, history, owner only, stale refused, the analysi
     assert.deepEqual([a?.verdict, a?.arv, a?.maxOffer, a?.profit], ["GO", 2, 3, 4]);
     const events = await db.dealStageEvent.findMany({ where: { dealId: `${user}_a` } });
     assert.deepEqual(events.map((e) => [e.from, e.to, JSON.parse(e.facts ?? "null")]), [["saved", "offer-made", { offer: 400000, date: "2026-11-29" }]]);
-    // Stale: nothing written, no history row.
-    assert.equal((await moveStage(store, user, { dealId: `${user}_a`, from: "saved", to: "passed" }, TODAY)).ok, false);
-    assert.equal(await db.dealStageEvent.count({ where: { dealId: `${user}_a` } }), 1);
+    // A details save keeps when the stage changed; a save from a page showing an older version writes nothing.
+    const changedAt = a?.stageChangedAt?.getTime();
+    assert.equal((await moveStage(store, user, { dealId: `${user}_a`, from: "offer-made", to: "offer-made", facts: { offer: "405000", date: "" }, version: 1 }, new Date(TODAY.getTime() + 60_000))).ok, true);
+    const a2 = await db.deal.findUnique({ where: { id: `${user}_a` } });
+    assert.deepEqual([a2?.stageVersion, a2?.stageChangedAt?.getTime(), JSON.parse(a2?.stageFacts ?? "{}")["offer-made"]], [2, changedAt, { offer: 405000 }]);
+    assert.equal((await moveStage(store, user, { dealId: `${user}_a`, from: "offer-made", to: "offer-made", facts: { offer: "1" }, version: 1 }, TODAY)).ok, false);
+    assert.equal(JSON.parse((await db.deal.findUnique({ where: { id: `${user}_a` } }))?.stageFacts ?? "{}")["offer-made"].offer, 405000);
+    // Stale stage: nothing written, no history row.
+    assert.equal((await moveStage(store, user, { dealId: `${user}_a`, from: "saved", to: "passed", version: 2 }, TODAY)).ok, false);
+    assert.equal(await db.dealStageEvent.count({ where: { dealId: `${user}_a` } }), 2);
     // Another person's deal: not found, untouched.
-    assert.equal((await moveStage(store, user, { dealId: `${user}_b`, from: "saved", to: "completed" }, TODAY)).ok, false);
+    assert.equal((await moveStage(store, user, { dealId: `${user}_b`, from: "saved", to: "completed", version: 0 }, TODAY)).ok, false);
     assert.equal((await db.deal.findUnique({ where: { id: `${user}_b` } }))?.stage, "saved");
     // The counts.
     const counts = await stageCountsOf(user);
     assert.equal(counts?.["offer-made"], 1);
     assert.equal(counts?.all, 1);
-    // The cards' photos: the first listing photo of a deal whose payload jsonb would refuse (an escaped NUL and half an
-    // emoji, as lib/usage/progress-store.ts met), none for a deal without one, none for another person's.
+    // The history keeps the latest rows only: saved over and over, it stops growing, and the newest are the ones kept.
+    for (let i = 0; i < HISTORY_KEPT + 5; i++) {
+      const r = await moveStage(store, user, { dealId: `${user}_a`, from: "offer-made", to: "offer-made", facts: { offer: String(500000 + i) }, version: await version(`${user}_a`) }, new Date(TODAY.getTime() + (i + 2) * 1000));
+      assert.equal(r.ok, true);
+    }
+    assert.equal(await db.dealStageEvent.count({ where: { dealId: `${user}_a` } }), HISTORY_KEPT);
+    const newest = await db.dealStageEvent.findFirst({ where: { dealId: `${user}_a` }, orderBy: { at: "desc" } });
+    assert.deepEqual(JSON.parse(newest?.facts ?? "{}"), { offer: 500000 + HISTORY_KEPT + 4 });
+    // The cards' photos: from the cover column, signed as a cover (never usable as a room's), for this person only.
     const photo = "https://photos.example/house-1.jpg";
-    const odd = JSON.stringify({ report: { note: "a\u0000b \ud83d" }, photoSources: [{ from: "upload", n: 0 }, { from: "listing", url: photo }] });
-    await db.deal.createMany({
-      data: [
-        { id: `${user}_c`, userId: user, title: "c", askingPrice: 1, verdict: "GO", arv: 2, maxOffer: 3, profit: 4, payload: odd },
-        { id: `${user}_d`, userId: `${user}_other`, title: "d", askingPrice: 1, verdict: "GO", arv: 2, maxOffer: 3, profit: 4, payload: odd },
-      ],
-    });
-    await assert.rejects(db.$queryRaw`SELECT "payload"::jsonb FROM "Deal" WHERE "id" = ${`${user}_c`}`);
-    // And one rewritten by the database (its text has a space after each colon).
-    await db.deal.create({ data: { id: `${user}_e`, userId: user, title: "e", askingPrice: 1, verdict: "GO", arv: 2, maxOffer: 3, profit: 4, payload: JSON.stringify({ photoSources: [{ from: "link", url: photo }] }).replace(/":/g, '": ') } });
-    const covers = await dealCovers(user, [`${user}_a`, `${user}_c`, `${user}_d`, `${user}_e`]);
-    assert.deepEqual([...covers.keys()].sort(), [`${user}_c`, `${user}_e`]);
-    const cover = new URL(covers.get(`${user}_c`) ?? "", "https://renoflip.test");
-    assert.equal(cover.searchParams.get("u"), photo);
-    assert.ok((cover.searchParams.get("s") ?? "").length > 10);
+    const covers = await dealCovers(user, [{ id: `${user}_a`, coverUrl: photo }, { id: "none", coverUrl: null }, { id: "bad", coverUrl: "javascript:alert(1)" }]);
+    assert.deepEqual([...covers.keys()], [`${user}_a`]);
+    const cover = new URL(covers.get(`${user}_a`) ?? "", "https://renoflip.test");
+    const sig = cover.searchParams.get("s") ?? "";
+    assert.deepEqual([cover.searchParams.get("u"), cover.searchParams.get("k")], [photo, "cover"]);
+    const key = await listingPhotoKey();
+    assert.equal(photoUrlSigned(key, user, photo, sig, "cover"), true);
+    assert.equal(photoUrlSigned(key, user, photo, sig, "room"), false);
+    assert.equal(photoUrlSigned(key, `${user}_other`, photo, sig, "cover"), false);
     // Deleting the deal takes its history with it.
     await db.deal.deleteMany({ where: { id: `${user}_a`, userId: user } });
     assert.equal(await db.dealStageEvent.count({ where: { dealId: `${user}_a` } }), 0);
   } finally {
     await db.deal.deleteMany({ where: { userId: { in: [user, `${user}_other`] } } });
+    await db.$disconnect();
+  }
+});
+
+test("the migration's backfill of the cover column: the TOP-LEVEL photoSources only, the first web photo, unreadable payloads passed over", { skip }, async () => {
+  process.env.DATABASE_URL = url;
+  process.env.DATABASE_URL_UNPOOLED = url;
+  const { db } = await import("./db.ts");
+  // The backfill as the migration has it, run on a table of its own in a schema of its own (nothing else is touched).
+  const sql = readFileSync(new URL("../prisma/migrations/20261202020000_deal_stages/migration.sql", import.meta.url), "utf8");
+  const backfill = sql.slice(sql.indexOf("DO $$"));
+  assert.match(backfill, /^DO \$\$[\s\S]*END \$\$;\s*$/);
+  const schema = `backfill_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const rows: [string, string][] = [
+    ["a", JSON.stringify({ report: {}, photoSources: [{ from: "upload", n: 0 }, { from: "listing", url: "https://photos.example/a.jpg" }] })],
+    ["b", JSON.stringify({ report: {}, listing: { photoSources: [{ from: "listing", url: "https://evil.example/b.jpg" }] } })],
+    ["c", JSON.stringify({ report: { note: "a\u0000b \ud83d" }, photoSources: [{ from: "listing", url: "https://photos.example/c.jpg" }] })],
+    ["d", JSON.stringify({ photoSources: [{ from: "upload", n: 0 }] })],
+    ["e", JSON.stringify({ photoSources: [{ from: "listing", url: "javascript:alert(1)" }, { from: "listing", url: "" }, { from: "link", url: `https://x.example/${"y".repeat(2100)}` }] })],
+    ["f", JSON.stringify({ listing: { photoSources: [{ from: "listing", url: "https://evil.example/f.jpg" }] }, photoSources: [{ from: "link", url: "http://photos.example/f.jpg" }] })],
+    ["g", "not json at all, \"photoSources\": [1]"],
+  ];
+  try {
+    const found = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schema}"`);
+      await tx.$executeRawUnsafe(`CREATE TABLE "Deal" ("id" TEXT PRIMARY KEY, "payload" TEXT NOT NULL, "coverUrl" TEXT)`);
+      for (const [id, payload] of rows) await tx.$executeRawUnsafe(`INSERT INTO "Deal" ("id", "payload") VALUES ($1, $2)`, id, payload);
+      await tx.$executeRawUnsafe(backfill);
+      return tx.$queryRawUnsafe<{ id: string; coverUrl: string | null }[]>(`SELECT "id", "coverUrl" FROM "Deal" ORDER BY "id"`);
+    });
+    assert.deepEqual(Object.fromEntries(found.map((r) => [r.id, r.coverUrl])), { a: "https://photos.example/a.jpg", b: null, c: null, d: null, e: null, f: "http://photos.example/f.jpg", g: null });
+  } finally {
+    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await db.$disconnect();
   }
 });

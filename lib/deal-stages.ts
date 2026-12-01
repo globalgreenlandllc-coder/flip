@@ -161,17 +161,33 @@ export function readStageFacts(text: string | null | undefined, today = new Date
   for (const stage of STAGES) {
     const sent = (parsed as Record<string, unknown>)[stage];
     if (sent === undefined) continue;
-    // Days kept are read with room for any day already accepted (a stored day is never refused for having passed).
+    if (FACT_FIELDS[stage].length === 0 || !sent || typeof sent !== "object" || Array.isArray(sent)) continue;
+    // Days kept are read with room for any day already accepted (a stored day is never refused for having passed). A
+    // stage kept with nothing in it is kept so: its details were saved, and emptied (keptFor reads that).
     const checked = checkFacts(stage, sent, new Date(today.getTime() + 366 * DAY_MS));
-    if (checked.ok && Object.keys(checked.facts).length > 0) out[stage] = checked.facts;
+    if (checked.ok) out[stage] = checked.facts;
   }
   return out;
 }
 
-/** A deal's facts with one stage's replaced by what was just entered (none entered: that stage's facts are kept as they were). */
-export function withFacts(kept: StageFacts, stage: Stage, entered: Facts): StageFacts {
-  if (Object.keys(entered).length === 0) return kept;
+/**
+ * A deal's facts with one stage's replaced by its form as it was sent: a field left empty is no longer kept (clearing a
+ * figure removes it), and a form sent empty keeps the stage as saved with nothing in it. `entered` null: no form was
+ * sent (Skip the details, or a stage with no fields), and that stage's facts are kept as they were.
+ */
+export function withFacts(kept: StageFacts, stage: Stage, entered: Facts | null): StageFacts {
+  if (entered === null || FACT_FIELDS[stage].length === 0) return kept;
   return { ...kept, [stage]: entered };
+}
+
+/**
+ * What a stage's form starts from: its own figures; Completed's, until its details are first saved, with the price
+ * paid noted at Renovating filled in for the person to keep or change. A fill in the form only: the comparison never
+ * takes Renovating's figure (howItWent), so a price paid cleared at Completed stays cleared.
+ */
+export function keptFor(stage: Stage, facts: StageFacts): Facts | undefined {
+  if (stage === "completed" && facts.completed === undefined && facts.renovating?.paid !== undefined) return { paid: facts.renovating.paid };
+  return facts[stage];
 }
 
 /** How many deals are at each stage, and `all`: the pipeline's (every stage but passed). */
@@ -192,42 +208,50 @@ export function stageCountsFrom(groups: { stage: string; _count: { _all: number 
   return { ...counts, all: total - counts.passed };
 }
 
-/** The analysis' own figures a completed deal is compared with (the report's deal). */
+/**
+ * The analysis' own figures a completed deal is compared with (the report's deal), each null when the deal was saved
+ * without it (an older deal, or one still waiting for its resale value).
+ */
 export interface Estimate {
   /** The resale the deal was worked out on. */
-  resale: number;
-  /** The price the deal was worked out at. */
-  price: number;
-  /** The renovation the plan priced, before its reserve. */
-  renovation: number;
+  resale: number | null;
+  /** The asking price the deal was worked out at. */
+  price: number | null;
+  /** The renovation with its reserve: the report's own "put in" figure. */
+  renovation: number | null;
 }
 
 export interface Compared {
   key: "resale" | "price" | "renovation" | "spread";
   label: string;
-  estimate: number;
+  /** What the row's two figures are, where the label alone does not say. */
+  note?: string;
+  /** Null: the deal has no such estimate. */
+  estimate: number | null;
   /** Null: not entered (nothing is guessed). */
   actual: number | null;
 }
 
 /**
- * How a completed deal went against its estimate: the sale against the resale, the price paid against the price
- * worked out, the renovation against the plan, and, only when all three were entered, what was left between them
- * ("sale − price − renovation", before the costs of buying, holding, financing and selling, which are not entered).
- * The price paid is the one noted at Completed, else at Renovating. `missing`: what to add to compare more. Nothing is
- * worked out from a figure that was not entered.
+ * How a completed deal went against its estimate: the sale against the resale, the price paid against the asking
+ * price the deal was worked out at, the renovation against the plan's (with its reserve, as the report shows it), and,
+ * only when all three were entered, what was left between them ("sale − price − renovation", before the costs of
+ * buying, holding, financing and selling, which are not entered). Only Completed's own figures are compared: the price
+ * paid noted at Renovating fills Completed's form, never this. An estimate the deal does not have is null (its row
+ * says so). `missing`: what to add to compare more. Nothing is worked out from a figure that was not entered.
  */
 export function howItWent(est: Estimate, facts: StageFacts): { rows: Compared[]; missing: string[] } {
   const sale = typeof facts.completed?.sale === "number" ? facts.completed.sale : null;
   const cost = typeof facts.completed?.cost === "number" ? facts.completed.cost : null;
-  const paid = typeof facts.completed?.paid === "number" ? facts.completed.paid : typeof facts.renovating?.paid === "number" ? facts.renovating.paid : null;
+  const paid = typeof facts.completed?.paid === "number" ? facts.completed.paid : null;
   const rows: Compared[] = [
-    { key: "resale", label: "Sold for", estimate: est.resale, actual: sale },
-    { key: "price", label: "Price paid", estimate: est.price, actual: paid },
-    { key: "renovation", label: "Renovation", estimate: est.renovation, actual: cost },
+    { key: "resale", label: "Sold for", note: "against the resale it was worked out on", estimate: est.resale, actual: sale },
+    { key: "price", label: "Asking price", note: "against the price you paid", estimate: est.price, actual: paid },
+    { key: "renovation", label: "Renovation, with reserve", note: "against what the work cost", estimate: est.renovation, actual: cost },
   ];
   if (sale !== null && paid !== null && cost !== null) {
-    rows.push({ key: "spread", label: "Left after price and work", estimate: est.resale - est.price - est.renovation, actual: sale - paid - cost });
+    const estimate = est.resale !== null && est.price !== null && est.renovation !== null ? est.resale - est.price - est.renovation : null;
+    rows.push({ key: "spread", label: "Left after price and work", note: "Before the costs of buying, holding, financing and selling", estimate, actual: sale - paid - cost });
   }
   const missing = [sale === null ? "the sale price" : null, cost === null ? "what the renovation cost" : null, paid === null ? "the price you paid" : null].filter((m): m is string => m !== null);
   return { rows, missing };
@@ -235,44 +259,58 @@ export function howItWent(est: Estimate, facts: StageFacts): { rows: Compared[];
 
 /** Where the moves are kept (lib/deal-stages-store.ts on the database; a map in the tests). */
 export interface StageStore {
-  /** The deal's stage and kept facts, when it is this person's; null when it is not (or does not exist). */
-  read(userId: string, dealId: string): Promise<{ stage: string; stageFacts: string | null } | null>;
-  /** Write the move only if the deal is still at `from`; false when it is not (moved since). */
-  write(move: { userId: string; dealId: string; from: Stage; to: Stage; stageFacts: string | null; facts: Facts; at: Date }): Promise<boolean>;
+  /** The deal's stage, kept facts and their version, when it is this person's; null when it is not (or does not exist). */
+  read(userId: string, dealId: string): Promise<{ stage: string; stageFacts: string | null; stageVersion: number } | null>;
+  /**
+   * Write the move (raising the version by one) only if the deal is still at `from` and at `version`; false when it is
+   * not (moved, or its details saved, since).
+   */
+  write(move: { userId: string; dealId: string; from: Stage; to: Stage; version: number; stageFacts: string | null; facts: Facts | null; at: Date }): Promise<boolean>;
 }
 
-export type MoveResult = { ok: true; stage: Stage; facts: StageFacts } | { ok: false; error: string };
+export type MoveResult = { ok: true; stage: Stage; facts: StageFacts; version: number } | { ok: false; error: string };
 
 const NOT_FOUND = "That deal could not be found.";
 const movedSince = (at: Stage) => `This deal was moved to ${STAGE_INFO[at].label} in another tab or window. Reload the page to see it.`;
+const changedSince = "This deal's details were changed in another tab or window. Reload the page to see them.";
+const OUT_OF_DATE = "This page is out of date. Reload it to see the deal as it is now.";
 
 /**
  * Move a saved deal from one stage to another, for its owner only, with the facts entered at the move (all optional).
  * A move touches the stage only: the analysis (the payload, its seal, the columns it wrote) is never read or written.
  *
- * Another tab or person may have moved the deal since the page was drawn: the move names the stage it moves FROM, and
- * is written only while the deal is still there (the store's conditional write); otherwise nothing is written and the
- * person is told, so a stale page never silently replaces a newer move.
+ * Another tab or person may have moved the deal, or saved its details, since the page was drawn: the move names the
+ * stage it moves FROM and the version of the deal's stage and facts the page showed, and is written only while the deal
+ * is still at both (the store's conditional write); otherwise nothing is written and the person is told, so a stale page
+ * never silently replaces a newer move or newer figures.
+ *
+ * `facts`: the stage's form as sent, each field as typed (an empty one clears that figure); absent when no form was
+ * sent (Skip the details, a stage with no fields), when the stage's figures are kept as they were.
  */
-export async function moveStage(store: StageStore, userId: string | null, input: { dealId: unknown; from: unknown; to: unknown; facts?: unknown }, now = new Date()): Promise<MoveResult> {
+export async function moveStage(store: StageStore, userId: string | null, input: { dealId: unknown; from: unknown; to: unknown; facts?: unknown; version?: unknown }, now = new Date()): Promise<MoveResult> {
   if (!userId) return { ok: false, error: "Sign in to move a deal." };
-  const { dealId, from, to } = input;
+  const { dealId, from, to, version } = input;
   if (typeof dealId !== "string" || dealId.length === 0 || dealId.length > 100) return { ok: false, error: NOT_FOUND };
   if (!isStage(to) || !isStage(from)) return { ok: false, error: "That stage is not one RenoFlip knows." };
-  const checked = checkFacts(to, input.facts, now);
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0) return { ok: false, error: OUT_OF_DATE };
+  const sent = input.facts === undefined || input.facts === null ? null : input.facts;
+  const checked = checkFacts(to, sent, now);
   if (!checked.ok) return checked;
+  const entered = sent === null ? null : checked.facts;
   const deal = await store.read(userId, dealId);
   if (!deal) return { ok: false, error: NOT_FOUND };
   const at = stageOf(deal.stage);
   if (at !== from) return { ok: false, error: movedSince(at) };
-  // Staying at the same stage with nothing entered changes nothing.
-  if (from === to && Object.keys(checked.facts).length === 0) return { ok: true, stage: at, facts: readStageFacts(deal.stageFacts, now) };
-  const kept = withFacts(readStageFacts(deal.stageFacts, now), to, checked.facts);
+  if (deal.stageVersion !== version) return { ok: false, error: changedSince };
+  // Staying at the same stage with no form sent changes nothing.
+  if (from === to && (entered === null || FACT_FIELDS[to].length === 0)) return { ok: true, stage: at, facts: readStageFacts(deal.stageFacts, now), version };
+  const kept = withFacts(readStageFacts(deal.stageFacts, now), to, entered);
   const text = Object.keys(kept).length > 0 ? JSON.stringify(kept) : null;
-  const written = await store.write({ userId, dealId, from, to, stageFacts: text, facts: checked.facts, at: now });
+  const written = await store.write({ userId, dealId, from, to, version, stageFacts: text, facts: FACT_FIELDS[to].length > 0 ? entered : null, at: now });
   if (!written) {
     const again = await store.read(userId, dealId);
-    return { ok: false, error: again ? movedSince(stageOf(again.stage)) : NOT_FOUND };
+    if (!again) return { ok: false, error: NOT_FOUND };
+    return { ok: false, error: stageOf(again.stage) !== from ? movedSince(stageOf(again.stage)) : changedSince };
   }
-  return { ok: true, stage: to, facts: kept };
+  return { ok: true, stage: to, facts: kept, version: version + 1 };
 }

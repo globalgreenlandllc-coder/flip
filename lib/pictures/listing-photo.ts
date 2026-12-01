@@ -33,8 +33,16 @@ export const SIG_PATTERN = /^[A-Za-z0-9_-]{32}$/;
 
 export const LISTING_PHOTO_PATH = "/api/v1/pictures/listing-photo";
 
-/** RenoFlip's own address for a signed photo. */
-export const listingPhotoPath = (url: string, sig: string) => `${LISTING_PHOTO_PATH}?${new URLSearchParams({ u: url, s: sig })}`;
+/**
+ * What a listing photo is fetched for: a room view of a result or a deal ("room"), or a deal's card in My deals
+ * ("cover", 2026-12-01). Each has its own signature (one cannot be used as the other), its own hourly cap, and its own
+ * caching (lib/api/listing-photo.ts), so a long list of cards never uses up the room views' photos.
+ */
+export type PhotoKind = "room" | "cover";
+
+/** RenoFlip's own address for a signed photo (a cover's says so: `k=cover`). */
+export const listingPhotoPath = (url: string, sig: string, kind: PhotoKind = "room") =>
+  `${LISTING_PHOTO_PATH}?${new URLSearchParams(kind === "cover" ? { u: url, s: sig, k: "cover" } : { u: url, s: sig })}`;
 
 const webAddress = (v: unknown): v is string => {
   if (typeof v !== "string" || v.length === 0 || v.length > MAX_PHOTO_URL) return false;

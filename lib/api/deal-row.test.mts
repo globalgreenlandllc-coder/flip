@@ -25,8 +25,11 @@ test("a free report's deal, its free analysis marked used and its run marked ok 
     const run = await db.usageRun.create({ data: { userId: who, kind: "analyze", status: "started" } });
     await db.freeAnalysisUse.create({ data: { runId: run.id, userId: who, at: run.createdAt } });
     const r1 = randomUUID();
-    const kept = await keepDealRow(db, { userId: who, row: rowOf(r1), resultId: r1, maxDeals: 100, full, freeRun: run.id });
+    const kept = await keepDealRow(db, { userId: who, row: { ...rowOf(r1), coverUrl: "https://photos.example/1.jpg" }, resultId: r1, maxDeals: 100, full, freeRun: run.id });
     assert.equal(kept.ok && kept.existed, false);
+    // The card's photo is kept in its own column, and a new deal starts at Saved deals.
+    const row = await db.deal.findUniqueOrThrow({ where: { id: kept.ok ? kept.id : "" }, select: { coverUrl: true, stage: true, stageVersion: true } });
+    assert.deepEqual(row, { coverUrl: "https://photos.example/1.jpg", stage: "saved", stageVersion: 0 });
     // All three at once: the deal, the free analysis used, the run ok. Nothing waits on the run's own end any more.
     const after = await db.usageRun.findUniqueOrThrow({ where: { id: run.id }, include: { freeUse: true } });
     assert.deepEqual([after.status, after.freeUse?.status, await db.deal.count({ where: { userId: who } })], ["ok", "used", 1]);

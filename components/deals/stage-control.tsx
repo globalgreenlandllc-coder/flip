@@ -3,15 +3,9 @@
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { moveDealStage } from "@/app/app/deals/actions";
-import { FACT_FIELDS, PIPELINE, STAGE_INFO, type Facts, type Stage, type StageFacts } from "@/lib/deal-stages";
+import { FACT_FIELDS, PIPELINE, STAGE_INFO, keptFor, type Facts, type Stage, type StageFacts } from "@/lib/deal-stages";
 import { Icon } from "@/components/ui/icon";
 import { STAGE_ICON, STAGE_TONE } from "./stage-look";
-
-/** What a stage's form starts from: its own figures; Completed's with the price paid noted at Renovating when it has none. */
-export function keptFor(stage: Stage, facts: StageFacts): Facts | undefined {
-  if (stage !== "completed" || facts.renovating?.paid === undefined) return facts[stage];
-  return { paid: facts.renovating.paid, ...facts.completed };
-}
 
 /**
  * The facts a stage may hold, as a small form (lib/deal-stages.ts FACT_FIELDS): every one optional. `onDone` gets what
@@ -91,7 +85,7 @@ export function StageFactsForm({ stage, kept, busy, error, submitLabel, onDone, 
  * pressed, the stages to pick from, then that stage's optional facts. Moving never changes the analysis. `place`: on the
  * deal page (top right) or on a card in My deals (its foot).
  */
-export function StageControl({ dealId, stage, facts, place = "page" }: { dealId: string; stage: Stage; facts: StageFacts; place?: "page" | "card" }) {
+export function StageControl({ dealId, stage, facts, version, place = "page" }: { dealId: string; stage: Stage; facts: StageFacts; version: number; place?: "page" | "card" }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Stage | null>(null);
@@ -131,12 +125,13 @@ export function StageControl({ dealId, stage, facts, place = "page" }: { dealId:
     setError(null);
     startTransition(async () => {
       try {
-        const result = await moveDealStage(dealId, stage, to, typed ?? undefined);
+        const result = await moveDealStage(dealId, stage, to, typed ?? undefined, version);
         if (!result.ok) {
           setError(result.error);
           return;
         }
-        setSaid(to === stage ? `${STAGE_INFO[to].label}: details saved` : `Moved to ${STAGE_INFO[to].label}`);
+        const emptied = typed !== null && Object.values(typed).every((v) => v.trim() === "");
+        setSaid(to !== stage ? `Moved to ${STAGE_INFO[to].label}` : emptied ? `${STAGE_INFO[to].label}: details cleared` : `${STAGE_INFO[to].label}: details saved`);
         close();
         router.refresh();
       } catch {

@@ -12,13 +12,20 @@
  * only, one deadline, at most LISTING_PHOTO_MAX_BYTES so the answer stays under the host's 4.5 MB response limit) and
  * only an image by its own first bytes. Nothing is kept: the answer is marked not to be stored. Everything outside is
  * passed in (deps), so tests run it with stand-ins.
+ *
+ * A deal's card in My deals asks for its cover the same way with `k=cover` (2026-12-01): a cover's own signature (made
+ * only for the deal's kept cover address, lib/deal-covers.ts), counted on its own hourly cap so a long list of cards
+ * never turns away the room views' photos, and kept by the person's own browser for a day (the address is signed for
+ * them alone; nothing between may keep it).
  */
 import { checkUrl, UnsafeUrlError } from "../net/safe-fetch";
-import { MAX_PHOTO_URL } from "../pictures/listing-photo";
+import { MAX_PHOTO_URL, type PhotoKind } from "../pictures/listing-photo";
 import { photoUrlSigned } from "../pictures/listing-photo-sign";
 
 /** Listing photos one person can have fetched in an hour: a room view shows one at a time, so this is far above use. */
 export const LISTING_PHOTOS_PER_HOUR = 300;
+/** Cards' photos one person can have fetched in an hour: a My deals list of many deals, opened a few times. */
+export const COVER_PHOTOS_PER_HOUR = 600;
 /**
  * The largest photo handed back: under the 4.5 MB a Vercel function may answer with. (The analysis itself reads photos
  * up to 4.5 MB, lib/vision/fetch-photo.ts; a listing photo between the two is read but not shown. Listing sites serve
@@ -31,8 +38,8 @@ export interface ListingPhotoDeps {
   now(): Date;
   /** The signatures' key (lib/pictures/listing-photo-store.ts); `fresh`: as the database has it now. */
   key(fresh?: boolean): Promise<string>;
-  /** Counts this fetch for the person this hour, at once and atomically; the count it makes. Throws when it cannot. */
-  count(userId: string, now: Date): Promise<number>;
+  /** Counts this fetch for the person this hour (on the kind's own count), at once and atomically; the count it makes. Throws when it cannot. */
+  count(userId: string, now: Date, kind: PhotoKind): Promise<number>;
   /** Fetches the photo, at most LISTING_PHOTO_MAX_BYTES; null when there is none to give. */
   fetchPhoto(url: string): Promise<{ bytes: Uint8Array; mediaType: string } | null>;
   /** Deletes the hourly counts that are over; run after the answer (`later`), once an hour per person at most. */
@@ -49,6 +56,7 @@ export function createListingPhotoHandler(deps: ListingPhotoDeps) {
     const params = new URL(req.url).searchParams;
     const url = params.get("u") ?? "";
     const sig = params.get("s") ?? "";
+    const kind: PhotoKind = params.get("k") === "cover" ? "cover" : "room";
     if (!url || url.length > MAX_PHOTO_URL || !sig) return json({ error: "That photo address could not be read." }, 400);
 
     let key: string;
@@ -58,10 +66,10 @@ export function createListingPhotoHandler(deps: ListingPhotoDeps) {
       console.error("[listing-photo] no key", err instanceof Error ? err.name : err);
       return json({ error: "Listing photos cannot be shown just now. Try again in a minute." }, 503);
     }
-    if (!photoUrlSigned(key, userId, url, sig)) {
+    if (!photoUrlSigned(key, userId, url, sig, kind)) {
       // The key may have been made again since this copy of the server read it: once more, as the database has it.
       const fresh = await deps.key(true).catch(() => null);
-      if (!fresh || fresh === key || !photoUrlSigned(fresh, userId, url, sig)) return json({ error: "This photo is not one of your analyses'." }, 403);
+      if (!fresh || fresh === key || !photoUrlSigned(fresh, userId, url, sig, kind)) return json({ error: "This photo is not one of your analyses'." }, 403);
     }
     try {
       checkUrl(url);
@@ -73,7 +81,7 @@ export function createListingPhotoHandler(deps: ListingPhotoDeps) {
     const now = deps.now();
     let used: number;
     try {
-      used = await deps.count(userId, now);
+      used = await deps.count(userId, now, kind);
     } catch (err) {
       // Not counted, not fetched: the cap is not given up when the count cannot be made.
       console.error("[listing-photo] not counted", err instanceof Error ? err.name : err);
@@ -84,7 +92,7 @@ export function createListingPhotoHandler(deps: ListingPhotoDeps) {
       const sweep = deps.sweep;
       deps.later(() => sweep(now).catch((err) => console.error("[listing-photo] the old counts were not cleared", err instanceof Error ? err.name : err)));
     }
-    if (used > LISTING_PHOTOS_PER_HOUR) {
+    if (used > (kind === "cover" ? COVER_PHOTOS_PER_HOUR : LISTING_PHOTOS_PER_HOUR)) {
       const next = Math.ceil(now.getTime() / 3_600_000) * 3_600_000;
       return json({ error: "You have opened a great many listing photos this hour. Try again at the top of the hour." }, 429, { "retry-after": String(Math.max(1, Math.round((next - now.getTime()) / 1000))) });
     }
@@ -95,8 +103,9 @@ export function createListingPhotoHandler(deps: ListingPhotoDeps) {
       status: 200,
       headers: {
         "content-type": photo.mediaType,
-        // The photo is the listing's: shown to this person now and not stored by the browser or anything between.
-        "cache-control": "private, no-store",
+        // The photo is the listing's: a room's is shown to this person now and not stored by the browser or anything
+        // between; a card's cover may be kept by this person's browser for a day (never by anything between).
+        "cache-control": kind === "cover" ? "private, max-age=86400" : "private, no-store",
         "x-content-type-options": "nosniff",
         "content-security-policy": "default-src 'none'; sandbox",
       },

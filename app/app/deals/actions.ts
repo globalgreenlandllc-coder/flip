@@ -133,12 +133,13 @@ export type MoveStageResult = MoveResult;
 
 /**
  * Move one of the person's saved deals to another stage (lib/deal-stages.ts moveStage), or keep it where it is and update
- * that stage's facts. `from`: the stage the page showed, so a move made since in another tab is never written over.
- * The analysis is not touched.
+ * that stage's facts. `from` and `version`: the stage and the version of its figures the page showed, so a move or a
+ * save made since in another tab is never written over. `facts`: the stage's form as sent (undefined: none sent). The
+ * analysis is not touched.
  */
-export async function moveDealStage(dealId: string, from: string, to: string, facts?: unknown): Promise<MoveStageResult> {
+export async function moveDealStage(dealId: string, from: string, to: string, facts: unknown, version: number): Promise<MoveStageResult> {
   const { userId } = await auth();
-  const moved = await moveStage(prismaStageStore(), userId, { dealId, from, to, facts });
+  const moved = await moveStage(prismaStageStore(), userId, { dealId, from, to, facts, version });
   if (moved.ok) {
     revalidatePath(`/app/deals/${dealId}`);
     revalidatePath("/app/deals");

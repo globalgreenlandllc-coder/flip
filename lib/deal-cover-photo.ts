@@ -1,18 +1,9 @@
 /**
- * Which photo is a deal's cover in My deals (lib/deal-covers.ts reads and signs it): the first listing photo at a web
- * address among the sources the deal's analysis kept. Pure: no database.
+ * Which photo is a deal's cover in My deals: the first listing photo (or photo link) at a web address among the photo
+ * sources the server kept when the deal was saved (lib/api/save-deal.ts keeps it in Deal.coverUrl; the migration
+ * 20261202020000_deal_stages filled it for older deals by the same rule; lib/deal-covers.ts signs it). Pure.
  */
 import { cleanPhotoSources } from "./pictures/listing-photo";
-
-/** The kept list as the database gave it (its text), or nothing when it does not read. */
-export function parseList(text: string | null | undefined): unknown {
-  if (!text) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
 
 /** The first photo at a web address among a deal's kept sources, or null. */
 export function firstWebPhoto(sources: unknown): string | null {

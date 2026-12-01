@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanPhotoSources, listingPhotoPath, markListingLinks, type PhotoSource } from "./listing-photo.ts";
 import { photoUrlSigned, signPhotoUrl, verifiedPhotoSources, withSignatures } from "./listing-photo-sign.ts";
-import { createListingPhotoHandler, LISTING_PHOTOS_PER_HOUR, type ListingPhotoDeps } from "../api/listing-photo.ts";
+import { COVER_PHOTOS_PER_HOUR, createListingPhotoHandler, LISTING_PHOTOS_PER_HOUR, type ListingPhotoDeps } from "../api/listing-photo.ts";
 
 const KEY = "a".repeat(64);
 const URL1 = "https://photos.zillowstatic.com/fp/abc-uncropped_scaled_within_1536_1152.jpg";
@@ -119,8 +119,8 @@ function rig(over: Partial<ListingPhotoDeps> & { user?: string | null; counted?:
     later: over.later,
   };
   const get = createListingPhotoHandler(deps);
-  const ask = async (url: string, sig: string) => {
-    const res = await get(new Request(`http://flip.test/api/v1/pictures/listing-photo?${new URLSearchParams({ u: url, s: sig })}`));
+  const ask = async (url: string, sig: string, k?: string) => {
+    const res = await get(new Request(`http://flip.test/api/v1/pictures/listing-photo?${new URLSearchParams(k === undefined ? { u: url, s: sig } : { u: url, s: sig, k })}`));
     const type = res.headers.get("content-type") ?? "";
     return { status: res.status, headers: res.headers, body: type.startsWith("application/json") ? ((await res.json()) as { error: string }) : new Uint8Array(await res.arrayBuffer()) };
   };
@@ -216,4 +216,39 @@ test("listing photo address: a key made again since is read once more, not turne
   assert.equal(tasks.length, 1);
   // A signature under neither key is still refused.
   assert.equal((await r.ask(URL1, signPhotoUrl("e".repeat(64), "user_ann", URL1))).status, 403);
+});
+
+test("a card's cover: its own signature (never a room's, nor a room's a cover's), its own count and cap, kept by the person's browser for a day", async () => {
+  // The address a card is given says it is a cover; a room's is as it always was.
+  const coverSig = signPhotoUrl(KEY, "user_ann", URL1, "cover");
+  const roomSig = signPhotoUrl(KEY, "user_ann", URL1);
+  assert.notEqual(coverSig, roomSig);
+  assert.equal(listingPhotoPath(URL1, coverSig, "cover"), `/api/v1/pictures/listing-photo?u=${encodeURIComponent(URL1)}&s=${coverSig}&k=cover`);
+  assert.equal(photoUrlSigned(KEY, "user_ann", URL1, coverSig, "cover"), true);
+  assert.equal(photoUrlSigned(KEY, "user_ann", URL1, coverSig), false);
+  assert.equal(photoUrlSigned(KEY, "user_ann", URL1, roomSig, "cover"), false);
+  assert.equal(photoUrlSigned(KEY, "user_bob", URL1, coverSig, "cover"), false);
+  const kinds: string[] = [];
+  const r = rig({ count: async (_u, _n, kind) => (kinds.push(kind), kinds.length) });
+  const cover = await r.ask(URL1, coverSig, "cover");
+  assert.equal(cover.status, 200);
+  assert.equal(cover.headers.get("cache-control"), "private, max-age=86400");
+  // A room's photo is still not kept anywhere.
+  const room = await r.ask(URL1, roomSig);
+  assert.equal(room.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(kinds, ["cover", "room"]);
+  // Each signature only for its own kind: a room's used as a cover (or the other way round) fetches nothing.
+  assert.equal((await r.ask(URL1, roomSig, "cover")).status, 403);
+  assert.equal((await r.ask(URL1, coverSig)).status, 403);
+  assert.equal((await r.ask(URL1, coverSig, "room")).status, 403);
+  assert.equal(r.seen.fetched.length, 2);
+  // The covers' cap is their own and higher; past it a cover is turned away, said plainly, and nothing fetched.
+  assert.ok(COVER_PHOTOS_PER_HOUR > LISTING_PHOTOS_PER_HOUR);
+  const busy = rig({ counted: LISTING_PHOTOS_PER_HOUR + 10 });
+  assert.equal((await busy.ask(URL1, coverSig, "cover")).status, 200);
+  const full = rig({ counted: COVER_PHOTOS_PER_HOUR });
+  const over = await full.ask(URL1, coverSig, "cover");
+  assert.equal(over.status, 429);
+  assert.equal(over.headers.get("cache-control"), "no-store");
+  assert.deepEqual(full.seen.fetched, []);
 });

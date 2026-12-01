@@ -24,6 +24,8 @@ export interface DealRowData {
   profit: number;
   provider: string;
   payload: string;
+  /** The card's photo: the first listing photo of the server-checked photoSources (lib/api/save-deal.ts), or none. */
+  coverUrl?: string | null;
 }
 
 export type DealRowResult = { ok: true; id: string; existed: boolean } | { ok: false; error: string };

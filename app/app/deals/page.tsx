@@ -21,19 +21,20 @@ export const dynamic = "force-dynamic";
 export default async function DealsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [{ userId }, params] = await Promise.all([auth(), searchParams]);
   const initial = stageTabOf(params.stage);
-  // The list needs the summary columns only; a deal's full payload is read when it is opened (its cover's address alone is read here).
+  // The list needs the summary columns only (with the card's photo address, kept in its own column); a deal's full
+  // payload is read when it is opened.
   const rows = userId
     ? await db.deal.findMany({
         where: { userId },
         orderBy: { createdAt: "desc" },
-        select: { id: true, title: true, source: true, askingPrice: true, verdict: true, arv: true, maxOffer: true, profit: true, provider: true, createdAt: true, stage: true, stageFacts: true },
+        select: { id: true, title: true, source: true, askingPrice: true, verdict: true, arv: true, maxOffer: true, profit: true, provider: true, createdAt: true, stage: true, stageFacts: true, stageVersion: true, coverUrl: true },
       })
     : [];
   const [withScenario, today, covers] = userId
-    ? await Promise.all([dealsWithScenario(userId, rows.map((d) => d.id)), verdictsToday(userId, rows), dealCovers(userId, rows.map((d) => d.id))])
+    ? await Promise.all([dealsWithScenario(userId, rows.map((d) => d.id)), verdictsToday(userId, rows), dealCovers(userId, rows)])
     : [new Set<string>(), new Map<string, string>(), new Map<string, string>()];
   // A deal saved on real sold prices before 2026-11-30 shows the verdict today's rule gives it (lib/deals.ts verdictToday).
-  const deals = rows.map(({ stageFacts, stage, ...d }) => ({ ...d, verdict: today.get(d.id) ?? d.verdict, scenario: withScenario.has(d.id), stage: stageOf(stage), facts: readStageFacts(stageFacts), cover: covers.get(d.id) ?? null }));
+  const deals = rows.map(({ stageFacts, stage, stageVersion, coverUrl, ...d }) => ({ ...d, verdict: today.get(d.id) ?? d.verdict, scenario: withScenario.has(d.id), stage: stageOf(stage), facts: readStageFacts(stageFacts), version: stageVersion, cover: coverUrl ? (covers.get(d.id) ?? null) : null }));
   const anyDemo = deals.some((d) => isDemoProvider(d.provider));
   const anyUntested = deals.some((d) => isUntestedProvider(d.provider));
   // Find deals needs real sold prices: the empty page offers it only where it can search.

@@ -3,9 +3,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { moveDealStage } from "@/app/app/deals/actions";
-import { FACT_FIELDS, PIPELINE, STAGE_INFO, howItWent, type Estimate, type Stage, type StageFacts } from "@/lib/deal-stages";
+import { FACT_FIELDS, PIPELINE, STAGE_INFO, howItWent, keptFor, type Estimate, type Stage, type StageFacts } from "@/lib/deal-stages";
 import { money } from "@/components/ui/format";
-import { StageFactsForm, keptFor } from "./stage-control";
+import { StageFactsForm } from "./stage-control";
 
 const DAY = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -27,9 +27,10 @@ function factWords(stage: Stage, facts: StageFacts): string | null {
 /**
  * Under a saved deal's title (2026-12-01, deal stages): what the person noted at each stage so far, in one line; and on
  * a completed deal, how it went against the estimate (lib/deal-stages.ts howItWent): only what they entered is
- * compared, nothing is worked out from a figure they did not enter, and what is missing is asked for.
+ * compared, nothing is worked out from a figure they did not enter, what is missing is asked for with the details form
+ * right there, and an estimate the deal was saved without is shown as missing, never asked for.
  */
-export function StageNote({ dealId, stage, facts, estimate }: { dealId: string; stage: Stage; facts: StageFacts; estimate: Estimate | null }) {
+export function StageNote({ dealId, stage, facts, version, estimate }: { dealId: string; stage: Stage; facts: StageFacts; version: number; estimate: Estimate }) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +50,8 @@ export function StageNote({ dealId, stage, facts, estimate }: { dealId: string; 
     );
   }
 
-  const went = estimate ? howItWent(estimate, facts) : null;
+  const went = howItWent(estimate, facts);
+  const lacking = went.rows.some((r) => r.estimate === null);
   return (
     <section className="rounded-[14px] border border-desk-line bg-white p-4 sm:p-5" aria-labelledby="went-title" data-how-it-went>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -58,53 +60,52 @@ export function StageNote({ dealId, stage, facts, estimate }: { dealId: string; 
         </h2>
         <p className="text-xs text-ink-500">Your figures against the estimate this deal was saved with.</p>
       </div>
-      {!went ? (
-        <p className="mt-2 text-sm text-ink-700" data-how-it-went-none>
-          This deal has no estimate to compare with yet: enter the resale value above.
-        </p>
-      ) : (
-        <>
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[22rem] text-sm" data-how-it-went-table>
-              <thead>
-                <tr className="text-left text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">
-                  <th className="py-1.5 pr-3 font-bold">&nbsp;</th>
-                  <th className="py-1.5 pr-3 text-right font-bold">Estimate</th>
-                  <th className="py-1.5 pr-3 text-right font-bold">Yours</th>
-                  <th className="py-1.5 text-right font-bold">Difference</th>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[22rem] text-sm" data-how-it-went-table>
+          <thead>
+            <tr className="text-left text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">
+              <th className="py-1.5 pr-3 font-bold">&nbsp;</th>
+              <th className="py-1.5 pr-3 text-right font-bold">Estimate</th>
+              <th className="py-1.5 pr-3 text-right font-bold">Yours</th>
+              <th className="py-1.5 text-right font-bold">Difference</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-ink-200 border-t border-ink-200">
+            {went.rows.map((r) => {
+              const diff = r.actual === null || r.estimate === null ? null : r.actual - r.estimate;
+              return (
+                <tr key={r.key} data-went-row={r.key}>
+                  <th scope="row" className="py-2 pr-3 text-left font-semibold text-ink-900">
+                    {r.label}
+                    {r.note && <span className="block text-[11px] font-normal text-ink-500">{r.note}</span>}
+                  </th>
+                  <td className="tabular py-2 pr-3 text-right text-ink-700" data-went-estimate>
+                    {r.estimate === null ? <span className="text-ink-400">—</span> : money(r.estimate)}
+                  </td>
+                  <td className="tabular py-2 pr-3 text-right font-semibold text-ink-950" data-went-actual>
+                    {r.actual === null ? <span className="font-normal text-ink-400">not entered</span> : money(r.actual)}
+                  </td>
+                  <td className="tabular py-2 text-right text-ink-700" data-went-diff>
+                    {diff === null ? "—" : `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${money(Math.abs(diff))}`}
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-ink-200 border-t border-ink-200">
-                {went.rows.map((r) => {
-                  const diff = r.actual === null ? null : r.actual - r.estimate;
-                  return (
-                    <tr key={r.key} data-went-row={r.key}>
-                      <th scope="row" className="py-2 pr-3 text-left font-semibold text-ink-900">
-                        {r.label}
-                        {r.key === "spread" && <span className="block text-[11px] font-normal text-ink-500">Before the costs of buying, holding, financing and selling</span>}
-                      </th>
-                      <td className="tabular py-2 pr-3 text-right text-ink-700">{money(r.estimate)}</td>
-                      <td className="tabular py-2 pr-3 text-right font-semibold text-ink-950" data-went-actual>
-                        {r.actual === null ? <span className="font-normal text-ink-400">not entered</span> : money(r.actual)}
-                      </td>
-                      <td className="tabular py-2 text-right text-ink-700" data-went-diff>
-                        {diff === null ? "—" : `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${money(Math.abs(diff))}`}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {went.missing.length > 0 && !adding && (
-            <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-700" data-how-it-went-missing>
-              <span>Add {inWords(went.missing)} to compare.</span>
-              <button type="button" onClick={() => setAdding(true)} className="font-bold text-ink-950 underline underline-offset-4" data-how-it-went-add>
-                Add {went.missing.length === 1 ? "it" : "them"} now
-              </button>
-            </p>
-          )}
-        </>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {lacking && (
+        <p className="mt-2 text-xs text-ink-500" data-how-it-went-partial>
+          A “—” under Estimate: this deal was saved without that estimate, so that line shows your figure only.
+        </p>
+      )}
+      {went.missing.length > 0 && !adding && (
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-700" data-how-it-went-missing>
+          <span>Add {inWords(went.missing)} to compare.</span>
+          <button type="button" onClick={() => setAdding(true)} className="font-bold text-ink-950 underline underline-offset-4" data-how-it-went-add>
+            Add the details
+          </button>
+        </p>
       )}
       {adding && (
         <div className="mt-3 border-t border-ink-200 pt-3">
@@ -119,7 +120,7 @@ export function StageNote({ dealId, stage, facts, estimate }: { dealId: string; 
               start(async () => {
                 setError(null);
                 try {
-                  const r = await moveDealStage(dealId, "completed", "completed", typed ?? undefined);
+                  const r = await moveDealStage(dealId, "completed", "completed", typed ?? undefined, version);
                   if (!r.ok) {
                     setError(r.error);
                     return;

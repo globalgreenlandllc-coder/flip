@@ -22,13 +22,15 @@ import { StageControl } from "@/components/deals/stage-control";
 import { StageNote } from "@/components/deals/stage-note";
 import type { Report } from "@/lib/engine/types";
 
-/** What a completed deal is compared with: the resale, price and renovation (before its reserve) the deal was worked out on. */
-function estimateOf(report: Report, own: { resale: number | null } | null): Estimate | null {
-  if (own && own.resale === null) return null;
+/**
+ * What a completed deal is compared with: the resale and the asking price it was worked out on, and the renovation with
+ * its reserve (the report's own "put in" figure). Each one the deal does not have is null: a deal still waiting for its
+ * resale value has none to compare a sale with, and an older deal may lack a figure.
+ */
+function estimateOf(report: Report, own: { resale: number | null } | null): Estimate {
   const d = report.deal;
-  const renovation = d?.terms?.rehab;
-  if (!d || ![d.arv, d.purchasePrice, renovation].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
-  return { resale: d.arv, price: d.purchasePrice, renovation: renovation as number };
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return { resale: own && own.resale === null ? null : num(d?.arv), price: num(d?.purchasePrice), renovation: num(d?.rehabWithReserve) };
 }
 
 /** The sources signed for the deal's owner; unsigned (its listing photos not shown) when the key cannot be had. */
@@ -71,11 +73,11 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   const facts = readStageFacts(deal.stageFacts);
   const actions = (
     <>
-      <StageControl dealId={deal.id} stage={stage} facts={facts} />
+      <StageControl dealId={deal.id} stage={stage} facts={facts} version={deal.stageVersion} />
       <DeleteDealButton id={deal.id} />
     </>
   );
-  const beneath = <StageNote dealId={deal.id} stage={stage} facts={facts} estimate={estimateOf(worked.report, worked.own)} />;
+  const beneath = <StageNote dealId={deal.id} stage={stage} facts={facts} version={deal.stageVersion} estimate={estimateOf(worked.report, worked.own)} />;
 
   if (worked.own) {
     return (

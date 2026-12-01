@@ -30,6 +30,8 @@ export interface DealSummary {
   /** Where the deal is (lib/deal-stages.ts), and what was noted at its stages: the card's foot moves it. Absent: no stage shown. */
   stage?: Stage;
   facts?: StageFacts;
+  /** The version of its stage and facts the page shows (a stale card is told, never written over). */
+  version?: number;
   /** RenoFlip's signed address for the deal's first listing photo (lib/deal-covers.ts), or none. */
   cover?: string | null;
 }
@@ -147,7 +149,7 @@ export function DealCard({ deal: d }: { deal: DealSummary }) {
     {d.stage && (
       <div className="flex items-center justify-between gap-2 rounded-b-[13px] border-t border-ink-200 bg-[#fafbf8] px-5 py-2.5" data-card-stage>
         <span className="text-xs text-ink-500">Stage</span>
-        <StageControl dealId={d.id} stage={d.stage} facts={d.facts ?? {}} place="card" />
+        <StageControl dealId={d.id} stage={d.stage} facts={d.facts ?? {}} version={d.version ?? 0} place="card" />
       </div>
     )}
     </div>
