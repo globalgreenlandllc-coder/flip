@@ -149,6 +149,16 @@ export interface Gateway {
 }
 
 const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single listing analysis" } as const;
+
+/**
+ * The ways to pay a checkout page may offer, all settling at once: cards (with Apple Pay and Google Pay, which are
+ * cards), Link, Cash App Pay and Amazon Pay; for a single analysis also Klarna and Affirm (pay later; the seller is paid
+ * at once). Affirm and Klarna are not offered for the monthly plan. Stripe shows only those switched on in the account
+ * and eligible for the amount, so Affirm, with its higher minimum, simply does not appear at $12.
+ */
+export function instantWays(kind: "plan" | "report"): readonly ("card" | "link" | "cashapp" | "amazon_pay" | "klarna" | "affirm")[] {
+  return kind === "plan" ? ["card", "link", "cashapp", "amazon_pay"] : ["card", "link", "cashapp", "amazon_pay", "klarna", "affirm"];
+}
 type O = Record<string, unknown>;
 const o = (v: unknown): O | null => (v && typeof v === "object" ? (v as O) : null);
 const id = (v: unknown): string | null => (typeof v === "string" ? v : typeof o(v)?.id === "string" ? (o(v)?.id as string) : null);
@@ -188,12 +198,14 @@ export function stripeGateway(config: StripeConfig): Gateway {
           customer: p.customerId,
           client_reference_id: p.userId,
           line_items: [{ price: p.priceId, quantity: 1 }],
-          // Cards only (Apple Pay and Google Pay are cards): a bank debit that settles days later could make a plan
-          // active before the money arrives.
-          allowed_payment_method_types: ["card"],
+          // Ways to pay that settle at once (the owner, 2026-12-01: "it should offer multiple ways"): no bank debit or
+          // transfer that settles days later and could make a plan active before the money arrives. Stripe offers only
+          // the ones that are both on in the account's Payment methods settings and right for this page (currency,
+          // amount, one payment or a plan); the rest of this list it leaves out, so none can make the page fail.
+          allowed_payment_method_types: [...instantWays(p.kind)],
           // RenoFlip is the seller (the Terms, the refund policy and the webhook's refunds say so), not Stripe as merchant
           // of record. Said on every page, so an account where Stripe turns Managed Payments on by default still works:
-          // with it on, Stripe refuses the cards-only rule above with a 400 (seen on the live account, 2026-12-01).
+          // with it on, Stripe refuses a list of ways to pay with a 400 (seen on the live account, 2026-12-01).
           managed_payments: { enabled: false },
           expires_at: p.expiresAt,
           metadata: { ...meta, credits: String(p.credits) },

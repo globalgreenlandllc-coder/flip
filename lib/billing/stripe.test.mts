@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkSquare, squareConfig } from "./square.ts";
-import { Stripe, keyLooksWrong, keyProblem, stripeConfig, stripeProblem, withoutKeys } from "./stripe.ts";
+import { Stripe, instantWays, keyLooksWrong, keyProblem, stripeConfig, stripeProblem, withoutKeys } from "./stripe.ts";
 
 test("Stripe's settings: the mode from the key, the webhook secret, and nothing for a key that is not one", () => {
   assert.equal(stripeConfig({}), null);
@@ -64,4 +64,16 @@ test("no part of a key is ever shown, not even the shortened form Stripe puts in
   assert.doesNotMatch(said.message, /abCd|rk_live|\*{4}/);
   assert.match(said.message, /The provided key '\[key\]' does not have the required permissions/);
   assert.equal(withoutKeys("use sk_test_51Abc and whsec_x9 and pk_live_1 and ****wxyz"), "use [key] and [key] and [key] and [key]");
+});
+
+test("the ways to pay settle at once: no bank debit or transfer; the plan gets no pay-later", () => {
+  const late = ["us_bank_account", "acss_debit", "sepa_debit", "bacs_debit", "au_becs_debit", "customer_balance", "boleto", "oxxo", "konbini", "multibanco", "pay_by_bank"];
+  for (const kind of ["plan", "report"] as const) {
+    const ways = instantWays(kind);
+    assert.ok(ways.includes("card"), `${kind}: cards (and Apple Pay / Google Pay) always`);
+    assert.ok(ways.includes("link") && ways.includes("cashapp") && ways.includes("amazon_pay"), `${kind}: the US wallets`);
+    for (const w of late) assert.ok(!(ways as readonly string[]).includes(w), `${kind}: ${w} settles later`);
+  }
+  assert.ok(instantWays("report").includes("klarna") && instantWays("report").includes("affirm"));
+  assert.ok(!(instantWays("plan") as readonly string[]).includes("klarna") && !(instantWays("plan") as readonly string[]).includes("affirm"));
 });
