@@ -24,6 +24,8 @@ import { HeroHouse } from "@/components/landing/hero-house";
 import { SampleDealPanel, SampleDealProvider, StrategyChooser } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
 import { COSTS_IN_GENERAL } from "@/lib/pricing/words";
+import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
+import { legalContact } from "@/lib/legal";
 
 /*
  * The landing page, in the light edition of the owner's design (2026-11-27). Since 2026-11-29 it says in its first
@@ -102,6 +104,8 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, monthlyAnalyses
     q: "What does RenoFlip record about visits?",
     a: "When you are signed in, RenoFlip keeps your account with each page you open: the page, the time, the city your internet address is in, the kind of device, the browser or app, and the site or ad that sent you. When you are not signed in, it keeps the same without an account, under a code that changes every day; it never keeps your internet address and sets no cookie. Visits are deleted after about 13 months.",
   },
+  // RenoFlip's general address (the owner, 2026-11-30: "use this email to contact us as well"; lib/legal.ts legalContact).
+  { q: "How do I reach you?", a: `Write to ${legalContact()}. It is the one address for everything: a question about a result, a problem with the site, a charge or a refund, or what RenoFlip keeps about you.` },
 ];
 
 const NAV_LINKS = [
@@ -643,6 +647,10 @@ export default async function Landing() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe3e8] py-6 text-xs text-[#626a77]">
           <span>© {new Date().getUTCFullYear()} RenoFlip</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <LegalLinks />
+            <ContactLine />
+          </div>
           <span>Pictures marked as concepts are AI-made illustrations, not real houses. The sample deal is made up.</span>
         </div>
       </footer>

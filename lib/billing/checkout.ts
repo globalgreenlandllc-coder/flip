@@ -13,6 +13,7 @@
  * Pure with respect to Stripe and the database: both are handed in.
  */
 import type { PlanSettings } from "../plans/settings";
+import { legalContact } from "../legal";
 import { planBlocker, type PlanBlock, type StripeMode } from "./rules";
 import type { BillingStore } from "./store";
 import type { Gateway } from "./stripe";
@@ -38,7 +39,8 @@ export interface CheckoutDeps {
  */
 export const CHECKOUT_LIFE_S = 32 * 60;
 
-export const DISPUTED_WORDS = "A payment on your account was disputed, so buying is paused for now. Please contact RenoFlip to sort it out.";
+/** Why buying is refused after a dispute: paused until an admin clears it by hand, with where to write (lib/legal.ts). */
+export const disputedWords = (contact: string = legalContact()) => `A payment on your account was disputed, so buying is paused until we have reviewed it. Please write to ${contact} to sort it out.`;
 
 /** Why a new plan cannot be started, in the person's words (Plan & billing says the same). */
 export const BLOCKED_WORDS: Record<PlanBlock, string> = {
@@ -79,7 +81,7 @@ async function patiently<T>(deps: CheckoutDeps, ask: () => Promise<T>): Promise<
 }
 
 export async function startCheckout(deps: CheckoutDeps, p: { userId: string; email: string | null; kind: "plan" | "report"; origin: string; settings: PlanSettings; now: Date }): Promise<Started> {
-  if (await deps.store.hasDispute(p.userId, deps.mode)) return { ok: false, status: 403, error: DISPUTED_WORDS };
+  if (await deps.store.hasDispute(p.userId, deps.mode)) return { ok: false, status: 403, error: disputedWords() };
   if (p.kind === "plan") {
     // Any plan of theirs still open at Stripe: finished, paid or cancelled first (in the billing portal), so a second
     // checkout cannot make a second plan.

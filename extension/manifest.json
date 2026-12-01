@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RenoFlip",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Analyze any Zillow, Redfin or Realtor listing in RenoFlip: reads the listing through your browser and adds an Analyze in RenoFlip button on listing pages.",
   "host_permissions": [
     "https://*.zillow.com/*",
@@ -40,7 +40,6 @@
     }
   ],
   "permissions": [
-    "tabs",
     "scripting"
   ]
 }

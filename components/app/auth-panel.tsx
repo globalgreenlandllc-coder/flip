@@ -20,8 +20,8 @@ export interface AuthPanelProps {
   arrival: string | null;
   /** The sign-up page's three steps; none on the sign-in page. */
   steps: string[] | null;
-  /** "By creating an account you agree to…": shown only when both pages exist (lib/auth/copy.ts LEGAL_PAGES). */
-  legal: { terms: string; privacy: string } | null;
+  /** The policy pages (lib/auth/copy.ts LEGAL_PAGES): "By creating an account you agree to…" on sign-up, the three links on sign-in. */
+  legal: { terms: string; privacy: string; refunds: string } | null;
 }
 
 /** How long the form may take to load before the page says so and offers to reload. */
@@ -192,18 +192,33 @@ export function AuthPanel({ page, title, subtitle, arrival, steps, legal }: Auth
         </ol>
       )}
 
-      {/* The Terms and Privacy line goes here once both pages exist (lib/auth/copy.ts LEGAL_PAGES). */}
+      {/* The policy pages (lib/auth/copy.ts LEGAL_PAGES): what creating an account agrees to, or where they are. */}
       {legal && page === "sign-up" && (
         <p className="mt-6 text-xs leading-relaxed text-[#596170]" data-auth-legal>
           By creating an account you agree to RenoFlip&apos;s{" "}
-          <Link href={legal.terms} className="font-semibold text-[#3d4452] underline underline-offset-2">
-            Terms
+          <Link href={legal.terms} className="font-semibold text-[#3d4452] underline underline-offset-2" data-auth-legal-link="terms">
+            Terms of Service
           </Link>{" "}
           and{" "}
-          <Link href={legal.privacy} className="font-semibold text-[#3d4452] underline underline-offset-2">
-            Privacy policy
+          <Link href={legal.privacy} className="font-semibold text-[#3d4452] underline underline-offset-2" data-auth-legal-link="privacy">
+            Privacy Policy
           </Link>
           .
+        </p>
+      )}
+      {legal && page === "sign-in" && (
+        <p className="mt-6 text-xs leading-relaxed text-[#596170]" data-auth-legal>
+          <Link href={legal.terms} className="underline-offset-2 hover:text-[#141820] hover:underline" data-auth-legal-link="terms">
+            Terms of Service
+          </Link>
+          <span aria-hidden> · </span>
+          <Link href={legal.privacy} className="underline-offset-2 hover:text-[#141820] hover:underline" data-auth-legal-link="privacy">
+            Privacy Policy
+          </Link>
+          <span aria-hidden> · </span>
+          <Link href={legal.refunds} className="underline-offset-2 hover:text-[#141820] hover:underline" data-auth-legal-link="refunds">
+            Refund Policy
+          </Link>
         </p>
       )}
 

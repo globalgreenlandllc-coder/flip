@@ -59,6 +59,7 @@ returns a JSON 401.
 |---|---|
 | `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the free plan (see "The landing page") |
 | `/sign-in`, `/sign-up` | Clerk, inside flip's own panel |
+| `/terms`, `/privacy`, `/refunds` | The Terms of Service, Privacy Policy and Refund Policy, public (see "The policy pages") |
 | `/app` | Home: the two ways to bring a house in, the four steps with the person's own progress, their deals, their month (see "Home") |
 | `/app/analyze` | Check a house: listing link + photos → verdict, remodel plan, report |
 | `/app/deals`, `/app/deals/[id]` | Saved deals per user: cards with search and verdict filters; one deal's result |
@@ -382,6 +383,8 @@ being taken (`rules.ts periodPaid`, `allowance.ts periodOf`). A plan's first mon
 | `FLIP_SITE_ORIGIN` | The address people use (`https://www.renoflip.app`). Used first for return addresses. The webhook address is shown to the owner only once this is set (it is built on it alone): Stripe does not follow a redirect, and without it the best guess, Vercel's production name, may be the bare domain that redirects. |
 | `SQUARE_ACCESS_TOKEN`, `SQUARE_ENVIRONMENT` | Only checked ("Check connection": one read-only call). Nothing is sold through Square. |
 | `FLIP_BILLING_ORIGINS` | Extra addresses of this site a checkout may return to, beyond Vercel's own names for the deployment and the www / bare-domain sibling of the production name. |
+| `FLIP_CONTACT_EMAIL` | Optional, Production only. Overrides RenoFlip's built-in contact address, `info@renoflip.app` (`lib/legal.ts` `CONTACT_EMAIL`), wherever it is shown: the policy pages, the landing page's footer and FAQ, the workspace's foot, Plan & billing and the message after a dispute. Only a plain email address is taken; anything else leaves the built-in one. Admin → Payments shows which address is in use. |
+| `FLIP_LEGAL_NAME` | Optional, Production only. The business behind RenoFlip, once there is one: each policy page then says "RenoFlip is operated by …". Unset, the pages speak as RenoFlip. |
 
 Neither key is ever stored in the database, shown on a page or written to a log (any key-like text in Stripe's own
 messages, shortened or not, is taken out).
@@ -472,9 +475,27 @@ minute); a 409 for a key still in use is asked again once.
 machine and are honoured only for a test key (Square: the sandbox) and an address that is this machine itself; with a
 live key or any other address they are ignored, and Admin → Payments says in red that the setting is there.
 
-Not built: paying through Square; sales tax (Stripe Tax); Terms, Privacy and refund pages, which must exist before the
-live switch; cancelling a person's plan when their account is deleted (turn off self-service account deletion in Clerk
-before selling).
+Not built: paying through Square; sales tax (Stripe Tax); cancelling a person's plan when their account is deleted (turn
+off self-service account deletion in Clerk before selling).
+
+## The policy pages
+
+`/terms` (Terms of Service), `/privacy` (Privacy Policy) and `/refunds` (Refund Policy), published 2026-11-30 at the
+owner's ask, public and signed out, in the landing page's look (`components/legal/legal-page.tsx`, `lib/legal.ts`). They
+are linked from the landing page's footer, the sign pages (sign-up: "By creating an account you agree to RenoFlip's Terms
+of Service and Privacy Policy"; sign-in: the three links), the foot of every workspace page, Plan & billing and Admin →
+Payments. The owner's choices: no company name yet (`FLIP_LEGAL_NAME` adds one), `info@renoflip.app` as the address to
+write to, there and as RenoFlip's general "Contact" address (the landing page's footer and FAQ, the workspace's foot, Plan
+& billing; `FLIP_CONTACT_EMAIL` overrides it), the "Standard" refunds (cancel any time, the plan runs to the end of the
+paid month, no refund for a started month; an unused single report refunded on request within 14 days; billing mistakes
+always refunded), and Washington law with King County courts.
+
+Every line says what the code does, and each page names where (a comment at its top): who processes what (Clerk,
+Anthropic, OpenAI, Vercel and its private Blob store, Neon, RentCast, listing sites and Estately, Stripe, OpenStreetMap or
+CARTO's map pictures), what visits keep and for how long (`lib/visits`), what a refund or a dispute takes back
+(`lib/billing/webhook.ts`), what counts as a used analysis. When the code changes any of these, change the page and its
+"Last updated" date (`LEGAL_UPDATED`). An independent fact-check read every sentence against the code before they were
+published (2026-11-30). They were written without a lawyer: have one read them before selling for real.
 
 ## Real sold prices
 

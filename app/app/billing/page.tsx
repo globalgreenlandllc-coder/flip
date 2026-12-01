@@ -11,6 +11,8 @@ import type { Purchase } from "@/lib/billing/store";
 import { pictureMonth, picturesSetUp } from "@/lib/pictures/setup";
 import { REPORT_CREDIT_MONTHS, analysesWords, money } from "@/lib/plans/settings";
 import { planSettings } from "@/lib/plans/store";
+import { CREDIT_REFUND_DAYS, LEGAL } from "@/lib/legal";
+import { ContactLine } from "@/components/legal/legal-page";
 
 export const metadata = { title: "Plan & billing" };
 export const dynamic = "force-dynamic";
@@ -188,6 +190,24 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             What you buy is more of the same analysis the free plan gives. Its resale estimate has not been measured against completed flips yet: check the comparable sales before you offer. A credit or an analysis is used when a run gives a result{finder ? " (a house from Find deals with no photos, worked from your repair choice, included)" : ""} or when its photos are read; a run that ends before either gives it back. RenoFlip also has one daily limit for everyone together: on a very busy day analyses pause until the next day (UTC), paid ones included.
           </p>
         )}
+        {/* What a purchase agrees to (lib/legal.ts): the pages exist, so a buyer can read them before paying. */}
+        <p className="max-w-3xl text-xs leading-relaxed text-ink-500" data-billing-legal>
+          Buying follows RenoFlip&apos;s{" "}
+          <Link href={LEGAL.terms} className="font-semibold text-ink-700 underline underline-offset-2">
+            Terms of Service
+          </Link>{" "}
+          and{" "}
+          <Link href={LEGAL.refunds} className="font-semibold text-ink-700 underline underline-offset-2">
+            Refund Policy
+          </Link>
+          : cancel the monthly plan any time and it runs to the end of the paid month; an unused single report is refunded if you ask within {CREDIT_REFUND_DAYS} days; billing mistakes are always refunded. The{" "}
+          <Link href={LEGAL.privacy} className="font-semibold text-ink-700 underline underline-offset-2">
+            Privacy Policy
+          </Link>{" "}
+          says what is kept about you.
+        </p>
+        {/* Where to write about money (lib/legal.ts legalContact): the address shown, and a mailto link. */}
+        <ContactLine className="text-xs text-ink-700" label="Questions about a charge or a refund" />
       </section>
 
       {(purchases ?? []).length > 0 && (

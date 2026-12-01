@@ -33,9 +33,9 @@ test("the three steps after signing up", () => {
   assert.deepEqual(signUpSteps({ finder: false }), ["Create your account", "Paste a listing or add photos", "See the numbers"]);
 });
 
-test("the estimates line stays, and no Terms or Privacy page is linked before it exists", () => {
+test("the estimates line stays, and the sign pages link the policy pages that exist", () => {
   assert.match(ESTIMATES_LINE, /^Estimates, not appraisals\./);
-  assert.equal(LEGAL_PAGES, null);
+  assert.deepEqual(LEGAL_PAGES, { terms: "/terms", privacy: "/privacy", refunds: "/refunds" });
 });
 
 test("the first step's heading is given to Clerk as its own words, with the free plan's number that is enforced", () => {

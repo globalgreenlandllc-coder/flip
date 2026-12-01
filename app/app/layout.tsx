@@ -5,6 +5,7 @@ import { Mark, Wordmark } from "@/components/ui/logo";
 import { Icon } from "@/components/ui/icon";
 import { AppNav, Crumb } from "@/components/app/nav";
 import { MobileMenu } from "@/components/app/mobile-menu";
+import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
 import { db } from "@/lib/db";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
@@ -76,6 +77,11 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
         <main id="main" className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-7 sm:px-8 lg:px-11 lg:py-10">
           {children}
         </main>
+        {/* The policy pages and where to write, small, at the foot of every workspace page (lib/legal.ts). */}
+        <footer className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-6 text-xs text-ink-500 sm:px-8 lg:px-11 print:hidden" data-app-legal>
+          <LegalLinks />
+          <ContactLine />
+        </footer>
       </div>
     </div>
   );
