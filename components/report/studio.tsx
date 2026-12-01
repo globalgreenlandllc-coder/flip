@@ -302,7 +302,7 @@ function readTyped(text: string): number | null {
  * in, a note under it says the number actually used whenever that is not what the field shows (held to its range, or
  * not read as a number at all), so the screen never shows one number and works with another.
  */
-export function NumberField({ id, label, value, onChange, unit, scale = 1, disabled, hint }: { id: string; label: string; value: number; onChange: (n: number) => void; unit: "$" | "%" | "$/mo"; scale?: number; disabled?: boolean; hint?: string }) {
+export function NumberField({ id, label, value, onChange, unit, scale = 1, disabled, hint, compact = false }: { id: string; label: string; value: number; onChange: (n: number) => void; unit: "$" | "%" | "$/mo"; scale?: number; disabled?: boolean; hint?: string; /** A row's field (the budget's cost): the label read out but not shown, a slimmer box. */ compact?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const prefix = unit === "$" || unit === "$/mo" ? "$" : "";
   const suffix = unit === "%" ? "%" : unit === "$/mo" ? "/mo" : "";
@@ -311,7 +311,7 @@ export function NumberField({ id, label, value, onChange, unit, scale = 1, disab
   const differs = draft !== null && (typed === null || Math.abs(typed / scale - value) > 1e-9);
   return (
     <div className="min-w-0">
-      <label className="mb-1.5 block text-xs font-semibold text-ink-700" htmlFor={id}>
+      <label className={compact ? "sr-only" : "mb-1.5 block text-xs font-semibold text-ink-700"} htmlFor={id}>
         {label}
       </label>
       <div className={`studio-field flex items-center rounded-[10px] border border-[#dde0dc] bg-white ${disabled ? "opacity-60" : ""}`}>
@@ -321,7 +321,7 @@ export function NumberField({ id, label, value, onChange, unit, scale = 1, disab
           inputMode="decimal"
           disabled={disabled}
           aria-describedby={differs ? `${id}-used` : undefined}
-          className="w-full min-w-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-ink-900 tabular"
+          className={`w-full min-w-0 bg-transparent px-3 text-[15px] font-semibold text-ink-900 tabular ${compact ? "py-1.5 text-right" : "py-2"}`}
           value={draft ?? used}
           // Nothing is reformatted on focus: a field rewritten as it gets focus loses its selection, and what is typed
           // over it lands after the old number ("60,000" + "80000" read as $6,000,080,000).
@@ -490,54 +490,16 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
           )}
         </div>
 
-        <div className="min-w-0 space-y-5">
-          <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
+        {/* The design's figures beside the price (2026-12-01, Deal Studio part 2): the resale, the cash, the returns and
+            the timeline. The timeline itself is set in its own card under this one ("Time is money"). */}
+        <div className="min-w-0 lg:border-l lg:border-ink-200 lg:pl-6">
+          <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3">
             <Figure label={resale.label} value={money(studio.resale)} sub={studio.shown.deal.resaleBasis === "own" ? "The value you entered; these numbers do not move it" : studio.advisor?.changed && studio.advisor.state.resale.basis !== "analysis" ? "Set under Renovation budget; these numbers do not move it" : "What the analysis found; these numbers do not move it"} tag={demo} est={labEst} data="resale" />
             <Figure label="Cash needed" value={money(live.cashNeeded)} sub={x.money?.pay === "partner" ? "Every cost before the sale: your partner's money" : "Every cost before the sale, less the loan"} tag={demo} est={labEst && live.deal.lines?.loan.binding === "resale"} data="cash" />
             <Figure label="Return on project cost" value={pctText(live.roiOnCost)} sub="Profit ÷ total project cost" tag={demo} est={labEst} data="roi-cost" />
             <Figure label="Return on cash" value={pctText(live.roiOnCash, 0)} sub={x.money?.pay === "partner" ? "Your profit ÷ your partner's cash" : "Profit ÷ the cash you put in"} tag={demo} est={labEst} data="roi-cash" />
-          </div>
-          <div className="rounded-[12px] bg-[#f4f7f3] p-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <label htmlFor="studio-months" className="text-sm font-bold text-ink-900">
-                Timeline: <span className="tabular" data-lab-months>{x.months}</span> month{x.months === 1 ? "" : "s"} to resale
-              </label>
-              <span className="text-xs text-ink-500" data-lab-months-note>
-                {studio.monthsFollow ? `Follows the plan: your months for ${SCOPE_WORDS[studio.monthsFollow]}. Move it to set your own.` : "Holding costs and loan interest follow the months"}
-              </span>
-            </div>
-            {/* Where the months came from, when the rule chose them (the largest single mover of the money): said on the result. */}
-            {(() => {
-              const rule = report.deal.terms?.monthsRule;
-              // Only while the months are still the rule's: the analysis' own, and the numbers on screen's for that kind of work.
-              if (!rule || studio.monthsFollow || !x.money || x.months !== studio.analysed?.months || x.months !== x.money.months[rule.weight]) return null;
-              const said = monthsRuleWords(rule, x.months, moneyWhose(x), report.deal.terms?.moneyFrom);
-              return (
-                <p className="mt-1 text-[11px] leading-snug text-ink-500" data-lab-months-rule data-months-whose={said.theirs ? "mine" : "guess"}>
-                  {said.text}
-                </p>
-              );
-            })()}
-            <input
-              type="range"
-              id="studio-months"
-              className="mt-2 w-full accent-[#e8572c]"
-              min={STUDIO_BOUNDS.months.min}
-              max={STUDIO_BOUNDS.months.max}
-              step={1}
-              aria-valuetext={`${x.months} month${x.months === 1 ? "" : "s"}`}
-              value={x.months}
-              onChange={(e) => studio.set("months", Number(e.target.value))}
-            />
-            <div className="flex justify-between text-[11px] text-ink-500">
-              <span>{STUDIO_BOUNDS.months.min} month</span>
-              <span>{STUDIO_BOUNDS.months.max} months</span>
-            </div>
-            <p className="mt-2 text-sm text-ink-700" data-lab-month>
-              One more month costs <span className="tabular font-bold text-ink-950">{money(live.oneMoreMonth.cost)}</span> and leaves {money(live.oneMoreMonth.profit)}. With the downside on top (resale 10% lower, the work 20% higher):{" "}
-              <span className={`tabular font-bold ${lossText(live.downsideWithMonth)}`}>{money(live.downsideWithMonth)}</span>.
-              {demo ? <DemoTag className="ml-2 align-middle" /> : labEst ? <EstMark className="ml-2" /> : null}
-            </p>
+            <Figure label="Timeline" value={`${x.months} month${x.months === 1 ? "" : "s"}`} sub="To resale: set it below" data="timeline" />
+            <Figure label="One more month" value={money(live.oneMoreMonth.cost)} sub="Holding costs and interest" tag={demo} est={labEst && live.deal.lines?.loan.binding === "resale"} data="month-cost" />
           </div>
         </div>
       </div>
@@ -577,6 +539,81 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
         </p>
           </>
         )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The design's "Time is money: Set a realistic timeline" (2026-12-01, Deal Studio part 2): the months to resale, the
+ * one slider that sets them (the same state the deal is worked on: studio.set("months")), Buy / Renovate / Sell along
+ * it, and what one more month does, on its own and on the downside. Nothing new is worked out here.
+ */
+export function TimelineCard({ studio, report, demo, untested = false }: { studio: Studio; report: Report; demo: boolean; untested?: boolean }) {
+  if (!studio.editable || !studio.inputs || !studio.live) return null;
+  const x = studio.inputs;
+  const live = studio.live;
+  const labEst = untested && !demo && studio.shown.deal.resaleChoice !== "mine" && studio.shown.deal.resaleBasis !== "own";
+  const rule = report.deal.terms?.monthsRule;
+  // Where the months came from, while they are still the rule's (the analysis' own, and the numbers on screen's for
+  // that kind of work): the largest single mover of the money, said where the months are set.
+  const said = rule && !studio.monthsFollow && x.money && x.months === studio.analysed?.months && x.months === x.money.months[rule.weight] ? monthsRuleWords(rule, x.months, moneyWhose(x), report.deal.terms?.moneyFrom) : null;
+  return (
+    <section className="scroll-mt-36 rounded-[14px] border border-[#dbe4d3] bg-[#eef3e8] p-5 outline-none sm:p-7" data-timeline-card tabIndex={-1} aria-labelledby="timeline-title">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] lg:items-center">
+        <div className="min-w-0">
+          <p className="kicker text-ink-500">Time is money</p>
+          <h3 id="timeline-title" className="mt-2 text-[24px] font-bold tracking-[-0.04em] text-ink-950 sm:text-[26px]">
+            Set a realistic timeline
+          </h3>
+          <p className="mt-2 max-w-sm text-sm text-ink-700" data-lab-months-note>
+            {studio.monthsFollow ? `Follows the plan: your months for ${SCOPE_WORDS[studio.monthsFollow]}. Move it to set your own.` : "Holding costs and loan interest change with your timeline."}
+          </p>
+          {said && (
+            <p className="mt-1.5 max-w-sm text-[11px] leading-snug text-ink-500" data-lab-months-rule data-months-whose={said.theirs ? "mine" : "guess"}>
+              {said.text}
+            </p>
+          )}
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="studio-months" className="flex items-baseline gap-3 text-ink-950">
+            <span className="tabular text-[52px] font-bold leading-none tracking-[-0.05em]" data-lab-months>
+              {x.months}
+            </span>
+            <span className="text-sm font-semibold leading-tight text-ink-700">
+              month{x.months === 1 ? "" : "s"}
+              <br />
+              to resale
+            </span>
+          </label>
+          <input
+            type="range"
+            id="studio-months"
+            className="mt-3 w-full accent-[#e8572c]"
+            min={STUDIO_BOUNDS.months.min}
+            max={STUDIO_BOUNDS.months.max}
+            step={1}
+            aria-valuetext={`${x.months} month${x.months === 1 ? "" : "s"}`}
+            value={x.months}
+            onChange={(e) => studio.set("months", Number(e.target.value))}
+          />
+          <div className="flex justify-between text-[11px] text-ink-500">
+            <span>
+              {STUDIO_BOUNDS.months.min} month{STUDIO_BOUNDS.months.min === 1 ? "" : "s"}
+            </span>
+            <span>{STUDIO_BOUNDS.months.max} months</span>
+          </div>
+          <div className="mt-3 grid grid-cols-3 border-t border-[#d3dccb] pt-3 text-sm text-ink-700" aria-hidden>
+            <span>Buy</span>
+            <span className="text-center">Renovate</span>
+            <span className="text-right">Sell</span>
+          </div>
+          <p className="mt-3 text-sm text-ink-700" data-lab-month>
+            One more month costs <span className="tabular font-bold text-ink-950">{money(live.oneMoreMonth.cost)}</span> and leaves {money(live.oneMoreMonth.profit)}. With the downside on top (resale 10% lower, the work 20% higher):{" "}
+            <span className={`tabular font-bold ${lossText(live.downsideWithMonth)}`}>{money(live.downsideWithMonth)}</span>.
+            {demo ? <DemoTag className="ml-2 align-middle" /> : labEst ? <EstMark className="ml-2" /> : null}
+          </p>
+        </div>
       </div>
     </section>
   );

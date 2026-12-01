@@ -329,6 +329,9 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
   [data-result] button:not([aria-pressed="true"]):not([data-deal-step]) { display: none !important; }
   [data-result] input[type="range"] { display: none !important; }
   [data-result] details > :not(summary) { display: block !important; }
+  /* A closed fold's content sits in its own slot, hidden even when its children are shown: on paper every fold is open
+     (how the plan cards are worked out, the optional jobs). */
+  [data-result] details::details-content { content-visibility: visible !important; display: block !important; }
   [data-room-view], [data-print-keep] { break-inside: avoid; }
   /* The decision card may run over a page (with the deal line and its sentence it no longer fits what the banners
      leave of the first one, and kept whole it left that page empty); its heading stays with the line, and the line
@@ -358,6 +361,8 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
   @media print {
     [data-result] [data-panel][hidden] { display: block !important; }
     [data-result] [data-room-view][hidden] { display: grid !important; }
+    /* Deal Studio part 2 (2026-12-01): what a budget row keeps behind its ⓘ is on paper too. */
+    [data-result] [data-line-details][hidden] { display: block !important; }
   }
 }
 

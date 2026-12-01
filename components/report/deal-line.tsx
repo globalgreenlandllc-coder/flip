@@ -141,6 +141,17 @@ const small = "block text-xs leading-snug";
  * steps that need none, the price and the work, and says in words that the rest waits for that number: no figure, no
  * colour.
  */
+/**
+ * What the most to offer is for, in the line's words (and the deal card's tiles'): "For a $60,000 profit", "For your
+ * $80,000 profit target", with "(a share of the resale, est.)" where a target set as a share of the resale (My numbers)
+ * is more than the dollars and so rests on the resale estimate too.
+ */
+export function forTargetWords(deal: Report["deal"], targetIsYours: boolean, est: boolean): string {
+  const target = deal.targetProfit;
+  const shareSets = est && typeof target === "number" && typeof deal.terms?.targetProfit === "number" && target > deal.terms.targetProfit + 0.5;
+  return typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}${shareSets ? " (a share of the resale, est.)" : ""}` : "For the profit target";
+}
+
 export function DealLine({
   deal,
   arv,
@@ -151,6 +162,8 @@ export function DealLine({
   targetSet,
   priceKind,
   go,
+  viewKey: controlledViewKey,
+  onViewKey,
 }: {
   deal: Report["deal"];
   /** The resale value the deal rests on, as the comparable sales give it: its confidence and its range are said on the line. */
@@ -164,9 +177,14 @@ export function DealLine({
   /** What the analysed price is: the listing's asking price, or one the person typed. */
   priceKind: "asking" | "entered";
   go: (to: LineJump) => void;
+  /** The view, when the card above holds it (its tiles follow the same view: Deal Studio part 2, 2026-12-01). */
+  viewKey?: LineViewKey;
+  onViewKey?: (key: LineViewKey) => void;
 }) {
   // Which view of the deal the line shows: as planned, the downside, or one month longer (lib/engine/line-views.ts).
-  const [viewKey, setViewKey] = useState<LineViewKey>("base");
+  const [ownViewKey, setOwnViewKey] = useState<LineViewKey>("base");
+  const viewKey = controlledViewKey ?? ownViewKey;
+  const setViewKey = (k: LineViewKey) => (onViewKey ? onViewKey(k) : setOwnViewKey(k));
   // The reasons a chip cannot be chosen, said to a screen reader as well as on hover.
   const whyId = useId();
   if (needsResale(deal)) return <PendingLine deal={deal} priceKind={priceKind} go={go} />;
@@ -244,8 +262,7 @@ export function DealLine({
   const said = arv && !own && deal.resaleChoice !== "mine" && deal.resaleChoice !== "kept" ? confidenceSaid(arv) : null;
   // A target set as a share of the resale (My numbers), where that share is more than the dollars: it rests on the
   // resale estimate too, and says so.
-  const shareSets = est && typeof target === "number" && typeof deal.terms?.targetProfit === "number" && target > deal.terms.targetProfit + 0.5;
-  const forTarget = typeof target === "number" ? `For ${targetIsYours ? "your" : "a"} ${money(target)} profit${targetIsYours ? " target" : ""}${shareSets ? " (a share of the resale, est.)" : ""}` : "For the profit target";
+  const forTarget = forTargetWords(deal, targetIsYours, est);
   const sentences = dealSentences({
     price: deal.purchasePrice,
     analysedPrice: analysed.purchasePrice,
