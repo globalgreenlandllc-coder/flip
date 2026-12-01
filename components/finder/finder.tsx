@@ -1,7 +1,7 @@
 "use client";
 
 import { EstMark } from "@/components/ui/demo";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RepairLevel, ScreenResult } from "@/lib/engine/screen";
 import { HEAT_RANK, heatShown, screenLowWords, type Heat } from "@/lib/engine/heat";
 import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeType } from "@/lib/data/deal-finder";
@@ -9,15 +9,20 @@ import { parseMoney } from "@/lib/finder/money";
 import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { keepEarlierChecks } from "@/lib/finder/checked";
+import { homePicture, type CoverByAddress } from "@/lib/finder/home-picture";
 import { DealMap, type MapLooks } from "./deal-map";
 import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, zillowHref, type MapHome } from "./shared";
 import { OpenAt } from "./open-at";
+import { HomePicture } from "./home-picture";
 import { StandingChip, TONE } from "@/components/ui/tone";
+import { Icon } from "@/components/ui/icon";
 import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
 
 type Answer = DealSearchAnswer & { untested: true; search: DealSearch };
 
 const MAX_CHECK = 5;
+/** Cards drawn at once; "Show more" draws the next ones (a search can find hundreds; the map has them all). */
+const PAGE = 24;
 // What each size of repair is taken to be: whole jobs of the renovation price list, priced for each home's own size
 // and bathrooms (lib/engine/prices.ts REPAIR_RECIPES). No dollars per sq ft here: the list sets them, and can change.
 const REPAIRS: { level: RepairLevel; label: string; hint: string }[] = [
@@ -34,6 +39,8 @@ const HEAT_STYLE: Record<Heat, string> = {
   cold: "bg-ink-100 text-ink-600",
   unknown: "bg-white text-ink-500 ring-1 ring-ink-200",
 };
+/** The heat counts beside the heading, in the badges' own colours. */
+const COUNT_STYLE: Partial<Record<Heat, string>> = { hot: "text-orange-700", check: "text-thin" };
 
 const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -41,11 +48,53 @@ const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : i
 const shownScreen = (h: FoundHome): ScreenResult => (h.checked?.status === "ok" && h.checked.screen ? h.checked.screen : h.screen);
 
 /**
- * `startZips`: zip codes handed over in the page's link (lib/finder/start.ts): they fill in the field, and nothing is
- * searched until the person searches. `target`: the person's own (My numbers): the profit field starts on its dollars,
- * and where they also hold a share of the resale, a home is held to the greater (the rule under the results says so).
+ * The most promising first, by the numbers shown (lib/engine/screen.ts byPromise, on a closer look's figures once a home
+ * has had one): hot, then the ones to check the comps of, warm, no profit, and the ones that cannot be valued; within
+ * each, the most profit first. The server sends them in this order; a closer look can move a home down.
  */
-export function Finder({ connected, looks, startZips = "", target: mine = { dollars: 60_000, share: 0, saved: false }, sourcesCheck = false }: { connected: boolean; looks: MapLooks | null; startZips?: string; target?: { dollars: number; share: number; saved: boolean }; /** An admin: each home gets a "Sources" link to Admin → Listing sources. */ sourcesCheck?: boolean }) {
+const byShownPromise = (a: FoundHome, b: FoundHome) => HEAT_RANK[heatShown(shownScreen(a))] - HEAT_RANK[heatShown(shownScreen(b))] || (shownScreen(b).profit ?? -Infinity) - (shownScreen(a).profit ?? -Infinity);
+
+/** Is the window at least this wide? False on the server and before the page has run in the browser. */
+function useMinWidth(px: number): boolean {
+  const query = `(min-width: ${px}px)`;
+  const subscribe = useCallback(
+    (done: () => void) => {
+      const m = window.matchMedia(query);
+      m.addEventListener("change", done);
+      return () => m.removeEventListener("change", done);
+    },
+    [query],
+  );
+  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => false);
+}
+
+/**
+ * Find deals (the design concept's "Browse by ZIP", 2026-12-01): a short form, then the homes for sale as photo cards,
+ * the most promising first, beside the map (on a phone, the cards first and the map on a press). A list view keeps the
+ * table. What a first look is, and how hot is worked out, is one line under the heading and the rest behind its "i".
+ *
+ * `startZips`: zip codes handed over in the page's link (lib/finder/start.ts, Home's Browse by ZIP): they fill in the
+ * field and the Find deals button takes the focus; nothing is searched until the person searches. `target`: the
+ * person's own (My numbers): the profit field starts on its dollars, and where they also hold a share of the resale, a
+ * home is held to the greater (the rule under the results says so). `covers`: the photos of homes the person has saved
+ * (lib/finder/home-picture.ts), for the cards of the same homes.
+ */
+export function Finder({
+  connected,
+  looks,
+  startZips = "",
+  target: mine = { dollars: 60_000, share: 0, saved: false },
+  sourcesCheck = false,
+  covers = [],
+}: {
+  connected: boolean;
+  looks: MapLooks | null;
+  startZips?: string;
+  target?: { dollars: number; share: number; saved: boolean };
+  /** An admin: each home gets a "Sources" link to Admin → Listing sources. */
+  sourcesCheck?: boolean;
+  covers?: CoverByAddress[];
+}) {
   const [zips, setZips] = useState(startZips);
   const [min, setMin] = useState("150000");
   const [max, setMax] = useState("600000");
@@ -58,13 +107,25 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
   const [selected, setSelected] = useState<string | null>(null);
   // Counted up each time a home is chosen in the list, the same one again too: the map opens its card again.
   const [pick, setPick] = useState(0);
-  const choose = (id: string) => {
-    setSelected(id);
-    setPick((n) => n + 1);
-  };
-  const [confirming, setConfirming] = useState(false);
+  /** The homes a closer look is about to be asked for, waiting for the person's yes: all the promising ones, or one card's. */
+  const [asking, setAsking] = useState<{ ids: string[]; card: string | null } | null>(null);
+  /** The homes a closer look is being made of right now. */
+  const [checking, setChecking] = useState<string[]>([]);
   /** A search that may cost lookups, waiting for the person's yes: what it is, and what it may cost. */
   const [pending, setPending] = useState<{ body: Record<string, unknown>; estimate: DealSearchEstimate } | null>(null);
+  const [view, setView] = useState<"cards" | "list">("cards");
+  const [shown, setShown] = useState(PAGE);
+  // A phone (or a narrow window): the map waits under the cards until it is asked for.
+  const [mapOpen, setMapOpen] = useState(false);
+  const wide = useMinWidth(1024);
+  const tableFits = useMinWidth(768);
+  const findButton = useRef<HTMLButtonElement>(null);
+  const mapBox = useRef<HTMLDivElement>(null);
+
+  // Arrived from Home's Browse by ZIP with the codes filled in: the button that searches is next, and nothing more.
+  useEffect(() => {
+    if (startZips && connected) findButton.current?.focus();
+  }, [startZips, connected]);
 
   async function post<T = Answer>(path: string, body: unknown): Promise<T> {
     const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -97,6 +158,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
     try {
       setAnswer(await post("/api/v1/deals/find", body));
       setSelected(null);
+      setShown(PAGE);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -108,7 +170,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
   async function search(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setConfirming(false);
+    setAsking(null);
     setPending(null);
     const body = searchFromForm();
     if (typeof body === "string") return setError(body);
@@ -124,34 +186,32 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
     }
   }
 
-  const homes = useMemo(() => answer?.homes ?? [], [answer]);
+  const homes = useMemo(() => [...(answer?.homes ?? [])].sort(byShownPromise), [answer]);
   // The profit the search asked for: what a home's standing is told against (lib/engine/deal-line.ts screenStanding).
   const searchTarget = answer?.search.targetProfit ?? 0;
+  const searchRepair = answer?.search.repair ?? repair;
   // A closer look: the hot ones first, then the ones whose target is reached only on weak comparable sales ("Check the
   // comps"), which it looks at again the way a full analysis does, wider where there are few sales
   // (lib/data/house-data.ts: it widens until five are found). Each by its first look.
+  const promising = (h: FoundHome) => (heatShown(h.screen) === "hot" || heatShown(h.screen) === "check") && h.checked?.status !== "ok";
   const toCheck = homes
-    .filter((h) => (heatShown(h.screen) === "hot" || heatShown(h.screen) === "check") && h.checked?.status !== "ok")
+    .filter(promising)
     .sort((a, b) => HEAT_RANK[heatShown(a.screen)] - HEAT_RANK[heatShown(b.screen)])
     .slice(0, MAX_CHECK);
   const hotToCheck = toCheck.filter((h) => heatShown(h.screen) === "hot").length;
   const weakToCheck = toCheck.length - hotToCheck;
   const checkLabel = weakToCheck === 0 ? `Check the ${toCheck.length} hot one${toCheck.length === 1 ? "" : "s"}` : hotToCheck === 0 ? `Check the comps of ${toCheck.length === 1 ? "1 home" : `${toCheck.length} homes`}` : `Check ${toCheck.length} homes: ${hotToCheck} hot, ${weakToCheck} to check the comps`;
-  const checkWhat =
-    weakToCheck === 0
-      ? toCheck.length === 1 ? "this hot home" : `these ${toCheck.length} hot homes`
-      : hotToCheck === 0
-        ? toCheck.length === 1 ? "this home, whose comparable sales are weak," : `these ${toCheck.length} homes, whose comparable sales are weak,`
-        : `these ${toCheck.length} homes (${hotToCheck} hot, ${weakToCheck} whose comparable sales are weak)`;
   const left = answer?.lookups ? Math.max(0, Math.min(answer.lookups.of - answer.lookups.used, answer.lookups.myShare - answer.lookups.mine)) : null;
+  const askingHomes = asking ? homes.filter((h) => asking.ids.includes(h.listing.id)) : [];
 
   async function check() {
-    if (!answer) return;
-    setConfirming(false);
+    if (!answer || !asking) return;
+    const asked = asking.ids;
+    setAsking(null);
     setError(null);
-    setBusy(`Looking at ${toCheck.length} home${toCheck.length === 1 ? "" : "s"} one by one: each one's own record and the homes sold right around it…`);
+    setChecking(asked);
+    setBusy(`Looking at ${asked.length} home${asked.length === 1 ? "" : "s"} one by one: each one's own record and the homes sold right around it…`);
     const showing = answer;
-    const asked = toCheck.map((h) => h.listing.id);
     try {
       const next = await post("/api/v1/deals/check", { ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] }, ids: asked });
       // A press marks only the homes it asked about: one checked by an earlier press of the same search stays checked
@@ -161,6 +221,7 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
+      setChecking([]);
     }
   }
 
@@ -179,68 +240,161 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
   const searched = answer ? answer.areas.filter((a) => a.status === "ok").map((a) => a.zip) : [];
   const zipWords = (zips: string[]) => (zips.length > 1 ? `${zips.slice(0, -1).join(", ")} and ${zips[zips.length - 1]}` : zips[0] ?? "");
 
+  // The saved photos by address, and the map's satellite tiles: what each card's picture is drawn from.
+  const coverMap = useMemo(() => new Map(covers.map((c) => [c.key, c.url])), [covers]);
+  const satellite = looks?.satellite.tiles ?? null;
+  const pictures = useMemo(() => new Map(homes.map((h) => [h.listing.id, homePicture(h.listing, coverMap, satellite)])), [homes, coverMap, satellite]);
+
+  const listing = view === "list" && tableFits;
+  /** A card chosen: it stands out, and its pin opens on the map. */
+  const choose = (id: string) => {
+    setSelected(id);
+    setPick((n) => n + 1);
+  };
+  /** A pin chosen on the map: its card stands out, drawn if it was further down, and is brought into view beside the map. */
+  const fromMap = (id: string) => {
+    setSelected(id);
+    const at = homes.findIndex((h) => h.listing.id === id);
+    if (at >= shown) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
+    if (wide && !listing) requestAnimationFrame(() => document.getElementById(`finder-home-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  };
+  /** A home chosen with "On the map" before the map was made: opened once it is. */
+  const pendingPin = useRef<string | null>(null);
+  /** "On the map" on a card (a phone): the map opens, comes into view, goes to the home and opens its pin. */
+  const onMap = (id: string) => {
+    setSelected(id);
+    if (mapOpen) choose(id);
+    else {
+      pendingPin.current = id;
+      setMapOpen(true);
+    }
+    requestAnimationFrame(() => mapBox.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
+  const onMapReady = () => {
+    const id = pendingPin.current;
+    pendingPin.current = null;
+    if (id) choose(id);
+  };
+
+  const cardProps = (h: FoundHome) => ({
+    home: h,
+    picture: pictures.get(h.listing.id) ?? ({ kind: "plain" } as const),
+    selected: selected === h.listing.id,
+    target: searchTarget,
+    repair: searchRepair,
+    asOf: answer?.asOf ?? "",
+    sources: sourcesCheck,
+    canCheck: promising(h) && !busy,
+    checking: checking.includes(h.listing.id),
+    onChoose: choose,
+    onCheck: (id: string) => setAsking({ ids: [id], card: id }),
+    onMap,
+  });
+
+  const confirmBox = (place: "all" | "card") =>
+    asking && (
+      <ConfirmCheck
+        homes={askingHomes}
+        left={left}
+        inCard={place === "card"}
+        onYes={check}
+        onNo={() => setAsking(null)}
+      />
+    );
+
+  const mapBlock = homes.length > 0 && (
+    <div ref={mapBox} className={`scroll-mt-24 ${listing ? "" : "lg:sticky lg:top-[88px]"}`} data-finder-map-box>
+      {!wide && (
+        <button type="button" className="btn-secondary mb-3 w-full" aria-expanded={mapOpen} onClick={() => setMapOpen((o) => !o)} data-finder-map-toggle>
+          <Icon name="map" className="h-4 w-4" />
+          {mapOpen ? "Hide the map" : `Show the ${homes.length === 1 ? "home" : `${homes.length.toLocaleString("en-US")} homes`} on a map`}
+        </button>
+      )}
+      {(wide || mapOpen) && answer && <DealMap homes={mapHomes} selected={selected} pick={pick} onSelect={fromMap} looks={looks} repair={answer.search.repair} onReady={onMapReady} className={listing ? "h-[460px]" : "h-[380px] lg:h-[calc(100vh-112px)] lg:min-h-[420px]"} />}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900" data-finder-untested>
-        <span className="font-semibold">A first look, not a verdict.</span> Each home is compared with real homes of its kind sold within a mile of it in the last year, in the zip codes you search (public records run about three months behind, and do not say what shape a home sold in), by a method not yet tested against real flips. No photos are read: the repair is the one you choose below, and the value is what homes like it sold for, as if the work brought it up to them. A full analysis may come out lower once its renovation plan is priced. A hot home is a home to look at, never a deal to make. Check it with a full analysis before you offer.
-      </div>
-
       {!connected && (
-        <div className="card p-4 text-sm text-ink-700" data-finder-off>
+        <div className="card flex items-start gap-3 p-4 text-sm text-ink-700" data-finder-off>
+          <Icon name="info" className="mt-0.5 h-4 w-4 text-ink-500" />
           Real sold prices are not connected on this site, so the deal finder cannot search.
         </div>
       )}
 
-      <form onSubmit={search} className="card grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-6" data-finder-form>
-        <div className="sm:col-span-2 lg:col-span-2">
-          <label className="label" htmlFor="zips">Zip codes (up to 5)</label>
-          <input id="zips" className="input" value={zips} onChange={(e) => setZips(e.target.value)} placeholder="98103, 98117" inputMode="numeric" />
-        </div>
-        <div>
-          <label className="label" htmlFor="min">Price from</label>
-          <input id="min" className="input" value={min} onChange={(e) => setMin(e.target.value)} inputMode="numeric" />
-        </div>
-        <div>
-          <label className="label" htmlFor="max">Price to</label>
-          <input id="max" className="input" value={max} onChange={(e) => setMax(e.target.value)} inputMode="numeric" />
-        </div>
-        <div>
-          <label className="label" htmlFor="target">Profit you want</label>
-          <input id="target" className="input" value={target} onChange={(e) => setTarget(e.target.value)} inputMode="numeric" />
-        </div>
-        <div>
-          <label className="label" htmlFor="type">Kind of home</label>
-          <select id="type" className="input" value={type} onChange={(e) => setType(e.target.value as HomeType)}>
-            {TYPES.map((t) => (
-              <option key={t} value={t}>{t}</option>
-            ))}
-          </select>
-        </div>
-        <fieldset className="sm:col-span-2 lg:col-span-6">
-          <legend className="label">How much repair you expect</legend>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {REPAIRS.map((r) => (
-              <label key={r.level} className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm ${repair === r.level ? "border-ink-950 bg-ink-50" : "border-ink-200"}`}>
-                <input type="radio" name="repair" value={r.level} checked={repair === r.level} onChange={() => setRepair(r.level)} className="mt-1" />
-                <span>
-                  <span className="font-medium">{r.label}</span>
-                  <span className="block text-xs text-ink-500">{r.hint}</span>
-                </span>
-              </label>
-            ))}
+      <form onSubmit={search} className="rounded-[16px] border border-ink-200 bg-white p-5 sm:p-6" data-finder-form>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4 md:gap-x-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.45fr)_minmax(0,0.95fr)_minmax(0,0.95fr)]">
+          <div className="col-span-2 md:col-span-1">
+            <label className="label text-ink-900" htmlFor="zips">
+              ZIP codes <span className="font-normal text-ink-500">(up to 5)</span>
+            </label>
+            <span className="relative block">
+              <Icon name="pin" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500" />
+              <input id="zips" className="input rf-input-icon" value={zips} onChange={(e) => setZips(e.target.value)} placeholder="98103, 98117" inputMode="numeric" autoComplete="off" />
+            </span>
           </div>
-        </fieldset>
-        <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-6">
-          <button type="submit" className="btn-accent" disabled={Boolean(busy) || !connected}>
-            Find deals
-          </button>
-          <span className="text-xs text-ink-500">A zip code and kind of home not searched today uses 2 or 3 sold-price lookups; the same again today uses none, whatever the prices, profit or repair. RenoFlip says what a search may cost before it runs.</span>
+          <div className="col-span-2 md:col-span-1">
+            <label className="label text-ink-900" htmlFor="min">
+              Price range
+            </label>
+            <div className="flex items-center gap-2">
+              <Money id="min" value={min} onChange={setMin} label="Price from" />
+              <span className="text-sm text-ink-500" aria-hidden>
+                to
+              </span>
+              <Money id="max" value={max} onChange={setMax} label="Price to" />
+            </div>
+          </div>
+          <div>
+            <label className="label text-ink-900" htmlFor="target">
+              Profit you want
+            </label>
+            <Money id="target" value={target} onChange={setTarget} />
+          </div>
+          <div>
+            <label className="label text-ink-900" htmlFor="type">
+              Kind of home
+            </label>
+            <select id="type" className="input" value={type} onChange={(e) => setType(e.target.value as HomeType)}>
+              {TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+        <div className="mt-4 flex flex-col gap-4 border-t border-ink-100 pt-4 md:flex-row md:items-end md:justify-between">
+          <fieldset className="min-w-0">
+            <legend className="label text-ink-900">Repair you expect</legend>
+            <div className="inline-flex rounded-[10px] bg-[#eef0ea] p-1" data-finder-repair>
+              {REPAIRS.map((r) => (
+                <label key={r.level} className={`relative cursor-pointer rounded-[8px] px-4 py-2 text-sm font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-brand-700 ${repair === r.level ? "bg-white text-ink-950 shadow-[0_1px_3px_rgb(16_24_32_/_0.14)]" : "text-ink-700 hover:text-ink-950"}`} title={r.hint}>
+                  <input type="radio" name="repair" value={r.level} checked={repair === r.level} onChange={() => setRepair(r.level)} className="sr-only" />
+                  {r.label}
+                </label>
+              ))}
+            </div>
+            <p className="mt-1.5 text-xs text-ink-500" data-finder-repair-hint>
+              {REPAIRS.find((r) => r.level === repair)?.hint}.
+            </p>
+          </fieldset>
+          <div className="flex flex-col gap-1.5 md:items-end">
+            <button ref={findButton} type="submit" className="btn-accent min-w-[180px] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-brand-700" disabled={Boolean(busy) || !connected}>
+              <Icon name="search" className="h-4 w-4" />
+              Find deals
+            </button>
+          </div>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-ink-500" data-finder-cost>
+          A ZIP code and kind of home not searched today uses 2 or 3 sold-price lookups; searched again today, none. You are asked before any are used.
+        </p>
       </form>
 
       {pending && (
-        <div className="card space-y-3 p-4 text-sm" data-finder-search-confirm>
-          <p>
+        <div className="flex flex-col gap-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm sm:flex-row sm:items-center sm:justify-between" data-finder-search-confirm>
+          <p className="max-w-3xl leading-relaxed text-ink-700">
             This search may use up to {pending.estimate.upTo} sold-price lookup{pending.estimate.upTo === 1 ? "" : "s"}
             {pending.estimate.zips.length > 1 ? ` (${pending.estimate.zips.map((z) => `${z.zip}: ${z.upTo}`).join(", ")})` : ""}
             {pending.estimate.lookups
@@ -250,23 +404,27 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
               : ""}
             . The same search again today will use none.
           </p>
-          <div className="flex gap-2">
-            <button type="button" className="btn-primary" onClick={() => run(pending.body)}>Search</button>
-            <button type="button" className="btn-secondary" onClick={() => setPending(null)}>Cancel</button>
+          <div className="flex shrink-0 gap-2">
+            <button type="button" className="btn-primary" onClick={() => run(pending.body)}>
+              Search
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setPending(null)}>
+              Cancel
+            </button>
           </div>
         </div>
       )}
 
       {/* Before a first search: what the three presses are, where the homes will be listed. */}
       {connected && !answer && !pending && !busy && (
-        <ol className="grid gap-3 rounded-[14px] border border-dashed border-ink-300 bg-white/60 p-5 text-sm sm:grid-cols-3" aria-label="How Find deals works" data-finder-first>
+        <ol className="grid gap-3 sm:grid-cols-3" aria-label="How Find deals works" data-finder-first>
           {[
             { t: "Type your ZIP codes and your numbers", d: "The price range you buy in, the profit you want and how much repair you expect." },
             { t: "Press Find deals", d: "RenoFlip first says what the search may use, then looks through the homes for sale there." },
-            { t: "Open the promising ones", d: "Hot homes come first, on a map and in a list, then the ones whose comparable sales to check. Full analysis on a home reads its photos and prices its work; it uses one full analysis (without a plan, your free one first)." },
+            { t: "Open the promising ones", d: "Hot homes come first, as cards and on a map. Full analysis reads a home's photos and prices its work; it uses one full analysis (without a plan, your free one first)." },
           ].map((s, i) => (
-            <li key={s.t} className="flex gap-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-950 text-xs font-bold text-white" aria-hidden>
+            <li key={s.t} className="flex gap-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-shell-900 text-xs font-bold text-white" aria-hidden>
                 {i + 1}
               </span>
               <span>
@@ -281,78 +439,136 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
         </ol>
       )}
 
-      {busy && <p className="text-sm text-ink-700" data-finder-busy>{busy}</p>}
-      {error && <p className="text-sm text-red-700" data-finder-error>{error}</p>}
+      {busy && (
+        <p className="flex items-center gap-2.5 text-sm text-ink-700" data-finder-busy role="status">
+          <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-ink-200 border-t-orange motion-reduce:animate-none" aria-hidden />
+          {busy}
+        </p>
+      )}
+      {error && (
+        <p className="text-sm text-bad" data-finder-error role="alert">
+          {error}
+        </p>
+      )}
 
       {answer && (
-        <section className="space-y-4" data-finder-results>
-          {answer.areas.filter((a) => a.status !== "ok").map((a) => (
-            <p key={a.zip} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-finder-area-message>
-              {a.message}
-            </p>
-          ))}
+        <section className="space-y-4" aria-label="The homes found" data-finder-results>
+          {answer.areas
+            .filter((a) => a.status !== "ok")
+            .map((a) => (
+              <Notice key={a.zip} attr="data-finder-area-message">
+                {a.message}
+              </Notice>
+            ))}
 
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="text-sm text-ink-700" data-finder-summary>
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+            <div className="min-w-0 max-w-3xl" data-finder-summary>
               {searched.length > 0 ? (
-                <span className="font-medium text-ink-950">
-                  {homes.length} home{homes.length === 1 ? "" : "s"} for sale between {money(answer.search.price[0])} and {money(answer.search.price[1])}
-                </span>
+                <h2 className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink-950 sm:text-[24px]">
+                  {homes.length.toLocaleString("en-US")} home{homes.length === 1 ? "" : "s"} for sale
+                  {homes.length > 0 && (
+                    <span className="text-[15px] font-semibold tracking-normal text-ink-500">
+                      {" · "}
+                      <span className={COUNT_STYLE.hot}>{count("hot")} hot</span>
+                      {count("check") > 0 && (
+                        <>
+                          {" · "}
+                          <span className={COUNT_STYLE.check}>{count("check")} to check the comps</span>
+                        </>
+                      )}
+                      {` · ${count("warm")} warm`}
+                    </span>
+                  )}
+                </h2>
               ) : (
-                <span className="font-medium text-ink-950" data-finder-not-searched>
+                <h2 className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink-950" data-finder-not-searched>
                   Nothing was searched this time.
-                </span>
+                </h2>
               )}
-              {homes.length > 0 && ` · ${count("hot")} hot${count("check") > 0 ? ` · ${count("check")} to check the comps` : ""} · ${count("warm")} warm`}
-              <span className="block text-xs text-ink-500" data-finder-rule>
-                Hot: at least {money(answer.search.targetProfit)}{mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}, on solid comparable sales: 5 or more homes like it sold within a mile in the last year, at prices close together. Check the comps: the same profit, but on weaker sales (fewer of them, or prices far apart), so it is worked from the low end of what they sold for; checking it looks again the way a full analysis does, wider where there are few sales. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one full analysis: one of your plan&apos;s if you have one, else your free one, else a single analysis you bought. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
-              </span>
-              {answer.inRange > homes.length && <span className="block text-xs text-ink-500">Showing the {homes.length.toLocaleString("en-US")} most promising of {answer.inRange.toLocaleString("en-US")}.</span>}
-              <span className="block text-xs text-ink-500">
-                {answer.areas.filter((a) => a.status === "ok").map((a) => `${a.zip}: ${a.listings.found} for sale${a.listings.sampled ? " (more were for sale than RenoFlip reads at once: these are a part)" : ""}, ${a.sales.usable} sold in the last year${a.sales.sampled ? " (more sold than RenoFlip reads at once: a part)" : ""}${a.sales.newestSale ? `, newest sale ${day(a.sales.newestSale)}` : ""}`).join(" · ")}
-              </span>
+              {searched.length > 0 && (
+                <p className="mt-1 text-sm text-ink-700" data-finder-search-line>
+                  In {zipWords(searched)}, between {money(answer.search.price[0])} and {money(answer.search.price[1])} · {answer.search.repair} repair · {money(answer.search.targetProfit)} profit wanted
+                </p>
+              )}
+              <p className="mt-3 text-xs leading-relaxed text-ink-500" data-finder-rule>
+                <span className="font-semibold text-ink-700">Hot:</span> at least {money(answer.search.targetProfit)}
+                {mine.share > 0 ? ` (or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for, where more)` : ""} left at the asking price, on solid comparable sales.{" "}
+                <span className="font-semibold text-ink-700">Check the comps:</span> the same profit on weak sales, worked from their low end. <span className="font-semibold text-ink-700">Full analysis</span> reads a home&apos;s photos and uses one analysis.
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500" data-finder-first-look>
+                A first look from real sold prices, not a verdict: no photos are read. Check a home with a Full analysis before you offer.
+              </p>
+              {answer.inRange > homes.length && <p className="mt-1 text-xs text-ink-500">Showing the {homes.length.toLocaleString("en-US")} most promising of {answer.inRange.toLocaleString("en-US")}.</p>}
               {answer.lookups && (
-                <span className="block text-xs text-ink-500" data-finder-lookups>
+                <p className="mt-1 text-xs text-ink-500" data-finder-lookups>
                   {answer.lookups.admins
                     ? `Admins' testing lookups in the last 31 days: ${answer.lookups.used} of ${answer.lookups.of} used; yours: ${answer.lookups.mine}. Customers' lookups are counted apart.`
                     : `Sold-price lookups in the last 31 days: ${answer.lookups.used} of ${answer.lookups.of} used; yours: ${answer.lookups.mine} of ${answer.lookups.myShare}.`}
-                </span>
+                </p>
+              )}
+              <details className="group/more mt-2 text-xs" data-finder-more>
+                <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md font-semibold text-ink-700 hover:text-ink-950 [&::-webkit-details-marker]:hidden">
+                  <Icon name="info" className="h-4 w-4" />
+                  <span className="underline decoration-ink-300 underline-offset-2">How this first look is worked out</span>
+                </summary>
+                <div className="mt-2 space-y-2 rounded-[12px] border border-ink-200 bg-white p-3.5 leading-relaxed text-ink-700">
+                  <p data-finder-untested>
+                    <span className="font-semibold text-ink-950">A first look, not a verdict.</span> Each home is compared with real homes of its kind sold within a mile of it in the last year, in the zip codes you search (public records run about three months behind, and do not say what shape a home sold in), by a method not yet tested against real flips. No photos are read: the repair is the one you choose, and the value is what homes like it sold for, as if the work brought it up to them. A full analysis may come out lower once its renovation plan is priced. A hot home is a home to look at, never a deal to make. Check it with a full analysis before you offer.
+                  </p>
+                  <p data-finder-rule-full>
+                    Hot: at least {money(answer.search.targetProfit)}
+                    {mine.share > 0 ? `, or ${Math.round(mine.share * 1000) / 10}% of what homes like it sold for where that is more (My numbers),` : ""} left at the asking price after a {answer.search.repair} repair and every cost of the deal, with {mine.saved ? "your numbers" : "typical numbers until you set your own in My numbers"}, on solid comparable sales: 5 or more homes like it sold within a mile in the last year, at prices close together. Check the comps: the same profit, but on weaker sales (fewer of them, or prices far apart), so it is worked from the low end of what they sold for; checking it looks again the way a full analysis does, wider where there are few sales. &quot;Full analysis&quot; opens a home in a new tab and runs the whole analysis, photos and all; it uses one full analysis: one of your plan&apos;s if you have one, else your free one, else a single analysis you bought. A home near the edge of a zip code is compared only with the zip codes searched: add the one next to it for a fuller look. The sales behind a value are listed when a home is checked.
+                  </p>
+                  {searched.length > 0 && (
+                    <p data-finder-areas>
+                      What was read:{" "}
+                      {answer.areas
+                        .filter((a) => a.status === "ok")
+                        .map((a) => `${a.zip}: ${a.listings.found} for sale${a.listings.sampled ? " (more were for sale than RenoFlip reads at once: these are a part)" : ""}, ${a.sales.usable} sold in the last year${a.sales.sampled ? " (more sold than RenoFlip reads at once: a part)" : ""}${a.sales.newestSale ? `, newest sale ${day(a.sales.newestSale)}` : ""}`)
+                        .join(" · ")}
+                      .
+                    </p>
+                  )}
+                  <p>The pictures: a home you have analysed and saved shows its listing photo; any other the satellite view of its spot (not a photo of the house); with no map on this site, a plain panel.</p>
+                </div>
+              </details>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {toCheck.length > 0 && !asking && (
+                <button type="button" className="btn-secondary" onClick={() => setAsking({ ids: toCheck.map((h) => h.listing.id), card: null })} disabled={Boolean(busy)} data-finder-check>
+                  <Icon name="check" className="h-4 w-4" />
+                  {checkLabel}
+                </button>
+              )}
+              {homes.length > 0 && tableFits && (
+                <div className="inline-flex rounded-[10px] bg-[#eef0ea] p-1" role="group" aria-label="Show the homes as" data-finder-views>
+                  {(["cards", "list"] as const).map((v) => (
+                    <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-sm font-semibold ${view === v ? "bg-white text-ink-950 shadow-[0_1px_3px_rgb(16_24_32_/_0.14)]" : "text-ink-700 hover:text-ink-950"}`} data-finder-view={v}>
+                      <Icon name={v === "cards" ? "grid" : "menu"} className="h-4 w-4" />
+                      {v === "cards" ? "Cards" : "List"}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
-            {toCheck.length > 0 && !confirming && (
-              <button type="button" className="btn-secondary" onClick={() => setConfirming(true)} disabled={Boolean(busy)} data-finder-check>
-                {checkLabel}
-              </button>
-            )}
           </div>
 
           {answer.notFound && answer.notFound.length > 0 && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-finder-not-found>
+            <Notice attr="data-finder-not-found">
               {answer.notFound.length === 1 ? "One of the homes you chose is" : `${answer.notFound.length} of the homes you chose are`} no longer in the search as it was kept today. Search again first.
-            </p>
+            </Notice>
           )}
 
-          {confirming && (
-            <div className="card space-y-3 p-4 text-sm" data-finder-confirm>
-              <p>
-                RenoFlip will look at {checkWhat} one by one: each one&apos;s own public record and the homes sold right around it, searching wider where too few sold nearby, as a full analysis does. That uses about 2 lookups a home, up to 5, so about {toCheck.length * 2} to {toCheck.length * 5}
-                {left !== null ? `, of the ${left} you have left` : ""}. It works from the search as it was kept, and does not read photos.
-              </p>
-              <div className="flex gap-2">
-                <button type="button" className="btn-primary" onClick={check}>Check them</button>
-                <button type="button" className="btn-secondary" onClick={() => setConfirming(false)}>Cancel</button>
-              </div>
-            </div>
-          )}
+          {asking?.card === null && confirmBox("all")}
 
           {/* Homes for sale, but none that makes the target at the asking price (hot) or may on weak sales (check the comps):
               said plainly, before the list (the owner, 2026-11-30: "say … there is nothing at this time for sale that
               would give you opportunity to make money"). */}
           {homes.length > 0 && count("hot") === 0 && count("check") === 0 && (
-            <p className="rounded-lg border border-ink-200 bg-white p-3 text-sm text-ink-700" data-finder-no-deal>
+            <p className="rounded-[14px] border border-ink-200 bg-white p-4 text-sm leading-relaxed text-ink-700" data-finder-no-deal>
               {count("warm") + count("cold") > 0 ? (
                 <>
-                  <span className="font-medium text-ink-950">Nothing for sale here right now would make you money at your target.</span>{" "}
+                  <span className="font-semibold text-ink-950">Nothing for sale here right now would make you money at your target.</span>{" "}
                   {count("warm") + count("cold") === 1 ? "The one home RenoFlip could value" : `None of the ${(count("warm") + count("cold")).toLocaleString("en-US")} homes RenoFlip could value`} between {money(answer.search.price[0])} and {money(answer.search.price[1])}{" "}
                   {count("warm") + count("cold") === 1 ? "does not make" : "make"} your target at the asking price
                   {count("warm") > 0 ? ` (${count("warm").toLocaleString("en-US")} ${count("warm") === 1 ? "makes" : "make"} some profit, short of it)` : ""}
@@ -360,123 +576,105 @@ export function Finder({ connected, looks, startZips = "", target: mine = { doll
                 </>
               ) : (
                 <>
-                  <span className="font-medium text-ink-950">RenoFlip could not value {homes.length === 1 ? "this home" : `any of these ${homes.length.toLocaleString("en-US")} homes`} from the sales nearby,</span> so it cannot say whether {homes.length === 1 ? "it" : "any"} would make you money.
+                  <span className="font-semibold text-ink-950">RenoFlip could not value {homes.length === 1 ? "this home" : `any of these ${homes.length.toLocaleString("en-US")} homes`} from the sales nearby,</span> so it cannot say whether {homes.length === 1 ? "it" : "any"} would make you money.
                 </>
               )}{" "}
               New homes come up for sale every week: search again in a few days, or try a wider price range{count("warm") + count("cold") > 0 ? ", a lower target" : ""} or the zip codes next to {searched.length > 1 ? "these" : "this one"}.
             </p>
           )}
 
-          {homes.length > 0 && <DealMap homes={mapHomes} selected={selected} pick={pick} onSelect={setSelected} looks={looks} repair={answer.search.repair} />}
-
           {homes.length > 0 ? (
-            <>
-              {/* Wide screens: a table. */}
-              <div className="card hidden overflow-x-auto md:block">
-                <table className="w-full text-sm" data-finder-list>
-                  <thead className="bg-ink-50 text-left text-xs uppercase tracking-wide text-ink-500">
-                    <tr>
-                      <th className="px-3 py-2"> </th>
-                      <th className="px-3 py-2">Home</th>
-                      <th className="px-3 py-2 text-right">Asking</th>
-                      <th className="px-3 py-2 text-right">Similar homes sold for <EstMark className="normal-case" /></th>
-                      <th className="px-3 py-2 text-right">Repair</th>
-                      <th className="px-3 py-2 text-right">Profit at asking <EstMark className="normal-case" /></th>
-                      <th className="px-3 py-2 text-right">Most to pay <EstMark className="normal-case" /></th>
-                      <th className="px-3 py-2"> </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {homes.map((h) => {
-                      const s = shownScreen(h);
-                      const l = h.listing;
-                      const standing = screenStanding(s, l.price, searchTarget);
-                      const heat = heatShown(s);
-                      return (
-                        <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={heat} onClick={() => choose(l.id)}>
-                          <td className="px-3 py-2">
-                            <HeatBadge heat={heat} />
-                          </td>
-                          <td className="px-3 py-2">
-                            <div className="font-medium">{l.address}</div>
-                            <HomeFacts home={h} />
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{money(l.price)}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {s.arv ? (
-                              <>
-                                {money(s.arv.point)}
-                                <div className="text-xs text-ink-500">{s.arv.confidence.toLowerCase()} confidence · {s.arv.comps} sale{s.arv.comps === 1 ? "" : "s"}</div>
-                                {s.careful && <div className="text-xs font-semibold text-thin" data-finder-careful>worked from the low end, {money(s.arv.low)}</div>}
-                              </>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{s.arv ? money(s.rehab.likely) : "—"}</td>
-                          <td className={`px-3 py-2 text-right font-semibold tabular-nums ${profitTone(standing)}`} data-finder-profit data-standing={standing ?? undefined}>
-                            {s.profit !== null ? money(s.profit) : "—"}
-                            {standing && (
-                              <div className="mt-1">
-                                <StandingChip standing={standing} />
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            <span data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</span>
-                            <OpenAt advice={adviceFor(h, s)} />
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-xs">
-                            <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-analyze" sources={sourcesCheck} asOf={answer.asOf} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            listing ? (
+              <div className="space-y-4">
+                {mapBlock}
+                <HomesTable homes={homes} selected={selected} onChoose={choose} target={searchTarget} repair={searchRepair} asOf={answer.asOf} sources={sourcesCheck} />
               </div>
-              {/* Phones: a card for each home. */}
-              <ul className="space-y-3 md:hidden" data-finder-cards>
-                {homes.map((h) => {
-                  const s = shownScreen(h);
-                  const l = h.listing;
-                  const standing = screenStanding(s, l.price, searchTarget);
-                  const heat = heatShown(s);
-                  return (
-                    <li key={l.id} className={`card p-4 text-sm ${selected === l.id ? "ring-2 ring-ink-950" : ""}`} data-finder-card={heat} onClick={() => choose(l.id)}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="font-medium">{l.address}</div>
-                          <HomeFacts home={h} inCard />
-                        </div>
-                        <HeatBadge heat={heat} />
-                      </div>
-                      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
-                        <CardFigure label="Asking" value={money(l.price)} />
-                        <CardFigure label="Similar homes sold for" est value={s.arv ? money(s.arv.point) : "—"} note={s.arv ? `${s.arv.confidence.toLowerCase()} confidence · ${s.arv.comps} sale${s.arv.comps === 1 ? "" : "s"}` : undefined} careful={s.careful && s.arv ? `worked from the low end, ${money(s.arv.low)}` : undefined} />
-                        <CardFigure label="Repair" value={s.arv ? money(s.rehab.likely) : "—"} />
-                        <CardFigure label="Profit at asking" est value={s.profit !== null ? money(s.profit) : "—"} tone={profitTone(standing)} chip={standing} />
-                        <CardFigure label="Most to pay" est value={s.maxOffer !== null ? offerWords(s.maxOffer) : "—"} />
-                      </dl>
-                      <OpenAt advice={adviceFor(h, s)} inCard />
-                      <div className="mt-3 text-xs">
-                        <HomeLinks home={h} repair={answer.search.repair} attr="data-finder-card-analyze" sources={sourcesCheck} asOf={answer.asOf} />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
+            ) : (
+              <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.72fr)] lg:items-start lg:gap-5">
+                <div>
+                  <p className="mb-3 flex items-center justify-between gap-3 text-xs font-semibold text-ink-500" data-finder-cards-head>
+                    <span>Most promising first</span>
+                    {homes.length > shown && (
+                      <span className="font-normal">
+                        {shown.toLocaleString("en-US")} of {homes.length.toLocaleString("en-US")} shown
+                      </span>
+                    )}
+                  </p>
+                  <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2" data-finder-cards>
+                    {homes.slice(0, shown).map((h) => (
+                      <HomeCard key={h.listing.id} {...cardProps(h)} confirm={asking?.card === h.listing.id ? confirmBox("card") : null} />
+                    ))}
+                  </ul>
+                  {homes.length > shown && (
+                    <button type="button" className="btn-secondary mt-4 w-full" onClick={() => setShown((n) => n + PAGE)} data-finder-more-homes>
+                      Show {Math.min(PAGE, homes.length - shown)} more
+                    </button>
+                  )}
+                </div>
+                <div className="mt-5 lg:mt-0">{mapBlock}</div>
+              </div>
+            )
           ) : (
             answer.connected &&
             searched.length > 0 && (
-              <p className="rounded-lg border border-ink-200 bg-white p-3 text-sm text-ink-700" data-finder-empty>
-                <span className="font-medium text-ink-950">Nothing for sale right now in {zipWords(searched)} between {money(answer.search.price[0])} and {money(answer.search.price[1])},</span> so no deal to make money on here today. New homes come up for sale every week: search again in a few days, or try a wider price range or the zip codes next to {searched.length > 1 ? "these" : "this one"}.
+              <p className="rounded-[14px] border border-ink-200 bg-white p-4 text-sm leading-relaxed text-ink-700" data-finder-empty>
+                <span className="font-semibold text-ink-950">Nothing for sale right now in {zipWords(searched)} between {money(answer.search.price[0])} and {money(answer.search.price[1])},</span> so no deal to make money on here today. New homes come up for sale every week: search again in a few days, or try a wider price range or the zip codes next to {searched.length > 1 ? "these" : "this one"}.
               </p>
             )
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+/** A money field: "$" in front, the number typed as the person likes it (250000, 250k). */
+function Money({ id, value, onChange, label }: { id: string; value: string; onChange: (v: string) => void; label?: string }) {
+  return (
+    <span className="relative block min-w-0 flex-1">
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-500" aria-hidden>
+        $
+      </span>
+      <input id={id} className="input rf-input-lead tabular-nums" value={value} onChange={(e) => onChange(e.target.value)} inputMode="numeric" autoComplete="off" aria-label={label} />
+    </span>
+  );
+}
+
+/** A notice that belongs to this search (a zip code that could not be searched, a home no longer in it): quiet, not a banner. */
+function Notice({ children, attr }: { children: React.ReactNode; attr: string }) {
+  return (
+    <p className="flex items-start gap-2.5 rounded-[12px] border border-thin-line bg-thin-soft px-3.5 py-3 text-sm text-ink-900" {...{ [attr]: "" }}>
+      <Icon name="alert" className="mt-0.5 h-4 w-4 text-thin" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** What a closer look of these homes will do and use, and the yes: under the heading for all the promising ones, in a card for its own. */
+function ConfirmCheck({ homes, left, inCard, onYes, onNo }: { homes: FoundHome[]; left: number | null; inCard: boolean; onYes: () => void; onNo: () => void }) {
+  const n = homes.length;
+  const hot = homes.filter((h) => heatShown(h.screen) === "hot").length;
+  const weak = n - hot;
+  const what =
+    weak === 0
+      ? n === 1 ? "this hot home" : `these ${n} hot homes`
+      : hot === 0
+        ? n === 1 ? "this home, whose comparable sales are weak," : `these ${n} homes, whose comparable sales are weak,`
+        : `these ${n} homes (${hot} hot, ${weak} whose comparable sales are weak)`;
+  return (
+    <div className={`space-y-3 text-sm ${inCard ? "mt-3 rounded-[10px] border border-ink-200 bg-desk p-3" : "rounded-[14px] border border-ink-200 bg-white p-4"}`} data-finder-confirm onClick={(e) => e.stopPropagation()}>
+      <p className="leading-relaxed text-ink-700">
+        RenoFlip will look at {what} one by one: each one&apos;s own public record and the homes sold right around it, searching wider where too few sold nearby, as a full analysis does. That uses about 2 lookups a home, up to 5, so about {n * 2} to {n * 5}
+        {left !== null ? `, of the ${left} you have left` : ""}. It works from the search as it was kept, and does not read photos.
+      </p>
+      <div className="flex gap-2">
+        <button type="button" className="btn-primary" onClick={onYes}>
+          Check {n === 1 ? "it" : "them"}
+        </button>
+        <button type="button" className="btn-secondary" onClick={onNo}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }
@@ -488,8 +686,243 @@ const profitTone = (standing: Standing | null) => (standing ? TONE[toneOf(standi
 /** The most to pay as every screen shows the offer: whole dollars, rounded down; none below zero. */
 const offerWords = (maxOffer: number) => (maxOffer < 0 ? "None" : money(wholeOffer(maxOffer)));
 
-function HeatBadge({ heat }: { heat: Heat }) {
-  return <span className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat] ?? HEAT_STYLE.unknown}`}>{HEAT_WORDS[heat] ?? HEAT_WORDS.unknown}</span>;
+function HeatBadge({ heat, onPhoto = false }: { heat: Heat; onPhoto?: boolean }) {
+  return (
+    <span className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat] ?? HEAT_STYLE.unknown} ${onPhoto ? "shadow-[0_1px_4px_rgb(16_24_32_/_0.25)]" : ""}`} data-finder-heat={heat}>
+      {HEAT_WORDS[heat] ?? HEAT_WORDS.unknown}
+    </span>
+  );
+}
+
+/**
+ * A home as a card (the design's sample-home cards): its picture with its heat, the address and facts, the profit at the
+ * asking price in its colour and words, then the asking price, what similar homes sold for, the repair and the most to
+ * pay, where to open; Full analysis, Zillow, a closer look of its own, and (an admin's) Sources.
+ */
+function HomeCard({
+  home: h,
+  picture,
+  selected,
+  target,
+  repair,
+  asOf,
+  sources,
+  canCheck,
+  checking,
+  onChoose,
+  onCheck,
+  onMap,
+  confirm,
+}: {
+  home: FoundHome;
+  picture: ReturnType<typeof homePicture>;
+  selected: boolean;
+  target: number;
+  repair: RepairLevel;
+  asOf: string;
+  sources: boolean;
+  canCheck: boolean;
+  checking: boolean;
+  onChoose: (id: string) => void;
+  onCheck: (id: string) => void;
+  onMap: (id: string) => void;
+  confirm: React.ReactNode;
+}) {
+  const s = shownScreen(h);
+  const l = h.listing;
+  const standing = screenStanding(s, l.price, target);
+  const heat = heatShown(s);
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  return (
+    <li
+      id={`finder-home-${l.id}`}
+      className={`group flex scroll-mt-24 flex-col rounded-[14px] border bg-white transition duration-200 motion-reduce:transition-none ${selected ? "border-ink-950 shadow-[0_0_0_1px_var(--color-ink-950),0_14px_30px_#153d3514]" : "border-ink-200 hover:-translate-y-0.5 hover:shadow-[0_14px_30px_#153d3512] motion-reduce:hover:translate-y-0"}`}
+      data-finder-card={heat}
+      data-selected={selected ? "true" : undefined}
+      onClick={() => onChoose(l.id)}
+    >
+      <HomePicture picture={picture}>
+        <HeatBadge heat={heat} onPhoto />
+      </HomePicture>
+      <div className="flex flex-1 flex-col p-4 sm:p-5">
+        <h3 className="text-[16px] font-bold leading-snug tracking-tight text-ink-900" data-finder-address>
+          {l.address}
+        </h3>
+        <HomeFacts home={h} inCard />
+
+        <div className="mt-4">
+          <p className="text-xs font-semibold text-ink-500">
+            Profit at asking <EstMark className="ml-0.5" />
+          </p>
+          <div className={`mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 ${profitTone(standing)}`} data-finder-profit data-standing={standing ?? undefined}>
+            <span className="tabular text-[26px] font-bold leading-none tracking-[-0.04em]">{s.profit !== null ? money(s.profit) : "—"}</span>
+            {standing && <StandingChip standing={standing} />}
+          </div>
+          {s.profit !== null && <p className="mt-1.5 text-xs text-ink-500">After a {repair} repair and every cost of the deal</p>}
+        </div>
+
+        <dl className="mt-4 divide-y divide-ink-100 border-y border-ink-100 text-sm">
+          <Row label="Asking">
+            <span data-finder-asking>{money(l.price)}</span>
+          </Row>
+          <Row
+            label={
+              <>
+                Similar homes sold for <EstMark className="ml-0.5" />
+              </>
+            }
+            note={s.arv ? `${s.arv.confidence.toLowerCase()} confidence · ${s.arv.comps} sale${s.arv.comps === 1 ? "" : "s"}` : undefined}
+            careful={s.careful && s.arv ? `worked from the low end, ${money(s.arv.low)}` : undefined}
+          >
+            {s.arv ? money(s.arv.point) : "—"}
+          </Row>
+          <Row label={`Repair (${repair})`}>{s.arv ? money(s.rehab.likely) : "—"}</Row>
+          <Row
+            label={
+              <>
+                Most to pay <EstMark className="ml-0.5" />
+              </>
+            }
+          >
+            <span data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</span>
+          </Row>
+        </dl>
+        {/* Its "Why" opens in place: a press on it is not a press on the card (which opens the home's pin). */}
+        <div onClick={stop}>
+          <OpenAt advice={adviceFor(h, s)} inCard />
+        </div>
+
+        <div className="mt-auto pt-4">
+          <FullAnalysisLink home={h} repair={repair} asOf={asOf} attr="data-finder-card-analyze" className="btn-primary w-full" />
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <a href={zillowHref(l.address)} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-semibold text-ink-700 underline decoration-ink-300 underline-offset-2 hover:text-ink-950" onClick={stop}>
+              Zillow <Icon name="external" className="h-3.5 w-3.5" />
+            </a>
+            {canCheck && (
+              <button type="button" className="inline-flex items-center gap-1 font-semibold text-ink-700 underline decoration-ink-300 underline-offset-2 hover:text-ink-950" onClick={(e) => { stop(e); onCheck(l.id); }} data-finder-card-check>
+                <Icon name="check" className="h-3.5 w-3.5" />
+                {heat === "check" ? "Check its comps" : "Check this one"}
+              </button>
+            )}
+            {checking && (
+              <span className="inline-flex items-center gap-1.5 text-ink-500" data-finder-card-checking>
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-ink-200 border-t-orange motion-reduce:animate-none" aria-hidden />
+                Checking…
+              </span>
+            )}
+            <button type="button" className="inline-flex items-center gap-1 font-semibold text-ink-700 underline decoration-ink-300 underline-offset-2 hover:text-ink-950 lg:hidden" onClick={(e) => { stop(e); onMap(l.id); }} data-finder-card-map>
+              <Icon name="map" className="h-3.5 w-3.5" />
+              On the map
+            </button>
+            {sources && <SourcesLink listing={l} />}
+          </div>
+          {confirm}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function Row({ label, children, note, careful }: { label: React.ReactNode; children: React.ReactNode; note?: string; /** Weak comparable sales: the first look is worked from the low end, said as on the table's row. */ careful?: string }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-2">
+      <dt className="text-ink-500">{label}</dt>
+      <dd className="text-right font-semibold tabular-nums text-ink-900">{children}</dd>
+      {note && <dd className="col-span-2 mt-0.5 text-right text-[11px] text-ink-500">{note}</dd>}
+      {careful && (
+        <dd className="col-span-2 mt-0.5 text-right text-[11px] font-semibold text-thin" data-finder-card-careful>
+          {careful}
+        </dd>
+      )}
+    </div>
+  );
+}
+
+/** The list view: the table of every home, a row each (wide screens). */
+function HomesTable({ homes, selected, onChoose, target, repair, asOf, sources }: { homes: FoundHome[]; selected: string | null; onChoose: (id: string) => void; target: number; repair: RepairLevel; asOf: string; sources: boolean }) {
+  return (
+    <div className="card overflow-x-auto">
+      <table className="w-full text-sm" data-finder-list>
+        <thead className="bg-ink-50 text-left text-xs uppercase tracking-wide text-ink-500">
+          <tr>
+            <th className="px-3 py-2"> </th>
+            <th className="px-3 py-2">Home</th>
+            <th className="px-3 py-2 text-right">Asking</th>
+            <th className="px-3 py-2 text-right">
+              Similar homes sold for <EstMark className="normal-case" />
+            </th>
+            <th className="px-3 py-2 text-right">Repair</th>
+            <th className="px-3 py-2 text-right">
+              Profit at asking <EstMark className="normal-case" />
+            </th>
+            <th className="px-3 py-2 text-right">
+              Most to pay <EstMark className="normal-case" />
+            </th>
+            <th className="px-3 py-2"> </th>
+          </tr>
+        </thead>
+        <tbody>
+          {homes.map((h) => {
+            const s = shownScreen(h);
+            const l = h.listing;
+            const standing = screenStanding(s, l.price, target);
+            const heat = heatShown(s);
+            return (
+              <tr key={l.id} className={`border-t border-ink-100 align-top ${selected === l.id ? "bg-ink-50" : ""}`} data-finder-home={heat} onClick={() => onChoose(l.id)}>
+                <td className="px-3 py-2">
+                  <HeatBadge heat={heat} />
+                </td>
+                <td className="px-3 py-2">
+                  <div className="font-medium" data-finder-address>
+                    {l.address}
+                  </div>
+                  <HomeFacts home={h} />
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">{money(l.price)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {s.arv ? (
+                    <>
+                      {money(s.arv.point)}
+                      <div className="text-xs text-ink-500">
+                        {s.arv.confidence.toLowerCase()} confidence · {s.arv.comps} sale{s.arv.comps === 1 ? "" : "s"}
+                      </div>
+                      {s.careful && (
+                        <div className="text-xs font-semibold text-thin" data-finder-careful>
+                          worked from the low end, {money(s.arv.low)}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">{s.arv ? money(s.rehab.likely) : "—"}</td>
+                <td className={`px-3 py-2 text-right font-semibold tabular-nums ${profitTone(standing)}`} data-finder-profit data-standing={standing ?? undefined}>
+                  {s.profit !== null ? money(s.profit) : "—"}
+                  {standing && (
+                    <div className="mt-1">
+                      <StandingChip standing={standing} />
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  <span data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</span>
+                  <OpenAt advice={adviceFor(h, s)} />
+                </td>
+                <td className="whitespace-nowrap px-3 py-2 text-xs">
+                  <a href={zillowHref(l.address)} target="_blank" rel="noreferrer noopener" className="underline" onClick={(e) => e.stopPropagation()}>
+                    Zillow
+                  </a>
+                  <FullAnalysisLink home={h} repair={repair} asOf={asOf} attr="data-finder-analyze" className="ml-3 font-medium underline" />
+                  {sources ? <SourcesLink listing={l} className="ml-3" /> : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 /** A home's rooms, size, year and days listed; why it could not be valued; and what its closer look was against. */
@@ -497,7 +930,7 @@ function HomeFacts({ home: h, inCard = false }: { home: FoundHome; inCard?: bool
   const l = h.listing;
   return (
     <>
-      <div className="text-xs text-ink-500">
+      <div className={`text-xs text-ink-500 ${inCard ? "mt-1" : ""}`}>
         {[l.beds !== null ? `${l.beds} bd` : null, l.baths !== null ? `${l.baths} ba` : null, l.sqft !== null ? `${l.sqft.toLocaleString("en-US")} sqft` : null, l.yearBuilt ? `built ${l.yearBuilt}` : null, l.daysOnMarket !== null ? `${l.daysOnMarket} days listed` : null].filter(Boolean).join(" · ")}
         {l.listingType && l.listingType !== "Standard" ? <span className="font-medium text-ink-700"> · {l.listingType}</span> : null}
       </div>
@@ -529,38 +962,40 @@ function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
   );
 }
 
-function HomeLinks({ home: h, repair, attr, sources = false, asOf }: { home: FoundHome; repair: DealSearch["repair"]; attr: "data-finder-analyze" | "data-finder-card-analyze"; sources?: boolean; /** The search's day: its market goes with the link. */ asOf: string }) {
+/**
+ * Full analysis of a home, in a new tab, so that the search stays where it is. The click leaves the note that starts the
+ * analysis there, once (lib/finder/hand-off.ts); the link alone starts nothing. The search's repair and the home's market
+ * as the search read it go with it.
+ */
+function FullAnalysisLink({ home: h, repair, asOf, attr, className }: { home: FoundHome; repair: RepairLevel; /** The search's day: its market goes with the link. */ asOf: string; attr: "data-finder-analyze" | "data-finder-card-analyze"; className: string }) {
   const l = h.listing;
   return (
-    <>
-      <a href={zillowHref(l.address)} target="_blank" rel="noreferrer noopener" className="underline" onClick={(e) => e.stopPropagation()}>
-        Zillow
-      </a>
-      {/* A new tab, so that the search stays where it is. The click leaves the note that starts the analysis there (lib/finder/hand-off.ts). */}
-      <a
-        href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair, listingMarketOf(h, asOf))}
-        target="_blank"
-        rel="noopener"
-        className="ml-3 font-medium underline"
-        onClick={(e) => {
-          e.stopPropagation();
-          noteFullAnalysis(browserNotes(), l.address, Date.now());
-        }}
-        // The middle button opens a tab too; a right click (which some browsers also report here) leaves no note.
-        onAuxClick={(e) => {
-          if (e.button === 1) noteFullAnalysis(browserNotes(), l.address, Date.now());
-        }}
-        {...{ [attr]: "" }}
-      >
-        Full analysis
-      </a>
-      {/* Admins only: which listing sites RenoFlip's server can read this home from (Admin → Listing sources). */}
-      {sources ? (
-        <a href={sourcesHref(l)} target="_blank" rel="noopener" className="ml-3 text-ink-500 underline" onClick={(e) => e.stopPropagation()} data-finder-sources>
-          Sources
-        </a>
-      ) : null}
-    </>
+    <a
+      href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair, listingMarketOf(h, asOf))}
+      target="_blank"
+      rel="noopener"
+      className={className}
+      onClick={(e) => {
+        e.stopPropagation();
+        noteFullAnalysis(browserNotes(), l.address, Date.now());
+      }}
+      // The middle button opens a tab too; a right click (which some browsers also report here) leaves no note.
+      onAuxClick={(e) => {
+        if (e.button === 1) noteFullAnalysis(browserNotes(), l.address, Date.now());
+      }}
+      {...{ [attr]: "" }}
+    >
+      Full analysis
+    </a>
+  );
+}
+
+/** Admins only: which listing sites RenoFlip's server can read this home from (Admin → Listing sources), filled in with it. */
+function SourcesLink({ listing: l, className = "" }: { listing: FoundHome["listing"]; className?: string }) {
+  return (
+    <a href={sourcesHref(l)} target="_blank" rel="noopener" className={`text-ink-500 underline ${className}`} onClick={(e) => e.stopPropagation()} data-finder-sources>
+      Sources
+    </a>
   );
 }
 
@@ -569,23 +1004,6 @@ function sourcesHref(l: FoundHome["listing"]): string {
   const params = new URLSearchParams({ address: l.address, price: String(Math.round(l.price)) });
   if (l.mlsNumber) params.set("mls", l.mlsNumber);
   return `/app/admin/sources?${params.toString()}`;
-}
-
-function CardFigure({ label, value, note, careful, tone = "", chip, est = false }: { label: string; value: string; note?: string; /** Weak comparable sales: the first look is worked from the low end, said as on the table's row. */ careful?: string; tone?: string; chip?: Standing | null; /** Rests on the value estimated from real sold prices. */ est?: boolean }) {
-  return (
-    <div>
-      <dt className="text-[11px] uppercase tracking-wide text-ink-500">
-        {label}
-        {est && <EstMark className="ml-1 normal-case" />}
-      </dt>
-      <dd className={`font-medium tabular-nums ${tone}`}>
-        {value}
-        {chip && <StandingChip standing={chip} className="ml-2 align-middle" />}
-        {note && <span className="block text-[11px] font-normal text-ink-500">{note}</span>}
-        {careful && <span className="block text-[11px] font-semibold text-thin" data-finder-card-careful>{careful}</span>}
-      </dd>
-    </div>
-  );
 }
 
 /** What a closer look was against, as an analysis would say it: the record, how far and how far back the sales were read, whether they were a part, when; and the sales the value was drawn from. */
@@ -598,8 +1016,10 @@ function CheckedLine({ checked }: { checked: NonNullable<FoundHome["checked"]> }
       {search.sampled ? " More had sold than RenoFlip reads at once: these are a part." : ""}
       {search.stoppedEarly ? " The search could not be taken wider this time." : ""}
       {comps.length > 0 && (
-        <details className="mt-1">
-          <summary className="cursor-pointer text-ink-700 underline">The {comps.length} sale{comps.length === 1 ? "" : "s"} the value was drawn from</summary>
+        <details className="mt-1" onClick={(e) => e.stopPropagation()}>
+          <summary className="cursor-pointer text-ink-700 underline">
+            The {comps.length} sale{comps.length === 1 ? "" : "s"} the value was drawn from
+          </summary>
           <ul className="mt-1 space-y-0.5 text-ink-600" data-finder-comps>
             {comps.map((c, i) => (
               <li key={i}>
