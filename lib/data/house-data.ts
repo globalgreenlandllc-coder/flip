@@ -57,7 +57,7 @@ import { SyntheticProvider } from "./synthetic-provider";
  * last sale, so what sold before a later sale is no longer there to be read.
  */
 
-export type FallbackCode = "no-address" | "not-found" | "not-matched" | "other-date" | "budget" | "your-share" | "unavailable" | "refused" | "not-a-house" | "no-size" | "no-prices" | "no-comparable";
+export type FallbackCode = "no-address" | "not-found" | "not-matched" | "other-date" | "budget" | "your-share" | "admins" | "unavailable" | "refused" | "not-a-house" | "no-size" | "no-prices" | "no-comparable";
 
 /** Why no sold prices could be had for a house although real data is connected. */
 export interface Fallback {
@@ -248,6 +248,7 @@ function fallbackFor(err: Unavailable, ask: HouseAsk): Fallback {
     "other-date": `Real sold prices are read as they stand today, so a valuation dated ${ask.asOf} cannot be built on them.`,
     budget: `RenoFlip's real sold-price lookups are used up for now${opens}.`,
     "your-share": `You have used your share of real sold-price lookups for now${opens}.`,
+    admins: `The admins' testing lookups are used up for now${opens}. Customers' lookups are not touched.`,
     unavailable: "The service RenoFlip reads real sold prices from did not answer just now. Run it again in a few minutes to get them.",
     refused: "The service RenoFlip reads real sold prices from turned RenoFlip away. That is ours to fix, and running it again will not help until it is.",
     "not-a-house": `Public records list ${where} as ${type === "Land" ? "land" : type === "Apartment" ? "an apartment building" : "a multi-family property"}, and RenoFlip values single homes only.${type === "Apartment" ? " If the home is one unit in it, include the unit number in the address." : ""}`,

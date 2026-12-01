@@ -233,7 +233,9 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
             This search may use up to {pending.estimate.upTo} sold-price lookup{pending.estimate.upTo === 1 ? "" : "s"}
             {pending.estimate.zips.length > 1 ? ` (${pending.estimate.zips.map((z) => `${z.zip}: ${z.upTo}`).join(", ")})` : ""}
             {pending.estimate.lookups
-              ? `. In the last 31 days ${pending.estimate.lookups.used} of RenoFlip's ${pending.estimate.lookups.of} were used, ${pending.estimate.lookups.mine} of your ${pending.estimate.lookups.myShare} by you`
+              ? pending.estimate.lookups.admins
+                ? `. In the last 31 days ${pending.estimate.lookups.used} of the admins' ${pending.estimate.lookups.of} testing lookups were used, ${pending.estimate.lookups.mine} by you; customers' lookups are counted apart`
+                : `. In the last 31 days ${pending.estimate.lookups.used} of RenoFlip's ${pending.estimate.lookups.of} were used, ${pending.estimate.lookups.mine} of your ${pending.estimate.lookups.myShare} by you`
               : ""}
             . The same search again today will use none.
           </p>
@@ -294,7 +296,9 @@ export function Finder({ connected, tiles, startZips = "", target: mine = { doll
               </span>
               {answer.lookups && (
                 <span className="block text-xs text-ink-500" data-finder-lookups>
-                  Sold-price lookups in the last 31 days: {answer.lookups.used} of {answer.lookups.of} used; yours: {answer.lookups.mine} of {answer.lookups.myShare}.
+                  {answer.lookups.admins
+                    ? `Admins' testing lookups in the last 31 days: ${answer.lookups.used} of ${answer.lookups.of} used; yours: ${answer.lookups.mine}. Customers' lookups are counted apart.`
+                    : `Sold-price lookups in the last 31 days: ${answer.lookups.used} of ${answer.lookups.of} used; yours: ${answer.lookups.mine} of ${answer.lookups.myShare}.`}
                 </span>
               )}
             </div>

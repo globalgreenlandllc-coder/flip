@@ -3,10 +3,11 @@ import { notFound } from "next/navigation";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { PROVIDER, kind } from "@/lib/data/asker";
-import { budgetUsed, dataBudgetFromEnv } from "@/lib/data/budget";
+import { adminRequestsFromEnv, budgetUsed, dataBudgetFromEnv } from "@/lib/data/budget";
 import { prismaDataStore } from "@/lib/data/prisma-data-store";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
+import { adminIdSet, lastKnownAdminIdSet } from "@/lib/admin/who";
 import { dayKeys, onDays, perDay, pins, placeName, top, visitorCount, visitorsPerDay, withoutOwner, type Count, type VisitRow } from "@/lib/admin/stats";
 import { mapTiles } from "@/lib/map-tiles";
 import { visitsPerDay } from "@/lib/visits/visit";
@@ -110,6 +111,22 @@ function CountList({ title, rows, unit, empty, label = (n) => n }: { title: stri
 
 const n = (v: number | null | undefined) => (typeof v === "number" ? v.toLocaleString("en-US") : "—");
 
+/**
+ * The sold-price lookups of the last 31 days: the customers' against their 40, and, apart, the admins' testing against
+ * their own pool (lib/data/rentcast-for.ts). With the admins' pool off, the customers' count only (the admins' lookups
+ * then go into it).
+ */
+async function lookupsNow(now: Date): Promise<{ used: number; of: number; admins: { used: number; of: number } | null }> {
+  const budget = dataBudgetFromEnv();
+  const own = adminRequestsFromEnv();
+  const list = [...((await adminIdSet()) ?? (await lastKnownAdminIdSet()) ?? [])];
+  const [customers, admins] = await Promise.all([
+    budgetUsed(prismaDataStore, { ...budget, pool: { name: "customers", admins: list } }, PROVIDER, now),
+    own > 0 ? budgetUsed(prismaDataStore, { requests: own, perPerson: own, windowDays: budget.windowDays, pool: { name: "admins", admins: list } }, PROVIDER, now) : Promise.resolve(null),
+  ]);
+  return { ...customers, admins };
+}
+
 export default async function AdminPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [user, params] = await Promise.all([currentUser(), searchParams]);
   const admins = adminEmails();
@@ -140,7 +157,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     read("the last 24 hours' visits", () => db.visit.count({ where: { createdAt: { gte: new Date(now.getTime() - DAY_MS) } } })),
     read("each person's analyses", () => db.usageRun.groupBy({ by: ["userId", "kind"], where: { status: { not: "free" } }, _count: { _all: true } })),
     read("each person's deals", () => db.deal.groupBy({ by: ["userId"], _count: { _all: true } })),
-    rentcastFromEnv() ? read("the sold-price lookups", () => budgetUsed(prismaDataStore, dataBudgetFromEnv(), PROVIDER, now)) : Promise.resolve(null),
+    rentcastFromEnv() ? read("the sold-price lookups", () => lookupsNow(now)) : Promise.resolve(null),
   ]);
 
   // Everything here leaves the owner out: their visits (lib/admin/stats.ts withoutOwner), sign-up, analyses and deals.
@@ -201,7 +218,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           label="Sold-price lookups"
           icon="search"
           value={lookups ? `${n(lookups.used)} of ${n(lookups.of)}` : "—"}
-          note={rentcastFromEnv() ? (lookups ? "RentCast, any 31 days in a row (RenoFlip's own limit). Yours included." : "The lookups could not be read.") : "Real sold prices are off: no RentCast key."}
+          note={rentcastFromEnv() ? (lookups ? `RentCast, any 31 days in a row (RenoFlip's own limit).${lookups.admins ? ` Customers' only; the admins' testing, apart: ${n(lookups.admins.used)} of ${n(lookups.admins.of)}.` : " Yours included."}` : "The lookups could not be read.") : "Real sold prices are off: no RentCast key."}
         />
       </div>
       <p className="text-xs text-ink-500" data-admin-own>Your own account is left out of these numbers and charts: your visits, your sign-up, your analyses and your deals.</p>

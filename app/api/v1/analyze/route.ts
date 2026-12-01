@@ -25,7 +25,7 @@ export const POST = createAnalyzeHandler({
   limits: async (userId) => (await myPlan(userId)).usage,
   now: () => new Date(),
   // Real sold prices when RENTCAST_API_KEY is set on the project, the demo's made-up ones when it is not. Each person
-  // has a share of the lookups; an admin is bounded by the whole budget only.
+  // has a share of the lookups; the admins test with a pool of their own (lib/data/rentcast-for.ts).
   houseData: createHouseData({ rentcast: (userId) => rentcastFor(userId), store: prismaDataStore, now: () => new Date() }),
   fetchListing: (url) => fetchListing(url),
   resolveByAddress,

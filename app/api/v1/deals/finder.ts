@@ -7,7 +7,7 @@ import { prices } from "@/lib/pricing/prisma-price-db";
 
 /**
  * The deal finder as this deployment runs it: RentCast when RENTCAST_API_KEY is set, the database for its budget and
- * kept answers. Each person has a share of the lookups; an admin is bounded by the whole budget only (rentcast-for.ts).
+ * kept answers. Each person has a share of the lookups; the admins test with a pool of their own (rentcast-for.ts).
  */
 export const dealFinder = createDealFinder({
   rentcast: (userId) => rentcastFor(userId),

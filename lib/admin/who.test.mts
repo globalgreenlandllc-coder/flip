@@ -34,20 +34,32 @@ test("when the admins cannot be read, nobody is one: an admin is then treated as
   assert.equal(said.length, 1);
 });
 
-test("the sold-price lookups: everyone has a share, an admin is bounded by the whole budget only", async () => {
+test("the sold-price lookups: everyone has a share in the customers' pool; the admins test with a pool of their own (300)", async () => {
   const env = { RENTCAST_API_KEY: "a-key-for-the-test" };
-  const isAdmin = async (userId: string | null) => userId === "user_boss";
-  const ann = await rentcastFor("user_ann", isAdmin, env);
-  assert.deepEqual(ann?.budget, DEFAULT_DATA_BUDGET);
-  const boss = await rentcastFor("user_boss", isAdmin, env);
-  assert.deepEqual(boss?.budget, { ...DEFAULT_DATA_BUDGET, perPerson: DEFAULT_DATA_BUDGET.requests });
+  const admins = async () => new Set(["user_boss", "user_cto"]);
+  const ann = await rentcastFor("user_ann", admins, env);
+  // Everyone else: the 40 and the share of 30, in the customers' pool.
+  assert.deepEqual(ann?.budget, { ...DEFAULT_DATA_BUDGET, pool: { name: "customers", admins: ["user_boss", "user_cto"] } });
+  const boss = await rentcastFor("user_boss", admins, env);
+  // An admin: the admins' 300, no share of their own, only the admins' lookups counted.
+  assert.deepEqual(boss?.budget, { requests: 300, perPerson: 300, windowDays: 31, pool: { name: "admins", admins: ["user_boss", "user_cto"] } });
   assert.equal(boss?.key, ann?.key);
-  // A script (nobody) and a share set on the project.
-  assert.deepEqual((await rentcastFor(null, isAdmin, env))?.budget, DEFAULT_DATA_BUDGET);
-  assert.deepEqual((await rentcastFor("user_boss", isAdmin, { ...env, FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" }))?.budget, { requests: 900, perPerson: 900, windowDays: 31 });
-  assert.deepEqual((await rentcastFor("user_ann", isAdmin, { ...env, FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" }))?.budget, { requests: 900, perPerson: 50, windowDays: 31 });
+  // A script (nobody) is counted with everyone else; a pool set on the project.
+  assert.deepEqual((await rentcastFor(null, admins, env))?.budget, { ...DEFAULT_DATA_BUDGET, pool: { name: "customers", admins: ["user_boss", "user_cto"] } });
+  assert.equal((await rentcastFor("user_boss", admins, { ...env, FLIP_RENTCAST_ADMIN_REQUESTS: "1000" }))?.budget.requests, 1000);
+  // The admins' pool set to 0: an admin's lookups go into the customers' pool, bounded by its whole budget only.
+  const off = { ...env, FLIP_RENTCAST_ADMIN_REQUESTS: "0", FLIP_RENTCAST_REQUESTS: "900", FLIP_RENTCAST_PER_PERSON: "50" };
+  assert.deepEqual((await rentcastFor("user_boss", admins, off))?.budget, { requests: 900, perPerson: 900, windowDays: 31, pool: { name: "customers", admins: ["user_boss", "user_cto"] } });
+  assert.deepEqual((await rentcastFor("user_ann", admins, off))?.budget, { requests: 900, perPerson: 50, windowDays: 31, pool: { name: "customers", admins: ["user_boss", "user_cto"] } });
+  // The admins cannot be read just now: the last list read decides the pool (an admin's testing stays in theirs) …
+  assert.deepEqual((await rentcastFor("user_boss", async () => null, env, admins))?.budget, { requests: 300, perPerson: 300, windowDays: 31, pool: { name: "admins", admins: ["user_boss", "user_cto"] } });
+  assert.deepEqual((await rentcastFor("user_ann", async () => { throw new Error("down"); }, env, admins))?.budget, { ...DEFAULT_DATA_BUDGET, pool: { name: "customers", admins: ["user_boss", "user_cto"] } });
+  // … and with no list read yet, nobody is one: the person goes into the customers' pool.
+  const none = async () => null;
+  assert.deepEqual((await rentcastFor("user_boss", async () => null, env, none))?.budget, { ...DEFAULT_DATA_BUDGET, pool: { name: "customers", admins: [] } });
+  assert.deepEqual((await rentcastFor("user_boss", async () => { throw new Error("down"); }, env, async () => { throw new Error("down"); }))?.budget, { ...DEFAULT_DATA_BUDGET, pool: { name: "customers", admins: [] } });
   // Not connected: nobody is asked who they are.
   let asked = 0;
-  assert.equal(await rentcastFor("user_boss", async () => (asked++, true), {}), null);
+  assert.equal(await rentcastFor("user_boss", async () => (asked++, new Set(["user_boss"])), {}), null);
   assert.equal(asked, 0);
 });

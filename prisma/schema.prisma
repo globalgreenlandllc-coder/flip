@@ -74,6 +74,10 @@ model DataRequest {
   /// Records in the answer.
   results    Int?
   ms         Int?
+  /// Whose budget it counts against, written when it is made (lib/data/budget.ts Pool): "customers", or "admins" (the
+  /// admins' own pool for testing). Empty on a request made before pools were kept (2026-11-30): its pool is then told
+  /// by whether the account that made it is an admin's.
+  pool       String?
 
   @@index([provider, createdAt])
   @@index([userId, createdAt])

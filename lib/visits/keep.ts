@@ -79,3 +79,9 @@ export async function adminIds(): Promise<Set<string> | null> {
   if (adminEmails().size === 0) return new Set();
   return remembered();
 }
+
+/** The last list of admins that was read (lib/admin/admin-ids.ts lastKnown): only for whose pool a lookup goes in. */
+export function lastKnownAdminIds(): Set<string> | null {
+  if (adminEmails().size === 0) return new Set();
+  return remembered.lastKnown();
+}

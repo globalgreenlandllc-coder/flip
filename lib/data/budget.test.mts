@@ -129,3 +129,65 @@ test("a kept answer is given back until it expires, and not after", async () => 
   assert.equal(await store.cacheGet("k", days(7)), null);
   assert.equal(await store.cacheGet("other", AT), null);
 });
+
+test("the admins' pool: their lookups count only there, never against the customers' budget, and stop at its ceiling", async () => {
+  const store = new MemoryDataStore();
+  const admins = ["user_boss", "user_cto"];
+  const customers: DataBudget = { ...BUDGET, pool: { name: "customers", admins } };
+  const testing: DataBudget = { requests: 4, perPerson: 4, windowDays: 31, pool: { name: "admins", admins } };
+  // Customers use up their 3 (a script among them: it counts with the customers).
+  await store.finish(await ask(store, "user_ann", AT, customers), { status: "billed" });
+  await store.finish(await ask(store, "user_bob", AT, customers), { status: "billed" });
+  await store.finish(await ask(store, null, AT, customers), { status: "billed" });
+  await assert.rejects(() => ask(store, "user_cid", AT, customers), refused("all"));
+  // The admins still have all 4 of theirs, both of them together, with no share of their own …
+  for (const who of ["user_boss", "user_cto", "user_boss", "user_boss"]) await store.finish(await ask(store, who, AT, testing), { status: "billed" });
+  // … and the fifth is refused as the admins' pool's, saying when one opens up.
+  await assert.rejects(() => ask(store, "user_cto", AT, testing), (err) => err instanceof BudgetExhausted && err.scope === "admins" && err.opensAt.toISOString() === days(31).toISOString());
+  // Each request is written down under its pool, and each count sees its own.
+  assert.deepEqual(store.requests.map((r) => r.pool), ["customers", "customers", "customers", "admins", "admins", "admins", "admins"]);
+  assert.deepEqual(await budgetUsed(store, customers, "rentcast", AT), { used: 3, of: 3 });
+  assert.deepEqual(await budgetUsed(store, testing, "rentcast", AT), { used: 4, of: 4 });
+  assert.deepEqual(await budgetUsed(store, BUDGET, "rentcast", AT), { used: 7, of: 3 });
+  // A customer's share is counted among the customers' requests.
+  const mine = await store.counted({ provider: "rentcast", since: days(-31), userId: "user_ann", pool: customers.pool });
+  assert.deepEqual([mine.all, mine.mine], [3, 1]);
+});
+
+test("a request stays in its pool: an admin who is no longer one, or a customer made one, moves nothing", async () => {
+  const store = new MemoryDataStore();
+  const pools = (admins: string[]) => ({ customers: { ...BUDGET, pool: { name: "customers" as const, admins } }, testing: { requests: 4, perPerson: 4, windowDays: 31, pool: { name: "admins" as const, admins } } });
+  const before = pools(["user_boss", "user_cto"]);
+  for (let i = 0; i < 4; i++) await store.finish(await ask(store, "user_boss", AT, before.testing), { status: "billed" });
+  await store.finish(await ask(store, "user_ann", AT, before.customers), { status: "billed" });
+  // user_boss is no longer an admin, and user_ann is made one.
+  const after = pools(["user_cto", "user_ann"]);
+  assert.deepEqual(await budgetUsed(store, after.customers, "rentcast", AT), { used: 1, of: 3 }, "the former admin's four stay out of the customers' count");
+  assert.deepEqual(await budgetUsed(store, after.testing, "rentcast", AT), { used: 4, of: 4 }, "the admins' four still count against the admins' pool");
+  await assert.rejects(() => ask(store, "user_cto", AT, after.testing), (err) => err instanceof BudgetExhausted && err.scope === "admins");
+  // The admins cannot be read (nobody is one): the person goes into the customers' pool, which still leaves the admins' out.
+  const unknown = pools([]);
+  assert.deepEqual(await budgetUsed(store, unknown.customers, "rentcast", AT), { used: 1, of: 3 });
+});
+
+test("a request from before pools were kept is told by its account: an admin's is the admins', anyone else's the customers'", async () => {
+  const store = new MemoryDataStore();
+  // Written down before (no pool on the row): two by an admin, one by a customer, one by a script.
+  const roomy: DataBudget = { requests: 10, perPerson: 10, windowDays: 31 };
+  for (const userId of ["user_boss", "user_boss", "user_ann", null]) await store.finish(await reserve(store, roomy, { provider: "rentcast", kind: "listings", userId, at: AT }), { status: "billed" });
+  assert.ok(store.requests.every((r) => r.pool === null));
+  const admins = ["user_boss"];
+  assert.deepEqual(await budgetUsed(store, { ...BUDGET, pool: { name: "customers", admins } }, "rentcast", AT), { used: 2, of: 3 });
+  assert.deepEqual(await budgetUsed(store, { ...BUDGET, pool: { name: "admins", admins } }, "rentcast", AT), { used: 2, of: 3 });
+  // The admins not readable: every earlier request counts with the customers (the safe side).
+  assert.deepEqual(await budgetUsed(store, { ...BUDGET, pool: { name: "customers", admins: [] } }, "rentcast", AT), { used: 4, of: 3 });
+});
+
+test("the admins' pool comes from FLIP_RENTCAST_ADMIN_REQUESTS: 300 unless set, 0 turns it off", async () => {
+  const { adminRequestsFromEnv, DEFAULT_ADMIN_REQUESTS } = await import("./budget.ts");
+  assert.equal(DEFAULT_ADMIN_REQUESTS, 300);
+  assert.equal(adminRequestsFromEnv({}), 300);
+  assert.equal(adminRequestsFromEnv({ FLIP_RENTCAST_ADMIN_REQUESTS: "1000" }), 1000);
+  assert.equal(adminRequestsFromEnv({ FLIP_RENTCAST_ADMIN_REQUESTS: "0" }), 0);
+  assert.equal(adminRequestsFromEnv({ FLIP_RENTCAST_ADMIN_REQUESTS: "lots" }), 300);
+});
