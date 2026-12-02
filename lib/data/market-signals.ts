@@ -15,6 +15,8 @@
  * Pure: no network.
  */
 import type { Sale } from "../engine/types";
+import { neighborhoodCeiling } from "../engine/ceiling";
+import { REAL_SALES_CONFIG } from "../engine/defaults";
 import { relistings, type ListingRecord } from "./rentcast";
 import { zipSignals, type ZipSignals, type ZipStats } from "./zip-stats";
 
@@ -26,6 +28,42 @@ export interface HomeMarket {
   trendMissing?: "few" | "zip";
   /** RentCast's market statistics of its zip code's homes for sale of its type (lib/data/zip-stats.ts); absent: none. */
   zipMarket?: ZipSignals;
+  /** The top of what homes its size sold for in its zip code over the year (zipCeiling); absent: too few to say. */
+  ceiling?: ZipCeiling;
+}
+
+/**
+ * The top of the market for a home this size in its zip code (2026-12-01, the owner: "this location with a similar house
+ * in good condition renovated can hold maximum price up to …, so at the very beginning the flipper sees his ceiling"):
+ * the sold homes the search read there over the year (its type only), those within a quarter of its size, and the top
+ * tenth of what they sold for a square foot (lib/engine/ceiling.ts: recency-weighted, prices far from the rest left out
+ * first; public records do not say the condition, and the top tenth of every sale is where the renovated ones are),
+ * times its size. Null with fewer than ten such sales: the dearest one or two are not a ceiling.
+ */
+export interface ZipCeiling {
+  /** For this home's size, whole dollars. */
+  value: number;
+  /** The top tenth's price a square foot, to the cent. */
+  perSqft: number;
+  /** How many sold homes it is drawn from. */
+  sales: number;
+  /** The sizes they were taken from, in square feet: a quarter either side of the home's. */
+  lo: number;
+  hi: number;
+}
+
+/** A quarter either side of the home's size. */
+export const CEILING_BAND = 0.25;
+
+export function zipCeiling(sales: Pick<Sale, "submarket" | "sqft" | "price" | "saleDate" | "condition">[], zip: string, sqft: number, asOf: string): ZipCeiling | null {
+  if (!(sqft > 0) || !/^\d{5}$/.test(zip)) return null;
+  const lo = Math.round(sqft * (1 - CEILING_BAND));
+  const hi = Math.round(sqft * (1 + CEILING_BAND));
+  const band = sales.filter((s) => s.submarket === zip && s.sqft >= lo && s.sqft <= hi);
+  const top = neighborhoodCeiling({ submarket: zip, sqft }, band, asOf, REAL_SALES_CONFIG);
+  if (!top || !Number.isFinite(top.value) || top.value <= 0) return null;
+  const perSqft = Math.round(top.pricePerSqft * 100) / 100;
+  return { value: Math.round(perSqft * sqft), perSqft, sales: top.sampleSize, lo, hi };
 }
 
 export function median(values: number[]): number | null {
@@ -106,7 +144,7 @@ export function trendOf(sales: Pick<Sale, "price" | "sqft" | "saleDate">[], asOf
  * listing period that ended shortly before one ended in that sale (a flipper's own purchase, say), not in nothing.
  * A history with no period at all (a real one holds the present listing at least) is not known.
  */
-export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string, { id: string; days: number }[]>; trend: { change: number; sales: number; clear: boolean } | null; ownSales?: string[]; zipStats?: ZipStats | null }): HomeMarket {
+export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string, { id: string; days: number }[]>; trend: { change: number; sales: number; clear: boolean } | null; ownSales?: string[]; zipStats?: ZipStats | null; ceiling?: ZipCeiling | null }): HomeMarket {
   const l = input.listing;
   const zipMarket = zipSignals(input.zipStats, l.propertyType);
   const trend = input.trend && Math.abs(input.trend.change) <= 0.5 ? input.trend : null;
@@ -118,5 +156,6 @@ export function homeMarket(input: { listing: ListingRecord; zipDays: Map<string,
     trend: trend && l.zip ? { zip: l.zip, ...trend } : null,
     ...(trend === null || !l.zip ? { trendMissing: l.zip ? ("few" as const) : ("zip" as const) } : {}),
     ...(zipMarket ? { zipMarket } : {}),
+    ...(input.ceiling ? { ceiling: input.ceiling } : {}),
   };
 }

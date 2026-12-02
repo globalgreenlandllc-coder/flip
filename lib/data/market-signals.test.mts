@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { homeMarket, median, othersDays, trendOf, zipDays } from "./market-signals.ts";
+import { homeMarket, median, othersDays, trendOf, zipCeiling, zipDays } from "./market-signals.ts";
 import { listingFrom, periodsFrom, relistings, type ListingRecord } from "./rentcast.ts";
 
 const listing = (over: Partial<ListingRecord>): ListingRecord => ({ id: "l1", address: "1 A St, Town, WA 98000", lat: 47, lng: -122, zip: "98000", city: "Town", state: "WA", propertyType: "Single Family", sqft: 2_000, lotSqft: 6_000, beds: 3, baths: 2, yearBuilt: 1990, price: 600_000, listingType: "Standard", listedDate: "2026-09-10", daysOnMarket: 81, mlsName: null, mlsNumber: null, ...over });
@@ -99,4 +99,39 @@ test("a home's market from what the search read; a listing kept from before its 
   assert.equal(homeMarket({ listing: l, zipDays: days, trend: null }).trendMissing, "few");
   const noZip = homeMarket({ listing: listing({ id: "me", zip: null }), zipDays: days, trend: { change: -0.05, sales: 60, clear: true } });
   assert.deepEqual([noZip.trend, noZip.trendMissing, noZip.areaDays], [null, "zip", null]);
+});
+
+test("the ceiling for a home's size: the top tenth a square foot of its zip code's sold homes within a quarter of its size, over the year", () => {
+  const r = steady(11);
+  // 40 sold homes of 1,500–2,500 sq ft in the zip, $300–$420 a square foot, over the year.
+  const sales = Array.from({ length: 40 }, (_, i) => {
+    const sqft = 1_500 + Math.round(r() * 1_000);
+    return { submarket: "98000", sqft, price: Math.round(sqft * (300 + r() * 120)), saleDate: daysBack(5 + i * 8), condition: "unknown" as const };
+  });
+  const c = zipCeiling(sales, "98000", 2_000, asOf)!;
+  assert.ok(c, "a ceiling");
+  assert.deepEqual([c.lo, c.hi], [1_500, 2_500]);
+  assert.equal(c.value, Math.round(c.perSqft * 2_000));
+  assert.ok(c.perSqft > 380 && c.perSqft <= 420, String(c.perSqft));
+  assert.equal(c.sales, 40);
+  // Homes of other sizes, another zip code, sales over a year old, and a deed far from the rest change nothing.
+  const others = [
+    ...Array.from({ length: 20 }, (_, i) => ({ submarket: "98000", sqft: 700, price: 700 * 900, saleDate: daysBack(10 + i), condition: "unknown" as const })),
+    ...Array.from({ length: 20 }, (_, i) => ({ submarket: "98001", sqft: 2_000, price: 2_000 * 800, saleDate: daysBack(10 + i), condition: "unknown" as const })),
+    ...Array.from({ length: 20 }, (_, i) => ({ submarket: "98000", sqft: 2_000, price: 2_000 * 800, saleDate: daysBack(400 + i), condition: "unknown" as const })),
+    { submarket: "98000", sqft: 2_000, price: 2_000 * 5_000, saleDate: daysBack(3), condition: "unknown" as const },
+  ];
+  const again = zipCeiling([...sales, ...others], "98000", 2_000, asOf)!;
+  assert.equal(again.perSqft, c.perSqft);
+  assert.equal(again.sales, 40);
+  // Fewer than ten of its size: none.
+  assert.equal(zipCeiling(sales.slice(0, 9), "98000", 2_000, asOf), null);
+  assert.equal(zipCeiling(sales, "98000", 0, asOf), null);
+  assert.equal(zipCeiling(sales, "not a zip", 2_000, asOf), null);
+});
+
+test("a Find deals home carries its ceiling in its market; none where there is none", () => {
+  const ceiling = { value: 800_000, perSqft: 400, sales: 24, lo: 1_500, hi: 2_500 };
+  assert.deepEqual(homeMarket({ listing: listing({}), zipDays: new Map(), trend: null, ceiling }).ceiling, ceiling);
+  assert.equal("ceiling" in homeMarket({ listing: listing({}), zipDays: new Map(), trend: null, ceiling: null }), false);
 });

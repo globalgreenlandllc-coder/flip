@@ -1289,6 +1289,42 @@ or that cannot be read in time, and the offer is worked as before. The
 published lookup counts include them: an analysis 2 to 6, a search 2 to 4 for
 each zip code not searched that day.
 
+**This neighborhood** (2026-12-01, the owner: "this location, with a similar
+house in good condition, renovated, can hold a maximum price … so at the very
+beginning the flipper sees his ceiling … and say we're in a declining market,
+a steady market or an uptrend market"). First on a result, and one line on
+each Find deals home; nothing here asks for a lookup.
+
+- The top price here for a home this size (`lib/data/market-signals.ts`
+  zipCeiling): of the sold homes a search read in the zip code over the year
+  (its type), those within a quarter of the home's size; the top tenth of what
+  they sold for a square foot (`lib/engine/ceiling.ts`: recency-weighted,
+  prices far from the rest left out first), times its size. Ten such sales at
+  least. It goes into a full analysis with the home's market, in the link and
+  under its seal (`mCeil`). A result with no search behind it says its own
+  ceiling from the sold homes near it; with too few for one, the highest
+  similar sale near it, said as one sale and never as a ceiling
+  (`lib/engine/neighborhood-top.ts`). The resale the deal is worked on is set
+  against it: under it, at it (within 3%), or over it ("check the comps").
+- Where the market is going (`lib/engine/market-read.ts`): Rising, Steady,
+  Cooling or Declining, with each figure it rests on. Prices: sold prices a
+  square foot, the last six months against the six before, only where the
+  change is clear (`trendOf`); asking prices a square foot against a year
+  before, 3% or more. Supply: a quarter more homes for sale than a year before
+  AND a quarter (and a week) longer on the market. Rising = prices up and homes
+  not piling up; Declining = prices down; Cooling = level prices with homes
+  piling up; Steady = level, or the two prices disagreeing, or up while homes
+  pile up. No word at all where nothing can be compared.
+
+**The deal's colour** (2026-12-01, the owner: "if this house is in profit,
+show green; if it's negative, not worth it, show it in red"). One rule
+everywhere (`lib/engine/deal-line.ts` dealStanding): green where the target is
+made, holds on the downside and rests on solid comparable sales; amber for a
+profit short of any of that; red for none or a loss. A result's card wears it
+across its top and in its heading, and its profit tile is that colour whole;
+the most-to-offer tile is a neutral dark, never green. A Find deals card wears
+it under its picture. On made-up demo sales the colour is soft and hatched.
+
 **When there is nothing to buy** (2026-11-30, the owner: "say … there is
 nothing at this time for sale that would give you opportunity to make
 money"). Homes for sale but none reaching the target: "Nothing for sale here
