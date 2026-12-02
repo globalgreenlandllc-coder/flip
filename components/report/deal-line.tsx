@@ -130,7 +130,53 @@ function Step({
 const small = "block text-xs leading-snug";
 
 /**
- * The deal in one line (2026-11-29): for sale at → offer up to → put in → sells for about → you make about, then the
+ * What the line comes to (2026-12-01): the most to pay and still make the target, in a dark box of its own under the
+ * line, with no arrow into it. The line is the deal at the price; this is the price for the deal. The owner read the
+ * offer as a step of the line ("offer 430, put in 49, sell for 612, and still minus 120"): the loss is the asking
+ * price's, and at the most to offer the deal makes its target.
+ */
+function OfferAnswer({ label, tags, value, under, hint, onGo, row }: { label: string; tags?: ReactNode; value: string; under: ReactNode; hint: string; onGo?: () => void; row?: Record<string, string> }) {
+  const body = (
+    <>
+      <span className="block min-w-0">
+        <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#c3ccd0]" data-line-label>
+          {label}
+          {tags}
+        </span>
+        <strong className="tabular mt-1 block text-[26px] font-bold leading-tight tracking-[-0.045em] text-white @5xl:text-[32px]" data-line-value>
+          {/* Keyed on what it says: a changed number is a new element, and settles in. */}
+          <span key={value} className="rf-tick">
+            {value}
+          </span>
+        </strong>
+      </span>
+      <span className="block min-w-0 space-y-1 @2xl:max-w-[45%] @2xl:text-right" data-line-under>
+        {under}
+        {onGo && (
+          <span className="inline-flex items-center gap-0.5 pt-1 text-[11px] font-semibold text-[#c3ccd0] underline-offset-2 group-hover:text-white group-hover:underline group-focus-visible:underline print:hidden">
+            {hint}
+            <Icon name="chevron-right" className="h-3 w-3" strokeWidth={2.2} />
+          </span>
+        )}
+      </span>
+    </>
+  );
+  const shape = "group mt-2 flex w-full flex-col gap-3 rounded-[12px] bg-ink-950 p-4 text-left text-white @2xl:flex-row @2xl:items-center @2xl:justify-between @2xl:gap-6 @5xl:px-5";
+  return onGo ? (
+    <button type="button" onClick={onGo} className={`${shape} transition-[filter] duration-150 hover:brightness-125`} data-deal-step="offer" {...row}>
+      {body}
+    </button>
+  ) : (
+    <div className={shape} data-deal-step="offer" {...row}>
+      {body}
+    </div>
+  );
+}
+
+/**
+ * The deal in one line (2026-11-29): for sale at → put in → sells for about → you make about, then what it comes to:
+ * the most to offer, in a box of its own under the line (2026-12-01, the owner: with "offer up to" inside the line, the
+ * loss at the asking price read as the offer's: "offer 430, put in 49, sell for 612, and still minus 120"), then the
  * same thing as a sentence. Every figure is the deal's own (the result as analysed, or Deal Studio's live deal:
  * `deal` is what the card shows), so the line moves with the price, the plan and the timeline and nothing is worked
  * out here. The profit's colour is the arithmetic (lib/engine/deal-line.ts), not the verdict: the verdict stays the
@@ -326,7 +372,7 @@ export function DealLine({
             : "Base, the downside, or one month longer: the same deal, worked by the same numbers."}
         </span>
       </div>
-      <ol className="grid grid-cols-1 overflow-hidden rounded-[12px] border border-[#dce4de] bg-[#f4f7f3] @4xl:grid-cols-5" aria-label="The deal, step by step">
+      <ol className="grid grid-cols-1 overflow-hidden rounded-[12px] border border-[#dce4de] bg-[#f4f7f3] @4xl:grid-cols-4" aria-label="The deal, step by step">
         <Step
           step="price"
           first
@@ -340,28 +386,6 @@ export function DealLine({
             </span>
           }
           hint="Change the price"
-          onGo={editable ? () => go("price") : undefined}
-        />
-        <Step
-          step="offer"
-          variant="offer"
-          tone={tone}
-          label="Offer up to"
-          tags={offerMarks}
-          value={gap.kind === "none" ? "None" : money(offer)}
-          row={{ "data-card-row": "Most you could offer" }}
-          under={
-            <>
-              <span className={`${small} text-[#c3ccd0]`}>{gap.kind === "none" ? `No price works ${forTarget[0].toLowerCase()}${forTarget.slice(1)}` : forTarget}</span>
-              {gap.kind !== "none" && (
-                <span className={`${small} font-semibold ${t.tint}`} data-line-gap>
-                  {gap.kind === "at" ? `${Called} is this offer` : gap.kind === "above" ? `${money(gap.by)} under ${called}` : `${Called} is ${money(gap.by)} below it`}
-                </span>
-              )}
-              <span className="block text-[10px] leading-snug text-[#9aa5aa]">An estimate, not advice</span>
-            </>
-          }
-          hint="Try a price"
           onGo={editable ? () => go("price") : undefined}
         />
         <Step
@@ -439,8 +463,10 @@ export function DealLine({
                 margin{typeof view.months === "number" ? ` · ${view.months} month${view.months === 1 ? "" : "s"}` : ""}
               </span>
               {/* ink-700, not the notes' ink-500: on a coloured ground the lighter grey falls under 4.5:1. */}
+              {/* The price this profit is at, in figures (2026-12-01): never read as the most to offer's. */}
               <span className={`${small} text-ink-700`} data-line-at>
-                {sameAsAnalysed ? (priceKind === "asking" ? "At the asking price" : "At the price you entered") : `At your price of ${money(deal.purchasePrice)}`}, before tax
+                If you pay <span className="tabular font-bold text-ink-950">{money(deal.purchasePrice)}</span>
+                {sameAsAnalysed ? (priceKind === "asking" ? ", the asking price" : ", the price you entered") : ", your price"} · before tax
               </span>
               {viewTone !== "bad" && (
                 <span aria-hidden className="block h-1.5 overflow-hidden rounded-full bg-white/80" data-line-meter>
@@ -453,6 +479,27 @@ export function DealLine({
           onGo={() => go("overview")}
         />
       </ol>
+
+      <OfferAnswer
+        label={gap.kind === "none" ? "Offer up to" : `${forTarget.replace(/^For /, "To make ")}, offer up to`}
+        tags={offerMarks}
+        value={gap.kind === "none" ? "None" : money(offer)}
+        row={{ "data-card-row": "Most you could offer" }}
+        under={
+          <>
+            {gap.kind === "none" ? (
+              <span className={`${small} text-[#c3ccd0]`}>{`No price works ${forTarget[0].toLowerCase()}${forTarget.slice(1)}`}</span>
+            ) : (
+              <span className={`${small} font-semibold ${t.tint}`} data-line-gap>
+                {gap.kind === "at" ? `${Called} is this offer` : gap.kind === "above" ? `${money(gap.by)} under ${called}` : `${Called} is ${money(gap.by)} below it`}
+              </span>
+            )}
+            <span className="block text-[10px] leading-snug text-[#9aa5aa]">An estimate, not advice</span>
+          </>
+        }
+        hint="Try a price"
+        onGo={editable ? () => go("price") : undefined}
+      />
 
       {editable && <OfferDrag deal={deal} analysed={analysed} studio={studio} priceKind={priceKind} marks={offerMarks ? (demo ? <DemoTag /> : <EstMark />) : null} />}
 

@@ -15,7 +15,7 @@ import { VerdictPill } from "@/components/ui/verdict";
 import { DemoBanner, DemoTag, EstMark, NoSalesNote } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
 import { StandingChip, TONE, lossText } from "@/components/ui/tone";
-import { dealStanding, toneOf, wholeOffer } from "@/lib/engine/deal-line";
+import { dealStanding, priceWords, toneOf, wholeOffer } from "@/lib/engine/deal-line";
 import { inTodaysWords } from "@/lib/engine/deal";
 import { CompsTable, DealTable, Narrative, RiskFlags, Sensitivity, SourceBlock, SubjectLine, ValueStats, money } from "./report-view";
 import { PlanView } from "./plan-view";
@@ -320,7 +320,7 @@ function decisionHeading(deal: Report["deal"], demo: boolean, targetSet: boolean
  * (Base / Downside / +1 month): the profit, the margin and the work are the view's; the offer is always the plan's,
  * and says so while another view is shown.
  */
-function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey }: { deal: Report["deal"]; studio: Studio; demo: boolean; untested: boolean; targetSet: boolean; viewKey: LineViewKey }) {
+function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey, priceCalled }: { deal: Report["deal"]; studio: Studio; demo: boolean; untested: boolean; targetSet: boolean; viewKey: LineViewKey; /** "the asking price" or "your price" (lib/engine/deal-line.ts priceWords). */ priceCalled: string }) {
   const est = !demo && untested && deal.resaleChoice !== "mine";
   const mark = (onDark = false) => (demo ? <DemoTag className="ml-1.5" /> : est ? <EstMark className="ml-1.5" onDark={onDark} /> : null);
   const months = studio.inputs?.months ?? deal.terms?.holdingMonths;
@@ -358,11 +358,12 @@ function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey }: { dea
         <dd className="mt-2 text-[11px] leading-snug text-white/75">{!(offer >= 0) ? "No price reaches the target" : forTargetWords(deal, targetSet || targetChanged, est)}</dd>
       </div>
       <div className="min-w-0 border-l border-ink-200 bg-[#fbfcfa] p-4 sm:p-5" data-glance="profit">
-        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Potential net profit{mark()}{tag}</dt>
+        {/* Which price the profit is at (2026-12-01): beside the most to offer, "Potential net profit" read as the offer's. */}
+        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit at {priceCalled}{mark()}{tag}</dt>
         <dd className={`${value} ${tone.text}`} data-glance-value>
           {money(profit)}
         </dd>
-        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{view?.key === "downside" && view.shock ? `Resale ${Math.round(view.shock.resale * 100)}% lower, the work ${Math.round(view.shock.work * 100)}% higher` : view?.key === "month" ? "With one more month of holding and interest" : "After modeled costs · before tax"}</dd>
+        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{view?.key === "downside" && view.shock ? `Resale ${Math.round(view.shock.resale * 100)}% lower, the work ${Math.round(view.shock.work * 100)}% higher` : view?.key === "month" ? "With one more month of holding and interest" : `If you pay ${money(deal.purchasePrice)} · before tax`}</dd>
       </div>
       <div className="min-w-0 border-t border-ink-200 bg-[#fbfcfa] p-4 sm:p-5 lg:border-l lg:border-t-0" data-glance="margin">
         <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit margin{mark()}{tag}</dt>
@@ -387,8 +388,8 @@ function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey }: { dea
 }
 
 /**
- * The purchase decision: the verdict, then the deal in one line (components/report/deal-line.tsx: for sale at → offer
- * up to → put in → sells for about → you make about) and the same thing as a sentence; under it the downside and what
+ * The purchase decision: the verdict, then the deal in one line (components/report/deal-line.tsx: for sale at → put in
+ * → sells for about → you make about, and the most to offer in its own box under it) and the same thing as a sentence; under it the downside and what
  * the resale rests on. Every figure is the report's own; in a demo each one carries DEMO. (Until 2026-11-29 the card
  * held four tiles: the most to offer, the profit, the margin and the renovation. The line says all four, in order.)
  */
@@ -433,7 +434,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
           <VerdictPill verdict={deal.verdict} demo={demo} untested={untested} />
         </div>
       </div>
-      <GlanceTiles deal={deal} studio={studio} demo={demo} untested={untested} targetSet={targetSet} viewKey={viewKey} />
+      <GlanceTiles deal={deal} studio={studio} demo={demo} untested={untested} targetSet={targetSet} viewKey={viewKey} priceCalled={priceWords({ price: deal.purchasePrice, analysedPrice: analysed.purchasePrice, priceKind })} />
       <DealLine deal={deal} arv={arv} analysed={analysed} studio={studio} demo={demo} untested={untested} targetSet={targetSet} priceKind={priceKind} go={go} viewKey={viewKey} onViewKey={setViewKey} />
       {/* Under the line: the downside, the return on cash where there is no lab to show it, what the resale rests on,
           and what the profit is after. */}
