@@ -11,7 +11,8 @@ const VERDICTS = [
   { key: "all", label: "Any verdict" },
   { key: "GO", label: "Go" },
   { key: "TIGHT", label: "Tight" },
-  { key: "PASS", label: "Pass" },
+  // The verdict's own name is PASS; it is shown as "No go" (lib/engine/verdict-words.ts).
+  { key: "PASS", label: "No go" },
   { key: "CHECK THE COMPS", label: "Check the comps" },
   { key: "WORKS", label: "Works by your resale" },
   { key: "CHECK FIRST", label: "Check first" },

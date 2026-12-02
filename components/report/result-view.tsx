@@ -44,6 +44,7 @@ import type { FinderRepair } from "@/lib/engine/types";
 import { REPAIR_NAME, noPhotosNote, repairWords } from "@/lib/finder/no-photos";
 import { keptNoPhotos } from "@/lib/engine/no-photos-mark";
 import { analyzeHref } from "@/components/finder/shared";
+import { verdictShort } from "@/lib/engine/verdict-words";
 
 /**
  * A new analysis of the same home, the form filled and waiting (no note of a click: nothing starts by itself), for a
@@ -516,7 +517,7 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
           {changed ? (
             <>
               <span className="text-ink-700">
-                As analyzed: <span className="font-bold text-ink-950">{analysed.verdict}</span> · {money(analysed.profit)} profit at {money(analysed.purchasePrice)} · offer up to {analysed.maxAllowableOffer < 0 ? "none" : money(wholeOffer(analysed.maxAllowableOffer))}
+                As analyzed: <span className="font-bold text-ink-950">{verdictShort(analysed.verdict)}</span> · {money(analysed.profit)} profit at {money(analysed.purchasePrice)} · offer up to {analysed.maxAllowableOffer < 0 ? "none" : money(wholeOffer(analysed.maxAllowableOffer))}
                 {demo && <DemoTag className="ml-2 align-middle" />}
               </span>
               <button type="button" className="btn-secondary px-3 py-1.5 text-xs sm:ml-auto" onClick={onReset} data-studio-reset>

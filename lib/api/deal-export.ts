@@ -18,6 +18,7 @@ import type { PhotoAssessment } from "@/lib/vision/schema";
 import type { RenovationPlan } from "@/lib/engine/renovation";
 import { DEMO_WARNING, NO_SALES_NOTE, UNTESTED_WARNING } from "@/lib/data/demo";
 import { needsResale } from "@/lib/engine/own-resale";
+import { verdictShort } from "@/lib/engine/verdict-words";
 import { areaKind } from "@/lib/engine/rooms";
 import { confidenceSaid } from "@/lib/engine/confidence";
 import { AREA_TIME_ZONE } from "@/lib/area";
@@ -85,7 +86,8 @@ function dealPart(deal: Report["deal"]) {
   const pending = needsResale(deal);
   const n = (v: number): number | null => (pending || !Number.isFinite(v) ? null : v);
   return {
-    verdict: pending ? null : deal.verdict,
+    // The word the screen shows (lib/engine/verdict-words.ts: the deal math's PASS reads NO GO).
+    verdict: pending ? null : verdictShort(deal.verdict),
     // Weak comparable sales: the resale is the low end of the range, and what it would otherwise have been worked
     // from (the range's middle, or what the planned work reaches) is named beside it.
     workedFromLowEndOfRange: deal.careful ? { low: deal.careful.low, insteadOf: deal.careful.middle, rangeHigh: deal.careful.high } : null,

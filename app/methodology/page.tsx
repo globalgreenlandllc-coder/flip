@@ -302,7 +302,7 @@ export default async function MethodologyPage() {
               <span className={STRONG}>TIGHT:</span> there is a profit, but it is short of the target or does not hold in every one of those cases.
             </li>
             <li>
-              <span className={STRONG}>PASS:</span> no profit at the price worked.
+              <span className={STRONG}>NO GO:</span> no profit at the price worked.
             </li>
             {realSales && (
               <>
