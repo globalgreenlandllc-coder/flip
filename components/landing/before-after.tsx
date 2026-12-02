@@ -40,7 +40,10 @@ const SIZES = "(min-width: 1280px) 1400px, (min-width: 1024px) 112vw, calc(200vw
 type Room = "house" | "kitchen" | "exterior";
 /** Each tab's picture and its box's shape (half of the file). */
 const PICTURES = { house: { src: house, ratio: "4 / 3", says: "house" }, kitchen: { src: kitchen, ratio: "3 / 2", says: "kitchen" }, exterior: { src: exterior, ratio: "4 / 3", says: "exterior" } } as const;
-const label = "pointer-events-none absolute rounded-[3px] bg-black/60 px-2 py-1 text-[11px] font-semibold text-white";
+/** A label on a picture. Its size is said where it is used: `small` (capitals) or `plain`. */
+const label = "pointer-events-none absolute rounded-[3px] bg-black/60 px-2 py-1 font-semibold text-white";
+const small = "text-[10px] uppercase tracking-[0.1em]";
+const plain = "text-[11px]";
 const figure = "tabular mt-1 text-[19px] font-semibold leading-tight tracking-[-0.035em] min-[400px]:text-[22px] sm:text-[26px]";
 /** The planner's two ways for the sample kitchen, as the one figure names its pick. */
 const kitchenWords = { refresh: "a refresh", replace: "a full replace, same layout" } as const;
@@ -69,7 +72,7 @@ export function BeforeAfter({ planHref }: { picturesOn?: boolean; planHref: stri
   const { src: pic, ratio, says } = PICTURES[room];
   return (
     <div data-before-after>
-      <div className="flex gap-2" role="tablist" aria-label="Which room">
+      <div className="flex gap-1.5 max-[339px]:flex-wrap min-[380px]:gap-2" role="tablist" aria-label="Which room" data-room-tabs>
         {(
           [
             ["house", "Whole house"],
@@ -88,7 +91,7 @@ export function BeforeAfter({ planHref }: { picturesOn?: boolean; planHref: stri
                 setRoom(id);
                 setSplit(50);
               }}
-              className={`min-h-10 rounded-full border px-5 text-sm font-semibold motion-safe:transition-colors ${on ? "border-[#ff8055] bg-[#2a1f19] text-white" : "border-[#3a443b] text-[#c9cec6] hover:border-[#aeb7aa]"}`}
+              className={`min-h-10 whitespace-nowrap rounded-full border px-3.5 text-sm font-semibold motion-safe:transition-colors min-[380px]:px-5 ${on ? "border-[#ff8055] bg-[#2a1f19] text-white" : "border-[#3a443b] text-[#c9cec6] hover:border-[#aeb7aa]"}`}
               data-room-tab={id}
             >
               {name}
@@ -127,23 +130,26 @@ export function BeforeAfter({ planHref }: { picturesOn?: boolean; planHref: stri
             </span>
             {room === "house" ? (
               <>
-                <span className={`${label} left-3 top-3 text-[10px] uppercase tracking-[0.1em]`}>The possibilities, in picture</span>
-                <span className={`${label} right-3 top-3 text-[10px] uppercase tracking-[0.1em]`} data-concept-label>
+                {/* Under 380 px the two top labels would meet: the left one gives way; "AI concept" always stands. */}
+                <span className={`${label} ${small} left-3 top-3 max-[379px]:hidden`} data-house-title>
+                  The possibilities, in picture
+                </span>
+                <span className={`${label} ${small} right-3 top-3`} data-concept-label>
                   AI concept
                 </span>
-                <span className={`${label} bottom-3 left-3`} data-house-side="before">
+                <span className={`${label} ${plain} bottom-3 left-3`} data-house-side="before">
                   Before
                 </span>
-                <span className={`${label} bottom-3 right-3`} data-house-side="after">
+                <span className={`${label} ${plain} bottom-3 right-3`} data-house-side="after">
                   After concept
                 </span>
               </>
             ) : (
               <>
-                <span className={`${label} left-3 top-3`} data-concept-label>
+                <span className={`${label} ${plain} left-3 top-3`} data-concept-label>
                   Before · concept
                 </span>
-                <span className={`${label} right-3 top-3`}>Proposed finish</span>
+                <span className={`${label} ${plain} right-3 top-3`}>Proposed finish</span>
               </>
             )}
           </div>

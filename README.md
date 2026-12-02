@@ -218,8 +218,9 @@ what to offer, what to renovate, how much you put in and what you would make. Th
 - **The first screen's picture today** (2026-12-01, night, `components/landing/hero-art.tsx`): a house at dusk
   (`public/brand/hero-contemporary.webp`, an AI-generated illustration the owner chose; it says "AI illustration" on its
   face) that is part of the screen, not a card: it bleeds to the window's right edge and up under the bar, and fades
-  into the page on the left and at the bottom (the masks are in `app/globals.css`, `.hero-art`); under 1,280 pixels it
-  is a band across the top of the first screen. No figure stands on it. The design's before-and-after house, with the
+  into the page on the left and at the bottom (the masks are in `app/globals.css`, `.hero-art`); under 1,024 pixels it
+  is a band across the top of the first screen, never taller than three tenths of the screen, so the orange button
+  is on the first screen without scrolling (a phone held sideways has it beside the words). No figure stands on it. The design's before-and-after house, with the
   sample's three figures, is the first tab ("Whole house") of "See the work" (`before-after.tsx`). What follows
   describes the pictures the first screen had before.
 - **The picture** (2026-11-30, `hero-house.tsx`, since removed): a made-up house in the first screen, beside the words from 1,024
