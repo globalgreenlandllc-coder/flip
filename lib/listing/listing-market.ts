@@ -32,6 +32,12 @@ export interface ListingMarket {
   /** Why the trend is not known. */
   trendMissing?: "few" | "zip";
   /**
+   * The top of what homes its size sold for in its zip code over the year, as the search worked it out
+   * (lib/data/market-signals.ts zipCeiling): for its size, the top tenth's price a square foot, from how many sales, of
+   * which sizes. Sealed with the rest. Absent: too few sales to say.
+   */
+  ceiling?: { value: number; perSqft: number; sales: number; lo: number; hi: number };
+  /**
    * Who listed it (lib/listing/contact.ts), as the search read it: the agent's name, phone and email, the office's name,
    * phone and email. Sealed with the rest, so a link cannot put another phone number on it. Absent: none given.
    */
@@ -90,6 +96,7 @@ export function cleanMarket(value: unknown): ListingMarket | undefined {
   const change = t && typeof t === "object" ? real(t.change, -0.5, 0.5) : null;
   const sales = t && typeof t === "object" ? whole(t.sales, 20, 100_000) : null;
   const trend = change !== null && sales !== null && typeof t?.clear === "boolean" ? { change, sales, clear: t.clear } : null;
+  const ceiling = cleanCeiling(m.ceiling);
   return {
     at,
     zip,
@@ -99,9 +106,30 @@ export function cleanMarket(value: unknown): ListingMarket | undefined {
     relisted: whole(m.relisted, 0, 20),
     trend,
     ...(trend === null && (m.trendMissing === "few" || m.trendMissing === "zip") ? { trendMissing: m.trendMissing } : {}),
+    ...(ceiling ? { ceiling } : {}),
     ...contacts(m.agent, m.office),
     ...(typeof m.seal === "string" && MARKET_SEAL_PATTERN.test(m.seal) ? { seal: m.seal } : {}),
   };
+}
+
+/**
+ * A ceiling held to its shape: whole dollars from $10,000 to $100,000,000; a price a square foot to the cent; ten sales
+ * or more (zipCeiling's least); sizes of whole square feet, the lower under the higher; and the value the price a
+ * square foot times a size between them (within a dollar a foot), so the parts cannot say different things.
+ */
+function cleanCeiling(raw: unknown): ListingMarket["ceiling"] | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const c = raw as Record<string, unknown>;
+  const value = whole(c.value, 10_000, 100_000_000);
+  const perSqft = real(c.perSqft, 1, 100_000);
+  const sales = whole(c.sales, 10, 100_000);
+  const lo = whole(c.lo, 100, 100_000);
+  const hi = whole(c.hi, 100, 100_000);
+  if (value === null || perSqft === null || sales === null || lo === null || hi === null || lo >= hi) return null;
+  if (Math.round(perSqft * 100) / 100 !== perSqft) return null;
+  const sqft = value / perSqft;
+  if (sqft < lo - 1 || sqft > hi + 1) return null;
+  return { value, perSqft, sales, lo, hi };
 }
 
 /** The agent's and the office's name, phone and email, where they read as such (lib/listing/contact.ts). */
@@ -118,11 +146,11 @@ function contacts(agentRaw: unknown, officeRaw: unknown): Pick<ListingMarket, "a
  */
 export function marketOfHome(
   listing: { zip: string | null; daysOnMarket: number | null; listingType?: string | null; agent?: ListingContact | null; office?: ListingContact | null },
-  market: { areaDays: { homes: number; median: number } | null; relisted: number | null; trend: { change: number; sales: number; clear: boolean } | null; trendMissing?: "few" | "zip" } | undefined,
+  market: { areaDays: { homes: number; median: number } | null; relisted: number | null; trend: { change: number; sales: number; clear: boolean } | null; trendMissing?: "few" | "zip"; ceiling?: { value: number; perSqft: number; sales: number; lo: number; hi: number } | null } | undefined,
   at: string,
 ): ListingMarket | undefined {
   if (!market) return undefined;
-  const { areaDays, relisted, trend, trendMissing } = market;
+  const { areaDays, relisted, trend, trendMissing, ceiling } = market;
   return cleanMarket({
     at,
     zip: listing.zip,
@@ -132,12 +160,13 @@ export function marketOfHome(
     relisted,
     trend: trend ? { change: trend.change, sales: trend.sales, clear: trend.clear } : null,
     ...(trend === null && trendMissing ? { trendMissing } : {}),
+    ceiling: ceiling ? { value: ceiling.value, perSqft: ceiling.perSqft, sales: ceiling.sales, lo: ceiling.lo, hi: ceiling.hi } : null,
     agent: listing.agent ?? null,
     office: listing.office ?? null,
   });
 }
 
-/** The market as the link's parameters, each short: mAt, mZip, mDom, mType, mDays ("homes:median"), mRel, mTrend ("change:sales:1|0"), mTm, who listed it (mAgN, mAgP, mAgE, mOfN, mOfP, mOfE), mSeal. */
+/** The market as the link's parameters, each short: mAt, mZip, mDom, mType, mDays ("homes:median"), mRel, mTrend ("change:sales:1|0"), mTm, mCeil ("value:perSqft:sales:lo:hi"), who listed it (mAgN, mAgP, mAgE, mOfN, mOfP, mOfE), mSeal. */
 export function marketParams(m: ListingMarket): Record<string, string> {
   const out: Record<string, string> = { mAt: m.at };
   if (m.zip) out.mZip = m.zip;
@@ -147,6 +176,7 @@ export function marketParams(m: ListingMarket): Record<string, string> {
   if (m.relisted !== null) out.mRel = String(m.relisted);
   if (m.trend) out.mTrend = `${Math.round(m.trend.change * 10_000) / 10_000}:${m.trend.sales}:${m.trend.clear ? 1 : 0}`;
   else if (m.trendMissing) out.mTm = m.trendMissing;
+  if (m.ceiling) out.mCeil = `${m.ceiling.value}:${m.ceiling.perSqft}:${m.ceiling.sales}:${m.ceiling.lo}:${m.ceiling.hi}`;
   // Who listed it: short parameters, sealed with the rest.
   if (m.agent?.name) out.mAgN = m.agent.name;
   if (m.agent?.phone) out.mAgP = m.agent.phone;
@@ -165,6 +195,7 @@ export function marketFromParams(one: (k: string) => string | undefined): Listin
   const num = (s: string | undefined) => (s !== undefined && /^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : undefined);
   const [homes, median] = (one("mDays") ?? "").split(":");
   const [change, sales, clear] = (one("mTrend") ?? "").split(":");
+  const ceil = (one("mCeil") ?? "").split(":");
   return cleanMarket({
     at,
     zip: one("mZip"),
@@ -174,6 +205,7 @@ export function marketFromParams(one: (k: string) => string | undefined): Listin
     relisted: num(one("mRel")),
     trend: change !== undefined && sales !== undefined && (clear === "1" || clear === "0") ? { change: num(change), sales: num(sales), clear: clear === "1" } : null,
     trendMissing: one("mTm"),
+    ceiling: ceil.length === 5 ? { value: num(ceil[0]), perSqft: num(ceil[1]), sales: num(ceil[2]), lo: num(ceil[3]), hi: num(ceil[4]) } : null,
     agent: { name: one("mAgN"), phone: one("mAgP"), email: one("mAgE") },
     office: { name: one("mOfN"), phone: one("mOfP"), email: one("mOfE") },
     seal: one("mSeal"),

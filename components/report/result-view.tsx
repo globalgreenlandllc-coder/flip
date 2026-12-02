@@ -24,6 +24,7 @@ import { AssessmentView, ListingCard } from "./assessment-view";
 import { OlderCopyNote } from "./older-copy";
 import { OfferLab, SaveScenarioButton, TimelineCard, useStudio, type Studio } from "./studio";
 import { DealLine, forTargetWords, type LineJump } from "./deal-line";
+import { NeighborhoodCard } from "./neighborhood";
 import { lineView, type LineViewKey } from "@/lib/engine/line-views";
 import { CompsSummary, OwnResaleCard, SectionBar, type SectionKey } from "./comps-summary";
 import { needsResale } from "@/lib/engine/own-resale";
@@ -341,13 +342,18 @@ function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey, priceCa
   // result has one; otherwise the total only. In the downside the work is the plan's, made higher.
   const work = studio.live && studio.advisor ? studio.advisor.now.cost.rehab : null;
   const reserve = work !== null ? deal.rehabWithReserve - work : null;
-  const tone = TONE[toneOf(view ? view.standing : dealStanding(deal))];
+  const toneKey = toneOf(view ? view.standing : dealStanding(deal));
+  const tone = TONE[toneKey];
+  // A solid colour on real figures; a demo's is soft and hatched.
+  const solid = !demo;
   // The target in the line's own words: the person's where they typed or changed it.
   const targetChanged = !!(studio.analysed && studio.inputs && Math.abs(studio.inputs.targetProfit - studio.analysed.targetProfit) > 0.005);
   const value = "tabular mt-2 text-[clamp(18px,5.4vw,24px)] font-bold leading-none tracking-[-0.04em] sm:text-[30px]";
   return (
     <dl className="mt-5 grid grid-cols-2 overflow-hidden rounded-[12px] border border-ink-200 lg:grid-cols-4" data-glance-tiles data-glance-view-key={view?.key ?? "base"}>
-      <div className="min-w-0 bg-shell-900 p-4 text-white sm:p-5" data-glance="offer">
+      {/* Neutral dark, never green (2026-12-01, the owner: "in profit, green; in negative, red"): green is the profit's
+          alone, so a green tile beside a loss never says the house is worth it. */}
+      <div className="min-w-0 bg-ink-950 p-4 text-white sm:p-5" data-glance="offer">
         <dt className="flex flex-wrap items-center text-xs font-semibold text-white/80">
           Maximum offer{mark(true)}
           {viewed && <span className="ml-1.5 rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-white" data-glance-base>Base</span>}
@@ -357,17 +363,20 @@ function GlanceTiles({ deal, studio, demo, untested, targetSet, viewKey, priceCa
         </dd>
         <dd className="mt-2 text-[11px] leading-snug text-white/75">{!(offer >= 0) ? "No price reaches the target" : forTargetWords(deal, targetSet || targetChanged, est)}</dd>
       </div>
-      <div className="min-w-0 border-l border-ink-200 bg-[#fbfcfa] p-4 sm:p-5" data-glance="profit">
-        {/* Which price the profit is at (2026-12-01): beside the most to offer, "Potential net profit" read as the offer's. */}
-        <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit at {priceCalled}{mark()}{tag}</dt>
-        <dd className={`${value} ${tone.text}`} data-glance-value>
+      {/* The profit in the deal's colour, whole tile: green where it makes the target and holds, amber where it is
+          thin, red for none or a loss (lib/engine/deal-line.ts dealStanding). On made-up demo sales a soft, hatched
+          ground, never a plain colour. Which price it is at is said too (2026-12-01): beside the most to offer,
+          "Potential net profit" read as the offer's. */}
+      <div className={`min-w-0 border-l border-ink-200 p-4 sm:p-5 ${solid ? `${tone.bar} text-white` : `${tone.soft} demo-hatch`}`} data-glance="profit" data-glance-tone={toneKey}>
+        <dt className={`flex flex-wrap items-center text-xs font-semibold ${solid ? "text-white/85" : "text-ink-700"}`}>Profit at {priceCalled}{mark(solid)}{tag}</dt>
+        <dd className={`${value} ${solid ? "text-white" : tone.text}`} data-glance-value>
           {money(profit)}
         </dd>
-        <dd className="mt-2 text-[11px] leading-snug text-ink-500">{view?.key === "downside" && view.shock ? `Resale ${Math.round(view.shock.resale * 100)}% lower, the work ${Math.round(view.shock.work * 100)}% higher` : view?.key === "month" ? "With one more month of holding and interest" : `If you pay ${money(deal.purchasePrice)} · before tax`}</dd>
+        <dd className={`mt-2 text-[11px] leading-snug ${solid ? "text-white/80" : "text-ink-700"}`}>{view?.key === "downside" && view.shock ? `Resale ${Math.round(view.shock.resale * 100)}% lower, the work ${Math.round(view.shock.work * 100)}% higher` : view?.key === "month" ? "With one more month of holding and interest" : `If you pay ${money(deal.purchasePrice)} · before tax`}</dd>
       </div>
       <div className="min-w-0 border-t border-ink-200 bg-[#fbfcfa] p-4 sm:p-5 lg:border-l lg:border-t-0" data-glance="margin">
         <dt className="flex flex-wrap items-center text-xs font-semibold text-ink-500">Profit margin{mark()}{tag}</dt>
-        <dd className={`${value} text-ink-950`} data-glance-value>
+        <dd className={`${value} ${tone.text}`} data-glance-value>
           {margin === null ? "—" : `${(margin * 100).toFixed(1)}%`}
         </dd>
         <dd className="mt-2 text-[11px] leading-snug text-ink-500">Net profit ÷ projected resale</dd>
@@ -413,12 +422,18 @@ function VerdictCard({ report, analysed, studio, onReset, demo, untested, target
       </div>
     );
   }
+  // The deal's colour, first thing on the card (2026-12-01, the owner: "if this house is in profit, show green; if
+  // it's negative, not worth it, show it in red"): a bar across its top and its heading. The one rule every money
+  // colour follows (lib/engine/deal-line.ts dealStanding), so it moves with the price as the line does.
+  const cardTone = toneOf(dealStanding(deal));
+  const ct = TONE[cardTone];
   return (
-    <div className="scroll-mt-36 rounded-[14px] border border-ink-200 bg-white p-5 outline-none sm:p-7" data-verdict-card tabIndex={-1}>
+    <div className={`scroll-mt-36 rounded-[14px] border bg-white p-5 outline-none sm:p-7 ${ct.line}`} data-verdict-card data-card-tone={cardTone} tabIndex={-1}>
+      <div aria-hidden className={`-mx-5 -mt-5 mb-5 h-2 rounded-t-[13px] sm:-mx-7 sm:-mt-7 sm:mb-6 ${ct.bar} ${demo ? "demo-hatch" : ""}`} data-card-tone-bar />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500" data-card-eyebrow>{changed ? "Your scenario at a glance" : "Your deal at a glance"}</p>
-          <p className="mt-2 text-[22px] font-bold leading-snug tracking-[-0.035em] text-ink-950 sm:text-[26px]" data-decision-heading>
+          <p className={`mt-2 text-[22px] font-bold leading-snug tracking-[-0.035em] sm:text-[26px] ${ct.text}`} data-decision-heading>
             {decisionHeading(deal, demo, targetSet)}
           </p>
         </div>
@@ -1026,6 +1041,9 @@ export function ResultView(p: ResultViewProps) {
 
       {/* The design's "Your next 3 steps" (2026-12-01), first under the house: where to start, and where each step is. */}
       <ResultSteps at={stepAt} saved={!!savedId} unsaved={unsavedChanges} onGo={goStep} />
+
+      {/* The neighborhood first (2026-12-01, the owner): the top price here for a home this size, and the market's way. */}
+      <NeighborhoodCard report={report} market={p.listing?.market ?? null} zipMarket={p.zipMarket ?? null} resale={shown.deal.arv} demo={demo} untested={untested} />
 
       <VerdictCard report={shown} analysed={report.deal} studio={studio} onReset={studio.reset} demo={demo} untested={untested} targetSet={p.targetSet ?? false} priceKind={priceKind} go={jump} onTimeline={goTimeline} />
 

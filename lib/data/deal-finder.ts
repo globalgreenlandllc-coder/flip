@@ -10,7 +10,7 @@ import { NotAnswered, NotKept, PROVIDER, createAsker, kind, within, type Rentcas
 import type { DataStore } from "./budget";
 import type { DataSource, FactOverrides, HouseAsk, HouseData } from "./house-data";
 import { RENTCAST_PAGE, areaSalesUrl, listingFrom, listingsUrl, saleFrom, type Fetcher, type ListingRecord, type PropertyRecord, type RentcastReply } from "./rentcast";
-import { homeMarket, trendOf, zipDays, type HomeMarket } from "./market-signals";
+import { homeMarket, trendOf, zipCeiling, zipDays, type HomeMarket } from "./market-signals";
 
 /**
  * The deal finder: the homes for sale in an area, each given a first look
@@ -417,7 +417,9 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
             ? "No home of similar size sold within a mile of it in the last twelve months, in the zip codes searched."
             : `${similar} home${similar === 1 ? "" : "s"} of similar size sold within a mile of it, but none is close enough to it, once what differs between them is counted, to value it from.`;
       }
-      const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address), zipStats: listing.zip ? zipStats.get(listing.zip) : null });
+      // The top of what homes its size sold for in its zip code over the year: from the sales read, no lookup.
+      const ceiling = listing.zip ? zipCeiling(byZip.get(listing.zip) ?? [], listing.zip, listing.sqft, asOf) : null;
+      const market = homeMarket({ listing, zipDays: days, trend: trendFor(listing.zip), ownSales: ownSalesOf(listing.address), zipStats: listing.zip ? zipStats.get(listing.zip) : null, ceiling });
       homes.push({ listing, screen, market, ...(why ? { why } : {}) });
     }
     homes.sort(byPromise);

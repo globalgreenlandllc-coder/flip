@@ -14,6 +14,7 @@ import { DealMap, type MapLooks } from "./deal-map";
 import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, zillowHref, type MapHome } from "./shared";
 import { OpenAt } from "./open-at";
 import { ListedBy } from "./listed-by";
+import { HereLine } from "@/components/report/neighborhood";
 import { HomePicture } from "./home-picture";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { Icon } from "@/components/ui/icon";
@@ -765,6 +766,9 @@ function HomeCard({
       <HomePicture picture={picture}>
         <HeatBadge heat={heat} onPhoto />
       </HomePicture>
+      {/* The home's colour under its picture (2026-12-01, the owner: "in profit, green; in negative, red"): the same
+          rule as its profit's own colour and words (lib/engine/deal-line.ts screenStanding). */}
+      {standing && <span aria-hidden className={`block h-1.5 ${TONE[toneOf(standing)].bar}`} data-finder-card-tone={toneOf(standing)} />}
       <div className="flex flex-1 flex-col p-4 sm:p-5">
         <h3 className="text-[16px] font-bold leading-snug tracking-tight text-ink-900" data-finder-address>
           {l.address}
@@ -812,6 +816,7 @@ function HomeCard({
         <div onClick={stop}>
           <OpenAt advice={adviceFor(h, s)} inCard />
         </div>
+        <HereLine market={h.market} />
         <ListedBy agent={l.agent} office={l.office} />
 
         <div className="mt-auto pt-4">
@@ -930,6 +935,7 @@ function HomesTable({ homes, selected, onChoose, target, repair, asOf, sources }
                 <td className="px-3 py-2 text-right tabular-nums">
                   <span data-finder-offer>{s.maxOffer !== null ? offerWords(s.maxOffer) : "—"}</span>
                   <OpenAt advice={adviceFor(h, s)} />
+                  <HereLine market={h.market} look="row" />
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-xs">
                   <a href={zillowHref(l.address)} target="_blank" rel="noreferrer noopener" className="underline" onClick={(e) => e.stopPropagation()}>

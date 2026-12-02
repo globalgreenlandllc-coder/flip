@@ -126,3 +126,23 @@ test("the market goes with the listing when its Zillow page is read too", () => 
   assert.deepEqual(mergeListings(listing, page).market, market);
   assert.deepEqual(mergeListings(page, listing).market, market);
 });
+
+test("the ceiling for the home's size goes with its market: in the link, sealed with it, and held to its shape", async () => {
+  const { sealMarket, marketSealed } = await import("./market-seal.ts");
+  const ceiling = { value: 720_000, perSqft: 400, sales: 24, lo: 1_350, hi: 2_250 };
+  const m = marketOfHome({ zip: "98000", daysOnMarket: 40, listingType: "Standard" }, { areaDays: null, relisted: 0, trend: null, trendMissing: "few", ceiling }, "2026-12-01")!;
+  assert.deepEqual(m.ceiling, ceiling);
+  const params = marketParams(m);
+  assert.equal(params.mCeil, "720000:400:24:1350:2250");
+  assert.deepEqual(marketFromParams((k) => params[k])!.ceiling, ceiling);
+  const KEY = "k".repeat(64);
+  const sealed = { ...m, seal: sealMarket(KEY, "ann", home.address, m)! };
+  assert.ok(marketSealed([KEY], "ann", home.address, sealed));
+  assert.equal(marketSealed([KEY], "ann", home.address, { ...sealed, ceiling: { ...ceiling, value: 900_000, perSqft: 500 } }), false);
+  assert.equal(marketSealed([KEY], "ann", home.address, { ...sealed, ceiling: undefined }), false);
+  // Parts that do not agree, too few sales, sizes the wrong way round, a typed-in price: left out.
+  for (const bad of [{ ...ceiling, value: 2_000_000 }, { ...ceiling, sales: 9 }, { ...ceiling, lo: 2_250, hi: 1_350 }, { ...ceiling, perSqft: 400.123 }, { ...ceiling, value: "720000" }]) {
+    assert.equal(cleanMarket({ ...m, ceiling: bad })!.ceiling, undefined, JSON.stringify(bad));
+  }
+  assert.equal(marketFromParams((k) => ({ ...params, mCeil: "720000:400:24:1350" })[k])!.ceiling, undefined);
+});

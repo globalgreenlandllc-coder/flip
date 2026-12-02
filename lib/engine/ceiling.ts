@@ -20,8 +20,8 @@ const MIN_SAMPLE_ALL = 10;
  * are left out first, or a single odd deed would be the ceiling.
  */
 export function neighborhoodCeiling(
-  subject: PropertyFacts,
-  sales: Sale[],
+  subject: Pick<PropertyFacts, "submarket" | "sqft">,
+  sales: Pick<Sale, "submarket" | "sqft" | "price" | "saleDate" | "condition">[],
   asOf: string,
   cfg: MarketConfig,
   minSample = 5,
