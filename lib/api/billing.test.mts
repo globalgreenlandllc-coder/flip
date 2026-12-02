@@ -110,7 +110,7 @@ test("checkout: what to buy is one of two things; a body that is not that is tur
   assert.equal(open.sessions.length, 0);
   // A price or an amount the browser sends is never used: the session is made from the settings in force.
   await handler(post("/api/v1/billing/checkout", { kind: "plan", priceCents: 1, amount: 1 }));
-  assert.equal((open.sessions[0] as { priceId: string }).priceId, "price_plan_7900");
+  assert.equal((open.sessions[0] as { priceId: string }).priceId, "price_plan_9900");
   // Pressing Buy over and over: ten checkout pages in ten minutes, then a wait.
   const many = api({ mode: "live", selling: true });
   const again = createCheckoutHandler(many.deps);

@@ -5,14 +5,14 @@ import { resolveSettings, settingsFromEnv } from "./settings.ts";
 
 const base = { signedIn: false, onSale: false, realSales: false, pictures: null, lookups: null };
 
-test("the pricing's words are the settings in force: the defaults give $12, $15 (planned) and $79 for 20, the first analysis free once", () => {
+test("the pricing's words are the settings in force: the defaults give $10, $15 (planned) and $99 for 20, the first analysis free once", () => {
   const o = planOffer(settingsFromEnv({}), base);
   assert.deepEqual(
     o.cards.map((c) => [c.key, c.price, c.per, Boolean(c.planned)]),
     [
-      ["report", "$12", "/ listing analysis", false],
+      ["report", "$10", "/ listing analysis", false],
       ["zip", "$15", "/ search", true],
-      ["plan", "$79", "/month", false],
+      ["plan", "$99", "/month", false],
     ],
   );
   assert.equal(o.free?.allowance, "Your first full analysis free, once per account");

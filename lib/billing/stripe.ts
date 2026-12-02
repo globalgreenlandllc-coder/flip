@@ -154,7 +154,7 @@ const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single listing 
  * The ways to pay a checkout page may offer, all settling at once: cards (with Apple Pay and Google Pay, which are
  * cards), Cash App Pay and Amazon Pay; for a single analysis also Klarna and Affirm (pay later; the seller is paid at
  * once). Affirm and Klarna are not offered for the monthly plan. Stripe shows only those switched on in the account and
- * eligible for the amount, so Affirm, with its higher minimum, simply does not appear at $12. Not Link: it texts a
+ * eligible for the amount, so Affirm, with its higher minimum, simply does not appear at $10. Not Link: it texts a
  * returning Link user a code before the card form shows (the owner, 2026-12-01: the card should appear right away).
  */
 export function instantWays(kind: "plan" | "report"): readonly ("card" | "cashapp" | "amazon_pay" | "klarna" | "affirm")[] {

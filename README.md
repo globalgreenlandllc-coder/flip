@@ -383,8 +383,9 @@ demo's house; with one, on the person's own numbers (below).
 ## Payments and plans
 
 Since 2026-11-30 (the owner's choices: Stripe first, Square later; everything in TEST mode until he says go), repriced on
-2026-12-01 (the owner's "Use the design's pricing": the first full analysis free once per account, $12 a single listing
-analysis, $79 a month for 20 analyses each billing cycle; Browse by ZIP at $15 a search is a later part). Reviewed twice
+2026-12-01 (the owner's "Use the design's pricing": the first full analysis free once per account, a single listing
+analysis and a monthly plan of 20 analyses each billing cycle; Browse by ZIP at $15 a search is a later part) and on
+2026-12-02 (his prices: $10 a single listing analysis, $99 a month, after $12 and $79 for a day). Reviewed twice
 on 2026-11-30; what both reviews changed is part of what follows.
 
 **The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free first analyses (once

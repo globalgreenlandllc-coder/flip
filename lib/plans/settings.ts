@@ -4,10 +4,11 @@
  * that is enforced, every message that names a number, the pricing on the landing page and the sign-up page read these
  * and nothing else.
  *
- * The pricing (2026-12-01, the owner's choice "Use the design's pricing", replacing 5 free a month, $39 and $9):
+ * The pricing (2026-12-01, the owner's choice "Use the design's pricing", replacing 5 free a month, $39 and $9; the
+ * prices his of 2026-12-02: "$10 per listing, $15 per zip code, $99 per month", after $12 and $79):
  *   - the first full analysis free, once per account, no card (`free.first`);
- *   - a single listing analysis, $12 (kept as "report" in the records and the keys);
- *   - the monthly plan, $79 for 20 full analyses in each billing cycle, no rollover;
+ *   - a single listing analysis, $10 (kept as "report" in the records and the keys);
+ *   - the monthly plan, $99 for 20 full analyses in each billing cycle, no rollover;
  *   - AI pictures as before: a small allowance each month without a plan, more with it.
  * (Browse by ZIP, $15 a search, is a later part: its price is a setting (`zip.priceCents`) so the pricing page states the
  * launch price, but nothing sells it yet: ZIP searches stay free while it is planned.)
@@ -65,9 +66,13 @@ export type NumberKey = Exclude<SettingKey, "selling">;
 export type SettingValue = number | boolean;
 export type SavedSettings = Partial<Record<SettingKey, SettingValue>>;
 
-/** The owner's choice of 2026-12-01: $79 a month for 20 analyses (and 40 pictures, 5 staged), $12 for a single analysis. */
-export const DEFAULT_PLAN = { priceCents: 7900, analyses: 20, pictures: 40, staging: 5 };
-export const DEFAULT_REPORT = { priceCents: 1200, analyses: 1 };
+/**
+ * The owner's prices of 2026-12-02: $99 a month for 20 analyses (and 40 pictures, 5 staged), $10 for a single analysis
+ * ($79 and $12 for a day before). A price an admin saved on Admin → Plans & limits still wins over these; someone
+ * already on the plan keeps the price they started at (Stripe bills their own price: checkout.ts priceFor).
+ */
+export const DEFAULT_PLAN = { priceCents: 9900, analyses: 20, pictures: 40, staging: 5 };
+export const DEFAULT_REPORT = { priceCents: 1000, analyses: 1 };
 /** The owner's choice of 2026-12-01: a ZIP-code search session, $15 (planned: not on sale yet). */
 export const DEFAULT_ZIP = { priceCents: 1500 };
 
@@ -211,7 +216,7 @@ export function checkChanges(current: PlanSettings, changes: Record<string, unkn
   return problems.length ? { ok: false, problems } : { ok: true, next, changed };
 }
 
-/** "$79", "$9.50": a price in cents as the page writes it. */
+/** "$99", "$9.50": a price in cents as the page writes it. */
 export function money(cents: number): string {
   const dollars = cents / 100;
   return `$${Number.isInteger(dollars) ? dollars.toLocaleString("en-US") : dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

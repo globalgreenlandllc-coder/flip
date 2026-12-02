@@ -85,7 +85,7 @@ export interface UsageLimits {
 }
 
 /**
- * "Choose how to continue": what RenoFlip sells for more analyses, with the prices in force (written out, "$12"),
+ * "Choose how to continue": what RenoFlip sells for more analyses, with the prices in force (written out, "$10"),
  * whether or not this person can buy it right now. `open` false: buying is not open yet (no key, or selling is off
  * and this is not an admin); the prices are still said, and that buying is not open, never a button that goes nowhere.
  */
@@ -102,7 +102,7 @@ export interface Offers {
   test: boolean;
 }
 
-/** "a single listing analysis for $12", "3 single listing analyses for $30". */
+/** "a single listing analysis for $10", "3 single listing analyses for $30". */
 export const singleWords = (o: { price: string; analyses: number }) => (o.analyses === 1 ? `a single listing analysis for ${o.price}` : `${o.analyses} listing analyses for ${o.price}`);
 
 /** The offers as a sentence for the end of a limit message. Empty when there is nothing to offer. */
