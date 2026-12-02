@@ -196,7 +196,7 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
   to { opacity: 1; transform: none; }
 }
 .fade-up { animation: fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
-/* The landing picture's spots (components/landing/hero-house.tsx): a ring that opens out twice on load, to invite a
+/* The landing picture's spots (the first screen's picture until 2026-12-01): a ring that opens out twice on load, to invite a
    press. It is still, and unseen, for a person who asked for less motion. */
 @keyframes rf-spot {
   from { transform: scale(1); opacity: 0.75; }
@@ -390,3 +390,26 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
    keeps its words on one line, outside the layers too. */
 .btn-secondary.rf-wrap { white-space: normal; text-align: left; }
 /* ── end Find deals ── */
+
+/* ── The landing's first-screen picture (components/landing/hero-art.tsx, 2026-12-01: "not boxed, part of the screen") ──
+   No card: the picture fades into the page's green-black (#111611) through masks, so no edge of it is ever seen.
+   Under 1280 px it is a band across the top of the first screen, fading down into the words under it. From 1280 px it
+   stands beside the words: from 430 px after the words' left edge (their column is 540 px wide, and the picture is
+   still fully faded for its first 110 px, so no word stands on it) to the window's right edge, and up under the bar
+   (91 px). The window may be wider than the page's 1360 px: the picture still reaches its right edge. */
+.hero-art { position: relative; z-index: 0; height: clamp(210px, 60vw, 460px); margin-bottom: -40px; overflow: hidden; pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 38%, transparent 90%); mask-image: linear-gradient(to bottom, #000 0, #000 38%, transparent 90%); }
+.hero-art-img { object-position: 82% 38%; }
+.hero-art-top { display: none; }
+@media (min-width: 1280px) {
+  .hero-art { position: absolute; top: -91px; bottom: 0; right: 0; left: calc(max(52px, (100vw - 1360px) / 2 + 52px) + 430px); height: auto; margin-bottom: 0;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, transparent 110px, #000 420px), linear-gradient(to top, transparent 0, #000 30%);
+    mask-image: linear-gradient(to right, transparent 0, transparent 110px, #000 420px), linear-gradient(to top, transparent 0, #000 30%);
+    -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .hero-art-img { object-position: 100% 36%; }
+  .hero-art-top { display: block; position: absolute; inset: 0 0 auto 0; height: 170px; background: linear-gradient(to bottom, rgb(17 22 17 / 0.72), rgb(17 22 17 / 0)); }
+}
+/* It settles in from a little larger, once, as the page opens: inside its own box, so nothing on the page moves. */
+@keyframes rf-dive { from { transform: scale(1.07); opacity: 0.4; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .hero-art-img { animation: rf-dive 1.8s cubic-bezier(0.22, 1, 0.36, 1) both; } }
+/* ── end first-screen picture ── */

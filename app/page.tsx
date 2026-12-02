@@ -19,7 +19,7 @@ import { Icon } from "@/components/ui/icon";
 import { Explorer } from "@/components/landing/explorer";
 import { PlanCards } from "@/components/pricing/plan-cards";
 import { BeforeAfter } from "@/components/landing/before-after";
-import { HeroHouse } from "@/components/landing/hero-house";
+import { HeroArt } from "@/components/landing/hero-art";
 import { SampleDealProvider } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
 import { Reveal } from "@/components/landing/reveal";
@@ -35,12 +35,14 @@ import { legalContact, legalName } from "@/lib/legal";
  * with its headings, sizes and length ("adapt this design to current", 2026-12-01, evening):
  *   the bar (three links and "Open workspace");
  *   the first screen ("See the potential. Know the numbers.", one orange button, "View sample analysis", the free
- *     allowance, "Have a property in mind?", and the design's house half before and half after, with the sample's
- *     renovation, resale and profit under it);
+ *     allowance and "Have a property in mind?"; beside them, since 2026-12-01 (night), a house at dusk that is part of
+ *     the screen, not a card: components/landing/hero-art.tsx, the owner: "lets not box it perimeter");
  *   "Built for your role" (#nx-audience), three cards;
  *   "From a possibility to a plan" (#nx-how), a strip of three steps;
  *   "The numbers, in perspective" (#nx-sample), the financial explorer;
- *   "See the work. Understand the cost." (#nx-renovation), a kitchen and an exterior before-and-after;
+ *   "See the work. Understand the cost." (#nx-renovation): the design's whole house half before and half after with
+ *     the sample's renovation, resale and profit (it stood on the first screen until 2026-12-01, night), then a kitchen
+ *     and an exterior before-and-after;
  *   "Straightforward pricing" (#nx-pricing, components/pricing/plan-cards.tsx);
  *   "A few clear answers" (#faq), the design's five questions;
  *   the closing band and a one-row footer.
@@ -111,10 +113,10 @@ const NAV_LINKS = [
 /** The design's container: 1360 wide with 52 of air at each side on a laptop. */
 const WRAP = "mx-auto w-full max-w-[1360px] px-4 sm:px-8 lg:px-[52px]";
 
-/** The landing's top bar: the logo, three links, and one outlined "Open workspace". */
+/** The landing's top bar: the logo, three links, and one outlined "Open workspace". It stands over the first screen's picture, which reaches up under it from 1280 px. */
 function Nav({ signedIn }: { signedIn: boolean }) {
   return (
-    <header className={`on-night ${WRAP}`}>
+    <header className={`on-night relative z-10 ${WRAP}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[#2c342d] py-4 sm:h-[91px] sm:py-0">
         <span className="sm:hidden">
           <Logo size="sm" tone="light" />
@@ -122,8 +124,9 @@ function Nav({ signedIn }: { signedIn: boolean }) {
         <span className="hidden sm:inline-flex">
           <Logo tone="light" />
         </span>
-        <div className="flex w-full items-center justify-between gap-4 sm:w-auto sm:gap-7">
-          <nav aria-label="On this page" className="flex items-center gap-4 whitespace-nowrap text-[12px] text-[#c9cec6] sm:gap-7 sm:text-[13px]">
+        {/* On the narrowest phones (360) the row is a little tighter, so the button stays inside the screen. */}
+        <div className="flex w-full items-center justify-between gap-3 min-[375px]:gap-4 sm:w-auto sm:gap-7">
+          <nav aria-label="On this page" className="flex items-center gap-3 whitespace-nowrap text-[12px] text-[#c9cec6] min-[375px]:gap-4 sm:gap-7 sm:text-[13px]">
             {NAV_LINKS.map(([href, label]) => (
               <a key={href} href={href} className="py-2 transition-colors hover:text-white">
                 {label}
@@ -131,7 +134,7 @@ function Nav({ signedIn }: { signedIn: boolean }) {
             ))}
           </nav>
           {/* One outlined button: the first screen's orange one is the one to press. Signed out, it is the way in. */}
-          <Link href={signedIn ? "/app" : "/sign-in"} className="inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-[7px] border border-[#59625a] bg-white/[0.02] px-3.5 text-[12px] font-medium text-[#f3f3ed] transition-colors hover:border-white sm:px-6 sm:text-[13px]" data-nav-workspace>
+          <Link href={signedIn ? "/app" : "/sign-in"} className="inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-[7px] border border-[#59625a] bg-white/[0.02] px-3 text-[12px] font-medium text-[#f3f3ed] transition-colors hover:border-white min-[375px]:px-3.5 sm:px-6 sm:text-[13px]" data-nav-workspace>
             Open workspace <span aria-hidden>↗</span>
           </Link>
         </div>
@@ -223,10 +226,12 @@ export default async function Landing() {
         <Nav signedIn={signedIn} />
 
         <main>
-          {/* The first screen: what RenoFlip is, the ways in, and the design's house with the sample's three figures. */}
-          <div className="bg-[radial-gradient(55%_60%_at_78%_38%,#1d2a1f_0%,rgb(17_22_17_/_0)_70%)]">
-            <section className={`${WRAP} grid grid-cols-1 items-start gap-x-[55px] gap-y-10 pb-14 pt-8 sm:pb-16 sm:pt-14 lg:grid-cols-[minmax(0,505fr)_minmax(0,695fr)] lg:pt-[72px]`} data-hero>
-              <div className="min-w-0">
+          {/* The first screen: what RenoFlip is and the ways in, and a house at dusk that is part of the screen (no card:
+              it fades into the page, components/landing/hero-art.tsx). The words stand over it, on the page's own dark. */}
+          <div className="relative isolate bg-[radial-gradient(55%_60%_at_78%_38%,#1d2a1f_0%,rgb(17_22_17_/_0)_70%)]" data-hero-band>
+            <HeroArt />
+            <section className={`${WRAP} relative z-10 pb-14 sm:pb-16 xl:min-h-[660px] xl:pt-[72px]`} data-hero>
+              <div className="min-w-0 xl:max-w-[540px]">
                 <p className="flex gap-2.5 text-[13px] font-semibold uppercase leading-relaxed tracking-[0.12em] text-[#c9d2c7] sm:text-[14px]">
                   <span className="mt-[8px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff8055]" aria-hidden />
                   AI-powered property investment &amp; renovation intelligence
@@ -255,8 +260,6 @@ export default async function Landing() {
                 </p>
                 <StartBox signedIn={signedIn} free={plans.free.first > 0} button={startWord} findHref={realSales ? into("/app/find") : null} />
               </div>
-
-              <HeroHouse />
             </section>
           </div>
 
@@ -323,7 +326,8 @@ export default async function Landing() {
             </div>
           </section>
 
-          {/* See the work. Understand the cost.: the design's kitchen and exterior before-and-after. */}
+          {/* See the work. Understand the cost.: the design's whole house (with the sample's three figures), kitchen and
+              exterior, each half before and half after. */}
           <section id="nx-renovation" className={`${WRAP} scroll-mt-6 pb-4 pt-12 sm:pt-16`} data-reveal>
             <div id="see" className="scroll-mt-6 border-t border-[#2c342d] pt-12 sm:pt-[70px]">
               <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_340px] lg:items-end">

@@ -215,7 +215,14 @@ once per page load: a second result on the same page (a new analysis, a new Quic
 what RenoFlip is: it looks through the homes for sale in your zip codes or checks one house you bring, and tells you
 what to offer, what to renovate, how much you put in and what you would make. Then:
 
-- **The picture** (2026-11-30, `hero-house.tsx`): a made-up house in the first screen, beside the words from 1,024
+- **The first screen's picture today** (2026-12-01, night, `components/landing/hero-art.tsx`): a house at dusk
+  (`public/brand/hero-contemporary.webp`, an AI-generated illustration the owner chose; it says "AI illustration" on its
+  face) that is part of the screen, not a card: it bleeds to the window's right edge and up under the bar, and fades
+  into the page on the left and at the bottom (the masks are in `app/globals.css`, `.hero-art`); under 1,280 pixels it
+  is a band across the top of the first screen. No figure stands on it. The design's before-and-after house, with the
+  sample's three figures, is the first tab ("Whole house") of "See the work" (`before-after.tsx`). What follows
+  describes the pictures the first screen had before.
+- **The picture** (2026-11-30, `hero-house.tsx`, since removed): a made-up house in the first screen, beside the words from 1,024
   pixels up; on a narrower screen a band of it stands over the form (`hero-band.tsx`) and the picture follows the
   form. It is `public/brand/concept-exterior.jpg`, an AI-generated illustration, and says so on the picture; it is
   headed "A sample of what RenoFlip points out". Five spots on it are buttons: each opens a card (placed so it is
