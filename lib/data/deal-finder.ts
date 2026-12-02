@@ -97,8 +97,12 @@ export interface AreaRead {
 }
 
 export interface CheckedHome {
-  /** "ok": looked at on its own. "demo": real data could not be had for it, and `message` says why. "skipped": not reached in time. */
-  status: "ok" | "demo" | "skipped";
+  /**
+   * "ok": looked at on its own. "demo": real data could not be had for it, and `message` says why. "skipped": not
+   * reached in time. "limit": its ZIP code's checked homes are used up (Check homes: lib/billing/zip-gate.ts), nothing
+   * was looked up for it.
+   */
+  status: "ok" | "demo" | "skipped" | "limit";
   message?: string;
   screen?: ScreenResult;
   source?: DataSource;
@@ -140,6 +144,16 @@ export interface DealSearchEstimate {
   zips: { zip: string; upTo: number }[];
   upTo: number;
   lookups: DealSearchAnswer["lookups"];
+}
+
+/**
+ * Check homes as an allowance (lib/billing/zip-gate.ts): asked with the homes about to be looked at, before anything is
+ * looked up, it says which may go ahead (null: all of them, there is no allowance here); told afterwards which gave a
+ * result and which did not.
+ */
+export interface CheckGateHooks {
+  before(homes: { id: string; zip: string | null }[]): Promise<{ allowed: string[]; message: (zip: string | null) => string } | null>;
+  after(result: { done: string[]; failed: string[] }): Promise<void>;
 }
 
 export interface DealFinderDeps {
@@ -190,7 +204,7 @@ export interface DealFinder {
   estimate(search: DealSearch, userId: string): Promise<DealSearchEstimate>;
   find(search: DealSearch, userId: string): Promise<DealSearchAnswer>;
   /** The search as it was kept (nothing is searched again), with the chosen homes, MAX_CHECK at most, looked at one by one. */
-  check(search: DealSearch, ids: string[], userId: string): Promise<DealSearchAnswer>;
+  check(search: DealSearch, ids: string[], userId: string, gate?: CheckGateHooks): Promise<DealSearchAnswer>;
 }
 
 const DAY_MS = 86_400_000;
@@ -516,7 +530,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     return { connected: true, zips, upTo: zips.reduce((sum, z) => sum + z.upTo, 0), lookups: await lookups(settings, userId) };
   }
 
-  async function check(search: DealSearch, ids: string[], userId: string): Promise<DealSearchAnswer> {
+  async function check(search: DealSearch, ids: string[], userId: string, gate?: CheckGateHooks): Promise<DealSearchAnswer> {
     // One clock for all of it, from the moment it is asked.
     const began = performance.now();
     const found = await searchAreas(search, userId, true);
@@ -527,12 +541,31 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     const notFound: string[] = [];
     const deadline = deps.checkDeadlineMs ?? CHECK_DEADLINE_MS;
     const houseLimit = deps.houseLimitMs ?? HOUSE_LIMIT_MS;
+    // The allowance, before anything is looked up: the homes that may go ahead (all of them where there is none).
+    const known = asked.map((id) => found.homes.find((h) => h.listing.id === id)).filter((h): h is FoundHome => Boolean(h));
+    const held = gate ? await gate.before(known.map((h) => ({ id: h.listing.id, zip: h.listing.zip }))) : null;
+    const may = held ? new Set(held.allowed) : null;
+    const tried: string[] = [];
+    // The allowance settled: a home whose closer look gave a result keeps its place; every other home let through
+    // gives its place back, the ones never reached included.
+    const settle = async () => {
+      if (!gate || !held) return;
+      const let_ = known.map((h) => h.listing.id).filter((id) => may?.has(id));
+      const done = let_.filter((id) => found.homes.find((h) => h.listing.id === id)?.checked?.status === "ok");
+      await gate.after({ done, failed: let_.filter((id) => !done.includes(id)) });
+    };
+    try {
     for (const id of asked) {
       const home = found.homes.find((h) => h.listing.id === id);
       if (!home) {
         notFound.push(id);
         continue;
       }
+      if (may && held && !may.has(id)) {
+        home.checked = { status: "limit", message: held.message(home.listing.zip) };
+        continue;
+      }
+      tried.push(id);
       if (performance.now() - began > deadline - houseLimit) {
         home.checked = { status: "skipped", message: "Not reached this time. Check it again." };
         continue;
@@ -555,6 +588,13 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: { ...data.config, rehabPerSqft: rehabPerSqftFor(checkList, data.facts, { shared, area }), rehabLabor: rehabLaborFor(checkList, data.facts, { shared, area }) }, tiers: data.tiers, terms, crew, withComps: true });
       home.checked = { status: "ok", screen, source: data.source };
     }
+    } catch (err) {
+      // A look that threw (the review of 2026-12-02): the places are settled before the error goes on, so none stays
+      // held for a look that never gave anything.
+      await settle().catch(() => undefined);
+      throw err;
+    }
+    await settle();
     const settings = await deps.rentcast(userId);
     return { ...found, ...(notFound.length ? { notFound } : {}), lookups: settings ? await lookups(settings, userId) : found.lookups };
   }

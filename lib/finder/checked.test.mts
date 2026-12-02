@@ -46,3 +46,14 @@ test("a home no longer in the search is not brought back; with nothing earlier, 
   assert.equal(keepEarlierChecks(next, null, ["b"]), next);
   assert.equal(keepEarlierChecks(next, { homes: [home("a"), home("b")] }, ["b"]), next);
 });
+
+test("a home told it is past what its ZIP code lets be checked stays told so on the next press, and is asked again only when the press names it", () => {
+  const limit: CheckedHome = { status: "limit", message: "The 5 homes you can check in ZIP code 98000 are used. A full analysis of this home is separate." };
+  const before = { homes: [home("a", ok(1)), home("b", limit), home("c")] };
+  // The next press asked about c only: b keeps its word, and is not offered as new.
+  const merged = keepEarlierChecks({ homes: [home("a"), home("b"), home("c", limit)] }, before, ["c"]);
+  assert.deepEqual(ids(merged.homes), ["a:ok", "b:limit", "c:limit"]);
+  assert.equal(merged.homes[1].checked, limit);
+  // Asked about again (a place was given back): what comes back is taken as it is.
+  assert.deepEqual(ids(keepEarlierChecks({ homes: [home("a"), home("b", ok(3)), home("c")] }, merged, ["b"]).homes), ["a:ok", "b:ok", "c:limit"]);
+});

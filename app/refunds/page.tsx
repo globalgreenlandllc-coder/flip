@@ -39,7 +39,7 @@ const sections: LegalSection[] = [
             the billing cycle you paid for, and then it does not renew.
           </>,
           "A billing cycle that has started is not refunded, whether or not you used its analyses. To avoid the next charge, cancel before the plan renews.",
-          "Analyses you did not use in a billing cycle do not carry over, and are not refunded.",
+          "Analyses, included ZIP codes and pictures you did not use in a billing cycle do not carry over, and are not refunded.",
         ]}
       />
     ),
@@ -105,7 +105,7 @@ const sections: LegalSection[] = [
         items={[
           "A refund of a single listing analysis in full takes back what of it is unused, so it can no longer be used.",
           "A full refund of a payment for ZIP codes closes every ZIP code it opened. If you had paid for the same ZIP code twice, the other payment's days start at once. A refund of part of a payment (one ZIP code of several) changes nothing in RenoFlip.",
-          "A full refund of the plan's current billing cycle ends that cycle at once and stops the plan.",
+          "A full refund of the plan's current billing cycle ends that cycle at once and stops the plan. ZIP codes opened from that cycle's allowance close with it; ones you bought, and your free one, do not.",
           "A refund of an earlier billing cycle changes nothing in RenoFlip.",
           "If you dispute a charge with your bank instead of asking us, what that payment bought is taken back for good (for the plan's current billing cycle, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: it is quicker.",
         ]}

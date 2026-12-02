@@ -37,3 +37,13 @@ test("what uses the lookups is read from the code, and what happens when they ru
   assert.match(words.runOut, /an analysis says so and makes nothing up: it shows the photo reading and the renovation's cost, and asks for the resale value you expect; a search says so and does not search that ZIP code\./);
   assert.doesNotMatch(words.runOut, /demo/i);
 });
+
+test("the lookups' words name a subscriber's share only where it is more than anyone's, and never more than everyone has", () => {
+  const site = { requests: 900, perPerson: 50, windowDays: 31 };
+  assert.equal(lookupWords(site, 300).budget, "RenoFlip has 900 in any 31 days for everyone together, and one person may use up to 50 of them (300 on the monthly plan).");
+  assert.equal(lookupWords(site, 5_000).budget, "RenoFlip has 900 in any 31 days for everyone together, and one person may use up to 50 of them (900 on the monthly plan).");
+  assert.equal(lookupWords(site, 50).budget, "RenoFlip has 900 in any 31 days for everyone together, and one person may use up to 50 of them.");
+  assert.equal(lookupWords(site).budget, "RenoFlip has 900 in any 31 days for everyone together, and one person may use up to 50 of them.");
+  // Where one person's share is the whole budget already, there is no larger share to name.
+  assert.equal(lookupWords({ requests: 12, perPerson: 30, windowDays: 31 }, 300).budget, "RenoFlip has 12 in any 31 days for everyone together.");
+});

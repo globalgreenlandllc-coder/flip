@@ -52,7 +52,7 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
   // one is left, said under the form. No door (selling off, an admin), or the records out of reach: nothing is said, and
   // the search itself still asks the door.
   const standing = userId ? await appZipStanding(userId) : null;
-  const zipAccess = standing?.gated ? { open: standing.open, freeLeft: standing.freeLeft, priceCents: standing.priceCents, days: standing.days } : null;
+  const zipAccess = standing?.gated ? { open: standing.open, freeLeft: standing.freeLeft, priceCents: standing.priceCents, days: standing.days, checks: standing.checks, plan: standing.plan } : null;
   return (
     <div>
       <div className="mb-7">

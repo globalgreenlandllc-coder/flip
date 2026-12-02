@@ -350,6 +350,10 @@ async function takeBack(tx: BillingTx, mode: StripeMode, why: "refund" | "disput
     await disputed(held.userId, "plan");
     if (!current) return why === "dispute" ? "applied" : "ignored";
     await tx.patchSubscription(held.stripeSubscriptionId, { revokedAt: at, revokedFor: why });
+    // The ZIP codes opened from this billing cycle's allowance close with it (2026-12-02), as a refunded purchase's do.
+    // Not for a duplicate plan (the second of two, refunded by RenoFlip itself): the plan that stands is the person's,
+    // and so is what its allowance opened (the review of 2026-12-02).
+    if (!held.duplicateOf) await tx.endPlanZips({ userId: held.userId, mode, from: held.periodStart, at });
     // Stopped at Stripe so it is not billed again: a task, written with this change and tried until it is done.
     if (!isEndedStatus(held.status)) await tx.addTask({ kind: "cancel_subscription", userId: held.userId, mode, stripeSubscriptionId: held.stripeSubscriptionId, paymentIntent: null, reason: why });
     return "applied";

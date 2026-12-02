@@ -72,7 +72,7 @@ export default async function PricingPage() {
   const { plans, onSale } = await facts();
   const rentcast = rentcastFromEnv();
   const realSales = rentcast !== null;
-  const lookups = rentcast ? lookupWords(rentcast.budget) : null;
+  const lookups = rentcast ? lookupWords(rentcast.budget, plans.plan.lookups) : null;
   const pictures = picturesSetUp() ? pictureLimitsOf(plans) : null;
   const offer = planOffer(plans, { signedIn, onSale, realSales, pictures, lookups });
   const n = plans.free.first;
@@ -91,12 +91,15 @@ export default async function PricingPage() {
       title: "The monthly plan",
       text: onSale ? (
         <>
-          {planPrice} a month for {analysesWords(plans.plan.analyses)} in each billing cycle. Unused analyses do not carry over. It renews each billing cycle until you cancel; cancel any time, and the plan runs to the end of the
+          {planPrice} a month for {analysesWords(plans.plan.analyses)}
+          {plans.plan.zips > 0 && realSales ? ` and ${plans.plan.zips} ZIP codes in Find deals` : ""} in each billing cycle. Unused allowances do not carry over, and nothing more is charged by itself when one is used up: a further
+          analysis or ZIP code is a separate purchase. It renews each billing cycle until you cancel; cancel any time, and the plan runs to the end of the
           cycle already paid for. A billing cycle that has started is not refunded.
         </>
       ) : (
         <>
-          Not open yet. It will be {planPrice} a month for {analysesWords(plans.plan.analyses)} in each billing cycle, with no carry-over of unused analyses, and you will be able to cancel it at any time.
+          Not open yet. It will be {planPrice} a month for {analysesWords(plans.plan.analyses)}
+          {plans.plan.zips > 0 && realSales ? ` and ${plans.plan.zips} ZIP codes in Find deals` : ""} in each billing cycle, with no carry-over of unused allowances, and you will be able to cancel it at any time.
         </>
       ),
     },

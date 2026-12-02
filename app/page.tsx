@@ -180,7 +180,7 @@ export default async function Landing() {
   const rentcast = rentcastFromEnv();
   const realSales = rentcast !== null;
   // The sold-price lookups as the server enforces them (lib/data/lookup-words.ts), for the pricing's small print.
-  const lookups = rentcast ? lookupWords(rentcast.budget) : null;
+  const lookups = rentcast ? lookupWords(rentcast.budget, plans.plan.lookups) : null;
   // "See the potential. / Know the numbers." (lib/site.ts).
   const headline = siteWords(realSales).lines;
   // The page says AI pictures exist only where they are set up, with the allowance the server enforces.

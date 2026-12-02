@@ -5,7 +5,7 @@
  */
 import { countsToward, type RunOutcome } from "../usage/limits";
 import type { SoldKind, StripeMode, Sub } from "./rules";
-import { passOpen, passPeriod, pulledForward, type ZipPass } from "./zip-pass";
+import { checksAllowed, passOpen, passPeriod, planZipsUsed, pulledForward, type CheckPlace, type ZipCheck, type ZipPass } from "./zip-pass";
 
 export interface Purchase {
   id: string;
@@ -99,6 +99,11 @@ export interface BillingTx {
    * follow them are pulled forward (zip-pass.ts pulledForward), so a payment that stands is never left a week away.
    */
   endZipPasses(purchaseId: string, at: Date): Promise<void>;
+  /**
+   * The plan's billing cycle taken back (its payment refunded in full, or disputed): the ZIP codes opened from that
+   * cycle's allowance close with it, as a refunded purchase's do. Bought ones and the free one are not touched.
+   */
+  endPlanZips(q: { userId: string; mode: StripeMode; from: Date; at: Date }): Promise<void>;
   /** A refund or a dispute: the credits not yet used are taken back, and the purchase says why. */
   endPurchase(id: string, status: "refunded" | "disputed", at: Date): Promise<void>;
   /**
@@ -164,10 +169,30 @@ export interface BillingStore extends BillingTx {
    */
   takeFreeZip(q: { userId: string; zip: string; at: Date; mode: StripeMode | null }): Promise<ZipPass | null>;
   /**
-   * The free ZIP code given back: the search it was taken for read nothing (the lookups ran out, the provider did not
-   * answer). Only a free pass, only one never searched; the account has its free ZIP code again.
+   * ZIP codes opened from the monthly plan's allowance (2026-12-02: `allowance` of them in each billing cycle, counted
+   * from `periodStart`): one pass each, open for its days from `at`, as many as the allowance still has room for, in
+   * the order given. One person's are taken one at a time, however many requests arrive together.
+   */
+  takePlanZips(q: { userId: string; mode: StripeMode; zips: string[]; at: Date; periodStart: Date; allowance: number }): Promise<ZipPass[]>;
+  /**
+   * A free or an included ZIP code given back: the search it was taken for read nothing of it (the lookups ran out, the
+   * provider did not answer). Never a bought one, and only one never searched: it is the person's to use again.
    */
   returnFreeZip(q: { userId: string; passId: string }): Promise<void>;
+  /** Every home the person has checked closer (or has a check running for), by ZIP code pass. */
+  zipChecksOf(userId: string): Promise<ZipCheck[]>;
+  /**
+   * Before a closer look (Check homes): which of these homes may go ahead, by what each one's open ZIP code still
+   * allows (`perPass` homes a pass; a home already checked on it is free), and a place reserved for each new one. One
+   * person's are reserved one at a time, so two presses at once never check more than the pass allows.
+   */
+  reserveZipChecks(q: { userId: string; mode: StripeMode | null; at: Date; homes: { id: string; zip: string | null }[]; perPass: number }): Promise<{ allowed: string[]; refused: string[]; /** Each home allowed, with the pass it counts on; `own`: its place was reserved just now, by this request. */ places: CheckPlace[]; zips: { zip: string; used: number; of: number }[] }>;
+  /**
+   * After it: a home whose check gave a result holds its place for good (written even where the reservation it went
+   * ahead on is gone: another look at the same home failed first); `failed`: the reservations to give back, the
+   * caller's own only (the review of 2026-12-02: never another request's, by the home's id alone).
+   */
+  finishZipChecks(q: { userId: string; at: Date; done: { id: string; passId: string; zip: string }[]; failed: { id: string; passId: string }[] }): Promise<void>;
   /** These ZIP codes were searched and their homes read: each pass of the person's open on one now says so, once. */
   markZipsSearched(q: { userId: string; zips: string[]; at: Date; mode: StripeMode | null }): Promise<void>;
   /** A search of these ZIP codes could not read their homes: each pass of the person's open on one now says when (the last time). */
@@ -224,6 +249,7 @@ export class MemoryBillingStore implements BillingStore {
   customers: { userId: string; mode: StripeMode; customerId: string }[] = [];
   purchases: Purchase[] = [];
   zipPasses: ZipPass[] = [];
+  zipChecks: ZipCheck[] = [];
   subs: Sub[] = [];
   events: (EventRecord & { outcome: string })[] = [];
   uses: { runId: string; purchaseId: string; userId: string; at: Date; returned: boolean }[] = [];
@@ -239,11 +265,11 @@ export class MemoryBillingStore implements BillingStore {
   constructor(private usage: { runs: RunView[] } = { runs: [] }) {}
 
   private snapshot() {
-    return JSON.stringify([this.customers, this.purchases, this.subs, this.uses, this.tasks, this.disputes, this.zipPasses]);
+    return JSON.stringify([this.customers, this.purchases, this.subs, this.uses, this.tasks, this.disputes, this.zipPasses, this.zipChecks]);
   }
   private restore(before: string) {
-    const [customers, purchases, subs, uses, tasks, disputes, zipPasses] = JSON.parse(before, (_key, value) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(value) : value));
-    Object.assign(this, { customers, purchases, subs, uses, tasks, disputes, zipPasses });
+    const [customers, purchases, subs, uses, tasks, disputes, zipPasses, zipChecks] = JSON.parse(before, (_key, value) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(value) : value));
+    Object.assign(this, { customers, purchases, subs, uses, tasks, disputes, zipPasses, zipChecks });
   }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const turn = this.queue.then(fn);
@@ -308,6 +334,14 @@ export class MemoryBillingStore implements BillingStore {
     if (p.purchaseId && this.zipPasses.some((x) => x.purchaseId === p.purchaseId && x.zip === p.zip)) return;
     this.zipPasses.push({ ...p, id: `zip_${++this.made}` });
   }
+  async endPlanZips(q: { userId: string; mode: StripeMode; from: Date; at: Date }): Promise<void> {
+    const ended = this.zipPasses.filter((p) => p.userId === q.userId && p.source === "plan" && p.mode === q.mode && !p.endedAt && p.startsAt.getTime() >= q.from.getTime());
+    for (const p of ended) p.endedAt = q.at;
+    for (const e of ended) {
+      const theirs = this.zipPasses.filter((p) => p.userId === e.userId);
+      for (const m of pulledForward(theirs, e.zip, q.at, q.mode)) Object.assign(this.zipPasses.find((p) => p.id === m.id)!, { startsAt: m.startsAt, until: m.until });
+    }
+  }
   async endZipPasses(purchaseId: string, at: Date): Promise<void> {
     const ended = this.zipPasses.filter((p) => p.purchaseId === purchaseId && !p.endedAt);
     for (const p of ended) p.endedAt = at;
@@ -317,7 +351,48 @@ export class MemoryBillingStore implements BillingStore {
     }
   }
   async returnFreeZip(q: { userId: string; passId: string }): Promise<void> {
-    this.zipPasses = this.zipPasses.filter((p) => !(p.id === q.passId && p.userId === q.userId && p.source === "free" && !p.searchedAt));
+    this.zipPasses = this.zipPasses.filter((p) => !(p.id === q.passId && p.userId === q.userId && p.source !== "purchase" && !p.searchedAt));
+  }
+  takePlanZips(q: { userId: string; mode: StripeMode; zips: string[]; at: Date; periodStart: Date; allowance: number }): Promise<ZipPass[]> {
+    return this.serial(async () => {
+      const made: ZipPass[] = [];
+      for (const zip of q.zips) {
+        const mine = this.zipPasses.filter((p) => p.userId === q.userId);
+        if (planZipsUsed(mine, q.periodStart, q.mode) >= q.allowance) break;
+        // One already open to them needs none of the plan's.
+        if (mine.some((p) => p.zip === zip && passOpen(p, q.at, q.mode))) continue;
+        const pass: ZipPass = { id: `zip_${++this.made}`, userId: q.userId, mode: q.mode, zip, source: "plan", purchaseId: null, endedAt: null, searchedAt: null, failedAt: null, ...passPeriod(mine, zip, q.at, q.mode) };
+        this.zipPasses.push(pass);
+        made.push(pass);
+      }
+      return made;
+    });
+  }
+  async zipChecksOf(userId: string) {
+    return this.zipChecks.filter((c) => c.userId === userId);
+  }
+  reserveZipChecks(q: { userId: string; mode: StripeMode | null; at: Date; homes: { id: string; zip: string | null }[]; perPass: number }) {
+    return this.serial(async () => {
+      const passes = this.zipPasses.filter((p) => p.userId === q.userId);
+      const found = checksAllowed({ homes: q.homes, passes, checks: this.zipChecks.filter((c) => c.userId === q.userId), at: q.at, mode: q.mode, perPass: q.perPass });
+      for (const r of found.reserve) {
+        // A reservation that ran out is the same home's row: taken up again.
+        const old = this.zipChecks.find((c) => c.passId === r.passId && c.listingId === r.listingId);
+        if (old) Object.assign(old, { status: "reserved", at: q.at });
+        else this.zipChecks.push({ id: `chk_${++this.made}`, passId: r.passId, userId: q.userId, zip: r.zip, listingId: r.listingId, status: "reserved", at: q.at });
+      }
+      return { allowed: found.allowed, refused: found.refused, places: found.places, zips: found.zips };
+    });
+  }
+  finishZipChecks(q: { userId: string; at: Date; done: { id: string; passId: string; zip: string }[]; failed: { id: string; passId: string }[] }): Promise<void> {
+    return this.serial(async () => {
+      for (const d of q.done) {
+        const row = this.zipChecks.find((c) => c.passId === d.passId && c.listingId === d.id);
+        if (row) Object.assign(row, { status: "done", at: q.at });
+        else this.zipChecks.push({ id: `chk_${++this.made}`, passId: d.passId, userId: q.userId, zip: d.zip, listingId: d.id, status: "done", at: q.at });
+      }
+      this.zipChecks = this.zipChecks.filter((c) => !(c.userId === q.userId && c.status === "reserved" && q.failed.some((f) => f.passId === c.passId && f.id === c.listingId)));
+    });
   }
   async markZipsSearched(q: { userId: string; zips: string[]; at: Date; mode: StripeMode | null }): Promise<void> {
     for (const p of this.zipPasses) if (p.userId === q.userId && q.zips.includes(p.zip) && !p.searchedAt && passOpen(p, q.at, q.mode)) p.searchedAt = q.at;

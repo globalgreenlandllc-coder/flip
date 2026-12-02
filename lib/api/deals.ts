@@ -2,7 +2,7 @@ import { marketOfHome } from "@/lib/listing/listing-market";
 import { sealMarket } from "@/lib/listing/market-seal";
 import { REPAIR_LEVELS, type RepairLevel } from "@/lib/engine";
 import { HOME_TYPES_SEARCHED, MAX_CHECK, MAX_ZIPS, type DealFinder, type DealSearch, type DealSearchAnswer, type HomeType } from "@/lib/data/deal-finder";
-import type { ZipGate } from "@/lib/billing/zip-gate";
+import { checksStand, type CheckGate, type CheckHeld, type TookPass, type ZipGate } from "@/lib/billing/zip-gate";
 import { json } from "./analyze";
 
 /**
@@ -35,9 +35,12 @@ export interface DealsDeps {
   /** The key a home's market is sealed with for its full analysis (lib/listing/market-seal.ts). Absent: no seals, and no market is carried. */
   marketKey?: () => Promise<string>;
   /** The door on ZIP codes (lib/billing/zip-gate.ts). Absent: none (a test, a deployment that sells nothing). */
-  zipGate?: (q: { userId: string; zips: string[]; freeZip?: string | null; take: boolean }) => Promise<ZipGate>;
-  /** After a search through the door: the ZIP codes whose homes were read, and the free pass it took (zip-gate.ts zipSearched). */
-  zipSearched?: (q: { userId: string; read: string[]; failed?: string[]; tookFree?: string }) => Promise<{ returnedFree: boolean }>;
+  zipGate?: (q: { userId: string; zips: string[]; freeZip?: string | null; use?: string[]; take: boolean }) => Promise<ZipGate>;
+  /** After a search through the door: the ZIP codes whose homes were read, and the passes it took (zip-gate.ts zipSearched). */
+  zipSearched?: (q: { userId: string; read: string[]; failed?: string[]; took?: TookPass[] }) => Promise<{ returnedFree: boolean; returned: string[] }>;
+  /** Check homes as an allowance (zip-gate.ts zipChecks, zipChecked). Absent: a closer look is held back by the lookups alone. */
+  zipChecks?: (q: { userId: string; homes: { id: string; zip: string | null }[] }) => Promise<CheckGate>;
+  zipChecked?: (q: { userId: string; held: CheckHeld; done: string[]; failed: string[] }) => Promise<void>;
 }
 
 /**
@@ -60,16 +63,16 @@ async function lookupsShort(deps: DealsDeps, search: DealSearch, userId: string)
 }
 
 /** The ZIP codes' door for this request: null where it lets the search through, the 402 answer where it does not. */
-async function gateOf(deps: DealsDeps, q: { userId: string; search: DealSearch; freeZip?: string | null; take: boolean }): Promise<{ stop: Response | null; open: { zip: string; until: string }[] | null; tookFree?: string }> {
+async function gateOf(deps: DealsDeps, q: { userId: string; search: DealSearch; freeZip?: string | null; use?: string[]; take: boolean }): Promise<{ stop: Response | null; open: { zip: string; until: string }[] | null; took?: TookPass[]; plan?: { left: number; of: number } }> {
   if (!deps.zipGate) return { stop: null, open: null };
-  const gate = await deps.zipGate({ userId: q.userId, zips: q.search.zips, freeZip: q.freeZip ?? null, take: q.take });
+  const gate = await deps.zipGate({ userId: q.userId, zips: q.search.zips, freeZip: q.freeZip ?? null, use: q.use ?? [], take: q.take });
   if (!gate.gated) return { stop: null, open: null };
   if (!gate.ok) {
     // Nothing is sold, and the free one is not offered, for a search that could not run now.
     const blocked = await lookupsShort(deps, q.search, q.userId);
     return { stop: json({ search: q.search, zipGate: blocked ? { ...gate, blocked } : gate }, 402), open: gate.open };
   }
-  return { stop: null, open: gate.open, ...(gate.tookFree ? { tookFree: gate.tookFree } : {}) };
+  return { stop: null, open: gate.open, ...(gate.took?.length ? { took: gate.took } : {}), ...(gate.plan ? { plan: gate.plan } : {}) };
 }
 
 /**
@@ -134,20 +137,27 @@ export function createFindHandler(deps: DealsDeps) {
     let search: DealSearch;
     let estimateOnly = false;
     let freeZip: string | null = null;
+    let use: string[] = [];
     try {
       const raw = await body(req);
       search = readSearch(raw);
       estimateOnly = (raw as Record<string, unknown>).estimate === true;
       const free = (raw as Record<string, unknown>).freeZip;
       freeZip = typeof free === "string" && /^\d{5}$/.test(free) ? free : null;
+      // "Open these with what I already have" (the free one, the plan's): ZIP codes of this search, nothing else.
+      const given = (raw as Record<string, unknown>).use;
+      use = Array.isArray(given) ? given.filter((z): z is string => typeof z === "string" && /^\d{5}$/.test(z) && search.zips.includes(z)) : [];
     } catch (err) {
       if (err instanceof BadSearch) return json({ error: err.message }, 400);
       throw err;
     }
+    // What this request took at the door and has not yet settled: given back if the search fails before it is.
+    let unsettled: TookPass[] | undefined;
     try {
       // The ZIP codes' door first: nothing is estimated, searched or looked up for one that is not open.
-      const gate = await gateOf(deps, { userId, search, freeZip, take: !estimateOnly });
+      const gate = await gateOf(deps, { userId, search, freeZip, use, take: !estimateOnly });
       if (gate.stop) return gate.stop;
+      unsettled = gate.took;
       if (estimateOnly) return json({ search, estimate: await deps.finder.estimate(search, userId), ...(gate.open ? { zipsOpen: gate.open } : {}) });
       const answer = await withMarketSeals(await deps.finder.find(search, userId), userId, deps);
       if (deps.searched && answer.connected && answer.areas.some((a) => a.status === "ok")) {
@@ -156,16 +166,27 @@ export function createFindHandler(deps: DealsDeps) {
       // Through the door: the ZIP codes whose homes were read are marked searched; a free pass taken for a search that
       // read nothing (the lookups ran out, the provider did not answer) is given back, and the answer no longer lists it.
       let open = gate.open;
+      let returned: { zips: string[]; free: boolean } | null = null;
+      let zipPlan = gate.plan ?? null;
       if (gate.open && deps.zipSearched) {
         const read = answer.connected ? answer.areas.filter((a) => a.status === "ok").map((a) => a.zip) : [];
         // The ones that could not be read (an error, the lookups used up): noted on the pass, for the refund the policy owes.
         const failed = search.zips.filter((zip) => !read.includes(zip));
-        const after = await deps.zipSearched({ userId, read, failed, ...(gate.tookFree ? { tookFree: gate.tookFree } : {}) }).catch((err) => (console.error("[deals] the ZIP codes searched could not be noted", err instanceof Error ? err.name : typeof err), { returnedFree: false }));
-        if (after.returnedFree) open = gate.open.filter((o) => o.zip !== freeZip);
+        const after = await deps.zipSearched({ userId, read, failed, ...(gate.took ? { took: gate.took } : {}) }).catch((err) => (console.error("[deals] the ZIP codes searched could not be noted", err instanceof Error ? err.name : typeof err), { returnedFree: false, returned: [] as string[] }));
+        unsettled = undefined;
+        if (after.returned.length) {
+          open = gate.open.filter((o) => !after.returned.includes(o.zip));
+          returned = { zips: after.returned, free: after.returnedFree };
+          // An included ZIP code given back is the plan's again: the count the page shows says so.
+          const back = (gate.took ?? []).filter((t) => t.source === "plan" && after.returned.includes(t.zip)).length;
+          if (zipPlan && back) zipPlan = { ...zipPlan, left: Math.min(zipPlan.of, zipPlan.left + back) };
+        }
       }
-      return json({ untested: true, search, ...answer, ...(open ? { zipsOpen: open } : {}), ...(gate.tookFree && open !== gate.open ? { freeZipReturned: true } : {}) });
+      return json({ untested: true, search, ...answer, ...(open ? { zipsOpen: open } : {}), ...(zipPlan ? { zipPlan } : {}), ...(returned ? { zipsReturned: returned.zips, ...(returned.free ? { freeZipReturned: true } : {}) } : {}) });
     } catch (err) {
       console.error("[deals] find failed", err instanceof Error ? err.name : typeof err);
+      // The search failed after the door (the review of 2026-12-02): what it took there read nothing, and goes back.
+      if (unsettled?.length && deps.zipSearched) await deps.zipSearched({ userId, read: [], took: unsettled }).catch((e) => console.error("[deals] what the failed search took could not be given back", e instanceof Error ? e.name : typeof e));
       return json({ error: "The search failed. Try again in a minute." }, 500);
     }
   };
@@ -192,7 +213,39 @@ export function createCheckHandler(deps: DealsDeps) {
       // A closer look spends lookups on the search's ZIP codes: they have to be open (no free one is taken here).
       const gate = await gateOf(deps, { userId, search, take: false });
       if (gate.stop) return gate.stop;
-      return json({ untested: true, search, ...(await withMarketSeals(await deps.finder.check(search, ids, userId), userId, deps)), ...(gate.open ? { zipsOpen: gate.open } : {}) });
+      // Check homes as an allowance: each open ZIP code lets so many of its homes be checked; asked before any lookup.
+      let stand: { zip: string; used: number; of: number }[] | null = null;
+      let held: CheckHeld | null = null;
+      // A found home whose listing names no ZIP code (or one outside the search) is counted on the search's first.
+      const zipOf = (zip: string | null) => (zip && search.zips.includes(zip) ? zip : search.zips[0]);
+      const hooks =
+        deps.zipChecks && deps.zipChecked
+          ? {
+              before: async (homes: { id: string; zip: string | null }[]) => {
+                const answer = await deps.zipChecks!({ userId, homes: homes.map((h) => ({ id: h.id, zip: zipOf(h.zip) })) });
+                if (!answer.gated) return null;
+                held = answer;
+                stand = answer.zips;
+                return {
+                  allowed: answer.allowed,
+                  message: (zip: string | null) =>
+                    answer.zips.some((z) => z.zip === zipOf(zip))
+                      ? `${answer.of === 1 ? "The one home" : `The ${answer.of} homes`} you can check in ZIP code ${zipOf(zip)} ${answer.of === 1 ? "is" : "are"} used. A full analysis of this home is separate.`
+                      : `ZIP code ${zipOf(zip)} is not open to you right now, so this home was not checked.`,
+                };
+              },
+              after: async (result: { done: string[]; failed: string[] }) => {
+                if (!held) return;
+                // A home whose look gave no result gave its place back: the count says so.
+                stand = checksStand(held, result.failed);
+                // The looks are done and their lookups spent: a record that cannot be written just now does not lose
+                // the answer (a place left reserved is let go by itself after its ten minutes).
+                await deps.zipChecked!({ userId, held, ...result }).catch((e) => console.error("[deals] the checked homes could not be noted", e instanceof Error ? e.name : typeof e));
+              },
+            }
+          : undefined;
+      const checked = await withMarketSeals(await deps.finder.check(search, ids, userId, hooks), userId, deps);
+      return json({ untested: true, search, ...checked, ...(gate.open ? { zipsOpen: gate.open } : {}), ...(stand ? { zipChecks: stand } : {}) });
     } catch (err) {
       console.error("[deals] check failed", err instanceof Error ? err.name : typeof err);
       return json({ error: "The closer look failed. Try again in a minute." }, 500);

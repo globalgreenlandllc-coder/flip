@@ -397,11 +397,12 @@ demo's house; with one, on the person's own numbers (below).
 Since 2026-11-30 (the owner's choices: Stripe first, Square later; everything in TEST mode until he says go), repriced on
 2026-12-01 (the owner's "Use the design's pricing": the first full analysis free once per account, a single listing
 analysis and a monthly plan of 20 analyses each billing cycle; Browse by ZIP at $15 a search is a later part) and on
-2026-12-02 (his prices: $10 a single listing analysis, $99 a month, after $12 and $79 for a day). Reviewed twice
+2026-12-02 (his prices: $10 a single listing analysis and, since his package of the same day, $129 a month; $99 for some hours before it, $12 and $79 the day before). Reviewed twice
 on 2026-11-30; what both reviews changed is part of what follows.
 
 **ZIP codes on sale** (2026-12-02, the owner: "$15 per zip code", asked because "there is no option to pay for it";
-his choices that day: one ZIP code for 7 days, the first one free once per account, separate from the monthly plan).
+his choices that day: one ZIP code for 7 days, the first one free once per account, separate from the monthly plan;
+since the $129 plan of the same day the plan includes five a billing cycle, see below).
 Until then the ZIP-code search was a price on the pricing page and nothing more, and Find deals was free.
 
 - A pass (`lib/billing/zip-pass.ts`, the `BillingZipPass` table) is one account, one ZIP code, from `startsAt` until
@@ -437,6 +438,46 @@ Until then the ZIP-code search was a price on the pricing page and nothing more,
   analyses; Admin → Payments counts them and lists the ones opened lately; the pricing card's button goes to Find
   deals. The Terms and the Refund Policy say what a ZIP code bought is: the search, not a result (a search that worked
   is paid for even with no deals found; one that failed by our error and never worked is refunded on request).
+
+**The $129 monthly plan** (2026-12-02, the owner's package: "20 complete property analyses, 5 ZIP-code searches, one
+Check homes batch per included ZIP search, up to 5 homes each, up to 40 renovation images"; standalone prices stay $10
+an analysis and $15 a ZIP code; nothing is ever charged by itself). Four allowances, each kept on the server:
+
+- Analyses and pictures: as before (`plan.analyses`, `plan.pictures`), counted over the subscriber's paid billing cycle.
+- ZIP codes (`plan.zips`, 5): a pass with `source` "plan", open for the same 7 days as any other. Counted over the
+  billing cycle the pass began in (`planZipsUsed`), so one opened late in a cycle stays open for its days and the next
+  cycle starts at 5 again. The order of use is the account's free one, then the plan's, then a purchase
+  (`searchNeeds`). One is taken only on the person's yes (`use` in the search, beside `freeZip`), only for a search
+  that needs nothing bought, and only when the search really runs; under one lock a person, so searches that arrive
+  together never open more than the plan includes (`takePlanZips`). One whose search read nothing is the plan's again
+  (`zipSearched`). Past the allowance the door says what a ZIP code costs, as for anyone: an explicit purchase.
+  The plan's cycle refunded in full or disputed closes the ZIP codes opened from that cycle's allowance (`endPlanZips`).
+- Check homes (`zip.checks`, 5): every open ZIP code, however it was opened (the owner's choice: "one batch per opened
+  ZIP"), lets five of its homes be looked at closer. The `BillingZipCheck` table keeps a row a home and pass: reserved
+  before the look (`reserveZipChecks`, under the same lock), kept only when the look gave a result
+  (`finishZipChecks`), so a home whose look failed can be tried again and one checked before goes again for nothing. A
+  reservation a look never came back for is let go after ten minutes. A home past the allowance says so and is not
+  looked up (`lib/data/deal-finder.ts` check, status "limit"). An admin, and a site that sells nothing, have no count.
+- Sold-price lookups: what the plan includes needs more than one person's share of the budget, so a subscriber's own
+  share is `plan.lookups` (300 in 31 days; `subscriberShare` in `lib/data/budget.ts`, applied by `rentcastForPerson`),
+  never more than the whole budget (`FLIP_RENTCAST_REQUESTS`, which has to be large enough for the subscribers there are).
+- The words: the monthly card as the owner worded it, with what full use saves against buying the same analyses and
+  ZIP codes one by one, always with its condition ("when you use the full monthly allowance") and worked out from the
+  prices in force (`lib/plans/offer.ts` `saving`); never a former price. The Terms and the Refund Policy say the
+  allowances do not carry over and that nothing more is charged by itself.
+- The plan's numbers are the settings in force for every subscriber (a quota change reaches everyone at once); each
+  subscriber's price is their own (`priceCents` on the subscription), so a new price is for new subscribers only.
+- What an independent review changed before it shipped (2026-12-02):
+  - a duplicate plan's refund (the second of two, refunded by RenoFlip itself) closes no ZIP code: the plan that
+    stands is the person's, and so is what its allowance opened (`webhook.ts` takeBack);
+  - a search that fails after the door gives back what it took there, and a closer look that throws part-way settles
+    its places first (`lib/api/deals.ts`, `deal-finder.ts` check): nothing stays spent or held for work that gave nothing;
+  - a look gives back only the place it reserved itself (`CheckPlace.own`), and a result is written on the home's own
+    pass even where the reservation it went ahead on is gone: two looks at one home never free a place that holds a
+    result, and never leave a checked home without one;
+  - Find deals shows the server's count of the plan's ZIP codes (`zipPlan` in the answer, `plan` in the door's), not
+    one of its own; a home told "limit" stays told so until a place of its ZIP code is free again;
+  - a plan that includes no ZIP codes says nothing of them.
 
 **The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free first analyses (once
 per account) and the monthly pictures without a plan, the monthly plan's price and what it gives, the single listing

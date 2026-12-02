@@ -38,6 +38,10 @@ export interface ZipAccess {
   freeLeft: boolean;
   priceCents: number;
   days: number;
+  /** Homes that may be checked closer in each open ZIP code (Check homes). */
+  checks: number;
+  /** On the monthly plan: the ZIP codes it still includes this billing month, of how many. Null: no plan. */
+  plan: { left: number; of: number } | null;
 }
 const centsWords = (cents: number) => (cents % 100 === 0 ? `$${(cents / 100).toLocaleString("en-US")}` : `$${(cents / 100).toFixed(2)}`);
 
@@ -146,6 +150,10 @@ export function Finder({
   /** The ZIP codes open to the person, as the page was given them and as each answer since has said. */
   const [openZips, setOpenZips] = useState<{ zip: string; until: string }[]>(zipAccess?.open ?? []);
   const [freeLeft, setFreeLeft] = useState(zipAccess?.freeLeft ?? false);
+  /** The plan's included ZIP codes left this billing month: as the page was given them, then as each answer of the server says. */
+  const [planLeft, setPlanLeft] = useState(zipAccess?.plan?.left ?? 0);
+  /** Where each ZIP code's checked homes stand, as the last closer look said. */
+  const [checksStand, setChecksStand] = useState<{ zip: string; used: number; of: number }[]>([]);
   useEffect(() => {
     const shown = (e: PageTransitionEvent) => {
       if (e.persisted) setBusy(null);
@@ -197,20 +205,28 @@ export function Finder({
     return { zips: list, price: { min: low, max: high }, targetProfit: wanted, repair, propertyType: type };
   }
 
+  /** Stopped at the ZIP codes' door: its box is shown, and its answer says what the plan has left this billing month. */
+  const stopAtGate = (body: Record<string, unknown>, needs: ZipNeeds) => {
+    if (needs.plan) setPlanLeft(needs.plan.left);
+    setGate({ body, needs });
+  };
+
   async function run(body: Record<string, unknown>) {
     setPending(null);
     const list = body.zips as string[];
     setBusy(`Searching ${list.join(", ")}: reading the homes for sale and the homes sold there in the last year…`);
     try {
-      const found = await post<Answer & { zipsOpen?: { zip: string; until: string }[]; freeZipReturned?: boolean }>("/api/v1/deals/find", body);
+      const found = await post<Answer & { zipsOpen?: { zip: string; until: string }[]; freeZipReturned?: boolean; zipsReturned?: string[]; zipPlan?: { left: number; of: number } }>("/api/v1/deals/find", body);
       setAnswer(found);
       // A free ZIP code taken for a search that read nothing was given back (lib/api/deals.ts): it is still theirs.
       noteOpen(found.zipsOpen, typeof body.freeZip === "string" && !found.freeZipReturned);
-      if (found.freeZipReturned) setError("That search could not read the ZIP code's homes, so your free ZIP code was not used. Try again in a little while.");
+      // What the plan still includes, as the server counts it after this search.
+      if (found.zipPlan) setPlanLeft(found.zipPlan.left);
+      if (found.zipsReturned?.length) setError(`That search could not read the homes of ${found.zipsReturned.join(", ")}, so ${found.freeZipReturned && found.zipsReturned.length === 1 ? "your free ZIP code was not used" : "what you had for it was not used"}. Try again in a little while.`);
       setSelected(null);
       setShown(PAGE);
     } catch (err) {
-      if (err instanceof ZipGateStop) setGate({ body, needs: err.gate });
+      if (err instanceof ZipGateStop) stopAtGate(body, err.gate);
       else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
@@ -246,7 +262,7 @@ export function Finder({
       setPending({ body, estimate });
     } catch (err) {
       setBusy(null);
-      if (err instanceof ZipGateStop) setGate({ body, needs: err.gate });
+      if (err instanceof ZipGateStop) stopAtGate(body, err.gate);
       else setError(err instanceof Error ? err.message : String(err));
     }
   }
@@ -271,7 +287,13 @@ export function Finder({
   // A closer look: the hot ones first, then the ones whose target is reached only on weak comparable sales ("Check the
   // comps"), which it looks at again the way a full analysis does, wider where there are few sales
   // (lib/data/house-data.ts: it widens until five are found). Each by its first look.
-  const promising = (h: FoundHome) => (heatShown(h.screen) === "hot" || heatShown(h.screen) === "check") && h.checked?.status !== "ok";
+  // A home whose ZIP code's checked homes are used up is not offered again (Check homes: lib/billing/zip-gate.ts).
+  // ...until a place of its ZIP code is free again (a look that gave no result gave one back).
+  const zipFull = (zip: string | null) => {
+    const stand = checksStand.find((c) => c.zip === zip);
+    return !stand || stand.used >= stand.of;
+  };
+  const promising = (h: FoundHome) => (heatShown(h.screen) === "hot" || heatShown(h.screen) === "check") && h.checked?.status !== "ok" && !(h.checked?.status === "limit" && zipFull(h.listing.zip));
   const toCheck = homes
     .filter(promising)
     .sort((a, b) => HEAT_RANK[heatShown(a.screen)] - HEAT_RANK[heatShown(b.screen)])
@@ -295,9 +317,11 @@ export function Finder({
       // A press marks only the homes it asked about: one checked by an earlier press of the same search stays checked
       // (lib/finder/checked.ts), so it is neither shown as its first look again nor offered again.
       setAnswer(keepEarlierChecks(next, showing, asked));
+      const stand = (next as { zipChecks?: { zip: string; used: number; of: number }[] }).zipChecks;
+      if (stand) setChecksStand((had) => [...had.filter((h) => !stand.some((s) => s.zip === h.zip)), ...stand]);
     } catch (err) {
       // A ZIP code of the search has run out since: the same box, for the search as it was.
-      if (err instanceof ZipGateStop) setGate({ body: { ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] } }, needs: err.gate });
+      if (err instanceof ZipGateStop) stopAtGate({ ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] } }, err.gate);
       else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
@@ -390,6 +414,7 @@ export function Finder({
       <ConfirmCheck
         homes={askingHomes}
         left={left}
+        allowance={zipAccess && zipAccess.checks > 0 ? { per: zipAccess.checks, stand: checksStand } : null}
         inCard={place === "card"}
         onYes={check}
         onNo={() => setAsking(null)}
@@ -501,7 +526,19 @@ export function Finder({
             </>
           )}
           {freeLeft ? `Your first ZIP code is free for ${zipAccess.days} days. ` : ""}
-          {`${freeLeft ? "After that, a" : "A"} ZIP code is ${centsWords(zipAccess.priceCents)} for ${zipAccess.days} days of searches.`}
+          {zipAccess.plan ? (
+            <span data-finder-plan-zips>
+              Your monthly plan includes {zipAccess.plan.of} ZIP codes each billing month: {planLeft} left.{" "}
+            </span>
+          ) : null}
+          {`${freeLeft || (zipAccess.plan && planLeft > 0) ? "After that, a" : "A"} ZIP code is ${centsWords(zipAccess.priceCents)} for ${zipAccess.days} days of searches.`}
+          {zipAccess.checks > 0 ? ` Each open ZIP code lets you check up to ${zipAccess.checks} of its homes closer.` : ""}
+          {checksStand.length > 0 && (
+            <span data-finder-checks-stand>
+              {" "}
+              Checked so far: {checksStand.map((c) => `${c.zip} ${c.used} of ${c.of}`).join(" · ")}.
+            </span>
+          )}
         </p>
       )}
 
@@ -509,9 +546,13 @@ export function Finder({
         <ZipGateBox
           needs={gate.needs}
           busy={busy !== null}
-          onFree={(zip, alone) => {
-            if (alone) setZips(zip);
-            void searchWith({ ...gate.body, ...(alone ? { zips: [zip] } : {}), freeZip: zip });
+          onUse={(mine, alone) => {
+            // With ZIP codes left to buy, the search goes on without them: the ones open already, and these.
+            const toBuy = gate.needs.needs.filter((n) => n.how === "buy").map((n) => n.zip);
+            const keep = ((gate.body.zips as string[] | undefined) ?? mine).filter((z) => !toBuy.includes(z));
+            if (alone) setZips(keep.join(", "));
+            const free = gate.needs.needs.find((n) => n.how === "free" && mine.includes(n.zip))?.zip;
+            void searchWith({ ...gate.body, ...(alone ? { zips: keep } : {}), use: mine, ...(free ? { freeZip: free } : {}) });
           }}
           onBuy={(list) => void buyZips(list, (gate.body.zips as string[] | undefined) ?? list)}
           onCancel={() => setGate(null)}
@@ -810,9 +851,21 @@ function Notice({ children, attr }: { children: React.ReactNode; attr: string })
  *   - ones to buy: "Pay $15" (Stripe's page; the ZIP codes open when Stripe says it was paid);
  *   - both: the free one alone, or the purchase (the free one is offered again once the others are open).
  */
-function ZipGateBox({ needs, busy, onFree, onBuy, onCancel }: { needs: ZipNeeds; busy: boolean; onFree: (zip: string, alone: boolean) => void; onBuy: (zips: string[]) => void; onCancel: () => void }) {
+function ZipGateBox({ needs, busy, onUse, onBuy, onCancel }: { needs: ZipNeeds; busy: boolean; /** Open these with what the person already has (the free one, the plan's); `alone`: the search goes on without the ones to buy. */ onUse: (zips: string[], alone: boolean) => void; onBuy: (zips: string[]) => void; onCancel: () => void }) {
   const free = needs.needs.find((n) => n.how === "free")?.zip ?? null;
+  const included = needs.needs.filter((n) => n.how === "plan").map((n) => n.zip);
+  const mine = needs.needs.filter((n) => n.how !== "buy").map((n) => n.zip);
   const buy = needs.needs.filter((n) => n.how === "buy").map((n) => n.zip);
+  const useLabel =
+    buy.length > 0
+      ? `Search ${mine.join(", ")} only${free && included.length === 0 ? ", free" : ""}`
+      : included.length === 0
+        ? "Use my free ZIP code and search"
+        : free
+          ? "Open them and search"
+          : included.length === 1
+            ? "Use my included ZIP code and search"
+            : "Use my included ZIP codes and search";
   // Wherever the page was (a closer look's button is far down it), the box is brought into view.
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -852,9 +905,9 @@ function ZipGateBox({ needs, busy, onFree, onBuy, onCancel }: { needs: ZipNeeds;
             Pay {centsWords(needs.totalCents)}
           </button>
         )}
-        {free && (
-          <button type="button" className={buy.length > 0 ? "btn-secondary" : "btn-primary"} disabled={busy} onClick={() => onFree(free, buy.length > 0)} data-finder-zip-free>
-            {buy.length > 0 ? `Search ${free} only, free` : "Use my free ZIP code and search"}
+        {mine.length > 0 && (
+          <button type="button" className={buy.length > 0 ? "btn-secondary" : "btn-primary"} disabled={busy} onClick={() => onUse(mine, buy.length > 0)} data-finder-zip-free data-finder-zip-use={included.length ? "plan" : "free"}>
+            {useLabel}
           </button>
         )}
         <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>
@@ -863,7 +916,7 @@ function ZipGateBox({ needs, busy, onFree, onBuy, onCancel }: { needs: ZipNeeds;
       </div>
       {buy.length > 0 && (
         <p className="text-xs leading-relaxed text-ink-500">
-          Paid on Stripe&apos;s page. Nothing is charged until you pay there, and you come back here to search{free ? `; your free ZIP code stays yours for ${free} or another one` : ""}. Check the ZIP code before you pay: a search that works is not refunded, even if it finds no deals (
+          Paid on Stripe&apos;s page. Nothing is charged until you pay there, and you come back here to search{mine.length ? `; what you already have for ${mine.join(", ")} stays yours` : ""}. Check the ZIP code before you pay: a search that works is not refunded, even if it finds no deals (
           <a href="/refunds" target="_blank" rel="noreferrer" className="underline underline-offset-2">
             Refund Policy
           </a>
@@ -879,7 +932,7 @@ function ZipGateBox({ needs, busy, onFree, onBuy, onCancel }: { needs: ZipNeeds;
 }
 
 /** What a closer look of these homes will do and use, and the yes: under the heading for all the promising ones, in a card for its own. */
-function ConfirmCheck({ homes, left, inCard, onYes, onNo }: { homes: FoundHome[]; left: number | null; inCard: boolean; onYes: () => void; onNo: () => void }) {
+function ConfirmCheck({ homes, left, allowance, inCard, onYes, onNo }: { homes: FoundHome[]; left: number | null; /** Where ZIP codes are on sale: the homes each open one lets be checked, and where they stand. */ allowance: { per: number; stand: { zip: string; used: number; of: number }[] } | null; inCard: boolean; onYes: () => void; onNo: () => void }) {
   const n = homes.length;
   const hot = homes.filter((h) => heatShown(h.screen) === "hot").length;
   const weak = n - hot;
@@ -895,6 +948,12 @@ function ConfirmCheck({ homes, left, inCard, onYes, onNo }: { homes: FoundHome[]
         RenoFlip will look at {what} one by one: each one&apos;s own public record and the homes sold right around it, searching wider where too few sold nearby, as a full analysis does. That uses about 2 lookups a home, up to 5, so about {n * 2} to {n * 5}
         {left !== null ? `, of the ${left} you have left` : ""}. It works from the search as it was kept, and does not read photos.
       </p>
+      {allowance && (
+        <p className="text-xs leading-relaxed text-ink-500" data-finder-confirm-allowance>
+          Each open ZIP code lets you check up to {allowance.per} of its homes
+          {allowance.stand.length > 0 ? ` (so far: ${allowance.stand.map((c) => `${c.zip} ${c.used} of ${c.of}`).join(" · ")})` : ""}. A home checked before does not count again, and one whose check gives no result does not count.
+        </p>
+      )}
       <div className="flex gap-2">
         <button type="button" className="btn-primary" onClick={onYes}>
           Check {n === 1 ? "it" : "them"}

@@ -9,7 +9,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { subscriptionActive, type StripeMode, type Sub } from "./rules";
-import { passOpen, passPeriod, pulledForward, type ZipPass } from "./zip-pass";
+import { checksAllowed, passOpen, passPeriod, planZipsUsed, pulledForward, type ZipCheck, type ZipPass } from "./zip-pass";
 import { CLAIM_MS, STRAY_REVERSAL_MS, taskKey, type Attention, type BillingStore, type BillingTx, type Dispute, type EventRecord, type Purchase, type SubWrite, type Task, type TaskKind } from "./store";
 
 type Client = PrismaClient | Prisma.TransactionClient;
@@ -44,7 +44,8 @@ const asPurchase = (r: { id: string; userId: string; mode: string; kind: string;
   status: r.status === "refunded" || r.status === "disputed" ? r.status : "paid",
 });
 type ZipPassRow = { id: string; userId: string; mode: string; zip: string; source: string; purchaseId: string | null; startsAt: Date; until: Date; endedAt: Date | null; searchedAt: Date | null; failedAt: Date | null };
-const asZipPass = (r: ZipPassRow): ZipPass => ({ id: r.id, userId: r.userId, mode: r.mode === "free" ? "free" : asMode(r.mode), zip: r.zip, source: r.source === "free" ? "free" : "purchase", purchaseId: r.purchaseId, startsAt: r.startsAt, until: r.until, endedAt: r.endedAt, searchedAt: r.searchedAt, failedAt: r.failedAt });
+const asZipPass = (r: ZipPassRow): ZipPass => ({ id: r.id, userId: r.userId, mode: r.mode === "free" ? "free" : asMode(r.mode), zip: r.zip, source: r.source === "free" ? "free" : r.source === "plan" ? "plan" : "purchase", purchaseId: r.purchaseId, startsAt: r.startsAt, until: r.until, endedAt: r.endedAt, searchedAt: r.searchedAt, failedAt: r.failedAt });
+const asZipCheck = (r: { id: string; passId: string; userId: string; zip: string; listingId: string; status: string; at: Date }): ZipCheck => ({ ...r, status: r.status === "done" ? "done" : "reserved" });
 const ZIP_PASS_FIELDS = { id: true, userId: true, mode: true, zip: true, source: true, purchaseId: true, startsAt: true, until: true, endedAt: true, searchedAt: true, failedAt: true } as const;
 type TaskRow = { id: string; kind: string; userId: string; mode: string; stripeSubscriptionId: string | null; paymentIntent: string | null; reason: string; createdAt: Date; claimedAt: Date | null; attempts: number; lastError: string | null; nextTryAt: Date | null; gaveUpAt: Date | null; doneAt: Date | null };
 const asTask = (r: TaskRow): Task => ({
@@ -100,6 +101,17 @@ function ops(c: Client): BillingTx {
     async addZipPass(p) {
       // The same purchase's same ZIP code is kept once (its unique index).
       await c.billingZipPass.createMany({ data: [{ userId: p.userId, mode: p.mode, zip: p.zip, source: p.source, purchaseId: p.purchaseId, startsAt: p.startsAt, until: p.until, endedAt: p.endedAt }], skipDuplicates: true });
+    },
+    async endPlanZips(q) {
+      const where = { userId: q.userId, source: "plan", mode: q.mode, endedAt: null, startsAt: { gte: q.from } };
+      const ended = (await c.billingZipPass.findMany({ where, select: ZIP_PASS_FIELDS })).map(asZipPass);
+      if (!ended.length) return;
+      await c.billingZipPass.updateMany({ where, data: { endedAt: q.at } });
+      // A pass of the same ZIP code that was to follow (one bought while it was open): pulled forward.
+      for (const e of ended) {
+        const theirs = (await c.billingZipPass.findMany({ where: { userId: e.userId, zip: e.zip }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+        for (const m of pulledForward(theirs, e.zip, q.at, q.mode)) await c.billingZipPass.update({ where: { id: m.id }, data: { startsAt: m.startsAt, until: m.until } });
+      }
     },
     async endZipPasses(purchaseId, at) {
       const ended = (await c.billingZipPass.findMany({ where: { purchaseId, endedAt: null }, select: ZIP_PASS_FIELDS })).map(asZipPass);
@@ -212,8 +224,52 @@ export const prismaBillingStore: BillingStore = {
     }, TX);
   },
   async returnFreeZip(q) {
-    // Only the free one, only while it was never searched: the account's free ZIP code is its own again.
-    await db.billingZipPass.deleteMany({ where: { id: q.passId, userId: q.userId, source: "free", searchedAt: null } });
+    // Only a free or an included one, only while it was never searched: it is the person's to use again.
+    await db.billingZipPass.deleteMany({ where: { id: q.passId, userId: q.userId, source: { in: ["free", "plan"] }, searchedAt: null } });
+  },
+  async takePlanZips(q) {
+    return db.$transaction(async (tx) => {
+      // The same lock as the free ZIP code and a purchase's passes: one person's are written one at a time.
+      await lockOn(tx, `zip:${q.userId}`);
+      const made: ZipPass[] = [];
+      for (const zip of q.zips) {
+        const mine = (await tx.billingZipPass.findMany({ where: { userId: q.userId }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+        if (planZipsUsed(mine, q.periodStart, q.mode) >= q.allowance) break;
+        if (mine.some((p) => p.zip === zip && passOpen(p, q.at, q.mode))) continue;
+        const period = passPeriod(mine, zip, q.at, q.mode);
+        const row = await tx.billingZipPass.create({ data: { userId: q.userId, mode: q.mode, zip, source: "plan", purchaseId: null, startsAt: period.startsAt, until: period.until }, select: ZIP_PASS_FIELDS });
+        made.push(asZipPass(row));
+      }
+      return made;
+    }, TX);
+  },
+  async zipChecksOf(userId) {
+    return (await db.billingZipCheck.findMany({ where: { userId } })).map(asZipCheck);
+  },
+  async reserveZipChecks(q) {
+    return db.$transaction(async (tx) => {
+      await lockOn(tx, `zip:${q.userId}`);
+      const passes = (await tx.billingZipPass.findMany({ where: { userId: q.userId }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+      const checks = (await tx.billingZipCheck.findMany({ where: { userId: q.userId } })).map(asZipCheck);
+      const found = checksAllowed({ homes: q.homes, passes, checks, at: q.at, mode: q.mode, perPass: q.perPass });
+      for (const r of found.reserve) {
+        // A reservation that ran out is the same home's row: taken up again (the unique index holds one row a home and pass).
+        await tx.billingZipCheck.upsert({ where: { passId_listingId: { passId: r.passId, listingId: r.listingId } }, create: { passId: r.passId, userId: q.userId, zip: r.zip, listingId: r.listingId, status: "reserved", at: q.at }, update: { status: "reserved", at: q.at } });
+      }
+      return { allowed: found.allowed, refused: found.refused, places: found.places, zips: found.zips };
+    }, TX);
+  },
+  async finishZipChecks(q) {
+    if (!q.done.length && !q.failed.length) return;
+    await db.$transaction(async (tx) => {
+      await lockOn(tx, `zip:${q.userId}`);
+      // A result holds its place for good, by the home and its pass (the row is made where the reservation it went ahead on is gone).
+      for (const d of q.done) {
+        await tx.billingZipCheck.upsert({ where: { passId_listingId: { passId: d.passId, listingId: d.id } }, create: { passId: d.passId, userId: q.userId, zip: d.zip, listingId: d.id, status: "done", at: q.at }, update: { status: "done", at: q.at } });
+      }
+      // The caller's own reservations that gave nothing: given back. Never a place that already holds a result.
+      for (const f of q.failed) await tx.billingZipCheck.deleteMany({ where: { userId: q.userId, passId: f.passId, listingId: f.id, status: "reserved" } });
+    }, TX);
   },
   async markZipsSearched(q) {
     if (!q.zips.length) return;

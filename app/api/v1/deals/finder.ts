@@ -1,6 +1,6 @@
 import { createDealFinder } from "@/lib/data/deal-finder";
 import { createHouseData } from "@/lib/data/house-data";
-import { rentcastFor } from "@/lib/data/rentcast-for";
+import { rentcastForPerson } from "@/lib/billing/me";
 import { prismaDataStore } from "@/lib/data/prisma-data-store";
 import { numbersOf } from "@/lib/numbers/store";
 import { prices } from "@/lib/pricing/prisma-price-db";
@@ -10,10 +10,10 @@ import { prices } from "@/lib/pricing/prisma-price-db";
  * kept answers. Each person has a share of the lookups; the admins test with a pool of their own (rentcast-for.ts).
  */
 export const dealFinder = createDealFinder({
-  rentcast: (userId) => rentcastFor(userId),
+  rentcast: (userId) => rentcastForPerson(userId),
   store: prismaDataStore,
   now: () => new Date(),
-  houseData: createHouseData({ rentcast: (userId) => rentcastFor(userId), store: prismaDataStore, now: () => new Date() }),
+  houseData: createHouseData({ rentcast: (userId) => rentcastForPerson(userId), store: prismaDataStore, now: () => new Date() }),
   // Each home is screened with the person's own lender, closing and holding numbers ("My numbers"), or the typical ones.
   numbers: (userId) => numbersOf(userId),
   // A light, medium or heavy repair is the price list's own jobs, priced for each home (lib/engine/prices.ts REPAIR_RECIPES).

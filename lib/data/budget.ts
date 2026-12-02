@@ -94,6 +94,15 @@ export const adminRequestsFromEnv = (env: Record<string, string | undefined> = p
  */
 export const withoutPersonShare = (budget: DataBudget): DataBudget => ({ ...budget, perPerson: budget.requests });
 
+/**
+ * The budget for a subscriber of the monthly plan (2026-12-02): their own share is `lookups` (plan.lookups), where that
+ * is more than anyone's share. Never more than everyone's budget, and never less than the share everyone has.
+ */
+export function subscriberShare(budget: DataBudget, lookups: number): DataBudget {
+  const share = Math.min(Math.max(0, Math.floor(lookups)), budget.requests);
+  return share > budget.perPerson ? { ...budget, perPerson: share } : budget;
+}
+
 function whole(value: string | undefined, fallback: number): number {
   if (value === undefined || value.trim() === "") return fallback;
   const n = Number(value);
