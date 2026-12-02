@@ -482,3 +482,97 @@ test("a refund and a dispute of the same payment not recorded yet make one rever
   await Promise.all([handleEvent(store, ev("charge.refunded", { id: "ch_9", refunded: true, payment_intent: "pi_9", customer: "cus_ann" }), ctx), handleEvent(store, ev("charge.dispute.created", { id: "dp_9", charge: "ch_9", payment_intent: "pi_9" }), ctx)]);
   assert.deepEqual([store.tasks.filter((t) => t.kind === "reversal").length, store.disputes.map((d) => d.what)], [1, ["payment"]]);
 });
+
+// ── ZIP codes bought (2026-12-02, zip-pass.ts) ───────────────────────────────
+/** The notice handled at the moment it was made (or at `seconds`): a pass runs from when it is recorded. */
+const onTime = (seconds = NOW, over: Partial<WebhookDeps & TaskGateway> = {}) => deps({ now: () => seconds * 1000, ...over });
+const zipSession = (over: Record<string, unknown> = {}) => ({ id: "cs_test_zip1", mode: "payment", payment_status: "paid", payment_intent: "pi_zip1", customer: "cus_ann", client_reference_id: "ann", amount_total: 3000, metadata: { app: APP_MARK, userId: "ann", kind: "zip", credits: "2", zips: "98000,98001" }, ...over });
+
+test("ZIP codes paid for: one purchase, one pass a ZIP code open for 7 days from the payment, once; never an analysis credit", async () => {
+  const store = new MemoryBillingStore();
+  assert.deepEqual(await handleEvent(store, ev("checkout.session.completed", zipSession()), onTime()), { outcome: "applied" });
+  const [p] = store.purchases;
+  assert.deepEqual([p.userId, p.mode, p.kind, p.credits, p.used, p.amountCents, p.status], ["ann", "test", "zip", 2, 2, 3000, "paid"]);
+  assert.deepEqual(store.zipPasses.map((z) => [z.userId, z.mode, z.zip, z.source, z.purchaseId, z.startsAt.toISOString(), z.until.toISOString(), z.endedAt]), [
+    ["ann", "test", "98000", "purchase", p.id, "2026-12-01T10:00:00.000Z", "2026-12-08T10:00:00.000Z", null],
+    ["ann", "test", "98001", "purchase", p.id, "2026-12-01T10:00:00.000Z", "2026-12-08T10:00:00.000Z", null],
+  ]);
+  // Not an analysis: no credit is left, and none can be taken from it, even with its count of uses wiped (were the
+  // kinds not told apart, this is what would hand out two analyses).
+  assert.equal(await store.creditsLeft({ userId: "ann", mode: "test", at: at(NOW + 60) }), 0);
+  const usage = { runs: [{ id: "run_1", userId: "ann", kind: "analyze", at: at(NOW + 60), outcome: { status: "ok" as const } }] };
+  const wiped = new MemoryBillingStore(usage);
+  await handleEvent(wiped, ev("checkout.session.completed", zipSession()), onTime());
+  wiped.purchases[0].used = 0;
+  assert.equal(await wiped.creditsLeft({ userId: "ann", mode: "test", at: at(NOW + 60) }), 0);
+  assert.equal(await wiped.settle({ userId: "ann", mode: "test", runId: "run_1", at: at(NOW + 60), periodStart: at(NOW - DAY), quota: 0, startedSince: at(NOW - DAY) }), "none");
+  assert.equal(wiped.purchases[0].used, 0);
+  // The same session again (a re-send under a new id): nothing more.
+  assert.deepEqual(await handleEvent(store, ev("checkout.session.completed", zipSession()), onTime()), { outcome: "ignored" });
+  assert.equal(store.purchases.length, 1);
+  assert.equal(store.zipPasses.length, 2);
+});
+
+test("a ZIP code paid for again while it is open runs on from where it ends; not paid, or naming no ZIP code, opens nothing", async () => {
+  const store = new MemoryBillingStore();
+  await handleEvent(store, ev("checkout.session.completed", zipSession({ metadata: { app: APP_MARK, userId: "ann", kind: "zip", zips: "98000" } })), onTime());
+  await handleEvent(store, ev("checkout.session.completed", zipSession({ id: "cs_test_zip2", payment_intent: "pi_zip2", metadata: { app: APP_MARK, userId: "ann", kind: "zip", zips: "98000" } }), NOW + 2 * DAY), onTime());
+  assert.deepEqual(store.zipPasses.map((z) => [z.startsAt.toISOString().slice(0, 10), z.until.toISOString().slice(0, 10)]), [["2026-12-01", "2026-12-08"], ["2026-12-08", "2026-12-15"]]);
+  const none = new MemoryBillingStore();
+  assert.equal((await handleEvent(none, ev("checkout.session.completed", zipSession({ payment_status: "unpaid" })), onTime())).outcome, "ignored");
+  for (const zips of ["", "9800", "98000,abc", "98000,98001,98002,98003,98004,98005"]) {
+    assert.equal((await handleEvent(none, ev("checkout.session.completed", zipSession({ id: `cs_test_bad${zips.length}`, payment_intent: `pi_bad${zips.length}`, metadata: { app: APP_MARK, userId: "ann", kind: "zip", zips } })), onTime())).outcome, "ignored", zips);
+  }
+  assert.equal(none.purchases.length, 0);
+  assert.equal(none.zipPasses.length, 0);
+});
+
+test("a refund or a dispute of a ZIP-code payment closes its ZIP codes; a dispute also stops the person buying", async () => {
+  for (const why of ["refund", "dispute"] as const) {
+    const store = new MemoryBillingStore();
+    await handleEvent(store, ev("checkout.session.completed", zipSession()), onTime());
+    const event = why === "refund" ? ev("charge.refunded", { id: "ch_zip", refunded: true, payment_intent: "pi_zip1", customer: "cus_ann" }, NOW + DAY) : ev("charge.dispute.created", { id: "dp_zip", charge: "ch_zip", payment_intent: "pi_zip1" }, NOW + DAY);
+    assert.equal((await handleEvent(store, event, onTime(NOW + DAY))).outcome, "applied", why);
+    assert.equal(store.purchases[0].status, why === "refund" ? "refunded" : "disputed");
+    assert.deepEqual(store.zipPasses.map((z) => z.endedAt?.toISOString()), ["2026-12-02T10:00:00.000Z", "2026-12-02T10:00:00.000Z"], why);
+    assert.equal(await store.hasDispute("ann", "test"), why === "dispute");
+    if (why === "dispute") assert.equal(store.disputes[0].what, "zip");
+  }
+  // The refund that arrives before the purchase is recorded: applied when it is.
+  const late = new MemoryBillingStore();
+  await late.linkCustomer("ann", "test", "cus_ann");
+  await handleEvent(late, ev("charge.refunded", { id: "ch_zip", refunded: true, payment_intent: "pi_zip1", customer: "cus_ann" }, NOW - 10), onTime(NOW - 10, { paymentContext: async () => ({ customer: "cus_ann", paymentIntent: "pi_zip1", subscription: null, periodStart: null, periodEnd: null }) }));
+  await handleEvent(late, ev("checkout.session.completed", zipSession()), onTime());
+  assert.equal(late.purchases[0].status, "refunded");
+  assert.ok(late.zipPasses.every((z) => z.endedAt !== null));
+});
+
+test("a notice that arrives days late costs no days: the ZIP codes run from when they are recorded", async () => {
+  const store = new MemoryBillingStore();
+  await handleEvent(store, ev("checkout.session.completed", zipSession({ metadata: { app: APP_MARK, userId: "ann", kind: "zip", zips: "98000" } })), onTime(NOW + 3 * DAY));
+  assert.deepEqual(store.zipPasses.map((z) => [z.startsAt.toISOString().slice(0, 10), z.until.toISOString().slice(0, 10)]), [["2026-12-04", "2026-12-11"]]);
+  assert.equal(store.purchases[0].createdAt.toISOString().slice(0, 10), "2026-12-01");
+});
+
+test("a part refund of a ZIP-code payment changes nothing, as for any payment: every ZIP code it opened stays open", async () => {
+  const store = new MemoryBillingStore();
+  await handleEvent(store, ev("checkout.session.completed", zipSession()), onTime());
+  assert.equal((await handleEvent(store, ev("charge.refunded", { id: "ch_zip", refunded: false, amount_refunded: 1500, payment_intent: "pi_zip1", customer: "cus_ann" }, NOW + DAY), onTime(NOW + DAY))).outcome, "ignored");
+  assert.equal(store.purchases[0].status, "paid");
+  assert.ok(store.zipPasses.every((z) => z.endedAt === null));
+});
+
+test("the same ZIP code paid twice, the first payment refunded: the second one's days start then, not a week later", async () => {
+  const store = new MemoryBillingStore();
+  const one = (id: string, pi: string) => zipSession({ id, payment_intent: pi, amount_total: 1500, metadata: { app: APP_MARK, userId: "ann", kind: "zip", zips: "98103" } });
+  await handleEvent(store, ev("checkout.session.completed", one("cs_test_twice1", "pi_twice1")), onTime());
+  await handleEvent(store, ev("checkout.session.completed", one("cs_test_twice2", "pi_twice2"), NOW + 60), onTime(NOW + 60));
+  assert.deepEqual(store.zipPasses.map((z) => z.startsAt.toISOString().slice(0, 10)), ["2026-12-01", "2026-12-08"]);
+  await handleEvent(store, ev("charge.refunded", { id: "ch_twice1", refunded: true, payment_intent: "pi_twice1", customer: "cus_ann" }, NOW + DAY), onTime(NOW + DAY));
+  const [first, second] = store.zipPasses;
+  assert.equal(first.endedAt?.toISOString(), "2026-12-02T10:00:00.000Z");
+  assert.deepEqual([second.endedAt, second.startsAt.toISOString(), second.until.toISOString()], [null, "2026-12-02T10:00:00.000Z", "2026-12-09T10:00:00.000Z"]);
+  // Open to them now, by the door's own reading.
+  const { openUntil } = await import("./zip-pass.ts");
+  assert.equal(openUntil(store.zipPasses, "98103", at(NOW + DAY + 60), "test")?.toISOString(), "2026-12-09T10:00:00.000Z");
+});

@@ -232,3 +232,24 @@ test("the checkout page closes more than thirty minutes on, however late in the 
     assert.ok(left > 31 * 60 && left <= CHECKOUT_LIFE_S, `${second}: ${left}`);
   }
 });
+
+test("ZIP codes: one price for a ZIP code, as many of it as there are ZIP codes, named with the payment; leaving goes back to the search", async () => {
+  const store = new MemoryBillingStore();
+  const { gateway, made } = fakeStripe();
+  const started = await startCheckout(deps(store, gateway), { ...ask("report"), kind: "zip", zips: ["98000", "98001"] });
+  assert.equal(started.ok, true);
+  assert.deepEqual(made.prices.map((p) => [p.kind, p.amount, p.product]), [["zip", settings.zip.priceCents, "prod_zip"]]);
+  const s = made.sessions[0];
+  assert.deepEqual([s.kind, s.credits, s.zips, s.successUrl, s.cancelUrl], ["zip", 2, ["98000", "98001"], "https://www.example-flip.app/app/billing/done?kind=zip&session_id={CHECKOUT_SESSION_ID}&zips=98000%2C98001", "https://www.example-flip.app/app/find?zips=98000%2C98001"]);
+  // Other ZIP codes in the same minute are another checkout; the same ones, the same page.
+  await startCheckout(deps(store, gateway), { ...ask("report"), kind: "zip", zips: ["98002"] });
+  await startCheckout(deps(store, gateway), { ...ask("report"), kind: "zip", zips: ["98000", "98001"] });
+  assert.equal(made.sessions.length, 2);
+  // None named: nothing is asked of Stripe.
+  const none = await startCheckout(deps(store, gateway), { ...ask("report"), kind: "zip", zips: [] });
+  assert.deepEqual([none.ok, !none.ok && none.status], [false, 400]);
+  assert.equal(made.sessions.length, 2);
+  // Someone on the monthly plan buys them like anyone: the plan does not include them.
+  store.subs.push({ id: "s1", userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", priceCents: 9900, periodStart: new Date(T.getTime() - DAY), periodEnd: new Date(T.getTime() + 29 * DAY), cancelAtPeriodEnd: false, eventAt: T, revokedAt: null, revokedFor: null, paymentFailedAt: null, duplicateOf: null, paidPeriodStart: null, paidThrough: null, createdAt: T } as never);
+  assert.equal((await startCheckout(deps(store, gateway), { ...ask("report"), kind: "zip", zips: ["98003"] })).ok, true);
+});

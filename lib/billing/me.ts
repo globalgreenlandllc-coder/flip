@@ -18,11 +18,19 @@ import { refreshPlans, type Asked } from "./refresh";
 import { buying, type StripeMode } from "./rules";
 import { stripeConfig, stripeGateway } from "./stripe";
 import { usageWithCredits } from "./usage";
+import { zipGate, zipSearched, zipStanding, type ZipGateDeps } from "./zip-gate";
 
 export const billingMode = (): StripeMode | null => stripeConfig()?.mode ?? null;
 
 /** The usage record the app counts with: the runs, with report credits joined on when a Stripe key is connected. */
 export const appUsageStore = (): UsageStore => usageWithCredits(prismaUsageStore, prismaBillingStore, billingMode());
+
+/** The ZIP codes' door (zip-gate.ts) in the app's own surroundings. */
+const zipGateDeps: ZipGateDeps = { settings: () => planSettings(), mode: billingMode, isAdmin: (userId) => isAdminId(userId), store: prismaBillingStore, now: () => new Date() };
+export const appZipGate = (q: { userId: string; zips: string[]; freeZip?: string | null; take: boolean }) => zipGate(zipGateDeps, q);
+export const appZipSearched = (q: { userId: string; read: string[]; failed?: string[]; tookFree?: string }) => zipSearched(zipGateDeps, q);
+/** What Find deals shows of a person's ZIP codes; with the records out of reach, nothing (the search itself still asks the door). */
+export const appZipStanding = (userId: string) => zipStanding(zipGateDeps, userId).catch(() => null);
 
 /** Who sees a way to buy (rules.ts buying), for this person. */
 export async function buyingFor(userId: string | null, settings?: PlanSettings): Promise<{ allowed: boolean; test: boolean; public: boolean; admin: boolean }> {

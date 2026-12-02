@@ -381,7 +381,8 @@ model BillingPurchase {
   id                    String    @id @default(cuid())
   userId                String
   mode                  String
-  /// "report"
+  /// "report" (a single listing analysis) | "zip" (ZIP codes opened in Find deals: `credits` of them, all used at once
+  /// by the BillingZipPass rows it paid for; never counted as analyses)
   kind                  String
   credits               Int
   used                  Int       @default(0)
@@ -410,6 +411,34 @@ model BillingCreditUse {
 
   @@index([userId, at])
   @@index([purchaseId])
+}
+
+/// A ZIP code open to one account in Find deals (2026-12-02, the owner: "$15 per zip code"; his choices: one ZIP code
+/// for 7 days, the first one free once per account, separate from the monthly plan). The free one has `source` "free"
+/// and `freeKey` = the account's id, unique: an account has one, however many requests arrive at once. A bought one
+/// has `source` "purchase" and the BillingPurchase (kind "zip") that paid for it. Open from `startsAt` until `until`;
+/// a refund or a dispute of its purchase ends it (`endedAt`). `searchedAt`: the first search that read its homes;
+/// `failedAt`: the last search of it that could not (an error, the lookups used up). The Refund Policy (the owner,
+/// 2026-12-02): a search that worked is paid for even with no deals found; one that failed and never worked is refunded.
+model BillingZipPass {
+  id         String    @id @default(cuid())
+  userId     String
+  /// "test" | "live" for a bought one (the Stripe mode it was paid in); "free" for the free one.
+  mode       String
+  zip        String
+  /// "free" | "purchase"
+  source     String
+  purchaseId String?
+  freeKey    String?   @unique
+  startsAt   DateTime
+  until      DateTime
+  endedAt    DateTime?
+  searchedAt DateTime?
+  failedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([purchaseId, zip])
+  @@index([userId, until])
 }
 
 /// Each Stripe event handled, by Stripe's own id: an event delivered twice is applied once.

@@ -5,6 +5,7 @@ import { ContactAddress, LegalPageFrame, PolicyLink, Points, type LegalSection }
 import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
 import { legalName } from "@/lib/legal";
 import { pageMetadata, publicTitle } from "@/lib/seo/site";
+import { ZIP_PASS_DAYS } from "@/lib/billing/zip-pass";
 
 /*
  * The Terms of Service (2026-11-30, reworded for the pricing of 2026-12-01; lib/legal.ts). Every promise in it is what
@@ -129,14 +130,19 @@ const sectionsFor = (operator: string | null): LegalSection[] => [
           a number of full analyses in each billing cycle (and, where AI pictures are offered, of pictures). There is no free monthly allowance of full analyses. What each gives and costs is shown on our
           Pricing section, in Plan &amp; billing, and at checkout.
         </p>
+        <p>
+          Searching for homes by ZIP code in Find deals is paid by the ZIP code. An account&apos;s first ZIP code is free, once per account; after that a ZIP code is bought, in Find deals, before it is
+          searched. The monthly plan does not include ZIP codes.
+        </p>
         <Points
           items={[
             "A full analysis is used only when a run gives a result. A house from Find deals that has no photos counts too when it is worked out from the repair choice you picked. A run that fails or ends without a result gives the analysis back, so trying it again is not a second charge.",
             "Quick numbers, Find deals searches, reopening a saved report and anything you change afterwards in Deal Studio do not use a full analysis.",
+            `A ZIP code opened to your account in Find deals, your free one or one you bought, stays open for ${ZIP_PASS_DAYS} days, for as many searches as you like. Paying for a ZIP code again while it is open adds ${ZIP_PASS_DAYS} days after the ones it has. Find deals reads a limited amount of sold-price data in any 31 days, for everyone together and for each person; where a search could not run for that reason, RenoFlip does not offer the ZIP code for sale at that moment. A search of an open ZIP code can still be refused later while that limit is reached, and its ${ZIP_PASS_DAYS} days keep running meanwhile.`,
             "The monthly plan's analyses are counted over each billing cycle, start again when it renews, and do not carry over.",
             `A single listing analysis you bought is used one per full analysis, after a plan's own analyses are spent, and an unused one expires ${REPORT_CREDIT_MONTHS} months after you bought it.`,
             "RenoFlip has one daily limit for everyone together. On a very busy day analyses can pause until the next day, paid ones included.",
-            "We may change the free first analysis, and what the monthly plan and a single listing analysis give, at any time. A change to the monthly plan's allowances applies to subscribers from the moment it is made. A price change applies only to new subscriptions and purchases, and single analyses already bought keep what they gave.",
+            "We may change the free first analysis and the free ZIP code, and what the monthly plan, a single listing analysis and a ZIP code give, at any time. A change to the monthly plan's allowances applies to subscribers from the moment it is made. A price change applies only to new subscriptions and purchases; single analyses already bought keep what they gave, and ZIP codes already open stay open until their day.",
           ]}
         />
       </>
@@ -158,7 +164,7 @@ const sectionsFor = (operator: string | null): LegalSection[] => [
             "If a renewal cannot be charged, the plan stops working 3 days after the first failed payment, even while Stripe tries the card again. It works again once the renewal is paid, and if all of Stripe's retries fail, the plan ends.",
             "If we change the price of the plan, the new price applies only to new subscriptions: your own subscription keeps the price you subscribed at.",
             <>
-              We refund through Stripe, as the <PolicyLink page="refunds" /> says. A refund of a single listing analysis in full takes back what of it is unused; a full refund of the plan&apos;s current
+              We refund through Stripe, as the <PolicyLink page="refunds" /> says. A refund of a single listing analysis in full takes back what of it is unused; a full refund of a ZIP-code payment closes every ZIP code it opened; a full refund of the plan&apos;s current
               billing cycle ends that cycle at once and stops the plan; a refund of an earlier cycle, or of part of a payment, changes nothing in RenoFlip.
             </>,
             "If you dispute a charge with your bank, what that payment bought is taken back for good (for the plan's current billing cycle, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: most problems are quicker to fix that way.",

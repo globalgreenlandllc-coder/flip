@@ -2,7 +2,7 @@
  * The billing API (2026-11-30), with everything it touches handed in (the routes under app/api plug in the session,
  * the database and Stripe):
  *
- *   POST /api/v1/billing/checkout   { kind: "report" | "plan" }  →  { url }   Stripe's checkout page
+ *   POST /api/v1/billing/checkout   { kind: "report" | "plan" } or { kind: "zip", zips: ["98000", …] }  →  { url }   Stripe's checkout page
  *   POST /api/v1/billing/portal                                  →  { url }   Stripe's page for card, invoices, cancel
  *   GET  /api/v1/billing/status?session_id=…                     →  whether what was paid for has been recorded
  *   POST /api/billing/stripe-webhook                                          Stripe's signed events (webhook.ts)
@@ -21,6 +21,7 @@ import type { BillingStore } from "../billing/store";
 import type { Gateway, StripeConfig } from "../billing/stripe";
 import { kick, runTasks } from "../billing/tasks";
 import { handleEvent, type StripeEvent } from "../billing/webhook";
+import { cleanZips, MAX_ZIPS_BOUGHT } from "../billing/zip-pass";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
 
@@ -98,13 +99,18 @@ export function createCheckoutHandler(deps: BillingApiDeps) {
       return json({ error: "Body must be JSON." }, 400);
     }
     const kind = (body as { kind?: unknown } | null)?.kind;
-    if (kind !== "report" && kind !== "plan") return json({ error: 'Say what to buy: "report" or "plan".' }, 400);
+    if (kind !== "report" && kind !== "plan" && kind !== "zip") return json({ error: 'Say what to buy: "report", "plan" or "zip".' }, 400);
+    // ZIP codes to open in Find deals (lib/billing/zip-pass.ts): each a five-digit ZIP code, five at most.
+    const zips = kind === "zip" ? cleanZips((body as { zips?: unknown }).zips) : null;
+    if (kind === "zip" && !zips) return json({ error: `Say which ZIP codes to open: one to ${MAX_ZIPS_BOUGHT} five-digit ZIP codes.` }, 400);
+    // The search they are bought for (its other ZIP codes too), to come back to; anything that is not ZIP codes is left out.
+    const searchZips = kind === "zip" ? cleanZips((body as { searchZips?: unknown }).searchZips) : null;
     // A person pressing Buy over and over makes a checkout page each time: ten in ten minutes is plenty.
     const over = await limited(deps, "checkout", who.userId, STARTS_PER_WINDOW);
     if (over) return over;
     const now = deps.now();
     try {
-      const started = await startCheckout(who.checkout, { userId: who.userId, email: await deps.email(who.userId).catch(() => null), kind, origin: who.origin, settings: who.settings, now });
+      const started = await startCheckout(who.checkout, { userId: who.userId, email: await deps.email(who.userId).catch(() => null), kind, ...(zips ? { zips } : {}), ...(searchZips ? { searchZips } : {}), origin: who.origin, settings: who.settings, now });
       return started.ok ? json({ url: started.url, test: who.config.mode === "test" }) : json({ error: started.error, ...(started.portal ? { portal: true } : {}) }, started.status);
     } catch (err) {
       return failed(deps, "checkout", err);
@@ -149,19 +155,23 @@ export function createStatusHandler(deps: BillingApiDeps) {
     if (!config) return json({ error: "Payments are not set up on this site yet." }, 503);
     const query = new URL(req.url).searchParams;
     const sessionId = query.get("session_id") ?? "";
-    const kind = query.get("kind") === "plan" ? "plan" : query.get("kind") === "report" ? "report" : null;
+    const kind = query.get("kind") === "plan" ? "plan" : query.get("kind") === "report" ? "report" : query.get("kind") === "zip" ? "zip" : null;
     const now = deps.now();
     const purchase = /^cs_[A-Za-z0-9_]{6,200}$/.test(sessionId) ? await deps.store.purchaseBySession(sessionId) : null;
     // Only their own purchase says anything.
-    const report = purchase && purchase.userId === userId && purchase.mode === config.mode ? purchase : null;
+    const own = purchase && purchase.userId === userId && purchase.mode === config.mode ? purchase : null;
+    const report = own?.kind === "report" ? own : null;
+    // ZIP codes bought: the ones this payment opened, and until when (lib/billing/zip-pass.ts).
+    const zipBought = own?.kind === "zip" ? own : null;
+    const zipPasses = zipBought ? (await deps.store.zipPassesOf(userId)).filter((p) => p.purchaseId === zipBought.id) : [];
     let subs = await deps.store.subscriptionsOf(userId, config.mode);
     if (kind === "plan" && !activeSubscription(subs, now)) {
       const gateway = deps.gateway(config);
       if (await refreshPlans(deps.store, (id) => gateway.subscription(id), config.mode, subs, now, statusAsked)) subs = await deps.store.subscriptionsOf(userId, config.mode);
     }
     const plan = activeSubscription(subs, now);
-    const landed = kind === "report" ? Boolean(report) : kind === "plan" ? Boolean(plan) : Boolean(report) || Boolean(plan);
-    return json({ landed, report: report ? { credits: report.credits, status: report.status } : null, plan: plan ? { until: plan.periodEnd.toISOString().slice(0, 10) } : null, usage: await deps.usage(userId, now).catch(() => null), test: config.mode === "test" });
+    const landed = kind === "report" ? Boolean(report) : kind === "plan" ? Boolean(plan) : kind === "zip" ? Boolean(zipBought) : Boolean(report) || Boolean(plan) || Boolean(zipBought);
+    return json({ landed, report: report ? { credits: report.credits, status: report.status } : null, zip: zipBought ? { status: zipBought.status, zips: zipPasses.map((p) => ({ zip: p.zip, until: p.until.toISOString(), open: !p.endedAt })) } : null, plan: plan ? { until: plan.periodEnd.toISOString().slice(0, 10) } : null, usage: await deps.usage(userId, now).catch(() => null), test: config.mode === "test" });
   };
 }
 

@@ -9,6 +9,7 @@ import { zipsFromParams } from "@/lib/finder/start";
 import { db } from "@/lib/db";
 import { dealCovers } from "@/lib/deal-covers";
 import { coversByAddress, type CoverByAddress } from "@/lib/finder/home-picture";
+import { appZipStanding, billingMode } from "@/lib/billing/me";
 
 export const metadata = { title: "Find deals" };
 export const dynamic = "force-dynamic";
@@ -47,6 +48,11 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
   // (lib/admin/who.ts, as the workspace's header does), not by asking it again on every load. The link only opens the
   // page; the page and its check ask the sign-in service themselves.
   const admin = await isAdminId(userId);
+  // Where ZIP codes are on sale to this person (lib/billing/zip-gate.ts): the ones open to them and whether their free
+  // one is left, said under the form. No door (selling off, an admin), or the records out of reach: nothing is said, and
+  // the search itself still asks the door.
+  const standing = userId ? await appZipStanding(userId) : null;
+  const zipAccess = standing?.gated ? { open: standing.open, freeLeft: standing.freeLeft, priceCents: standing.priceCents, days: standing.days } : null;
   return (
     <div>
       <div className="mb-7">
@@ -56,7 +62,7 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
         </h1>
         <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-ink-500">Homes for sale in your ZIP codes, the most promising first.</p>
       </div>
-      <Finder connected={rentcastFromEnv() !== null} looks={mapLooks()} startZips={startZips} target={target} sourcesCheck={admin} covers={covers} />
+      <Finder connected={rentcastFromEnv() !== null} looks={mapLooks()} startZips={startZips} target={target} sourcesCheck={admin} covers={covers} zipAccess={zipAccess} adminBuy={admin && billingMode() !== null} />
     </div>
   );
 }

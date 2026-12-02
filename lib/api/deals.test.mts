@@ -156,3 +156,91 @@ test("deals: each home's market is sealed for the person who searched, so its fu
   }
   assert.ok((await call({ userId: async () => "ann", finder })).homes.every((h) => h.marketSeal === undefined));
 });
+
+test("deals: where ZIP codes are on sale, one that is not open answers 402 with what it needs, and nothing is estimated, searched or looked up", async () => {
+  const { zipGate } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 })], [listing(501, { asking: 250_000, north: 0.1 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } });
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+  const gateDeps = { settings: async () => resolveSettings({ selling: true }, {}), mode: () => "live" as const, isAdmin: async (id: string) => id === "owner", store: billing, now: () => TODAY };
+  const deps = (user: string) => ({ userId: async () => user, finder, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q) });
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  // A first search, an estimate of it, a closer look: each stopped at the door, nothing asked of the data provider.
+  for (const body of [GOOD, { ...GOOD, estimate: true }]) {
+    const stopped = await post(createFindHandler(deps("ann")), body);
+    assert.equal(stopped.status, 402);
+    assert.deepEqual([stopped.body.zipGate.needs, stopped.body.zipGate.totalCents, stopped.body.zipGate.title, stopped.body.homes], [[{ zip: "98000", how: "free" }], 0, "Use your free ZIP code on 98000", undefined]);
+  }
+  assert.equal((await post(createCheckHandler(deps("ann")), { ...GOOD, ids: ["x"] })).status, 402);
+  assert.equal(api.calls.length, 0);
+  assert.equal(billing.zipPasses.length, 0);
+  // "Use my free ZIP code": the estimate takes nothing; the search takes it and runs, and says until when it is open.
+  assert.equal((await post(createFindHandler(deps("ann")), { ...GOOD, estimate: true, freeZip: "98000" })).status, 200);
+  assert.equal(billing.zipPasses.length, 0);
+  const ran = await post(createFindHandler(deps("ann")), { ...GOOD, freeZip: "98000" });
+  assert.equal(ran.status, 200);
+  assert.deepEqual([ran.body.areas[0].status, ran.body.zipsOpen.map((z: { zip: string }) => z.zip), billing.zipPasses.length], ["ok", ["98000"], 1]);
+  assert.ok(api.calls.length > 0);
+  // The same ZIP code again: open, no question. Another: bought (the free one is spent), and a junk `freeZip` is nothing.
+  assert.equal((await post(createFindHandler(deps("ann")), GOOD)).status, 200);
+  const other = await post(createFindHandler(deps("ann")), { ...GOOD, zips: ["98000", "98001"], freeZip: "<script>" });
+  assert.deepEqual([other.status, other.body.zipGate.needs, other.body.zipGate.totalCents], [402, [{ zip: "98001", how: "buy" }], 1500]);
+  // An admin has no door.
+  const owner = await post(createFindHandler(deps("owner")), { ...GOOD, zips: ["98001"] });
+  assert.deepEqual([owner.status, owner.body.zipsOpen], [200, undefined]);
+});
+
+test("deals: through the door, a ZIP code searched says so, a closer look goes through, and a free ZIP code whose search read nothing is given back", async () => {
+  const { zipGate, zipSearched } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  const gateDeps = { settings: async () => resolveSettings({ selling: true }, {}), mode: () => "live" as const, isAdmin: async () => false, store: billing, now: () => TODAY };
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  const rigged = (connected: boolean, requests = 45) => {
+    const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 })], [listing(501, { asking: 250_000, north: 0.1 })]);
+    const store = new MemoryDataStore();
+    const settings = () => (connected ? { key: "test-key", baseUrl: "https://api.test/v1", budget: { requests, perPerson: 30, windowDays: 31 } } : null);
+    const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+    const deps = { userId: async () => "ann", finder, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipSearched: (q: Parameters<typeof zipSearched>[1]) => zipSearched(gateDeps, q) };
+    return { api, find: (body: unknown) => post(createFindHandler(deps), body), check: (body: unknown) => post(createCheckHandler(deps), body) };
+  };
+  // The search reads nothing (no provider answers here): the free ZIP code is not kept from them, and the answer says so.
+  const dead = rigged(false);
+  const nothing = await dead.find({ ...GOOD, freeZip: "98000" });
+  assert.deepEqual([nothing.status, nothing.body.zipsOpen, nothing.body.freeZipReturned, billing.zipPasses.length], [200, [], true, 0]);
+  // Not enough lookups left for the search: nothing is offered, to take or to buy, and why is said.
+  const short = rigged(true, 1);
+  const stopped = await short.find(GOOD);
+  assert.equal(stopped.status, 402);
+  assert.match(stopped.body.zipGate.blocked, /^Find deals cannot run this search right now: it may need \d+ sold-price lookups? and only 1 is left for now\. Nothing can be opened or bought until it can run; try fewer ZIP codes, or again later\.$/);
+  assert.equal(short.api.calls.length, 0);
+  // With room: the free one is taken, the homes are read, and the pass says it was searched.
+  const live = rigged(true);
+  const open = await live.find(GOOD);
+  assert.deepEqual([open.status, open.body.zipGate.blocked, open.body.zipGate.needs], [402, undefined, [{ zip: "98000", how: "free" }]]);
+  const ran = await live.find({ ...GOOD, freeZip: "98000" });
+  assert.deepEqual([ran.status, ran.body.areas[0].status, ran.body.freeZipReturned, billing.zipPasses.map((p) => [p.zip, p.source, p.searchedAt?.toISOString()])], [200, "ok", undefined, [["98000", "free", TODAY.toISOString()]]]);
+  // A paid ZIP code whose area could not be read (here: one the provider has nothing for is read; one refused for want
+  // of lookups is not): the pass says its search failed, which is what the Refund Policy refunds.
+  await billing.addZipPass({ userId: "ann", mode: "live", zip: "98001", source: "purchase", purchaseId: "pur_1", startsAt: TODAY, until: new Date(TODAY.getTime() + 7 * 86_400_000), endedAt: null, searchedAt: null, failedAt: null });
+  const starved = rigged(true, 0);
+  const failedRun = await starved.find({ ...GOOD, zips: ["98001"] });
+  assert.equal(failedRun.status, 200);
+  assert.notEqual(failedRun.body.areas[0].status, "ok");
+  assert.deepEqual(billing.zipPasses.filter((p) => p.zip === "98001").map((p) => [Boolean(p.searchedAt), p.failedAt?.toISOString()]), [[false, TODAY.toISOString()]]);
+  // A closer look at one of its homes goes through the door, and the ZIP code is still open in its answer.
+  const id = ran.body.homes[0].listing.id;
+  const looked = await live.check({ ...GOOD, ids: [id] });
+  assert.deepEqual([looked.status, looked.body.zipsOpen.map((z: { zip: string }) => z.zip)], [200, ["98000"]]);
+});

@@ -14,6 +14,7 @@ import { analysesLeft } from "@/lib/usage/limits";
 import { planSettings } from "@/lib/plans/store";
 import { CREDIT_REFUND_DAYS, LEGAL } from "@/lib/legal";
 import { ContactLine } from "@/components/legal/legal-page";
+import { ZIP_PASS_DAYS } from "@/lib/billing/zip-pass";
 
 export const metadata = { title: "Plan & billing" };
 export const dynamic = "force-dynamic";
@@ -53,14 +54,20 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const now = new Date();
   const settings = await planSettings();
   const mode = billingMode();
-  const [plan, usage, buy, purchases, customer, pictureUse] = await Promise.all([
+  const [plan, usage, buy, allPurchases, customer, pictureUse, zipPasses] = await Promise.all([
     myPlan(userId),
     read("the month", () => myUsage(userId)),
     buyingFor(userId, settings),
     mode ? read("the purchases", () => prismaBillingStore.purchasesOf(userId, mode)) : Promise.resolve<Purchase[] | null>([]),
     mode ? read("the customer", () => prismaBillingStore.customerOf(userId, mode)) : Promise.resolve(null),
     picturesSetUp() ? read("the pictures", () => pictureMonth(userId)) : Promise.resolve(null),
+    // The ZIP codes opened to them in Find deals (lib/billing/zip-pass.ts): the free one, and the ones bought in this mode.
+    read("the ZIP codes", () => prismaBillingStore.zipPassesOf(userId)),
   ]);
+  // Single listing analyses and ZIP codes are different purchases: each has its own list.
+  const purchases = allPurchases ? allPurchases.filter((p) => p.kind === "report") : allPurchases;
+  const zips = (zipPasses ?? []).filter((p) => p.mode === "free" || p.mode === mode).sort((a, b) => b.until.getTime() - a.until.getTime());
+  const zipPaid = new Map((allPurchases ?? []).filter((p) => p.kind === "zip").map((p) => [p.id, p]));
   const sub = plan.sub;
   const credits = usage?.credits ?? 0;
   const open = (purchases ?? []).filter((p) => p.status === "paid" && p.used < p.credits && p.expiresAt > now);
@@ -233,6 +240,36 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         {/* Where to write about money (lib/legal.ts legalContact): the address shown, and a mailto link. */}
         <ContactLine className="text-xs text-ink-700" label="Questions about a charge or a refund" />
       </section>
+
+      {zips.length > 0 && (
+        <section className="card p-5 sm:p-7" data-billing-zips>
+          <h2 className="text-[15px] font-bold tracking-tight text-ink-900">Your ZIP codes in Find deals</h2>
+          <p className="mt-1 text-xs text-ink-500">
+            A ZIP code is open for {ZIP_PASS_DAYS} days: search it as often as you like. {money(settings.zip.priceCents)} each after your free one; paid in{" "}
+            <Link href="/app/find" className="font-semibold text-ink-900 underline underline-offset-2">
+              Find deals
+            </Link>
+            .
+          </p>
+          <ul className="mt-3 divide-y divide-ink-100 text-sm">
+            {zips.map((z) => {
+              const paid = z.purchaseId ? zipPaid.get(z.purchaseId) : null;
+              const state = z.endedAt ? (paid?.status === "disputed" ? "Disputed: closed" : "Refunded: closed") : z.until <= now ? `Ran out on ${day(z.until)}` : z.startsAt > now ? `Opens ${day(z.startsAt)}, until ${day(z.until)}` : `Open until ${day(z.until)}`;
+              return (
+                <li key={z.id} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5" data-zip-pass={z.endedAt ? "closed" : z.until <= now ? "over" : "open"}>
+                  <span className="text-ink-900">
+                    <strong className="font-semibold">{z.zip}</strong> · {z.source === "free" ? "your free ZIP code" : `bought ${day(paid?.createdAt ?? z.startsAt)}`}
+                  </span>
+                  <span className="text-ink-500" data-zip-searched={z.searchedAt ? "yes" : "no"}>
+                    {state}
+                    {z.endedAt ? "" : z.searchedAt ? ` · searched ${day(z.searchedAt)}` : z.failedAt ? ` · its search failed on ${day(z.failedAt)}` : " · not searched yet"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {(purchases ?? []).length > 0 && (
         <section className="card p-5 sm:p-7" data-billing-purchases>

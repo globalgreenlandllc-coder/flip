@@ -9,6 +9,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { subscriptionActive, type StripeMode, type Sub } from "./rules";
+import { passOpen, passPeriod, pulledForward, type ZipPass } from "./zip-pass";
 import { CLAIM_MS, STRAY_REVERSAL_MS, taskKey, type Attention, type BillingStore, type BillingTx, type Dispute, type EventRecord, type Purchase, type SubWrite, type Task, type TaskKind } from "./store";
 
 type Client = PrismaClient | Prisma.TransactionClient;
@@ -39,9 +40,12 @@ const asSub = (r: SubRow): Sub => ({
 const asPurchase = (r: { id: string; userId: string; mode: string; kind: string; credits: number; used: number; amountCents: number; status: string; stripeSessionId: string; stripePaymentIntentId: string | null; createdAt: Date; expiresAt: Date; endedAt: Date | null }): Purchase => ({
   ...r,
   mode: asMode(r.mode),
-  kind: "report",
+  kind: r.kind === "zip" ? "zip" : "report",
   status: r.status === "refunded" || r.status === "disputed" ? r.status : "paid",
 });
+type ZipPassRow = { id: string; userId: string; mode: string; zip: string; source: string; purchaseId: string | null; startsAt: Date; until: Date; endedAt: Date | null; searchedAt: Date | null; failedAt: Date | null };
+const asZipPass = (r: ZipPassRow): ZipPass => ({ id: r.id, userId: r.userId, mode: r.mode === "free" ? "free" : asMode(r.mode), zip: r.zip, source: r.source === "free" ? "free" : "purchase", purchaseId: r.purchaseId, startsAt: r.startsAt, until: r.until, endedAt: r.endedAt, searchedAt: r.searchedAt, failedAt: r.failedAt });
+const ZIP_PASS_FIELDS = { id: true, userId: true, mode: true, zip: true, source: true, purchaseId: true, startsAt: true, until: true, endedAt: true, searchedAt: true, failedAt: true } as const;
 type TaskRow = { id: string; kind: string; userId: string; mode: string; stripeSubscriptionId: string | null; paymentIntent: string | null; reason: string; createdAt: Date; claimedAt: Date | null; attempts: number; lastError: string | null; nextTryAt: Date | null; gaveUpAt: Date | null; doneAt: Date | null };
 const asTask = (r: TaskRow): Task => ({
   id: r.id,
@@ -60,7 +64,7 @@ const asTask = (r: TaskRow): Task => ({
   doneAt: r.doneAt,
 });
 type DisputeRow = { id: string; userId: string; mode: string; stripeDisputeId: string; paymentIntent: string | null; what: string; at: Date; clearedAt: Date | null; clearedBy: string | null };
-const asDispute = (r: DisputeRow): Dispute => ({ id: r.id, userId: r.userId, mode: asMode(r.mode), stripeDisputeId: r.stripeDisputeId, paymentIntent: r.paymentIntent, what: r.what === "report" ? "report" : r.what === "plan" ? "plan" : "payment", at: r.at, clearedAt: r.clearedAt, clearedBy: r.clearedBy });
+const asDispute = (r: DisputeRow): Dispute => ({ id: r.id, userId: r.userId, mode: asMode(r.mode), stripeDisputeId: r.stripeDisputeId, paymentIntent: r.paymentIntent, what: r.what === "report" ? "report" : r.what === "zip" ? "zip" : r.what === "plan" ? "plan" : "payment", at: r.at, clearedAt: r.clearedAt, clearedBy: r.clearedBy });
 
 /** Paid for: finished or failed after the AI answered, or still in flight and recent (lib/usage/limits.ts paidFor). */
 /** A run that uses the person's allowance: it gave a result, or it is still in flight (lib/usage/limits.ts countsToward). */
@@ -89,6 +93,23 @@ function ops(c: Client): BillingTx {
     },
     async addPurchase(p) {
       await c.billingPurchase.createMany({ data: [p], skipDuplicates: true });
+    },
+    async zipPassesOf(userId) {
+      return (await c.billingZipPass.findMany({ where: { userId }, orderBy: { startsAt: "asc" }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+    },
+    async addZipPass(p) {
+      // The same purchase's same ZIP code is kept once (its unique index).
+      await c.billingZipPass.createMany({ data: [{ userId: p.userId, mode: p.mode, zip: p.zip, source: p.source, purchaseId: p.purchaseId, startsAt: p.startsAt, until: p.until, endedAt: p.endedAt }], skipDuplicates: true });
+    },
+    async endZipPasses(purchaseId, at) {
+      const ended = (await c.billingZipPass.findMany({ where: { purchaseId, endedAt: null }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+      if (!ended.length) return;
+      await c.billingZipPass.updateMany({ where: { purchaseId, endedAt: null }, data: { endedAt: at } });
+      // Passes of the same person and ZIP code that were to follow: pulled forward (zip-pass.ts pulledForward).
+      for (const e of ended) {
+        const theirs = (await c.billingZipPass.findMany({ where: { userId: e.userId, zip: e.zip }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+        for (const m of pulledForward(theirs, e.zip, at, e.mode === "free" ? null : e.mode)) await c.billingZipPass.update({ where: { id: m.id }, data: { startsAt: m.startsAt, until: m.until } });
+      }
     },
     async endPurchase(id, status, at) {
       // The credits not used are taken back by making the purchase exactly as large as what was used of it.
@@ -175,8 +196,36 @@ export const prismaBillingStore: BillingStore = {
   async purchasesOf(userId, mode) {
     return (await db.billingPurchase.findMany({ where: { userId, mode }, orderBy: { createdAt: "asc" } })).map(asPurchase);
   },
+  async takeFreeZip(q) {
+    return db.$transaction(async (tx) => {
+      // One at a time for a person: reading what they have and writing the free one are one step.
+      await lockOn(tx, `zip:${q.userId}`);
+      const all = (await tx.billingZipPass.findMany({ where: { userId: q.userId }, select: ZIP_PASS_FIELDS })).map(asZipPass);
+      const had = all.find((p) => p.source === "free");
+      if (had) return had.zip === q.zip && passOpen(had, q.at, q.mode) ? had : null;
+      const period = passPeriod(all, q.zip, q.at, q.mode);
+      // `freeKey` is unique: an account has one free ZIP code whatever else goes wrong.
+      const made = await tx.billingZipPass.createMany({ data: [{ userId: q.userId, mode: "free", zip: q.zip, source: "free", purchaseId: null, freeKey: q.userId, startsAt: period.startsAt, until: period.until }], skipDuplicates: true });
+      if (made.count !== 1) return null;
+      const row = await tx.billingZipPass.findUnique({ where: { freeKey: q.userId }, select: ZIP_PASS_FIELDS });
+      return row ? asZipPass(row) : null;
+    }, TX);
+  },
+  async returnFreeZip(q) {
+    // Only the free one, only while it was never searched: the account's free ZIP code is its own again.
+    await db.billingZipPass.deleteMany({ where: { id: q.passId, userId: q.userId, source: "free", searchedAt: null } });
+  },
+  async markZipsSearched(q) {
+    if (!q.zips.length) return;
+    await db.billingZipPass.updateMany({ where: { userId: q.userId, zip: { in: q.zips }, searchedAt: null, endedAt: null, startsAt: { lte: q.at }, until: { gt: q.at }, mode: { in: q.mode ? ["free", q.mode] : ["free"] } }, data: { searchedAt: q.at } });
+  },
+  async markZipsFailed(q) {
+    if (!q.zips.length) return;
+    await db.billingZipPass.updateMany({ where: { userId: q.userId, zip: { in: q.zips }, endedAt: null, startsAt: { lte: q.at }, until: { gt: q.at }, mode: { in: q.mode ? ["free", q.mode] : ["free"] } }, data: { failedAt: q.at } });
+  },
   async creditsLeft(q) {
-    const rows = await db.billingPurchase.findMany({ where: { userId: q.userId, mode: q.mode, status: "paid", expiresAt: { gt: q.at } }, select: { credits: true, used: true } });
+    // Single listing analyses only: a ZIP-code purchase is never an analysis credit.
+    const rows = await db.billingPurchase.findMany({ where: { userId: q.userId, mode: q.mode, kind: "report", status: "paid", expiresAt: { gt: q.at } }, select: { credits: true, used: true } });
     return rows.reduce((n, r) => n + Math.max(0, r.credits - r.used), 0);
   },
   async hasDispute(userId, mode) {
@@ -199,10 +248,10 @@ export const prismaBillingStore: BillingStore = {
       const held = (await tx.billingCreditUse.findMany({ where: { userId: q.userId, returned: false, at: { gte: q.periodStart } }, select: { runId: true } })).map((h) => h.runId);
       const own = await tx.usageRun.count({ where: { userId: q.userId, kind: "analyze", createdAt: { gte: q.periodStart }, id: { notIn: held }, ...paid(q.startedSince) } });
       if (own <= q.quota) return "quota" as const;
-      const open = await tx.billingPurchase.findMany({ where: { userId: q.userId, mode: q.mode, status: "paid", expiresAt: { gt: q.at }, used: { lt: tx.billingPurchase.fields.credits } }, orderBy: { createdAt: "asc" }, select: { id: true }, take: 5 });
+      const open = await tx.billingPurchase.findMany({ where: { userId: q.userId, mode: q.mode, kind: "report", status: "paid", expiresAt: { gt: q.at }, used: { lt: tx.billingPurchase.fields.credits } }, orderBy: { createdAt: "asc" }, select: { id: true }, take: 5 });
       for (const p of open) {
         // Taken only if it still has one (a refund may be taking the unused ones back at this very moment).
-        const took = await tx.billingPurchase.updateMany({ where: { id: p.id, status: "paid", used: { lt: tx.billingPurchase.fields.credits } }, data: { used: { increment: 1 } } });
+        const took = await tx.billingPurchase.updateMany({ where: { id: p.id, kind: "report", status: "paid", used: { lt: tx.billingPurchase.fields.credits } }, data: { used: { increment: 1 } } });
         if (took.count === 1) {
           await tx.billingCreditUse.create({ data: { runId: q.runId, purchaseId: p.id, userId: q.userId, at: q.at } });
           return "credit" as const;
@@ -316,15 +365,29 @@ export async function countInWindow(name: string, userId: string, windowMs: numb
   return count;
 }
 
+/**
+ * The ZIP codes opened lately (bought in this mode, and the free ones), newest first, for Admin → Payments: whose, until
+ * when, and whether they were searched. The Refund Policy refunds a payment whose ZIP codes were never searched: this
+ * is where an admin sees which that is.
+ */
+export async function recentZipPasses(mode: StripeMode, limit = 20): Promise<(ZipPass & { createdAt: Date })[]> {
+  const rows = await db.billingZipPass.findMany({ where: { mode: { in: ["free", mode] } }, orderBy: { createdAt: "desc" }, take: limit, select: { ...ZIP_PASS_FIELDS, createdAt: true } });
+  return rows.map((r) => ({ ...asZipPass(r), createdAt: r.createdAt }));
+}
+
 /** What Admin → Payments shows of the record: the newest event from Stripe, and what is sold. */
-export async function billingFigures(mode: StripeMode, now: Date): Promise<{ lastEvent: { type: string; at: Date; outcome: string } | null; events: number; subscribers: number; reportsSold: number; reportsThisMonth: number }> {
+export async function billingFigures(mode: StripeMode, now: Date): Promise<{ lastEvent: { type: string; at: Date; outcome: string } | null; events: number; subscribers: number; reportsSold: number; reportsThisMonth: number; zipsSold: number; zipsThisMonth: number; freeZips: number }> {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const [last, events, subs, reportsSold, reportsThisMonth] = await Promise.all([
+  const [last, events, subs, reportsSold, reportsThisMonth, zipsSold, zipsThisMonth, freeZips] = await Promise.all([
     db.billingEvent.findFirst({ where: { mode }, orderBy: { processedAt: "desc" }, select: { type: true, processedAt: true, outcome: true } }),
     db.billingEvent.count({ where: { mode } }),
     db.billingSubscription.findMany({ where: { mode, status: { in: ["active", "trialing", "past_due"] }, duplicateOf: null }, select: { status: true, periodStart: true, periodEnd: true, revokedAt: true, cancelAtPeriodEnd: true, paymentFailedAt: true, duplicateOf: true } }),
     db.billingPurchase.count({ where: { mode, kind: "report", status: "paid" } }),
     db.billingPurchase.count({ where: { mode, kind: "report", status: "paid", createdAt: { gte: monthStart } } }),
+    // ZIP codes opened by a purchase that still stands (not refunded or disputed), and the free ones taken.
+    db.billingZipPass.count({ where: { mode, source: "purchase", endedAt: null } }),
+    db.billingZipPass.count({ where: { mode, source: "purchase", endedAt: null, createdAt: { gte: monthStart } } }),
+    db.billingZipPass.count({ where: { source: "free" } }),
   ]);
-  return { lastEvent: last ? { type: last.type, at: last.processedAt, outcome: last.outcome } : null, events, subscribers: subs.filter((s) => subscriptionActive(s, now)).length, reportsSold, reportsThisMonth };
+  return { lastEvent: last ? { type: last.type, at: last.processedAt, outcome: last.outcome } : null, events, subscribers: subs.filter((s) => subscriptionActive(s, now)).length, reportsSold, reportsThisMonth, zipsSold, zipsThisMonth, freeZips };
 }

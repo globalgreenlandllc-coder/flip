@@ -146,7 +146,7 @@ test("the status the after-payment page asks: only the person's own purchase say
   const a = api({});
   const handler = createStatusHandler(a.deps);
   const ask = (session: string) => handler(new Request(`${SITE}/api/v1/billing/status?session_id=${session}`));
-  assert.deepEqual((await said(await ask("cs_test_mine"))).body, { landed: false, report: null, plan: null, usage: { used: 1, limit: 5, resetsOn: "2027-01-01" }, test: true });
+  assert.deepEqual((await said(await ask("cs_test_mine"))).body, { landed: false, report: null, zip: null, plan: null, usage: { used: 1, limit: 5, resetsOn: "2027-01-01" }, test: true });
   await a.store.addPurchase({ userId: "bob", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_test_bobs", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 1e10) });
   await a.store.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 1, amountCents: 900, status: "paid", stripeSessionId: "cs_test_mine", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 1e10) });
   // Somebody else's session id, or one that is not an id at all: nothing.
@@ -318,4 +318,47 @@ test("the webhook runs only the tasks of its own key's mode: old test-mode tasks
   assert.equal(store.tasks.filter((t) => t.mode === "test" && t.attempts > 0).length, 0);
   // Admin → Payments in live mode lists the test-mode ones apart, as waiting for a test key.
   assert.equal((await store.attention("live", T)).otherMode.length, 6);
+});
+
+test("checkout: ZIP codes are one to five five-digit ZIP codes; anything else is turned away before Stripe is asked; the search they are for travels with them", async () => {
+  const open = api({ mode: "live", selling: true });
+  const handler = createCheckoutHandler(open.deps);
+  for (const zips of [undefined, [], "98000", ["9800"], ["98000", 98001], ["98000", "abc"], ["98000", "98001", "98002", "98003", "98004", "98005"]]) {
+    assert.equal((await handler(post("/api/v1/billing/checkout", { kind: "zip", zips }))).status, 400, JSON.stringify(zips));
+  }
+  assert.equal(open.sessions.length, 0);
+  assert.equal((await handler(post("/api/v1/billing/checkout", { kind: "zip", zips: ["98001", "98001"], searchZips: ["98000", "98001"], priceCents: 1 }))).status, 200);
+  const s = open.sessions[0] as { kind: string; zips: string[]; credits: number; priceId: string; successUrl: string; cancelUrl: string };
+  assert.deepEqual([s.kind, s.zips, s.credits, s.priceId], ["zip", ["98001"], 1, "price_zip_1500"]);
+  assert.equal(s.cancelUrl, `${SITE}/app/find?zips=98000%2C98001`);
+  assert.equal(s.successUrl, `${SITE}/app/billing/done?kind=zip&session_id={CHECKOUT_SESSION_ID}&zips=98000%2C98001`);
+  // A search that is not ZIP codes is left out: back to the ones bought.
+  await handler(post("/api/v1/billing/checkout", { kind: "zip", zips: ["98002"], searchZips: ["<script>"] }));
+  assert.equal((open.sessions[1] as { cancelUrl: string }).cancelUrl, `${SITE}/app/find?zips=98002`);
+  // Not on sale to this person: nothing.
+  assert.equal((await createCheckoutHandler(api({ mode: "live", selling: false }).deps)(post("/api/v1/billing/checkout", { kind: "zip", zips: ["98000"] }))).status, 403);
+});
+
+test("the status the after-payment page asks, for ZIP codes: the person's own, the ones that payment opened, and whether they still are", async () => {
+  const a = api({});
+  const handler = createStatusHandler(a.deps);
+  const ask = (session: string, kind = "zip") => handler(new Request(`${SITE}/api/v1/billing/status?session_id=${session}&kind=${kind}`));
+  assert.equal((await said(await ask("cs_test_zips"))).body.landed, false);
+  await a.store.addPurchase({ userId: "ann", mode: "test", kind: "zip", credits: 2, used: 2, amountCents: 3000, status: "paid", stripeSessionId: "cs_test_zips", stripePaymentIntentId: "pi_zips", createdAt: T, expiresAt: new Date(T.getTime() + 7 * 86_400_000) });
+  const purchase = (await a.store.purchaseBySession("cs_test_zips"))!;
+  for (const zip of ["98000", "98001"]) await a.store.addZipPass({ userId: "ann", mode: "test", zip, source: "purchase", purchaseId: purchase.id, startsAt: T, until: new Date(T.getTime() + 7 * 86_400_000), endedAt: null, searchedAt: null, failedAt: null });
+  // Another purchase's pass of theirs is not this payment's.
+  await a.store.addZipPass({ userId: "ann", mode: "test", zip: "98009", source: "purchase", purchaseId: "pur_other", startsAt: T, until: new Date(T.getTime() + 7 * 86_400_000), endedAt: null, searchedAt: null, failedAt: null });
+  const landed = (await said(await ask("cs_test_zips"))).body as { landed: boolean; report: unknown; zip: { status: string; zips: { zip: string; until: string; open: boolean }[] } };
+  assert.deepEqual([landed.landed, landed.report, landed.zip.status, landed.zip.zips], [true, null, "paid", [{ zip: "98000", until: "2026-12-17T12:00:00.000Z", open: true }, { zip: "98001", until: "2026-12-17T12:00:00.000Z", open: true }]]);
+  // A ZIP-code payment is not a single analysis: asked as one, it has not landed.
+  assert.equal((await said(await ask("cs_test_zips", "report"))).body.landed, false);
+  // Somebody else asking about it learns nothing.
+  const other = createStatusHandler({ ...a.deps, userId: async () => "bob" });
+  assert.deepEqual([(await said(await other(new Request(`${SITE}/api/v1/billing/status?session_id=cs_test_zips&kind=zip`)))).body.landed, (await said(await other(new Request(`${SITE}/api/v1/billing/status?session_id=cs_test_zips&kind=zip`)))).body.zip], [false, null]);
+  // Refunded: closed, and said so.
+  await a.store.endPurchase(purchase.id, "refunded", T);
+  await a.store.endZipPasses(purchase.id, T);
+  const closed = (await said(await ask("cs_test_zips"))).body as { zip: { status: string; zips: { open: boolean }[] } };
+  assert.deepEqual([closed.zip.status, closed.zip.zips.map((z) => z.open)], ["refunded", [false, false]]);
 });
