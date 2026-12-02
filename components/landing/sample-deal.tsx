@@ -30,7 +30,8 @@ import { Roll } from "./roll";
  *     leaves a profit; amber for a profit short of either; red for none;
  *   - the sentence under the line: lib/engine/deal-line.ts dealSentences, the one a result says.
  *
- * It reads the way a result reads: For sale at → Offer up to → Put in → Sells for about → You make about. As there,
+ * It reads the way a result read until 2026-12-01: For sale at → Offer up to → Put in → Sells for about → You make about
+ * (a result now gives the most to offer a box of its own under its line: components/report/deal-line.tsx). As there,
  * the first step is "Your price" once the price has left the asking price, and a figure is signed and worded by the
  * dollars it rounds to.
  *

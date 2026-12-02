@@ -342,7 +342,7 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
   [data-deal-line], [data-deal-line] * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   /* On paper the line is its row whatever the paper's width (stacked, the card is taller than what is left of the
      first page and would leave it empty), and a number is never caught settling in. */
-  [data-deal-line] ol { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  [data-deal-line] ol { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   [data-deal-line] li + li { border-top-width: 0; border-left-width: 1px; }
   [data-deal-line] [data-deal-step] { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.375rem; padding: 0.75rem; }
   [data-deal-line] [data-line-meta] { display: contents; }
