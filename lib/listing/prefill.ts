@@ -24,13 +24,18 @@ export interface Prefill {
    * had, the analysis runs on it (lib/finder/no-photos.ts). Absent: anything else, or a finder link that did not send one.
    */
   repair?: FinderRepair;
+  /**
+   * From the deal finder: the profit its search asked for (target=45000), the setup's own. The analysis of that home is
+   * held to it, as its first look was. Absent: no finder link, or one that sent none (the person's own target then).
+   */
+  target?: number;
 }
 
 const isHttp = (u: string) => /^https?:\/\/\S+$/i.test(u);
 /** The button sends 2,000 characters; a query string is not the place for more. */
 const MAX_TEXT_CHARS = 4_000;
 
-/** Query string from the bookmark: listing, photos (comma-separated), text (page text), price. From the deal finder: from=finder, address, price, beds, baths, sqft, repair. */
+/** Query string from the bookmark: listing, photos (comma-separated), text (page text), price. From the deal finder: from=finder, address, price, beds, baths, sqft, repair, target. */
 export function prefillFromParams(params: Record<string, string | string[] | undefined>, now: Date = new Date()): Prefill | null {
   const one = (k: string) => {
     const v = params[k];
@@ -81,5 +86,8 @@ function fromFinder(one: (k: string) => string | undefined, now: Date): Prefill 
     ...((market) => (market ? { market } : {}))(marketFromParams(one)),
   };
   const repair = one("repair");
-  return { photos: [], price: listing.price, beds: listing.beds, baths: listing.baths, sqft: listing.sqft, address: listing.address, listing, ...(repair === "light" || repair === "medium" || repair === "heavy" ? { repair } : {}) };
+  // The profit the search asked for: a whole number within what a search may ask (lib/api/deals.ts readSearch), or none.
+  const asked = one("target");
+  const target = asked !== undefined && /^\d{4,7}$/.test(asked) && Number(asked) >= 1_000 && Number(asked) <= 5_000_000 ? Number(asked) : undefined;
+  return { photos: [], price: listing.price, beds: listing.beds, baths: listing.baths, sqft: listing.sqft, address: listing.address, listing, ...(repair === "light" || repair === "medium" || repair === "heavy" ? { repair } : {}), ...(target ? { target } : {}) };
 }

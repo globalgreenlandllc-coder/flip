@@ -8,7 +8,7 @@
  */
 import type { DealInputs } from "@/lib/engine/types";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
-import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, clampMoney, monthsFor, monthsRuleFor, termsFromMoney, usualState, washingtonOf, type HouseMoney, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
+import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, clampMoney, monthsFor, monthsRuleFor, standingMoney, termsFromMoney, usualState, washingtonOf, type HouseMoney, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
 import type { DealOverrides } from "@/lib/api/inputs";
 import { mergeDeal } from "@/lib/api/inputs";
 import { stateCostsFor, stateOf } from "@/lib/engine/states";
@@ -34,7 +34,7 @@ export function personFromStored(data: string | null | undefined): PersonNumbers
       console.error("[numbers] a stored document of an unknown version was not read", typeof v === "number" ? v : typeof v);
       return TYPICAL_NUMBERS;
     }
-    return { money: clampMoney(raw), saved: true };
+    return { money: standingMoney(clampMoney(raw)), saved: true };
   } catch {
     return TYPICAL_NUMBERS;
   }

@@ -4,7 +4,7 @@ import { DEFAULT_DEAL_TERMS, DEFAULT_MARKET_CONFIG, evaluate, rehabFromCondition
 import { generateMarketData } from "./synthetic.ts";
 import { DEFAULT_RENOVATION_COSTS, SHARED_REASON, advisedChoices, costOnlyPlan, dealCostsOf, paysNote, planRenovation, scopePlan, type CategoryKey, type CategoryNeeds, type Need, type RenovationPlan } from "./renovation.ts";
 import { studioBase } from "./studio.ts";
-import { advisorBase, advisorLive, afterCrew, approaches, belowTypical, choiceKeys, cleanAdvisor, coveredBy, defaultAdvisor, highestProfit, sameAdvisor, scopeCost, withPutBack, type AdvisorBase } from "./advisor.ts";
+import { advisorBase, advisorLive, afterCrew, approaches, belowTypical, choiceKeys, cleanAdvisor, coveredBy, defaultAdvisor, highestProfit, sameAdvisor, scopeCost, takesPlaceOf, withPutBack, type AdvisorBase } from "./advisor.ts";
 import {
   BASEMENT_SQFT,
   SHARED_OUTSIDE,
@@ -327,7 +327,12 @@ test("review 1: a ticked job that a plan line already does is not paid for twice
   assert.deepEqual(both.covered, [{ id: "addon.furnace", label: "New furnace", line: "Heating / cooling" }]);
   assert.deepEqual(both.addons.map((a) => a.id), ["addon.panel"], "the panel is not in the plan at replace (Electrical is a service): it counts");
   const none = scopeCost(plan, { costs: [], crewPct: 0 }, plan.basis!.addons);
-  assert.ok(near(both.rehab - none.rehab, 3_500), "only the panel is added: the furnace is not paid for twice");
+  // The panel is the Electrical line replaced, and the plan only services that line: the panel takes its place (the
+  // audit of 2026-12-02, RF-03), so the service is not paid for as well. The furnace is not paid for twice either.
+  const electrical = plan.items.find((i) => i.key === "electrical")!;
+  assert.equal(electrical.costLikely, 2_250);
+  assert.deepEqual(both.replaced, [{ key: "electrical", label: electrical.label, by: { id: "addon.panel", label: "Electrical panel upgrade" }, cost: 2_250 }]);
+  assert.ok(near(both.rehab - none.rehab, 3_500 - 2_250), "the panel in place of the service: the difference between them");
   assert.equal(coveredBy(plan, { sameAs: "hvac" }), "Heating / cooling");
   assert.equal(coveredBy(plan, { sameAs: "electrical" }), null);
   assert.equal(coveredBy(plan, {}), null);
@@ -599,4 +604,45 @@ test("no sold prices (#25): the cost-only plan is priced from the list, says not
   assert.deepEqual(plan.leftBelowPar, []);
   // A line with no cost nets 0, never −0 (the review of the rebase).
   assert.ok(plan.items.filter((i) => i.costLikely === 0).every((i) => Object.is(i.net, 0)), "no −0 on a line with no cost");
+});
+
+// ---- The audit of 2026-12-02 ----
+
+test("audit RF-03: a new panel or a new furnace takes the place of the serviced line: the two are never both paid, and unticking brings the line back", () => {
+  const { subject, sales } = generateMarketData({ seed: 11, asOf: ASOF });
+  const first = evaluate({ subject, sales, asOf: ASOF, config: DEFAULT_MARKET_CONFIG, deal: { ...DEFAULT_DEAL_TERMS, askingPrice: 420_000 } });
+  const plan = planRenovation({ subject, currentCondition: subject.condition, needs: { ...NEEDS, hvac: "refresh", electrical: "refresh" }, arvPoint: first.arv.compBased, ceiling: null, config: DEFAULT_MARKET_CONFIG, priced: priceHouse(RESEARCHED_LIST, subject, "98103") });
+  const jobs = plan.basis!.addons;
+  const state = (addons: string[] = []) => ({ costs: [], crewPct: 0, addons });
+  const none = scopeCost(plan, state(), jobs);
+  const used = (key: string) => none.lines.find((l) => l.key === key)!.used;
+  assert.deepEqual([used("electrical"), used("hvac"), none.replaced], [2_250, 1_000, []]);
+
+  // Electrical: $2,250 replaced with $3,500 is $1,250 more, not $3,500 more.
+  const panel = scopeCost(plan, state(["addon.panel"]), jobs);
+  assert.ok(near(panel.rehab - none.rehab, 3_500 - 2_250));
+  assert.deepEqual(panel.replaced.map((r) => [r.key, r.by.id, r.by.label, r.cost]), [["electrical", "addon.panel", "Electrical panel upgrade", 2_250]]);
+  assert.equal(panel.lines.some((l) => l.key === "electrical"), false);
+  assert.deepEqual([takesPlaceOf(panel, "addon.panel")?.key, takesPlaceOf(panel, "addon.furnace")], ["electrical", null]);
+  // The reserve is for the plan's lines: the line it no longer has is out of that sum, the job is in the added ones.
+  assert.ok(near(panel.linesTotal, none.linesTotal - 2_250) && near(panel.addonsTotal, 3_500));
+
+  // Heating: $1,000 replaced with $6,000 is $5,000 more, not $6,000 more.
+  const furnace = scopeCost(plan, state(["addon.furnace"]), jobs);
+  assert.ok(near(furnace.rehab - none.rehab, 6_000 - 1_000));
+  assert.deepEqual(furnace.replaced.map((r) => [r.key, r.cost]), [["hvac", 1_000]]);
+
+  // Both; a job named twice is once; and unticked, the lines are back with their own costs: nothing is left behind.
+  const both = scopeCost(plan, state(["addon.panel", "addon.furnace", "addon.panel"]), jobs);
+  assert.ok(near(both.rehab - none.rehab, 1_250 + 5_000));
+  assert.deepEqual(scopeCost(plan, state([]), jobs), none);
+  assert.deepEqual(scopeCost(plan, state(["addon.panel"]), jobs), panel, "worked out again, it is the same: no second copy of the cost");
+
+  // The person's own cost for the line is what is not counted; the sum is the same as with the list's.
+  const mine = scopeCost(plan, { costs: [{ key: "electrical", action: plan.items.find((i) => i.key === "electrical")!.action, cost: 3_000 }], crewPct: 0, addons: ["addon.panel"] }, jobs);
+  assert.deepEqual([mine.replaced[0].cost, near(mine.rehab, panel.rehab)], [3_000, true]);
+
+  // A job that is on top of the plan (a sewer scope) takes no line's place.
+  const scope = scopeCost(plan, state(["addon.sewer-scope"]), jobs);
+  assert.deepEqual([scope.replaced, near(scope.rehab - none.rehab, 400)], [[], true]);
 });

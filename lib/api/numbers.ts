@@ -10,7 +10,7 @@
  * Saving changes no deal: a saved deal keeps the terms it was worked out with (DealResult.terms) until the person
  * works it again with their current numbers and saves that.
  */
-import { TYPICAL_MONEY } from "@/lib/engine/money";
+import { TYPICAL_MONEY, standingMoney } from "@/lib/engine/money";
 import { readMoney } from "@/lib/numbers/schema";
 import { forgetNumbers, numbersOf, saveNumbers, type NumbersStore } from "@/lib/numbers/store";
 
@@ -44,6 +44,8 @@ export function createNumbersHandlers(deps: NumbersDeps) {
       const sent = body && typeof body === "object" && !Array.isArray(body) ? (body as { money?: unknown }).money : undefined;
       const read = readMoney(sent);
       if (!read.ok) return json({ error: read.error }, 400);
+      // Standing numbers never carry what only one deal may say (lib/engine/money.ts standingMoney).
+      read.money = standingMoney(read.money);
       try {
         await saveNumbers(userId, read.money, deps.store);
       } catch (err) {

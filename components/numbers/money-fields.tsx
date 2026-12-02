@@ -31,7 +31,7 @@ const held = (field: MoneyField, v: number) => {
  * `mark`: a few words beside the label ("typical", "from My numbers", "changed for this deal"). `id`: the input's own
  * id, where a screen had one for this number before (Deal Studio's target, rate, points and reserve).
  */
-export function MoneyInput({ field, value, onChange, idPrefix, mark, compact = false, id: ownId }: { field: MoneyField; value: number | null; onChange: (v: number | null) => void; idPrefix: string; mark?: string; compact?: boolean; id?: string }) {
+export function MoneyInput({ field, value, onChange, idPrefix, mark, compact = false, id: ownId, placeholder }: { field: MoneyField; value: number | null; onChange: (v: number | null) => void; idPrefix: string; mark?: string; compact?: boolean; id?: string; /** Shown in the empty field in place of "typical" (the listing's own dues, say). */ placeholder?: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   const id = ownId ?? `${idPrefix}-${field.path.replace(".", "-")}`;
   const prefix = field.unit === "usd" || field.unit === "usdMonth" ? "$" : "";
@@ -59,7 +59,7 @@ export function MoneyInput({ field, value, onChange, idPrefix, mark, compact = f
           aria-describedby={`${id}-help`}
           className="w-full min-w-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-ink-900 tabular"
           value={draft ?? used}
-          placeholder={field.auto ? "typical" : undefined}
+          placeholder={placeholder ?? (field.auto ? "typical" : undefined)}
           onBlur={() => setDraft(null)}
           onChange={(e) => {
             setDraft(e.target.value);

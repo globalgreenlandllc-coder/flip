@@ -645,3 +645,22 @@ test("several setups, not connected: each says so and nothing is asked", async (
   const answers = await f.findMany([SEARCH, { ...SEARCH, repair: "heavy" }], "ann");
   assert.deepEqual([answers.map((a) => a.connected), (await f.estimateMany([SEARCH], "ann")).connected, api.calls.length], [[false, false], false, 0]);
 });
+
+test("several setups from what is kept only: nothing is ever asked of the provider; a zip code not kept says so, a kept one answers as a search does", async () => {
+  const { records, forSale } = area();
+  const t = finder(records, forSale);
+  const condo: DealSearch = { ...SEARCH, propertyType: "Condo" };
+  // Nothing kept: no call, and each zip code says it is not kept.
+  const none = await t.f.findMany([SEARCH, condo], "ann", true);
+  assert.deepEqual([t.api.calls.length, none.map((a) => a.areas.map((x) => x.status)), none.map((a) => a.homes.length)], [0, [["not-kept"], ["not-kept"]], [0, 0]]);
+  // The single homes read by a search: that setup answers from what was kept, the condos still say not kept, and no call is made.
+  const searched = await t.f.find(SEARCH, "ann");
+  const asked = t.api.calls.length;
+  const some = await t.f.findMany([SEARCH, condo], "ann", true);
+  assert.deepEqual([t.api.calls.length, some.map((a) => a.areas[0].status)], [asked, ["ok", "not-kept"]]);
+  assert.deepEqual(some[0], searched);
+  // What was kept has run out (a day on, the homes for sale are asked again by a search): from what is kept only, still no call.
+  t.clock.now = new Date(TODAY.getTime() + 25 * 3_600_000);
+  const later = await t.f.findMany([SEARCH], "ann", true);
+  assert.deepEqual([t.api.calls.length, later[0].areas[0].status], [asked, "not-kept"]);
+});

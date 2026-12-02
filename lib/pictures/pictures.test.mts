@@ -236,3 +236,33 @@ test("pictures are set up with a key and a store: a read-write token, a store co
   assert.equal(picturesSetUp({ BLOB_STORE_ID: "store_abc123" }), false);
   assert.equal(picturesSetUp({ ...key, BLOB_STORE_ID: "  " }), false);
 });
+
+test("a floor the plan keeps is said to be kept in so many words, right after the work (the audit of 2026-12-02, RF-06)", () => {
+  // A living room whose plan paints the walls and leaves the wood floor: the floor's own rule is there, before the general ones.
+  const kept = buildPicturePrompt({ kind: "living", mode: "renovate", lines: [{ key: "paint", work: "refresh" }] })!;
+  assert.match(kept, /FLOOR: the floor is NOT in the work and must stay the very floor in the photo: the same material; the same boards, planks or tiles, in the same pattern, direction, width and joints; the same colour, grain and sheen\. Do not refinish, restain, re-lay, replace or cover it, and add no rug over it\./);
+  assert.ok(kept.indexOf("FLOOR:") > kept.indexOf("WORK:") && kept.indexOf("FLOOR:") < kept.indexOf("GEOMETRY:"));
+  // New floors in the plan: the work says so, and nothing says to keep them.
+  const replaced = buildPicturePrompt({ kind: "living", mode: "renovate", lines: [{ key: "flooring", work: "replace" }] })!;
+  assert.doesNotMatch(replaced, /FLOOR: the floor is NOT in the work/);
+  assert.match(replaced, /Floors: new light oak luxury vinyl plank/);
+  // A refresh is the same floor with a fresh coat: never another floor, never a new stain.
+  const refreshed = buildPicturePrompt({ kind: "living", mode: "renovate", lines: [{ key: "flooring", work: "refresh" }] })!;
+  assert.match(refreshed, /Floors: clean the existing floor and give it a fresh coat of its own finish: the very same floor, the same boards, planks or tiles in the same pattern, direction and width, in the same colour \(no new stain\)\. Never a different floor\./);
+  assert.doesNotMatch(refreshed, /FLOOR: the floor is NOT in the work/);
+  // Outside there is no floor to keep (its own rule keeps the ground).
+  assert.doesNotMatch(buildPicturePrompt({ kind: "yard", mode: "renovate", lines: [{ key: "landscaping", work: "refresh" }] }) ?? "", /FLOOR: the floor is NOT in the work/);
+  // Staging changes no part of the building: its own rule already keeps the floor.
+  assert.doesNotMatch(buildPicturePrompt({ kind: "living", mode: "stage", lines: [] })!, /FLOOR: the floor is NOT in the work/);
+});
+
+test("a room whose own work lays a floor is not also told to keep the floor (the review of 2026-12-02)", () => {
+  const keep = /FLOOR: the floor is NOT in the work/;
+  // A bathroom remodeled has new floor tile; a basement finished has new flooring: the Flooring line kept or not.
+  const bath = buildPicturePrompt({ kind: "bathroom", mode: "renovate", lines: [{ key: "baths", work: "replace" }] })!;
+  assert.match(bath, /new floor tile/);
+  assert.doesNotMatch(bath, keep);
+  assert.doesNotMatch(buildPicturePrompt({ kind: "basement", mode: "renovate", lines: [{ key: "basement", work: "replace" }] })!, keep);
+  // A bathroom only refreshed keeps its tile: there the rule stands.
+  assert.match(buildPicturePrompt({ kind: "bathroom", mode: "renovate", lines: [{ key: "baths", work: "refresh" }] })!, keep);
+});

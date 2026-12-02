@@ -15,6 +15,9 @@ import { json } from "./analyze";
  * compare { zips: string[], setups: [{ price: { min, max }, targetProfit, repair, propertyType }] }: up to three
  *         searches of the same ZIP codes (a person's setups, lib/finder/setups.ts), answered together from one read
  *         with { estimate: true }: what that may cost, asking nothing
+ *         with { free: true }: answered only from what is kept (a reload brings the lists back with it): a setup all
+ *         of whose ZIP codes are kept has its answer, any other null, with what the missing ones may cost; nothing is
+ *         asked of the provider, and nothing is noted as a search
  *
  * Since 2026-12-02 a ZIP code has to be open to the person where ZIP codes are on sale (lib/billing/zip-gate.ts): a
  * search or a closer look of one that is not answers 402 with `zipGate` (what each ZIP code needs: the free one, with
@@ -219,10 +222,12 @@ export function createCompareHandler(deps: DealsDeps) {
     if (!userId) return json({ error: "Sign in to use the API." }, 401);
     let searches: DealSearch[];
     let estimateOnly = false;
+    let freeOnly = false;
     try {
       const raw = await body(req);
       searches = readCompared(raw);
       estimateOnly = (raw as Record<string, unknown>).estimate === true;
+      freeOnly = (raw as Record<string, unknown>).free === true;
     } catch (err) {
       if (err instanceof BadSearch) return json({ error: err.message }, 400);
       throw err;
@@ -231,6 +236,19 @@ export function createCompareHandler(deps: DealsDeps) {
       const gate = await gateOf(deps, { userId, search: searches[0], take: false });
       if (gate.stop) return gate.stop;
       if (estimateOnly) return json({ estimate: await deps.finder.estimateMany(searches, userId), ...(gate.open ? { zipsOpen: gate.open } : {}) });
+      // Only what is free (the audit of 2026-12-02, RF-05: the lists after a reload). Worked out from what is kept and
+      // nothing else: the provider cannot be asked on this path, whatever has become of what was kept since it was
+      // counted (the review of 2026-12-02). Each setup by itself: one all of whose ZIP codes are kept has its answer,
+      // any other none, with what those may cost. A reload is not a search the person made: nothing is noted on their
+      // ZIP codes (a paid one whose own search failed is not turned into a searched one) or on their progress.
+      if (freeOnly) {
+        const kept = await deps.finder.findMany(searches, userId, true);
+        const whole = (a: DealSearchAnswer) => a.connected && a.areas.length > 0 && a.areas.every((area) => area.status === "ok");
+        const sealed = await Promise.all(kept.map((a) => (whole(a) ? withMarketSeals(a, userId, deps) : null)));
+        const missing = searches.filter((_, i) => sealed[i] === null);
+        const estimate = missing.length ? await deps.finder.estimateMany(missing, userId) : null;
+        return json({ untested: true, answers: sealed.map((a, i) => (a ? { untested: true, search: searches[i], ...a } : null)), ...(estimate ? { estimate } : {}), ...(gate.open ? { zipsOpen: gate.open } : {}) });
+      }
       const found = await deps.finder.findMany(searches, userId);
       const answers = await Promise.all(found.map((a) => withMarketSeals(a, userId, deps)));
       // A ZIP code was read when any setup read it (setups of one kind of home share the read).

@@ -193,7 +193,10 @@ export function MoneyCostLines({
         <Line k="Property tax" v={usd(s.hold.tax)} data="hold-tax" sub={`${month(hold.tax)}, from ${taxWords}.`} sourceEst={hold.taxFrom === "state" ? hold.taxShareSource : undefined} />
         <Line k="Insurance" v={usd(s.hold.insurance)} data="hold-insurance" sub={insuranceWords} sourceEst={hold.insuranceFrom === "state" ? hold.insuranceSource : undefined} />
         <Line k="Utilities" v={usd(s.hold.utilities)} data="hold-utilities" sub={month(hold.utilities)} />
-        {hold.hoa > 0 && <Line k="HOA dues" v={usd(s.hold.hoa)} data="hold-hoa" sub={`${month(hold.hoa)}${hold.hoaFrom === "listing" ? ", as the listing states them" : ""}`} />}
+        {/* The person's own dues for this deal are said beside what the listing states, a typed zero too (RF-02). */}
+        {(hold.hoa > 0 || typeof hold.hoaListed === "number") && (
+          <Line k="HOA dues" v={usd(s.hold.hoa)} data="hold-hoa" sub={`${month(hold.hoa)}${hold.hoaFrom === "listing" ? ", as the listing states them" : typeof hold.hoaListed === "number" ? `, your own figure for this deal (the listing states ${usd(hold.hoaListed)} a month)` : ""}`} />
+        )}
       </Group>
       <Group title="When you sell" total={s.sell.total} data="sell" est={est}>
         <Line k="Agents' commission" v={usd(s.sell.commission)} data="commission" />

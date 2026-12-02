@@ -53,7 +53,10 @@ function againHref(listing: ListingInfo | null | undefined, report: Report, repa
   const address = listing?.address;
   if (!address) return null;
   const s = report.subject;
-  return analyzeHref({ address, price: listing?.price ?? report.deal.purchasePrice, beds: s.beds, baths: s.baths, sqft: s.sqft > 0 ? s.sqft : null }, repair);
+  // The profit this deal was held to (its search's, since the audit of 2026-12-02: RF-01) goes with it, so the same home
+  // analysed again with its photos is not held to another figure.
+  const target = report.deal.terms?.targetProfit ?? report.deal.targetProfit;
+  return analyzeHref({ address, price: listing?.price ?? report.deal.purchasePrice, beds: s.beds, baths: s.baths, sqft: s.sqft > 0 ? s.sqft : null }, repair, undefined, typeof target === "number" ? target : undefined);
 }
 
 export interface PhotosUsed {

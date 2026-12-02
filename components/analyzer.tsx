@@ -124,6 +124,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   // The deal finder's repair choice for the home it handed over: what the analysis is worked on if no photo of it can
   // be had. Sent only while the form holds the finder's reading (another house pasted since is not that home).
   const finderRepair = prefill?.repair ?? null;
+  // The profit the deal finder's search (the setup) asked for: the analysis of its home is held to it too (RF-01).
+  const finderTarget = prefill?.target ?? null;
   const formRef = useRef<HTMLFormElement>(null);
 
   // The browser button's answer to hello, as one promise: a run that starts on arrival (a deal finder hand-off) waits
@@ -247,7 +249,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           // The photo links the listing reading filled in: the server says they are the listing's own (markListingLinks).
           listingPhotos: form.filled.photos.length ? form.filled.photos : undefined,
           photos: photos.length ? photos.slice(0, MAX_PHOTOS) : undefined,
-          deal: askingPrice ? { askingPrice } : undefined,
+          // The finder's profit target goes with its own home only: another house pasted since is held to the person's own.
+          deal: askingPrice || (fromFinder && finderTarget) ? { ...(askingPrice ? { askingPrice } : {}), ...(fromFinder && finderTarget ? { targetProfit: finderTarget } : {}) } : undefined,
           // The finder's repair choice, for its own home only: what the work is if no photo of it can be had.
           repair: fromFinder && finderRepair ? finderRepair : undefined,
         }),
@@ -480,7 +483,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                   // runs on the search's repair choice (lib/finder/no-photos.ts), and the listing's own can be added here.
                   <>
                     . The deal finder gives no photos: RenoFlip looks for them by the address{extension ? ", on Zillow through your browser first" : ""}.{" "}
-                    {finderRepair ? `If none can be found, the analysis runs on your ${finderRepair} repair choice and says so. ` : ""}To use the listing&apos;s own photos, open it on{" "}
+                    {finderRepair ? `If none can be found, the analysis runs on your ${finderRepair} repair choice and says so. ` : ""}
+                    {finderTarget ? <span data-form-finder-target>{`It is held to the $${finderTarget.toLocaleString("en-US")} profit you asked for in Find deals. `}</span> : null}To use the listing&apos;s own photos, open it on{" "}
                     <a href={zillowHref(read.address ?? "")} target="_blank" rel="noreferrer noopener" className="underline" data-form-zillow>
                       Zillow
                     </a>{" "}

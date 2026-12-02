@@ -208,7 +208,7 @@ export interface DealFinder {
    * codes of each kind of home are read once for all the searches of that kind, so searches that differ only in price,
    * profit or repair cost what one of them does.
    */
-  findMany(searches: DealSearch[], userId: string): Promise<DealSearchAnswer[]>;
+  findMany(searches: DealSearch[], userId: string, /** Only from what is kept: nothing is asked of the provider, and a zip code not kept says so (not-kept). */ keptOnly?: boolean): Promise<DealSearchAnswer[]>;
   /** What `findMany` may cost, from what is kept, asking nothing: each zip code and kind of home counted once. */
   estimateMany(searches: DealSearch[], userId: string): Promise<DealSearchEstimate>;
   /** The search as it was kept (nothing is searched again), with the chosen homes, MAX_CHECK at most, looked at one by one. */
@@ -633,5 +633,5 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     return { ...found, ...(notFound.length ? { notFound } : {}), lookups: settings ? await lookups(settings, userId) : found.lookups };
   }
 
-  return { estimate: (search, userId) => estimateMany([search], userId), find: (search, userId) => searchAreas(search, userId, false), findMany: (searches, userId) => searchMany(searches, userId, false), estimateMany, check };
+  return { estimate: (search, userId) => estimateMany([search], userId), find: (search, userId) => searchAreas(search, userId, false), findMany: (searches, userId, keptOnly = false) => searchMany(searches, userId, keptOnly), estimateMany, check };
 }

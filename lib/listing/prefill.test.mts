@@ -26,3 +26,13 @@ test("what the finder hands over is held to what a listing may say; without an a
   const more = prefillFromParams({ from: "finder", address: "4821 Orchard Loop Rd, Fixture Falls, WA 98000", price: "250000", listing: "https://www.zillow.com/homedetails/1_zpid/", photos: "https://photos.example/1.jpg" }, AT)!;
   assert.deepEqual([more.listingUrl, more.photos, more.listing.url], [undefined, [], ""]);
 });
+
+test("the deal finder hands over the profit its search asked for, and only a figure a search may ask (the audit of 2026-12-02, RF-01)", () => {
+  const home = { from: "finder", address: "4821 Orchard Loop Rd, Fixture Falls, WA 98000", price: "250000", repair: "medium" };
+  assert.deepEqual([prefillFromParams({ ...home, target: "45000" }, AT)!.target, prefillFromParams({ ...home, target: "45000" }, AT)!.repair], [45_000, "medium"]);
+  // None sent, or not a figure a search may ask: the person's own target is used, and nothing is made up.
+  for (const target of [undefined, "", "999", "45k", "45000.5", "-45000", "5000001", "<script>", "45000 or 1=1"]) assert.equal(prefillFromParams({ ...home, ...(target === undefined ? {} : { target }) }, AT)!.target, undefined);
+  assert.deepEqual([prefillFromParams({ ...home, target: "1000" }, AT)!.target, prefillFromParams({ ...home, target: "5000000" }, AT)!.target], [1_000, 5_000_000]);
+  // A listing's own link (the bookmark, the button) carries no target of a search.
+  assert.equal(prefillFromParams({ listing: "https://www.estately.com/listings/info/1-a-st", price: "250000", target: "45000" }, AT)!.target, undefined);
+});

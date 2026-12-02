@@ -1156,9 +1156,13 @@ moves that time. The setups, the setup last shown and the ZIP codes last typed a
 (`FinderSetups`, one row a person; `PUT /api/v1/deals/setups`, checked with a search's own limits), a little after
 the form changes (a setup whose numbers cannot be kept as they stand is kept with the last that could; a save that
 failed is tried again and the form says so; a change made just before leaving is sent as the page goes). Once a
-setup is changed its profit wanted is its own and no longer follows My numbers. The lists are not kept (they are
-worked out again from what was read, for nothing). ZIP codes
-handed over in the page's link stand over the ones last typed.
+setup is changed its profit wanted is its own and no longer follows My numbers. The lists themselves are not kept,
+but a reload brings them back by itself (the audit of 2026-12-02, RF-05): the three are worked out again in one
+request (`POST /api/v1/deals/compare` with `free: true`) ONLY where that costs nothing, all of it kept today and the
+ZIP codes still open; no lookup is used and no ZIP code opened or taken, and what was showing comes back, the
+comparison included. Where it would cost lookups, or a ZIP code is no longer open, a line says so and what to press,
+and nothing is spent. ZIP codes handed over in the page's link stand over the ones last typed, and nothing is brought
+back for them.
 
 **What is asked, and what it costs.** For each zip code and kind of home:
 its homes for sale (RentCast's sale listings), whatever their price, one
@@ -1259,7 +1263,13 @@ says so.
 search stays where it is) with the home's address, asking price, size and
 rooms filled in (`from=finder`, `lib/listing/prefill.ts`), marked as filled
 in from a deal finder link (the browser's word for it, like a pasted page),
-and the analysis starts by itself. What starts it is not in the link: the
+and the analysis starts by itself. The link carries the search's repair and
+the profit the search (the setup) asked for (`target=`): the analysis of
+that home is held to that profit, as its first look was, never to another
+figure (the audit of 2026-12-02, RF-01: a $45,000 setup opened an analysis
+on the $60,000 of My numbers). The form says so; everything else of the
+deal is the person's own numbers. "Add photos" on a deal no photos were
+read for carries the target that deal was held to. What starts it is not in the link: the
 click (or a middle click) leaves a note for that home in the browser's
 storage for two minutes, which the page takes, once, one tab at a time where
 the browser can see to it (`lib/finder/hand-off.ts`). A reload, Back, the
@@ -1776,6 +1786,12 @@ sales is hatched and keeps its DEMO mark. A deal's card keeps neither the
 target nor the downside figure: it tells the first from the asking price against the offer and the second from the
 saved verdict. The brand's orange is for buttons, links and accents, never a money number.
 
+**The cash of each view.** Under "Put in" the line says the cash the view showing needs (the audit of 2026-12-02,
+RF-04: it said the plan's under every view). On the downside the loan was sized on the work expected, so what the work
+runs over is the buyer's own cash ("Cash needed on the downside", with the plan's figure and the difference: "the loan
+does not grow with the work"); one month longer is a month more of holding costs and interest out of pocket
+(`lib/engine/studio.ts` cashOnDownside, cashWithMonth; `lib/engine/line-views.ts` LineView.cash).
+
 **The marks on the line.** DEMO stands on every figure worked from the made-up house and sales (the offer, the work,
 the resale, the profit, the downside), not on the asking price, which is the listing's own; beside it ESTIMATE stands
 wherever a demo's resale rests on placeholder shares (a scope's estimate, or a plan that leaves part of the house below
@@ -1838,6 +1854,11 @@ drawn and shown by the area's kind as told; one photo's picture is two areas' on
 same words (a yard and a path are two). A picture of an outside
 area is drawn by the OUTDOORS rule (`lib/pictures/prompt.ts`: no floor, deck, rug or indoor furniture outside; every
 ground surface keeps its kind; paths keep their route; trees, fences and sheds stay), the yard in a landscaper's words.
+Indoors, a floor the plan does not touch is said to be kept by a rule of its own, right after the work (the FLOOR
+rule: the same material, boards and pattern, no refinishing, no rug; the audit of 2026-12-02, RF-06: a picture had
+laid another floor where the plan kept the wood one), and a refreshed floor is the same floor with a fresh coat, never
+another floor or a new stain. The picture service is asked in these words; that it follows them is not something
+RenoFlip can prove, so a picture is always a concept, and the budget is the plan's.
 A kept picture drawn with work its area cannot have is not shown as that area's (`lib/pictures/room-pics.ts
 pictureFits`). No dollar moves: the plan is priced from the reading's categories, never from its areas' kinds.
 
@@ -1955,7 +1976,7 @@ is read on the server with the page); it never stands in the way.
 | My lender | rate, points, the share of the price and of the work it funds, its limit against the resale value, flat fees, the fee and number of draws, interest on the whole loan or only on money drawn |
 | When I buy | escrow / closing fee (your half), title and recording, inspection and other |
 | When I sell | agents' commission, the local excise rate (Washington) or a transfer tax (elsewhere), escrow / closing fee (your half), the owner's title policy and a discount on it, staging, credits to the buyer |
-| While I hold | property tax, insurance, utilities, HOA dues; the months by kind of work (cosmetic, market-ready, heavy) and the months of them on the market |
+| While I hold | property tax, insurance, utilities, HOA dues (in My numbers: used where the listing states none; typed in Deal Studio for one deal, they stand over the listing's own, zero included: `hold.hoaOwn`, the audit of 2026-12-02, RF-02); the months by kind of work (cosmetic, market-ready, heavy) and the months of them on the market |
 | My crew and my target | the crew's prices against typical (±50%), the profit a deal must make (dollars, and/or a share of the resale: the greater), the reserve |
 
 **How a deal is worked out from them** (`moneyCosts`):
@@ -2132,7 +2153,13 @@ in a budget unless the person ticks it, and nothing is said about the house: the
 put under "Common for houses of this age" ("by the year it was built: RenoFlip's rule of thumb; check"), the rest
 under "Other jobs you can add". With the year built not known, none is called common. A new panel, a repipe and a new
 furnace are the Electrical, Plumbing and Heating lines replaced: while the plan already replaces that line, the job
-cannot be ticked and says "already in the plan as the … line", so it is never paid for twice. Added jobs are counted
+cannot be ticked and says "already in the plan as the … line", so it is never paid for twice. Where the plan does
+less to that line (a service, a repair), the ticked job takes the line's place (the audit of 2026-12-02, RF-03: a
+$2,250 electrical service and the $3,500 panel were both paid, $5,750 where replacing the one with the other is
+$3,500): the line is left out of the sum and says "Replaced by the job you added below … not counted as well", the
+job says which line it takes the place of, and unticking it brings the line back with its own cost
+(`lib/engine/advisor.ts` scopeCost `replaced`). A job on top of the plan (a sewer scope, a rewire) replaces nothing.
+Added jobs are counted
 once, outside the reserve (the reserve is for what photos cannot show, and they are that work already). Ticked jobs
 are kept in the deal's scenario by name and priced again on the server from the deal's own kept prices.
 

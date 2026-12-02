@@ -58,7 +58,7 @@ export const moneySchema = z.strictObject({
     staging: at("sell.staging"),
     concessions: at("sell.concessions"),
   }),
-  hold: z.strictObject({ tax: orTypical("hold.tax"), taxShare: orTypical("hold.taxShare"), insurance: orTypical("hold.insurance"), utilities: at("hold.utilities"), hoa: at("hold.hoa") }),
+  hold: z.strictObject({ tax: orTypical("hold.tax"), taxShare: orTypical("hold.taxShare"), insurance: orTypical("hold.insurance"), utilities: at("hold.utilities"), hoa: at("hold.hoa"), hoaOwn: z.boolean().optional() }),
   months: z.strictObject({ cosmetic: at("months.cosmetic"), ready: at("months.ready"), heavy: at("months.heavy"), sell: at("months.sell") }),
   target: z.strictObject({ dollars: at("target.dollars"), share: at("target.share") }),
   crew: at("crew"),

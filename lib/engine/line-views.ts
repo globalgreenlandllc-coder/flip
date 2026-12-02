@@ -63,6 +63,11 @@ export interface LineView {
   months: number | undefined;
   /** How far the resale and the work are moved from the plan, as fractions (the downside's cell). */
   shock?: { resale: number; work: number };
+  /**
+   * The buyer's own cash this view needs, where Deal Studio's live numbers give it: the plan's, the downside's (what
+   * the work runs over is not lent), or with one more month (RF-04). Absent: not to be had for this view.
+   */
+  cash?: number;
   /** Where this view stands, by the one rule (lib/engine/deal-line.ts dealStanding). */
   standing: Standing;
 }
@@ -89,7 +94,7 @@ function worstCell(deal: Pick<DealResult, "sensitivity" | "worstCaseProfit">) {
 export function lineView(key: LineViewKey, deal: DealResult, months: number | undefined, live: LiveNumbers | null): LineView | null {
   const tone = (fields: Partial<ToneFields>) => dealStanding({ ...deal, ...fields });
   if (key === "base") {
-    return { key, resale: deal.arv, putIn: deal.rehabWithReserve, profit: deal.profit, months, standing: tone({}) };
+    return { key, resale: deal.arv, putIn: deal.rehabWithReserve, profit: deal.profit, months, standing: tone({}), ...(live ? { cash: live.cashNeeded } : {}) };
   }
   if (key === "downside") {
     const cell = worstCell(deal);
@@ -103,6 +108,8 @@ export function lineView(key: LineViewKey, deal: DealResult, months: number | un
       months,
       shock: { resale: cell.arvDeltaPct, work: cell.rehabDeltaPct },
       standing: tone({ profit: cell.profit, worstCaseProfit: cell.profit }),
+      // The live downside is the grid's own corner (resale 10% lower, work 20% higher): its cash, only where this is that cell.
+      ...(live && Math.abs(cell.arvDeltaPct + 0.1) < 1e-9 && Math.abs(cell.rehabDeltaPct - 0.2) < 1e-9 ? { cash: live.cashOnDownside } : {}),
     };
   }
   if (!live || typeof months !== "number") return null;
@@ -113,6 +120,7 @@ export function lineView(key: LineViewKey, deal: DealResult, months: number | un
     profit: live.oneMoreMonth.profit,
     months: months + 1,
     standing: tone({ profit: live.oneMoreMonth.profit, worstCaseProfit: live.downsideWithMonth }),
+    cash: live.cashWithMonth,
   };
 }
 

@@ -140,3 +140,21 @@ test("line: on weak comparable sales no dragged offer is ever a GO, and the line
   }
   assert.ok(worked > 0, "some prices work out, and are called CHECK THE COMPS");
 });
+
+test("line: each view says the cash it needs itself (the audit of 2026-12-02, RF-04), not the plan's under every view", () => {
+  const r = demoReport();
+  const base = studioBase(r);
+  assert.ok(base.editable);
+  if (!base.editable) return;
+  const live = liveNumbers(base.rehab, base.resale, base.inputs);
+  const months = base.inputs.months;
+  const [plan, down, month] = [lineView("base", live.deal, months, live)!, lineView("downside", live.deal, months, live)!, lineView("month", live.deal, months, live)!];
+  assert.equal(plan.cash, live.cashNeeded);
+  assert.equal(down.cash, live.cashOnDownside);
+  assert.equal(month.cash, live.cashWithMonth);
+  // The downside puts more into the work, so it needs more cash than the plan; so does a month longer.
+  assert.ok(down.putIn > plan.putIn && down.cash! > plan.cash! && month.cash! > plan.cash!);
+  // Without Deal Studio's live numbers (a deal that cannot be worked again) no view claims a cash figure.
+  assert.equal(lineView("base", r.deal, months, null)!.cash, undefined);
+  assert.equal(lineView("downside", r.deal, months, null)?.cash, undefined);
+});

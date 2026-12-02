@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import type { CompResult, Report } from "@/lib/engine/types";
 import { paysNote, type CategoryKey, type PlanItem, type ScopeOption } from "@/lib/engine/renovation";
-import { ADVISOR_BOUNDS, APPROACHES, COUNT_UNITS, WHOLE_COUNT_UNITS, afterCrew, approaches, countWords, coveredBy, type CountUnit, type CostLine, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
+import { ADVISOR_BOUNDS, APPROACHES, COUNT_UNITS, WHOLE_COUNT_UNITS, afterCrew, approaches, countWords, coveredBy, takesPlaceOf, type CountUnit, type CostLine, bestAgainstNow, belowTypical, choiceKeys, compsAtOrAbove, compsByCondition, compsCondition, highestProfit, resaleIsEstimate, scopeWords, type BestScope } from "@/lib/engine/advisor";
 import { UNIT_WORDS, type HouseAddOn } from "@/lib/engine/prices";
 import { ADDONS_COMMON_NOTE, ADDONS_COMMON_TITLE, ADDONS_NOTE, ADDONS_OTHER_TITLE, ADDONS_TITLE, CREW_HINT, OUTSIDE_RESERVE, costsNote } from "@/lib/pricing/words";
 import { DemoTag, EstMark, EstimateTag } from "@/components/ui/demo";
@@ -486,6 +486,8 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
   const option: ScopeOption = item.action === "refresh" || item.action === "replace" ? item.action : "skip";
   const on = option !== "skip";
   const cost = a.now.cost.lines.find((l) => l.key === item.key);
+  // A job ticked below that is this line replaced (a new panel, a new furnace): the line is not paid for as well (RF-03).
+  const replacedBy = a.now.cost.replaced.find((r) => r.key === item.key) ?? null;
   const advised = a.base.advised[item.key as CategoryKey];
   // A condo's or townhome's outside the analysis left out as the association's: it can be put back, and left out again.
   const leftOut = a.leftOut.includes(item.key) && !a.state.putBack.includes(item.key);
@@ -561,13 +563,26 @@ function PlanLine({ item, studio, chooseable, demo, untested }: { item: PlanItem
             ) : null}
           </p>
           <div className="min-w-0">
-            {cost ? <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} compact /> : <p className="text-sm text-ink-500">No cost</p>}
+            {cost ? (
+              <NumberField id={`advisor-cost-${item.key}`} label={cost.edited !== null ? "Your cost" : "Cost"} unit="$" value={cost.used} onChange={(n) => a.setCost(item.key, item.action, n)} compact />
+            ) : replacedBy ? (
+              <p className="text-sm text-ink-500" data-line-replaced-cost>
+                <span className="tabular line-through">{money(replacedBy.cost)}</span> not counted
+              </p>
+            ) : (
+              <p className="text-sm text-ink-500">No cost</p>
+            )}
           </div>
           <button type="button" aria-expanded={more} aria-controls={detailsId} aria-label={`More about ${item.label}`} onClick={() => setMore((v) => !v)} className={`flex h-8 w-8 items-center justify-center rounded-full border ${more ? "border-ink-950 text-ink-950" : "border-transparent text-ink-500 hover:text-ink-950"}`} data-line-more>
             <Icon name="info" className="h-4.5 w-4.5" />
           </button>
         </div>
       </div>
+      {replacedBy && (
+        <p className="mt-1.5 text-xs leading-relaxed text-ink-700 lg:pl-[6.5rem]" data-line-replaced>
+          Replaced by the job you added below, <span className="font-semibold text-ink-950">{replacedBy.by.label}</span>: this line&apos;s {money(replacedBy.cost)} is not counted as well. Untick the job to bring this line back.
+        </p>
+      )}
       {/* In view: what changes the plan or warns. */}
       {(leftOut || putBack || note || cost?.countUnused || (cost && (belowTypical([cost]).length > 0 || cost.edited !== null))) && (
         <div className="mt-1.5 space-y-1 lg:pl-[6.5rem]">
@@ -732,6 +747,8 @@ function AddOns({ addons, studio }: { addons: HouseAddOn[]; studio: Studio }) {
     const covered = coveredBy(a.now.plan, x);
     const checked = on.has(x.id) && !covered;
     const used = afterCrew(x.cost, a.state.crewPct, x.labor);
+    // Ticked, and the plan line it is the "replace" of does less: it takes that line's place (RF-03).
+    const instead = checked ? takesPlaceOf(a.now.cost, x.id) : null;
     return (
       <li key={x.id} data-addon={x.id} data-addon-on={checked ? "true" : "false"} data-addon-covered={covered ? "true" : undefined}>
         <label className={`flex items-start gap-2.5 text-sm ${covered ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}>
@@ -748,6 +765,11 @@ function AddOns({ addons, studio }: { addons: HouseAddOn[]; studio: Studio }) {
                 <>
                   {x.what} Typical {money(x.low)}–{money(x.high)}
                   {x.confidence === "guess" ? " · a guess, check it" : x.confidence === "rough" ? " · a rough price" : ""}.
+                  {instead && (
+                    <span className="mt-0.5 block font-medium text-ink-700" data-addon-replaces>
+                      Takes the place of the {instead.label} line: its {money(instead.cost)} is not counted as well.
+                    </span>
+                  )}
                 </>
               )}
             </span>

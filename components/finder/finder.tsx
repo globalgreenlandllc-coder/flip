@@ -167,6 +167,8 @@ export function Finder({
   /** The three setups side by side, in place of one setup's list. */
   const [comparing, setComparing] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  /** After a reload, where the lists could not be brought back for nothing: why, and what to press (RF-05). */
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Each setup's own list of homes, as its last search (or the comparison) answered. */
@@ -304,6 +306,7 @@ export function Finder({
 
   async function searchWith(body: Record<string, unknown>, slot: number) {
     const mine = ++turn.current;
+    setRestoreNote(null);
     setError(null);
     setAsking(null);
     setPending(null);
@@ -326,6 +329,7 @@ export function Finder({
   /** Another setup (or back from the comparison): its own list is shown as it was. Nothing is asked. */
   const show = (slot: number) => {
     turn.current += 1;
+    setRestoreNote(null);
     setRenaming(false);
     setComparing(false);
     setAsking(null);
@@ -355,6 +359,7 @@ export function Finder({
    */
   async function compare() {
     const asked = ++turn.current;
+    setRestoreNote(null);
     setError(null);
     setAsking(null);
     setPending(null);
@@ -468,13 +473,13 @@ export function Finder({
       return good ?? { ...lastGood.current[slot], name: cleanName(one.name, slot), repair: one.repair, propertyType: one.type };
     });
     lastGood.current = kept;
-    const doc = JSON.stringify({ zips: typedZips(zips, 5).zips, active, setups: kept });
+    const doc = JSON.stringify({ zips: typedZips(zips, 5).zips, active, ...(comparing ? { comparing: true } : {}), setups: kept });
     wantDoc.current = doc;
     if (keptDoc.current === null) keptDoc.current = doc;
     if (doc === keptDoc.current) return;
     const timer = setTimeout(() => void sendSetups(doc), 1_200);
     return () => clearTimeout(timer);
-  }, [setups, active, zips, saveAgain, sendSetups]);
+  }, [setups, active, comparing, zips, saveAgain, sendSetups]);
   useEffect(() => {
     const flush = () => {
       if (wantDoc.current !== null && wantDoc.current !== keptDoc.current) void sendSetups(wantDoc.current, true);
@@ -485,6 +490,47 @@ export function Finder({
       flush();
     };
   }, [sendSetups]);
+
+  // After a reload (the audit of 2026-12-02, RF-05: the names and numbers came back, the homes did not): the three lists
+  // of the ZIP codes last typed are worked out again by themselves, in one request, ONLY from what is kept (the server
+  // cannot look anything up on this path) and only for ZIP codes that are open: no lookup is used, no ZIP code opened
+  // or taken, nothing noted as a search. Each setup by itself: one whose homes are kept has its list back, another
+  // waits for its Find deals. What was showing comes back, the comparison where all three could be had. Where the
+  // setup showing could not be had, a line says so and what to press. ZIP codes handed
+  // over in the page's link are another search: nothing is brought back for them.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !connected || startZips || start.zips.length === 0) return;
+    restored.current = true;
+    const mine = turn.current;
+    const zipList = start.zips;
+    const body = { zips: zipList, setups: start.setups.map((one) => ({ price: { min: one.price[0], max: one.price[1] }, targetProfit: one.targetProfit, repair: one.repair, propertyType: one.propertyType })), free: true };
+    const where = zipList.join(", ");
+    setBusy(`Bringing back your lists for ${where}: nothing is charged and no lookup is used…`);
+    post<{ answers?: (Answer | null)[]; estimate?: DealSearchEstimate; zipsOpen?: { zip: string; until: string }[] }>("/api/v1/deals/compare", body)
+      .then((got) => {
+        const lists = got.answers ?? [];
+        // Each list that could be had for nothing fills its own setup, where nothing is there yet: a list the person
+        // has worked out themselves meanwhile stands, and a setup whose homes are not kept stays without one.
+        if (lists.some((a) => a)) setAnswers((had) => had.map((a, slot) => a ?? lists[slot] ?? null));
+        noteOpen(got.zipsOpen, false);
+        // The person has moved on meanwhile: what is showing is theirs to choose, and no note is put before them.
+        if (turn.current !== mine) return;
+        if (start.comparing && lists.length === start.setups.length && lists.every((a) => a)) setComparing(true);
+        else if (!lists[start.active] && got.estimate?.connected) {
+          setRestoreNote(`Your setups are back. The homes of ${where} are not listed for this setup yet: press Find deals, and RenoFlip says what it may use before it reads anything.`);
+        }
+      })
+      .catch((err) => {
+        if (turn.current !== mine) return;
+        setRestoreNote(err instanceof ZipGateStop ? `Your setups are back. ${where} ${zipList.length === 1 ? "is" : "are"} not open to you right now, so the homes are not listed: press Find deals to see what opening ${zipList.length === 1 ? "it" : "them"} takes.` : `Your setups are back. The homes of ${where} could not be listed just now: press Find deals.`);
+      })
+      .finally(() => {
+        setBusy((b) => (b !== null && b.startsWith("Bringing back") ? null : b));
+      });
+    // Once, as the page opens: what it began with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The list showing is for an earlier search when the form now says another one (the ZIP codes or the setup's numbers).
   const formNow = searchFromForm();
@@ -546,7 +592,7 @@ export function Finder({
       homes.map((h) => {
         const s = shownScreen(h);
         const heat = heatShown(s);
-        return { id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), market: answer ? listingMarketOf(h, answer.asOf) : undefined, agent: h.listing.agent, office: h.listing.office, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
+        return { target: searchTarget, id: h.listing.id, address: h.listing.address, lat: h.listing.lat, lng: h.listing.lng, price: h.listing.price, beds: h.listing.beds, baths: h.listing.baths, sqft: h.listing.sqft, listingType: h.listing.listingType, heat, profit: s.profit, standing: screenStanding(s, h.listing.price, searchTarget), maxOffer: s.maxOffer, offer: adviceFor(h, s), market: answer ? listingMarketOf(h, answer.asOf) : undefined, agent: h.listing.agent, office: h.listing.office, value: s.arv ? { point: s.arv.point, low: s.arv.low, careful: !!s.careful, confidence: s.arv.confidence.toLowerCase(), sales: s.arv.comps } : null, ...(heat === "check" ? { weak: screenLowWords(s.arv) } : {}), why: h.why };
       }),
     [homes, searchTarget, answer],
   );
@@ -883,6 +929,12 @@ export function Finder({
       )}
 
       {/* Before a first search: what the three presses are, where the homes will be listed. */}
+      {restoreNote && !busy && !pending && !gate && (
+        <p className="rounded-[14px] border border-ink-200 bg-white p-4 text-sm leading-relaxed text-ink-700" data-finder-restore>
+          {restoreNote}
+        </p>
+      )}
+
       {/* A setup with no list yet, beside ones that have theirs: one line, not the first steps again. */}
       {connected && !answer && !comparing && !pending && !busy && !gate && answers.some((a) => a !== null) && (
         <p className="rounded-[14px] border border-ink-200 bg-white p-4 text-sm leading-relaxed text-ink-700" data-finder-setup-empty>
@@ -1402,7 +1454,7 @@ function HomeCard({
         <ListedBy agent={l.agent} office={l.office} />
 
         <div className="mt-auto pt-4">
-          <FullAnalysisLink home={h} repair={repair} asOf={asOf} attr="data-finder-card-analyze" className="btn-primary w-full" />
+          <FullAnalysisLink home={h} repair={repair} target={target} asOf={asOf} attr="data-finder-card-analyze" className="btn-primary w-full" />
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
             <a href={zillowHref(l.address)} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-semibold text-ink-700 underline decoration-ink-300 underline-offset-2 hover:text-ink-950" onClick={stop}>
               Zillow <Icon name="external" className="h-3.5 w-3.5" />
@@ -1523,7 +1575,7 @@ function HomesTable({ homes, selected, onChoose, target, repair, asOf, sources }
                   <a href={zillowHref(l.address)} target="_blank" rel="noreferrer noopener" className="underline" onClick={(e) => e.stopPropagation()}>
                     Zillow
                   </a>
-                  <FullAnalysisLink home={h} repair={repair} asOf={asOf} attr="data-finder-analyze" className="ml-3 font-medium underline" />
+                  <FullAnalysisLink home={h} repair={repair} target={target} asOf={asOf} attr="data-finder-analyze" className="ml-3 font-medium underline" />
                   {sources ? <SourcesLink listing={l} className="ml-3" /> : null}
                   <ListedBy agent={l.agent} office={l.office} look="row" />
                 </td>
@@ -1578,11 +1630,11 @@ function WeakComps({ home: h, inCard }: { home: FoundHome; inCard: boolean }) {
  * analysis there, once (lib/finder/hand-off.ts); the link alone starts nothing. The search's repair and the home's market
  * as the search read it go with it.
  */
-function FullAnalysisLink({ home: h, repair, asOf, attr, className }: { home: FoundHome; repair: RepairLevel; /** The search's day: its market goes with the link. */ asOf: string; attr: "data-finder-analyze" | "data-finder-card-analyze"; className: string }) {
+function FullAnalysisLink({ home: h, repair, target, asOf, attr, className }: { home: FoundHome; repair: RepairLevel; /** The profit the search asked for: the analysis is held to it (RF-01). */ target: number; /** The search's day: its market goes with the link. */ asOf: string; attr: "data-finder-analyze" | "data-finder-card-analyze"; className: string }) {
   const l = h.listing;
   return (
     <a
-      href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair, listingMarketOf(h, asOf))}
+      href={analyzeHref({ address: l.address, price: l.price, beds: l.beds, baths: l.baths, sqft: l.sqft }, repair, listingMarketOf(h, asOf), target)}
       target="_blank"
       rel="noopener"
       className={className}
