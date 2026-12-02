@@ -17,6 +17,7 @@
  */
 import type { Condition } from "./types";
 import type { CategoryKey } from "./renovation";
+import type { AreaStamp } from "./states";
 
 /** What a price is per. "siding" and "basement" are square feet of siding and of basement, both estimated. */
 export type PriceUnit = "flat" | "bath" | "sqft" | "window" | "square" | "siding" | "basement";
@@ -332,6 +333,11 @@ export interface PriceListStamp {
   factor: number;
   /** The house's ZIP code is in the list's region (980–984: King, Pierce and Snohomish counties). Null: the ZIP code is not known. */
   inRegion: boolean | null;
+  /**
+   * Where the house was priced for, outside Seattle–Tacoma (2026-12-01): the list's prices times the area's cost
+   * factor against Seattle's (lib/engine/states.ts areaFor). Absent: the list's own prices (no factor for the area yet).
+   */
+  area?: AreaStamp;
 }
 
 /** ZIP codes 980xx to 984xx: Seattle, Tacoma, Everett and the counties around them. */
@@ -390,26 +396,31 @@ function priced(row: PriceRow, q: Quantities, factor: number): PricedOption {
   return { unit: row.unit, qty: s.qty, estimated: s.estimated, price, unitLow: row.low * factor, unitHigh: row.high * factor, low: row.low * factor * s.qty, likely: price * s.qty, high: row.high * factor * s.qty, labor: row.labor, confidence: row.confidence, how };
 }
 
-/** The whole plan's prices for one house, and the optional jobs that could be added to it. */
-export function priceHouse(list: PriceList, facts: SizingFacts, zip?: string | null, opts: { shared?: boolean } = {}): PricedHouse {
+/**
+ * The whole plan's prices for one house, and the optional jobs that could be added to it. `opts.area`: the area the
+ * house is priced for (states.ts areaFor); its multiplier on the list's prices comes on top of the admin's factor.
+ */
+export function priceHouse(list: PriceList, facts: SizingFacts, zip?: string | null, opts: { shared?: boolean; area?: AreaStamp | null } = {}): PricedHouse {
   const q = quantitiesFor(facts);
+  const area = opts.area && opts.area.multiplier > 0 ? opts.area : null;
+  const factor = area ? list.factor * area.multiplier : list.factor;
   const shared = opts.shared ? SHARED_OUTSIDE : [];
   const prices = {} as HousePrices;
   for (const r of list.rows) {
     if (r.kind !== "line" || !r.key || !r.level) continue;
     // A left-out line keeps its price (the plan leaves it out; the person can put it back).
-    (prices[r.key] ??= {} as HousePrices[CategoryKey])[r.level] = priced(r, q, list.factor);
+    (prices[r.key] ??= {} as HousePrices[CategoryKey])[r.level] = priced(r, q, factor);
   }
   const year = typeof facts.yearBuilt === "number" && Number.isFinite(facts.yearBuilt) ? facts.yearBuilt : null;
   const addons: HouseAddOn[] = list.rows
     .filter((r) => r.kind === "addon")
     .map((r) => {
-      const p = priced(r, q, list.factor);
+      const p = priced(r, q, factor);
       return { id: r.id, label: r.label, what: r.what, cost: p.likely, low: p.low, high: p.high, labor: r.labor, confidence: r.confidence, how: p.how, common: r.commonBefore === undefined ? false : year === null ? null : year < r.commonBefore, ...(r.sameAs ? { sameAs: r.sameAs } : {}) };
     })
     // A tree or a yard job on a home whose yard is the association's is not the owner's either.
     .filter((a) => !(opts.shared && a.id === "addon.tree"));
-  return { prices, addons, list: { version: list.version, updatedAt: list.updatedAt, region: PRICE_REGION, factor: list.factor, inRegion: inPriceRegion(zip) }, quantities: q, shared: [...shared] };
+  return { prices, addons, list: { version: list.version, updatedAt: list.updatedAt, region: PRICE_REGION, factor: list.factor, inRegion: inPriceRegion(zip), ...(area ? { area } : {}) }, quantities: q, shared: [...shared] };
 }
 
 /**
@@ -465,7 +476,7 @@ export function repairLabor(condition: Condition, house: PricedHouse): number {
 }
 
 /** repairLabor for every condition, in the shape the engine reads (MarketConfig.rehabLabor). */
-export function rehabLaborFor(list: PriceList, facts: SizingFacts, opts: { shared?: boolean } = {}): Record<Condition, number> {
+export function rehabLaborFor(list: PriceList, facts: SizingFacts, opts: { shared?: boolean; area?: AreaStamp | null } = {}): Record<Condition, number> {
   const house = priceHouse(list, facts, null, opts);
   const out = {} as Record<Condition, number>;
   for (const c of Object.keys(REPAIR_RECIPES) as Condition[]) out[c] = repairLabor(c, house);
@@ -476,7 +487,7 @@ export function rehabLaborFor(list: PriceList, facts: SizingFacts, opts: { share
  * The same as dollars per sq ft of this house, in the shape the engine's condition-tier estimate reads
  * (MarketConfig.rehabPerSqft): the engine multiplies by the living area and gets the recipe's total back.
  */
-export function rehabPerSqftFor(list: PriceList, facts: SizingFacts, opts: { shared?: boolean } = {}): Record<Condition, [number, number, number]> {
+export function rehabPerSqftFor(list: PriceList, facts: SizingFacts, opts: { shared?: boolean; area?: AreaStamp | null } = {}): Record<Condition, [number, number, number]> {
   const house = priceHouse(list, facts, null, opts);
   const sqft = house.quantities.sqft || 1;
   const out = {} as Record<Condition, [number, number, number]>;

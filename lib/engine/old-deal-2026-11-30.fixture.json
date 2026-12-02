@@ -1,0 +1,210 @@
+{
+ "asOf": "2026-11-30",
+ "deal": {
+  "verdict": "GO",
+  "decidingFactor": "Asking is $530,869 under your max offer and the deal survives resale -10% with rehab +20%.",
+  "purchasePrice": 549000,
+  "arv": 1435594.532974921,
+  "rehabWithReserve": 110768.00000000001,
+  "holdingCost": 4462.5,
+  "financingCost": 41103.75,
+  "closingBuy": 2336.75,
+  "closingSell": 103985.5833673305,
+  "totalCost": 811656.5833673305,
+  "profit": 623937.9496075904,
+  "roi": 5.441113704490154,
+  "maxAllowableOffer": 1079869.2210465511,
+  "targetProfit": 60000,
+  "askingVsMao": -530869.2210465511,
+  "sensitivity": [
+   {
+    "arvDeltaPct": 0,
+    "rehabDeltaPct": 0,
+    "profit": 623937.9496075904
+   },
+   {
+    "arvDeltaPct": 0,
+    "rehabDeltaPct": 0.1,
+    "profit": 612861.1496075904
+   },
+   {
+    "arvDeltaPct": 0,
+    "rehabDeltaPct": 0.2,
+    "profit": 601784.3496075905
+   },
+   {
+    "arvDeltaPct": -0.05,
+    "rehabDeltaPct": 0,
+    "profit": 557365.8421272109
+   },
+   {
+    "arvDeltaPct": -0.05,
+    "rehabDeltaPct": 0.1,
+    "profit": 546289.0421272109
+   },
+   {
+    "arvDeltaPct": -0.05,
+    "rehabDeltaPct": 0.2,
+    "profit": 535212.2421272108
+   },
+   {
+    "arvDeltaPct": -0.1,
+    "rehabDeltaPct": 0,
+    "profit": 490793.7346468314
+   },
+   {
+    "arvDeltaPct": -0.1,
+    "rehabDeltaPct": 0.1,
+    "profit": 479716.93464683136
+   },
+   {
+    "arvDeltaPct": -0.1,
+    "rehabDeltaPct": 0.2,
+    "profit": 468640.1346468313
+   }
+  ],
+  "worstCaseProfit": 468640.1346468313,
+  "terms": {
+   "rehab": 98900,
+   "hiddenRiskReserve": 0.12,
+   "holdingMonths": 5,
+   "monthlyHolding": 400,
+   "financing": {
+    "rate": 0.105,
+    "ltc": 0.9,
+    "points": 0.02
+   },
+   "closingBuyPct": 0,
+   "closingSellPct": 0.05,
+   "targetProfit": 60000,
+   "money": {
+    "v": 1,
+    "pay": "lender",
+    "lender": {
+     "purchaseShare": 0.9,
+     "rehabShare": 1,
+     "resaleCap": 0.75,
+     "rate": 0.105,
+     "points": 0.02,
+     "flatFees": 2500,
+     "drawFee": 200,
+     "draws": 4,
+     "interestOn": "whole"
+    },
+    "partnerShare": 0,
+    "buy": {
+     "escrow": null,
+     "title": 600,
+     "other": 500
+    },
+    "sell": {
+     "commission": 0.05,
+     "washington": true,
+     "localExcise": 0.005,
+     "transferTax": 0,
+     "escrow": null,
+     "titlePct": 0.004,
+     "titleDiscount": 0,
+     "staging": 0,
+     "concessions": 0
+    },
+    "hold": {
+     "tax": null,
+     "taxShare": 0.01,
+     "insurance": 150,
+     "utilities": 250,
+     "hoa": 0
+    },
+    "months": {
+     "cosmetic": 3,
+     "ready": 5,
+     "heavy": 7,
+     "sell": 2
+    },
+    "target": {
+     "dollars": 60000,
+     "share": 0
+    },
+    "crew": 0,
+    "reserve": 0.12
+   },
+   "house": {
+    "washington": true,
+    "asOf": "2026-11-30",
+    "hoaMonthly": 35
+   },
+   "moneyFrom": "typical",
+   "monthsRule": {
+    "weight": "ready",
+    "perSqft": 42.26495726495727
+   }
+  },
+  "lines": {
+   "pay": "lender",
+   "loan": {
+    "amount": 593000,
+    "purchasePart": 494100,
+    "rehabPart": 98900,
+    "byCost": 593000,
+    "byResale": 1076695.8997311906,
+    "binding": "cost",
+    "downPayment": 54900,
+    "budget": 98900,
+    "reserve": 11868.000000000015
+   },
+   "lender": {
+    "interest": 25943.75,
+    "points": 11860,
+    "flatFees": 2500,
+    "drawFees": 800,
+    "total": 41103.75
+   },
+   "buy": {
+    "escrow": 1236.75,
+    "escrowTypical": true,
+    "title": 600,
+    "other": 500,
+    "total": 2336.75
+   },
+   "sell": {
+    "commission": 71779.72664874604,
+    "excise": {
+     "washington": true,
+     "state": 17383.81002207899,
+     "local": 7177.972664874605,
+     "total": 24561.782686953593,
+     "table": "the table in force from January 1, 2027",
+     "closing": "2027-04-30"
+    },
+    "escrow": 1901.6958997311908,
+    "escrowTypical": true,
+    "title": 5742.3781318996835,
+    "staging": 0,
+    "concessions": 0,
+    "total": 103985.5833673305
+   },
+   "hold": {
+    "months": 5,
+    "tax": 457.5,
+    "taxFrom": "typical",
+    "insurance": 150,
+    "utilities": 250,
+    "hoa": 35,
+    "hoaFrom": "listing",
+    "monthly": 892.5,
+    "total": 4462.5
+   },
+   "partner": {
+    "share": 0,
+    "cut": 0,
+    "before": 623937.9496075904
+   },
+   "cashNeeded": 114671,
+   "costs": 811656.5833673305,
+   "profit": 623937.9496075904
+  },
+  "resaleBasis": "after-plan",
+  "fullyRenovated": 1435594.532974921,
+  "belowPar": "none"
+ }
+}

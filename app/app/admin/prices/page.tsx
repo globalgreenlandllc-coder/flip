@@ -1,3 +1,4 @@
+import { STATE_CODES, STATE_TABLES, StateName } from "@/lib/engine/states";
 import { notFound } from "next/navigation";
 import { currentUser } from "@clerk/nextjs/server";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
@@ -82,6 +83,62 @@ export default async function PricesPage() {
         </p>
       ) : null}
       <PriceTable list={list} history={rows} historyTotal={historyTotal} updated={listDay(list.updatedAt)} readOnly={unread} />
+      <AreaFactors />
     </div>
+  );
+}
+
+/**
+ * The area cost factors (2026-12-01, all states): how a house outside Seattle–Tacoma is priced. The list's prices are
+ * multiplied by the area's factor against Seattle's (lib/engine/states.ts areaFor), on top of the factor above. Read
+ * only: the table is researched data in code, with its source on every row.
+ */
+function AreaFactors() {
+  const t = STATE_TABLES.area;
+  const rows = [
+    ...STATE_CODES.filter((c) => t.states[c]).map((c) => ({ key: c, name: StateName(c), row: t.states[c]! })),
+    ...t.places.map((p) => ({ key: `${p.state}:${p.zip3[0]}`, name: `${p.name} (ZIP ${p.zip3.join(", ")})`, row: p })),
+  ];
+  return (
+    <section className="card p-5" data-area-factors>
+      <h2 className="text-lg font-bold text-ink-950">Outside Seattle–Tacoma</h2>
+      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-ink-700">
+        A house outside ZIP codes 980–984 is priced at the list&apos;s prices times its area&apos;s cost factor against Seattle&apos;s, where RenoFlip has the area&apos;s factor: the plan then says &quot;Priced for Ohio: the list&apos;s prices × 0.78&quot;, with the source. The factor above applies on top.
+      </p>
+      {rows.length === 0 || !t.seattle ? (
+        <p className="mt-3 rounded-lg bg-ink-100 px-3 py-2 text-sm text-ink-700" data-area-factors-empty>
+          No area cost factors yet. The public source is the U.S. Army Corps of Engineers&apos; area cost factors, not read yet. Until it is, a house outside Seattle–Tacoma is priced at the list&apos;s own prices, and its plan says it is outside that area.
+        </p>
+      ) : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs uppercase tracking-wide text-ink-500">
+                <th className="py-1 pr-4">Area</th>
+                <th className="py-1 pr-4">Factor</th>
+                <th className="py-1 pr-4">× the list&apos;s prices</th>
+                <th className="py-1">Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="border-t border-ink-200">
+                <td className="py-1 pr-4">Seattle (the list&apos;s own)</td>
+                <td className="py-1 pr-4 tabular">{t.seattle.factor.toFixed(2)}</td>
+                <td className="py-1 pr-4 tabular">1.00</td>
+                <td className="py-1 text-ink-500">{t.seattle.source}</td>
+              </tr>
+              {rows.map((r) => (
+                <tr key={r.key} className="border-t border-ink-200">
+                  <td className="py-1 pr-4">{r.name}</td>
+                  <td className="py-1 pr-4 tabular">{r.row.factor.toFixed(2)}</td>
+                  <td className="py-1 pr-4 tabular">{(r.row.factor / t.seattle!.factor).toFixed(2)}</td>
+                  <td className="py-1 text-ink-500">{r.row.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

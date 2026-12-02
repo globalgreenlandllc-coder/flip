@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { hasLoan, moneySummary, sameMoney, withPay, type HouseMoney, type MoneyTerms } from "@/lib/engine/money";
+import { hasLoan, moneySummary, sameMoney, usualState, withPay, type HouseMoney, type MoneyTerms } from "@/lib/engine/money";
 import { MONEY_GROUPS, fieldOf } from "@/lib/numbers/fields";
+import { stateName } from "@/lib/engine/states";
 import { InterestChoice, MoneyGroupFields, MoneyInput, PayChoice } from "./money-fields";
 import { useMyNumbers } from "./use-my-numbers";
 
@@ -79,7 +80,11 @@ export function StudioMoney({
 }) {
   const same = from === "mine" ? "from My numbers" : "typical";
   const marks = { base: analysed, same, changed: "changed here" };
-  const washington = house?.washington ?? money.sell.washington;
+  // The house's state: its own, else (a deal saved before 2026-12-01) Washington or not, else where the person flips.
+  const code = house?.state ?? house?.stateCosts?.code ?? (house?.washington === true ? "WA" : house?.washington === false ? null : usualState(money));
+  const washington = code === "WA";
+  const theirs = !house?.state && house?.washington === undefined;
+  const hasTable = !!(house?.stateCosts && house.stateCosts.code === code && house.stateCosts.transfer);
   return (
     <div className="space-y-6" data-studio-money>
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -115,8 +120,12 @@ export function StudioMoney({
         <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">When you sell</p>
         <p className="mb-3 text-[11px] leading-snug text-ink-500" data-studio-state>
           {washington
-            ? `${house?.washington ? "This house is in Washington" : "You flip in Washington (My numbers)"}: the state excise tax is worked out from the sale price by the Department of Revenue's graduated table. Only the local rate is yours to set.`
-            : `${house?.washington === false ? "This house is outside Washington" : "You flip outside Washington (My numbers)"}: RenoFlip has no table for its state, so your own transfer tax rate is used.`}
+            ? `${theirs ? "You flip in Washington (My numbers)" : "This house is in Washington"}: the state excise tax is worked out from the sale price by the Department of Revenue's graduated table. Only the local rate is yours to set.`
+            : code && hasTable
+              ? `${theirs ? `You flip in ${stateName(code)} (My numbers)` : `This house is in ${stateName(code)}`}: RenoFlip works out the state's tax on the sale (and the buyer's part on the purchase, where there is one) by its table. Enter your own rate to use it instead.`
+              : code
+                ? `${theirs ? `You flip in ${stateName(code)} (My numbers)` : `This house is in ${stateName(code)}`}: RenoFlip has no table for its tax on this deal, so your own transfer tax rate is used.`
+                : `${house?.washington === false ? "This house is outside Washington" : "You flip outside Washington (My numbers)"}: RenoFlip has no table for its state, so your own transfer tax rate is used.`}
         </p>
         <MoneyGroupFields group={group("sell")} value={money} onChange={onMoney} idPrefix="studio" compact washington={washington} {...marks} />
       </div>

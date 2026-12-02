@@ -1,3 +1,4 @@
+import { areaFor } from "@/lib/engine/states";
 import { ZIP_STATS_TIMEOUT_MS, marketsQuestion, zipStatsKey, type ZipStats } from "./zip-stats";
 import { DEFAULT_DEAL_TERMS, REAL_SALES_CONFIG, REAL_SALES_TIERS, REPAIR_CONDITION, byPromise, haversineMiles, screenListing } from "@/lib/engine";
 import type { DealInputs } from "@/lib/engine/types";
@@ -406,7 +407,9 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: listing.sqft }, asOf);
       // A condo's outside, or a townhome's that pays an association (the listing's fee), is left out (prices.ts sharedOutside).
       const shared = sharedOutside({ types: [listing.propertyType ?? search.propertyType], hoaMonthly: feeOf(listing.hoaMonthly), address: listing.address });
-      const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: { ...REAL_SALES_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }), rehabLabor: rehabLaborFor(list, subject, { shared }) }, tiers, terms, crew });
+      // Priced for the home's area outside Seattle–Tacoma, where RenoFlip has its cost factor (states.ts areaFor; none yet).
+      const area = areaFor({ zip: listing.zip });
+      const screen = screenListing({ subject, askingPrice: listing.price, sales: comps, asOf, config: { ...REAL_SALES_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared, area }), rehabLabor: rehabLaborFor(list, subject, { shared, area }) }, tiers, terms, crew });
       let why: string | undefined;
       if (screen.heat === "unknown") {
         // Said by what was there: no sale of its size near it, or sales left out for what differs from it.
@@ -548,7 +551,8 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       const { terms, crew } = screenTerms(person, search, { address: listing.address, zip: listing.zip, sqft: data.facts.sqft, propertyTax: data.source.record.propertyTax }, found.asOf);
       // A condo's outside, or a townhome's that pays an association (the listing's fee or the record's), is left out.
       const shared = sharedOutside({ types: [data.source?.record.propertyType, listing.propertyType ?? search.propertyType], hoaMonthly: feeOf(listing.hoaMonthly, data.source?.record.hoaMonthly), address: listing.address });
-      const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: { ...data.config, rehabPerSqft: rehabPerSqftFor(checkList, data.facts, { shared }), rehabLabor: rehabLaborFor(checkList, data.facts, { shared }) }, tiers: data.tiers, terms, crew, withComps: true });
+      const area = areaFor({ zip: listing.zip });
+      const screen = screenListing({ subject: { ...data.facts, condition: REPAIR_CONDITION[search.repair] }, askingPrice: listing.price, sales: data.sales, asOf: found.asOf, config: { ...data.config, rehabPerSqft: rehabPerSqftFor(checkList, data.facts, { shared, area }), rehabLabor: rehabLaborFor(checkList, data.facts, { shared, area }) }, tiers: data.tiers, terms, crew, withComps: true });
       home.checked = { status: "ok", screen, source: data.source };
     }
     const settings = await deps.rentcast(userId);

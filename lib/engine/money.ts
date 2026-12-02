@@ -13,7 +13,12 @@
  * person sets their own. A lender's real term sheet always wins.
  *
  * Pure: no React, no network, no clock (the closing date is given).
+ *
+ * Every state (2026-12-01): a house's state decides the tax on its sale, its typical insurance and property tax, and
+ * who pays the owner's title policy (lib/engine/states.ts). The figures a deal used are kept with it
+ * (HouseMoney.stateCosts). A deal that kept none (one saved before) works out exactly as it did.
  */
+import { isStateCode, scheduleTax, stateName, type StateCosts, type TaxPart } from "./states";
 
 /** How the flip is paid for. "private" is a private lender (the same terms as a lender); "partner" is a partner's or the person's own cash, no loan. */
 export type PayKind = "cash" | "lender" | "private" | "partner";
@@ -52,16 +57,29 @@ export interface MoneyTerms {
     title: number;
     /** Inspection, survey and the like. */
     other: number;
+    /**
+     * Outside Washington: the person's own rate for a transfer tax the buyer pays on the purchase. Null: the house's
+     * state's buyer's part as RenoFlip's table has it (none where the custom is the seller's).
+     */
+    transferTax: number | null;
   };
   sell: {
     /** Agents' commission, as a share of the resale. */
     commission: number;
-    /** Where the person flips, when the house itself does not say: Washington (its excise tax table) or elsewhere (transferTax). */
+    /** Where the person flips, when the house itself does not say: Washington (its excise tax table) or elsewhere. Always `state === "WA"`. */
     washington: boolean;
+    /**
+     * The state the person usually flips in, when the house itself does not say (a two-letter code). Null: a state
+     * RenoFlip was not told (a document saved before 2026-12-01 with "Another state").
+     */
+    state: string | null;
     /** The local excise rate added to Washington's state tax. */
     localExcise: number;
-    /** Outside Washington: one transfer tax rate on the resale. */
-    transferTax: number;
+    /**
+     * Outside Washington: the person's own transfer tax rate on the resale. Null: the house's state's tax as RenoFlip's
+     * table has it (the seller's customary part), or none where RenoFlip has no table for the state.
+     */
+    transferTax: number | null;
     /** The person's half of the escrow / closing fee on the sale. Null: the typical fee for the resale. */
     escrow: number | null;
     /** The owner's title policy the seller buys, as a share of the resale, and a discount on it for a quick resale. */
@@ -75,9 +93,10 @@ export interface MoneyTerms {
   hold: {
     /** Property tax a month. Null: a twelfth of the house's own tax from the county record, else taxShare of the price. */
     tax: number | null;
-    /** The typical property tax a year, as a share of the price, where the record gives none. */
-    taxShare: number;
-    insurance: number;
+    /** The property tax a year, as a share of the price, where the record gives none. Null: the typical share for the house's state. */
+    taxShare: number | null;
+    /** Insurance a month. Null: the typical figure for the house's state. */
+    insurance: number | null;
     utilities: number;
     /** HOA dues a month, where the listing states none. */
     hoa: number;
@@ -99,6 +118,14 @@ export interface MoneyTerms {
 export interface HouseMoney {
   /** The house is in Washington (its address's state, or its zip code, says so). Absent: not known, the person's own setting decides. */
   washington?: boolean;
+  /** The house's state (two letters), when its address, its record or its ZIP code says so. Absent: not known (or a deal saved before 2026-12-01). */
+  state?: string;
+  /**
+   * What the state changes in the money, as RenoFlip had it on the day of the analysis (lib/engine/states.ts): the
+   * house's own state's, or where it does not say, the one the person flips in. Absent on a deal saved before
+   * 2026-12-01: it works out as it always did.
+   */
+  stateCosts?: StateCosts;
   /** The day the deal was analysed (YYYY-MM-DD). The resale is taken to close that day plus the months held, and the excise tax table of the closing day applies. */
   asOf?: string;
   /** The year's property tax: from the county record when the data provider gives it, else as the listing states it. */
@@ -115,14 +142,19 @@ export interface HouseMoney {
  * The typical numbers a person starts from. Sources and what is NOT verified: the notes file named at the top. Every
  * one is editable in My numbers, and none is presented as a fact.
  */
+/** The typical insurance a month (vacant-house or builder's-risk), Washington's: other states' are scaled from it (states.ts). */
+export const TYPICAL_INSURANCE = 150;
+/** The typical property tax a year as a share of the price, where the record gives none and RenoFlip has no rate for the state. */
+export const TYPICAL_TAX_SHARE = 0.01;
+
 export const TYPICAL_MONEY: MoneyTerms = {
   v: 1,
   pay: "lender",
   lender: { purchaseShare: 0.9, rehabShare: 1, resaleCap: 0.75, rate: 0.105, points: 0.02, flatFees: 2_500, drawFee: 200, draws: 4, interestOn: "whole" },
   partnerShare: 0,
-  buy: { escrow: null, title: 600, other: 500 },
-  sell: { commission: 0.05, washington: true, localExcise: 0.005, transferTax: 0, escrow: null, titlePct: 0.004, titleDiscount: 0, staging: 0, concessions: 0 },
-  hold: { tax: null, taxShare: 0.01, insurance: 150, utilities: 250, hoa: 0 },
+  buy: { escrow: null, title: 600, other: 500, transferTax: null },
+  sell: { commission: 0.05, washington: true, state: "WA", localExcise: 0.005, transferTax: null, escrow: null, titlePct: 0.004, titleDiscount: 0, staging: 0, concessions: 0 },
+  hold: { tax: null, taxShare: null, insurance: null, utilities: 250, hoa: 0 },
   months: { cosmetic: 3, ready: 5, heavy: 7, sell: 2 },
   target: { dollars: 60_000, share: 0 },
   crew: 0,
@@ -150,7 +182,7 @@ export const MONEY_BOUNDS = {
     draws: { min: 0, max: 30 },
   },
   partnerShare: { min: 0, max: 0.9 },
-  buy: { escrow: { min: 0, max: 50_000 }, title: { min: 0, max: 50_000 }, other: { min: 0, max: 100_000 } },
+  buy: { escrow: { min: 0, max: 50_000 }, title: { min: 0, max: 50_000 }, other: { min: 0, max: 100_000 }, transferTax: { min: 0, max: 0.06 } },
   sell: {
     commission: { min: 0, max: 0.1 },
     localExcise: { min: 0, max: 0.02 },
@@ -185,6 +217,15 @@ export function clampMoney(raw: unknown, base: MoneyTerms = TYPICAL_MONEY): Mone
   const m = part("months");
   const t = part("target");
   const B = MONEY_BOUNDS;
+  // Where the person flips. A document saved before 2026-12-01 has no state, only Washington or not: Washington is
+  // "WA", "Another state" is a state RenoFlip was not told (null).
+  const legacy = !Object.hasOwn(s, "state");
+  const said = isStateCode(s.state) ? s.state : s.state === null ? null : undefined;
+  const state = said !== undefined ? said : typeof s.washington === "boolean" ? (s.washington ? "WA" : null) : base.sell.state;
+  // In such a document the transfer tax rate, the insurance and the tax share were numbers the setup filled with the
+  // typical ones: left at those, they become "typical for the state" (null); changed, they stay the person's. A
+  // Washington deal works out the same either way (its typical figures are these).
+  const legacyNull = (v: unknown, typical: number): boolean => legacy && typeof v === "number" && Math.abs(v - typical) < 1e-9;
   return {
     v: 1,
     pay: PAY_KINDS.includes(r.pay as PayKind) ? (r.pay as PayKind) : base.pay,
@@ -200,12 +241,18 @@ export function clampMoney(raw: unknown, base: MoneyTerms = TYPICAL_MONEY): Mone
       interestOn: l.interestOn === "drawn" || l.interestOn === "whole" ? l.interestOn : base.lender.interestOn,
     },
     partnerShare: hold(r.partnerShare, B.partnerShare, base.partnerShare),
-    buy: { escrow: holdOrNull(b.escrow, B.buy.escrow, base.buy.escrow), title: hold(b.title, B.buy.title, base.buy.title), other: hold(b.other, B.buy.other, base.buy.other) },
+    buy: {
+      escrow: holdOrNull(b.escrow, B.buy.escrow, base.buy.escrow),
+      title: hold(b.title, B.buy.title, base.buy.title),
+      other: hold(b.other, B.buy.other, base.buy.other),
+      transferTax: holdOrNull(b.transferTax, B.buy.transferTax, base.buy.transferTax),
+    },
     sell: {
       commission: hold(s.commission, B.sell.commission, base.sell.commission),
-      washington: typeof s.washington === "boolean" ? s.washington : base.sell.washington,
+      washington: state === "WA",
+      state,
       localExcise: hold(s.localExcise, B.sell.localExcise, base.sell.localExcise),
-      transferTax: hold(s.transferTax, B.sell.transferTax, base.sell.transferTax),
+      transferTax: legacyNull(s.transferTax, 0) ? null : holdOrNull(s.transferTax, B.sell.transferTax, base.sell.transferTax),
       escrow: holdOrNull(s.escrow, B.sell.escrow, base.sell.escrow),
       titlePct: hold(s.titlePct, B.sell.titlePct, base.sell.titlePct),
       titleDiscount: hold(s.titleDiscount, B.sell.titleDiscount, base.sell.titleDiscount),
@@ -214,8 +261,8 @@ export function clampMoney(raw: unknown, base: MoneyTerms = TYPICAL_MONEY): Mone
     },
     hold: {
       tax: holdOrNull(h.tax, B.hold.tax, base.hold.tax),
-      taxShare: hold(h.taxShare, B.hold.taxShare, base.hold.taxShare),
-      insurance: hold(h.insurance, B.hold.insurance, base.hold.insurance),
+      taxShare: legacyNull(h.taxShare, TYPICAL_TAX_SHARE) ? null : holdOrNull(h.taxShare, B.hold.taxShare, base.hold.taxShare),
+      insurance: legacyNull(h.insurance, TYPICAL_INSURANCE) ? null : holdOrNull(h.insurance, B.hold.insurance, base.hold.insurance),
       utilities: hold(h.utilities, B.hold.utilities, base.hold.utilities),
       hoa: hold(h.hoa, B.hold.hoa, base.hold.hoa),
     },
@@ -233,8 +280,8 @@ export function clampMoney(raw: unknown, base: MoneyTerms = TYPICAL_MONEY): Mone
 
 const flat = (m: MoneyTerms): (number | string | boolean | null)[] => [
   m.pay, m.lender.purchaseShare, m.lender.rehabShare, m.lender.resaleCap, m.lender.rate, m.lender.points, m.lender.flatFees, m.lender.drawFee, m.lender.draws, m.lender.interestOn,
-  m.partnerShare, m.buy.escrow, m.buy.title, m.buy.other,
-  m.sell.commission, m.sell.washington, m.sell.localExcise, m.sell.transferTax, m.sell.escrow, m.sell.titlePct, m.sell.titleDiscount, m.sell.staging, m.sell.concessions,
+  m.partnerShare, m.buy.escrow, m.buy.title, m.buy.other, m.buy.transferTax,
+  m.sell.commission, m.sell.washington, m.sell.state, m.sell.localExcise, m.sell.transferTax, m.sell.escrow, m.sell.titlePct, m.sell.titleDiscount, m.sell.staging, m.sell.concessions,
   m.hold.tax, m.hold.taxShare, m.hold.insurance, m.hold.utilities, m.hold.hoa,
   m.months.cosmetic, m.months.ready, m.months.heavy, m.months.sell, m.target.dollars, m.target.share, m.crew, m.reserve,
 ];
@@ -254,6 +301,12 @@ export function sameMoney(a: MoneyTerms | undefined, b: MoneyTerms | undefined):
 export function withPay(m: MoneyTerms, pay: PayKind): MoneyTerms {
   return { ...m, pay, ...(pay === "partner" && m.partnerShare === 0 ? { partnerShare: 0.5 } : {}) };
 }
+
+/**
+ * Where the person usually flips: Washington when they say so (`washington`, as every document has always said), else
+ * their state, when it is one RenoFlip was told (null: not told).
+ */
+export const usualState = (m: MoneyTerms): string | null => (m.sell.washington ? "WA" : m.sell.state === "WA" ? null : (m.sell.state ?? null));
 
 /** True when the way the flip is paid for has a loan. */
 export const hasLoan = (m: MoneyTerms): boolean => m.pay === "lender" || m.pay === "private";
@@ -424,6 +477,28 @@ export function targetFor(dollars: number, m: MoneyTerms | undefined, resale: nu
   return Math.max(dollars, share);
 }
 
+/**
+ * A tax on one side of a flip (the sale, or the purchase), as worked out. `kind`: Washington's own tables ("wa", the
+ * sale only), the person's own rate ("mine"), the house's state's table ("table"), a price past the table's last band
+ * with no rate of the person's ("over"), or nothing RenoFlip knows of ("none": no table for the state, or the state
+ * not known). `code`: the state (null: not known).
+ */
+export interface TransferLine {
+  kind: "wa" | "mine" | "table" | "over" | "none";
+  code: string | null;
+  /** The tax's name by the table ("realty transfer fee", "mansion tax"); empty otherwise. */
+  name: string;
+  /** The custom (states.ts TransferRow.custom), the share of the tax counted on this side, and whether the rate was read on an official page. */
+  custom: string;
+  share: number;
+  verified: "official" | "secondary" | "";
+  /** The table's note (a local tax not counted) and its source. */
+  note: string;
+  source: string;
+  /** The tax itself (for the sale, `state` is the same). */
+  amount: number;
+}
+
 /** Every line of a deal's money, as worked out. */
 export interface MoneyLines {
   /** How the flip is paid for (MoneyTerms.pay). */
@@ -445,14 +520,34 @@ export interface MoneyLines {
     reserve: number;
   };
   lender: { interest: number; points: number; flatFees: number; drawFees: number; total: number };
-  buy: { escrow: number; escrowTypical: boolean; title: number; other: number; total: number };
+  /**
+   * `ownerTitle`: the owner's title policy on the purchase, where the buyer customarily pays it (the house's state's
+   * custom, states.ts); 0 where the seller does, as in Washington (then it is the sale's `title`).
+   */
+  buy: { escrow: number; escrowTypical: boolean; title: number; ownerTitle: number; other: number; transfer: TransferLine; total: number };
   sell: {
     commission: number;
-    /** Washington: the state tax by its table and the local tax. Elsewhere: one transfer tax. `closing`: the day the sale is taken to close, when it is known. */
-    excise: { washington: boolean; state: number; local: number; total: number; table: string; closing: string | null };
+    /**
+     * The tax on the sale. Washington: the state tax by its table and the local tax ("wa"). Elsewhere: the person's own
+     * transfer tax rate ("mine"), the house's state's tax by RenoFlip's table, the seller's customary part ("table"), or
+     * nothing where RenoFlip has no table for the state ("none"). `code`: the state it is for (null: not known).
+     * `closing`: the day the sale is taken to close, when it is known.
+     */
+    excise: TransferLine & {
+      washington: boolean;
+      state: number;
+      local: number;
+      total: number;
+      table: string;
+      closing: string | null;
+    };
     escrow: number;
     escrowTypical: boolean;
     title: number;
+    /** Who pays the owner's title policy, by the house's state's custom: the seller (the line above), the buyer (on the purchase), or half each. */
+    titlePayer: "seller" | "buyer" | "split";
+    /** The sources disagree on who pays it in the house's state: the seller's line stands, and says the custom varies. */
+    titleVaries: boolean;
     staging: number;
     concessions: number;
     total: number;
@@ -460,9 +555,19 @@ export interface MoneyLines {
   hold: {
     months: number;
     tax: number;
-    /** Where the property tax came from: the person's own number, the county record, the listing, or the typical share of the price. */
-    taxFrom: "mine" | "record" | "listing" | "typical";
+    /**
+     * Where the property tax came from: the person's own number, the county record, the listing, the person's own share
+     * of the price ("share"), the state's typical share ("state"), or RenoFlip's typical one.
+     */
+    taxFrom: "mine" | "record" | "listing" | "share" | "state" | "typical";
+    /** The share of the price a year the tax was worked from, when it was (taxFrom "share", "state" or "typical"). */
+    taxShare: number;
     insurance: number;
+    /** Where the insurance came from: the person's own, the typical figure scaled for the house's state, or the typical one. */
+    insuranceFrom: "mine" | "state" | "typical";
+    /** The sources of the state's figures used (insurance, the tax share), for the line under each. Empty when none was used. */
+    insuranceSource: string;
+    taxShareSource: string;
     utilities: number;
     hoa: number;
     hoaFrom: "listing" | "mine";
@@ -513,38 +618,92 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
   const drawFees = rehabPart > 0 ? m.lender.drawFee * m.lender.draws : 0;
   const lender = { interest, points, flatFees, drawFees, total: interest + points + flatFees + drawFees };
 
-  const buyEscrow = m.buy.escrow ?? typicalEscrowHalf(purchase);
-  const buy = { escrow: buyEscrow, escrowTypical: m.buy.escrow === null, title: m.buy.title, other: m.buy.other, total: buyEscrow + m.buy.title + m.buy.other };
+  // The house's state: its own (a deal analysed from 2026-12-01 keeps it with its figures), else Washington or not as a
+  // deal saved before says, else where the person flips.
+  const sc = house.stateCosts;
+  const code: string | null = house.state ?? sc?.code ?? (house.washington === true ? "WA" : house.washington === false ? null : usualState(m));
+  const washington = code === "WA";
+  // The figures kept for this state, only when they are for it.
+  const own = sc && sc.code === code ? sc : undefined;
 
-  const washington = house.washington ?? m.sell.washington;
+  const payer = own?.title?.payer === "buyer" ? "buyer" : own?.title?.payer === "split" ? "split" : "seller";
+  // Who pays the owner's title policy: the seller on the resale (Washington's custom, and wherever RenoFlip does not
+  // know otherwise), the buyer on the purchase, or half each. A quick-resale discount is the seller's alone.
+  const ownerTitle = payer === "buyer" ? m.sell.titlePct * purchase : payer === "split" ? (m.sell.titlePct * purchase) / 2 : 0;
+
+  // The tax on each side, outside Washington: the person's own rate, else the state's table (its part for this side).
+  const row = own?.transfer;
+  const side = (price: number, mine: number | null, part: TaxPart | undefined): TransferLine => {
+    const base = { code, name: part?.name ?? row?.name ?? "", custom: row?.custom ?? "", share: part?.share ?? 0, verified: part?.verified ?? ("" as const), note: row?.note ?? "", source: part?.source ?? row?.source ?? "" };
+    if (mine !== null) return { ...base, kind: "mine", share: 1, verified: "", amount: mine * price };
+    if (!row) return { ...base, kind: "none", amount: 0 };
+    if (!part) return { ...base, kind: "table", amount: 0 };
+    const t = scheduleTax(price, part.schedule);
+    return t === null ? { ...base, kind: "over", amount: 0 } : { ...base, kind: "table", amount: t * part.share };
+  };
+  const buyTransfer: TransferLine = washington
+    ? { kind: "wa", code, name: "", custom: "", share: 0, verified: "", note: "", source: "", amount: 0 }
+    : side(purchase, m.buy.transferTax ?? null, row?.buy);
+  const buyEscrow = m.buy.escrow ?? typicalEscrowHalf(purchase);
+  const buy = {
+    escrow: buyEscrow,
+    escrowTypical: m.buy.escrow === null,
+    title: m.buy.title,
+    ownerTitle,
+    other: m.buy.other,
+    transfer: buyTransfer,
+    total: buyEscrow + m.buy.title + ownerTitle + m.buy.other + buyTransfer.amount,
+  };
+
   const closing = house.asOf ? closingDay(house.asOf, months) : undefined;
-  const state = washington ? washingtonExcise(resale, closing) : m.sell.transferTax * resale;
+  const sellTransfer: TransferLine = washington
+    ? { kind: "wa", code, name: "", custom: "", share: 1, verified: "official", note: "", source: "", amount: washingtonExcise(resale, closing) }
+    : side(resale, m.sell.transferTax, row?.sell);
+  const state = sellTransfer.amount;
   const local = washington ? m.sell.localExcise * resale : 0;
   const sellEscrow = m.sell.escrow ?? typicalEscrowHalf(resale);
   const commission = m.sell.commission * resale;
-  const title = m.sell.titlePct * resale * (1 - m.sell.titleDiscount);
+  const sellerTitle = m.sell.titlePct * resale * (1 - m.sell.titleDiscount);
+  const title = payer === "seller" ? sellerTitle : payer === "split" ? sellerTitle / 2 : 0;
   const concessions = m.sell.concessions * resale;
   const sell = {
     commission,
-    excise: { washington, state, local, total: state + local, table: washington ? exciseTableFor(closing).label : "", closing: closing ?? null },
+    excise: {
+      ...sellTransfer,
+      washington,
+      state,
+      local,
+      total: state + local,
+      table: washington ? exciseTableFor(closing).label : "",
+      closing: closing ?? null,
+    },
     escrow: sellEscrow,
     escrowTypical: m.sell.escrow === null,
     title,
+    titlePayer: payer as "seller" | "buyer" | "split",
+    titleVaries: own?.title?.payer === "varies",
     staging: m.sell.staging,
     concessions,
     total: commission + state + local + sellEscrow + title + m.sell.staging + concessions,
   };
 
   const fromRecord = m.hold.tax === null && typeof house.taxAnnual === "number" && house.taxAnnual > 0;
-  const tax = m.hold.tax !== null ? m.hold.tax : fromRecord ? (house.taxAnnual as number) / 12 : (m.hold.taxShare * purchase) / 12;
+  const stateShare = own?.taxShare?.rate;
+  const taxShare = m.hold.taxShare ?? stateShare ?? TYPICAL_TAX_SHARE;
+  const tax = m.hold.tax !== null ? m.hold.tax : fromRecord ? (house.taxAnnual as number) / 12 : (taxShare * purchase) / 12;
+  const insurance = m.hold.insurance ?? own?.insurance?.monthly ?? TYPICAL_INSURANCE;
   const listed = typeof house.hoaMonthly === "number" && house.hoaMonthly >= 0;
   const hoa = listed ? (house.hoaMonthly as number) : m.hold.hoa;
-  const monthly = tax + m.hold.insurance + m.hold.utilities + hoa;
+  const monthly = tax + insurance + m.hold.utilities + hoa;
   const holding = {
     months,
     tax,
-    taxFrom: (m.hold.tax !== null ? "mine" : fromRecord ? (house.taxSource ?? "record") : "typical") as "mine" | "record" | "listing" | "typical",
-    insurance: m.hold.insurance,
+    taxFrom: (m.hold.tax !== null ? "mine" : fromRecord ? (house.taxSource ?? "record") : m.hold.taxShare !== null ? "share" : stateShare !== undefined ? "state" : "typical") as MoneyLines["hold"]["taxFrom"],
+    taxShare,
+    insurance,
+    insuranceFrom: (m.hold.insurance !== null ? "mine" : own?.insurance ? "state" : "typical") as MoneyLines["hold"]["insuranceFrom"],
+    insuranceSource: m.hold.insurance === null && own?.insurance ? own.insurance.source : "",
+    taxShareSource: m.hold.tax === null && !fromRecord && m.hold.taxShare === null && own?.taxShare ? own.taxShare.source : "",
     utilities: m.hold.utilities,
     hoa,
     hoaFrom: (listed ? "listing" : "mine") as "listing" | "mine",
@@ -603,7 +762,10 @@ export function moneySummary(m: MoneyTerms): string[] {
     out.push(m.pay === "partner" ? "A partner's cash" : "All cash");
   }
   if (m.partnerShare > 0) out.push(`partner takes ${pct(m.partnerShare, 0)} of the profit`);
-  out.push(`agent ${pct(m.sell.commission, 2)}`, m.sell.washington ? "excise by Washington's table" : `transfer tax ${pct(m.sell.transferTax, 2)}`);
+  out.push(
+    `agent ${pct(m.sell.commission, 2)}`,
+    usualState(m) === "WA" ? "excise by Washington's table" : m.sell.transferTax !== null ? `transfer tax ${pct(m.sell.transferTax, 2)}` : usualState(m) ? `${stateName(usualState(m))}'s transfer tax` : "the house's state's transfer tax",
+  );
   if (m.crew !== 0) out.push(`my crew's labor ${m.crew > 0 ? "−" : "+"}${pct(Math.abs(m.crew), 0)}`);
   return out;
 }
@@ -630,7 +792,7 @@ export function termsFromMoney(m: MoneyTerms, opts: { months: number; house?: Ho
   return {
     hiddenRiskReserve: m.reserve,
     holdingMonths: opts.months,
-    monthlyHolding: Math.min(100_000, (m.hold.tax ?? 0) + m.hold.insurance + m.hold.utilities + m.hold.hoa),
+    monthlyHolding: Math.min(100_000, (m.hold.tax ?? 0) + (m.hold.insurance ?? opts.house?.stateCosts?.insurance?.monthly ?? TYPICAL_INSURANCE) + m.hold.utilities + m.hold.hoa),
     financing: { rate: loan ? m.lender.rate : 0, ltc: loan ? m.lender.purchaseShare : 0, points: loan ? m.lender.points : 0 },
     closingBuyPct: 0,
     closingSellPct: Math.min(0.15, m.sell.commission),

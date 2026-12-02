@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { TYPICAL_MONEY, hasLoan, moneySummary, monthsFor, sameMoney, scopeWeight, termsFromMoney, withPay, type MoneyTerms } from "@/lib/engine/money";
+import { TYPICAL_MONEY, hasLoan, moneySummary, monthsFor, sameMoney, scopeWeight, termsFromMoney, usualState, withPay, type MoneyTerms } from "@/lib/engine/money";
 import { evaluateDeal, wholeOffer } from "@/lib/engine/deal";
 import { RESEARCHED_LIST, rehabLaborFor } from "@/lib/engine/prices";
+import { stateCostsFor } from "@/lib/engine/states";
 import { MONEY_GROUPS, moneyAt, withMoneyAt, type MoneyGroup, type MoneyGroupId } from "@/lib/numbers/fields";
 import { Icon } from "@/components/ui/icon";
 import { InterestChoice, MoneyGroupFields, PayChoice, StateChoice } from "./money-fields";
@@ -22,8 +23,12 @@ function useExample(money: MoneyTerms) {
   return useMemo(() => {
     const rehab = EXAMPLE.rehab * (1 - money.crew * EXAMPLE_LABOR);
     const months = monthsFor(money, scopeWeight(EXAMPLE.rehab, EXAMPLE.sqft));
-    // Today's date, so the excise table is the one a sale closing in so many months would meet.
-    return evaluateDeal(EXAMPLE.resale, { askingPrice: EXAMPLE.price, rehab, ...termsFromMoney(money, { months, house: { washington: money.sell.washington, asOf: new Date().toISOString().slice(0, 10) }, from: "mine" }) });
+    // Today's date, so the excise table is the one a sale closing in so many months would meet. The example house is in
+    // the state the person flips in, with that state's figures.
+    const usual = usualState(money);
+    const costs = stateCostsFor(usual, "mine");
+    const house = { washington: money.sell.washington, ...(usual ? { state: usual } : {}), ...(costs ? { stateCosts: costs } : {}), asOf: new Date().toISOString().slice(0, 10) };
+    return evaluateDeal(EXAMPLE.resale, { askingPrice: EXAMPLE.price, rehab, ...termsFromMoney(money, { months, house, from: "mine" }) });
   }, [money]);
 }
 
@@ -33,7 +38,7 @@ function typicalGroup(m: MoneyTerms, id: MoneyGroupId): MoneyTerms {
   for (const f of MONEY_GROUPS.find((g) => g.id === id)!.fields) out = withMoneyAt(out, f.path, moneyAt(TYPICAL_MONEY, f.path));
   if (id === "pay") out = { ...out, pay: TYPICAL_MONEY.pay };
   if (id === "lender") out = { ...out, lender: { ...out.lender, interestOn: TYPICAL_MONEY.lender.interestOn } };
-  if (id === "sell") out = { ...out, sell: { ...out.sell, washington: TYPICAL_MONEY.sell.washington } };
+  // Where the person flips is not a typical number: it stays.
   return out;
 }
 
@@ -52,7 +57,7 @@ function GroupBody({ group, money, set, idPrefix }: { group: MoneyGroup; money: 
           You pay {money.pay === "partner" ? "with a partner's cash" : "all cash"}, so a deal carries no interest, points or lender&apos;s fees. These terms are kept in case you use a lender later.
         </p>
       ) : null}
-      {group.id === "sell" && <StateChoice name={`${idPrefix}-state`} value={money.sell.washington} onChange={(washington) => set({ ...money, sell: { ...money.sell, washington } })} />}
+      {group.id === "sell" && <StateChoice name={`${idPrefix}-state`} value={usualState(money)} onChange={(state) => set({ ...money, sell: { ...money.sell, state, washington: state === "WA" } })} />}
       <MoneyGroupFields group={group} value={money} onChange={set} idPrefix={idPrefix} />
       {group.id === "lender" && <InterestChoice name={`${idPrefix}-interest`} value={money.lender.interestOn} onChange={(interestOn) => set({ ...money, lender: { ...money.lender, interestOn } })} />}
     </div>

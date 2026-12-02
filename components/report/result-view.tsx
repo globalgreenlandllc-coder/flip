@@ -1,7 +1,7 @@
 "use client";
 
 import type { ZipSignals } from "@/lib/data/zip-stats";
-import { listDay, pricesWords } from "@/lib/pricing/words";
+import { areaWords, listDay, pricesWords } from "@/lib/pricing/words";
 import { REPAIR_RECIPES } from "@/lib/engine/prices";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -1163,7 +1163,7 @@ export function ResultView(p: ResultViewProps) {
                   <span className="mt-2 block" data-quick-prices>
                     That is the price list&apos;s jobs for a house in this condition ({REPAIR_RECIPES[report.subject.condition].words}), at {pricesWords(report.rehabPrices)} from RenoFlip&apos;s price list (updated {listDay(report.rehabPrices.updatedAt)}), not a quote for this house.
                     {report.rehabPrices.shared ? ` The outside (exterior, roof, windows, yard) is left out: usually the association's.` : ""}
-                    {report.rehabPrices.inRegion === false ? " This house is outside that area: adjust the renovation." : ""}
+                    {report.rehabPrices.area ? ` ${areaWords(report.rehabPrices.area)}` : report.rehabPrices.inRegion === false ? " This house is outside that area: adjust the renovation." : ""}
                   </span>
                 )}
               </>

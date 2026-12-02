@@ -4,7 +4,7 @@ import { shownDeal } from "@/lib/engine/shown";
 import { resaleWords } from "./resale";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectKey, SubjectSources } from "@/lib/listing/subject";
-import { AREA_TIME_ZONE } from "@/lib/area";
+import { AREA_TIME_ZONE, houseTimeZone } from "@/lib/area";
 import { VerdictBadge } from "@/components/ui/verdict";
 import { EstMark, DemoTag } from "@/components/ui/demo";
 import { Icon } from "@/components/ui/icon";
@@ -36,7 +36,7 @@ export const money = (n: number) => {
 export const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
 
 /** A day as written (a sale's date), or the day a moment fell on by the area's clock (when something was read). */
-const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: iso.length === 10 ? "UTC" : AREA_TIME_ZONE });
+const day = (iso: string, zone: string = AREA_TIME_ZONE) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: iso.length === 10 ? "UTC" : zone });
 const miles = (n: number) => `${n} mile${n === 1 ? "" : "s"}`;
 
 /** `standing`: where the deal stands, for a profit (components/ui/tone.tsx): the number takes its colour, and the chip
@@ -159,6 +159,8 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record, noS
 /** Where a real result's record and sold homes came from, and how fresh they are. */
 export function SourceBlock({ data }: { data: DataSource }) {
   const { record, search } = data;
+  // A moment something was read, on the house's own clock (its state's).
+  const zone = houseTimeZone({ place: record.address });
   return (
     <Block title="Where these numbers come from">
       <div className="card space-y-2.5 p-5 text-sm leading-relaxed text-ink-700" data-source>
@@ -171,12 +173,12 @@ export function SourceBlock({ data }: { data: DataSource }) {
             : record.soldOn
               ? `. It last sold on ${day(record.soldOn)}; the record does not give the price`
               : ". The record gives no sale of it"}
-          . Read {day(record.readAt)}.
+          . Read {day(record.readAt, zone)}.
         </p>
         <p data-source-sales>
           <span className="font-semibold text-ink-900">Sold homes:</span> {search.found} {search.sampled ? "read, of the homes of similar size that sold" : "of similar size sold"} within {miles(search.radiusMiles)} in the last {search.months} months
           {search.usable < search.found ? `, ${search.usable} of them with a price that can be used` : ""}
-          {search.newestSale ? `. The newest sale among them is from ${day(search.newestSale)}` : ""}. Read {day(search.readAt)}.
+          {search.newestSale ? `. The newest sale among them is from ${day(search.newestSale)}` : ""}. Read {day(search.readAt, zone)}.
           {/* Only a radius that came back whole says the nearest are all here. A deal saved before that was kept says the lesser thing. */}
           {search.sampled
             ? typeof search.wholeWithinMiles === "number"

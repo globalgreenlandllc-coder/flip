@@ -119,9 +119,21 @@ test("a Zillow link's city is not cut in half where the city is known to be of s
   assert.equal(zillow("77-Broadway-Seattle-WA-98102"), "77 Broadway, Seattle, WA 98102");
   assert.equal(zillow("12-Avenue-C-Brooklyn-NY-11218"), "12 Avenue C, Brooklyn, NY 11218");
   assert.equal(zillow("500-N-St-Paul-St-Dallas-TX-75201"), "500 N St Paul St, Dallas, TX 75201");
-  // Outside Washington a city of several words is still cut at its last word, as it always was: a known limit.
-  assert.equal(zillow("300-Broadway-New-York-NY-10007"), "300 Broadway New, York, NY 10007");
-  assert.equal(zillow("123-Main-St-St-Louis-MO-63101"), "123 Main St St, Louis, MO 63101");
+  // Every state (2026-12-01): its cities of several words, and the two last words where the first only begins a city's name.
+  assert.equal(zillow("300-Broadway-New-York-NY-10007"), "300 Broadway, New York, NY 10007");
+  assert.equal(zillow("123-Main-St-St-Louis-MO-63101"), "123 Main St, St Louis, MO 63101");
+  assert.equal(zillow("123-Main-St-Saint-Louis-MO-63101"), "123 Main St, Saint Louis, MO 63101");
+  assert.equal(zillow("4500-W-Pico-Blvd-Los-Angeles-CA-90001"), "4500 W Pico Blvd, Los Angeles, CA 90001");
+  assert.equal(zillow("100-Military-Plz-San-Antonio-TX-78205"), "100 Military Plz, San Antonio, TX 78205");
+  assert.equal(zillow("200-Texas-St-Fort-Worth-TX-76102"), "200 Texas St, Fort Worth, TX 76102");
+  assert.equal(zillow("451-S-State-St-Salt-Lake-City-UT-84111"), "451 S State St, Salt Lake City, UT 84111");
+  assert.equal(zillow("15-Kellogg-Blvd-W-Saint-Paul-MN-55102"), "15 Kellogg Blvd W, Saint Paul, MN 55102");
+  assert.equal(zillow("1-Ocean-Dr-West-Palm-Beach-FL-33401"), "1 Ocean Dr, West Palm Beach, FL 33401");
+  assert.equal(zillow("22-Elm-St-Overland-Park-KS-66210"), "22 Elm St, Overland Park, KS 66210");
+  // A town of several words on no list, after no word that only begins one: the last word, as it always was.
+  assert.equal(zillow("9-Pine-St-Smalltown-Hollow-OH-43001"), "9 Pine St Smalltown, Hollow, OH 43001");
+  // A street's "St" before a one-word city is the street's: never read as "Saint".
+  assert.equal(zillow("700-Elm-St-Dallas-TX-75201"), "700 Elm St, Dallas, TX 75201");
   // Not an address.
   assert.equal(zillow("Seattle-WA-98102"), undefined);
   assert.equal(zillow("123-Main-St-Unit-4-WA-98102"), undefined);

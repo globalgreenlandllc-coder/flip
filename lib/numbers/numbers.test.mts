@@ -12,6 +12,7 @@ import { readMoney } from "./schema";
 import { TYPICAL_NUMBERS, crewOf, dealTermsFor, houseMoney, personFromStored, sentRoughTerms, usesMoney, type PersonNumbers } from "./terms";
 import { forgetNumbers, numbersOf, saveNumbers, type NumbersStore } from "./store";
 import { createNumbersHandlers } from "@/lib/api/numbers";
+import { stateCostsFor } from "@/lib/engine/states";
 
 const mine = (over: (m: MoneyTerms) => void = () => {}): MoneyTerms => {
   const m = structuredClone(TYPICAL_MONEY);
@@ -189,15 +190,19 @@ test("the API: signed out is turned away; a person reads, saves and resets their
 });
 
 test("what a house says about its costs is kept in the shape a deal keeps", () => {
-  assert.deepEqual(houseMoney({ places: ["4803 College Ave, Everett, WA 98203"], asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 }), { washington: true, asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 });
-  assert.deepEqual(houseMoney({ places: ["97201"], taxAnnual: 0, hoaMonthly: null }), { washington: false });
+  // Every state (2026-12-01): a house whose place says its state keeps it, with the state's figures (Washington's are its own).
+  const WA = { washington: true, state: "WA", stateCosts: { code: "WA", from: "house" } };
+  assert.deepEqual(houseMoney({ places: ["4803 College Ave, Everett, WA 98203"], asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 }), { ...WA, asOf: "2026-11-30", taxAnnual: 6_589, taxYear: 2025, hoaMonthly: 0 });
+  assert.deepEqual(houseMoney({ places: ["97201"], taxAnnual: 0, hoaMonthly: null }), { washington: false, state: "OR", stateCosts: stateCostsFor("OR", "house") });
   assert.deepEqual(houseMoney({ places: ["zip not on record"] }), {});
   // The first place that says for certain decides; an address with no zip code says by its state.
-  assert.deepEqual(houseMoney({ places: ["12345 NE 85th St, Kirkland, WA", "98033"] }), { washington: true });
-  assert.deepEqual(houseMoney({ places: ["16404 SE 260th St, Covington WA", undefined, "zip not on record"] }), { washington: true });
-  assert.deepEqual(houseMoney({ places: ["12345 NE 85th St, Kirkland", null, "98033"] }), { washington: true });
+  assert.deepEqual(houseMoney({ places: ["12345 NE 85th St, Kirkland, WA", "98033"] }), WA);
+  assert.deepEqual(houseMoney({ places: ["16404 SE 260th St, Covington WA", undefined, "zip not on record"] }), WA);
+  assert.deepEqual(houseMoney({ places: ["12345 NE 85th St, Kirkland", null, "98033"] }), WA);
   assert.deepEqual(houseMoney({ places: ["98765 Some Rd, Somewhere", null, "zip not on record"] }), {}, "nothing certain: the person's own setting decides");
-  assert.deepEqual(houseMoney({ places: ["98101"], taxAnnual: 5_000, taxSource: "listing" }), { washington: true, taxAnnual: 5_000, taxSource: "listing" });
+  assert.deepEqual(houseMoney({ places: ["98101"], taxAnnual: 5_000, taxSource: "listing" }), { ...WA, taxAnnual: 5_000, taxSource: "listing" });
+  // Nothing certain, and the person flips in another state: that state's figures, said to be theirs.
+  assert.deepEqual(houseMoney({ places: ["98765 Some Rd, Somewhere"] }, "OH"), { stateCosts: stateCostsFor("OH", "mine") });
 });
 
 test("a new deal gets the person's own numbers, itemised, with the months that fit the work", () => {
@@ -210,7 +215,7 @@ test("a new deal gets the person's own numbers, itemised, with the months that f
   assert.deepEqual(light.monthsRule, { weight: "cosmetic", perSqft: 25 }, "the months from the rule are said with it");
   assert.equal(light.targetProfit, 45_000);
   assert.equal(light.hiddenRiskReserve, 0.1);
-  assert.deepEqual(light.house, { washington: true, asOf: "2026-11-30" });
+  assert.deepEqual(light.house, { washington: true, state: "WA", stateCosts: { code: "WA", from: "house" }, asOf: "2026-11-30" });
   assert.equal(dealTermsFor(person, { rehab: 45 * 1_800, sqft: 1_800, house }).holdingMonths, 5);
   assert.equal(dealTermsFor(person, { rehab: 80 * 1_800, sqft: 1_800, house }).holdingMonths, 9);
   // The deal finder knows the kind of work from its repair level.

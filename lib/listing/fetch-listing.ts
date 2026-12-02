@@ -6,6 +6,7 @@
  * a pasted page there). The server-side read of a link is read-listing.ts.
  */
 
+import { CITIES_OF_SEVERAL_WORDS, CITY_LEADS, cityKey } from "./cities";
 import { HOUSE_NUMBER, STREET_WORD, UNIT_LINE, mentionsHouse, sameAddress, streetLine } from "./address";
 import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./html";
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
@@ -408,41 +409,21 @@ export function parseListingHtml(url: string, html: string): ListingInfo {
 }
 
 /**
- * Cities whose names are more than one word, by state, in lower case. Zillow
- * joins the street and the city of a link with the same hyphen
- * ("1500-S-336th-St-Federal-Way"), and nothing in the words themselves says
- * where one ends: "Way", "Place" and "Lake" end streets and cities alike, and
- * a street can be called "E St". So the city is the last word unless the
- * link ends in one of these names; guessing by the kinds of words got more
- * links wrong than it got right. Washington only, where flip opens first:
- * elsewhere the last word stands, as it always has.
- */
-const CITIES_OF_SEVERAL_WORDS: Record<string, string[]> = {
-  WA: [
-    "airway heights", "anderson island", "bainbridge island", "battle ground", "beaux arts", "benton city", "big lake", "birch bay", "black diamond", "bonney lake", "browns point", "brush prairie",
-    "camano island", "castle rock", "clallam bay", "cle elum", "clear lake", "clyde hill", "college place", "coulee dam", "dash point", "deer harbor", "deer park", "des moines", "east olympia",
-    "east wenatchee", "electric city", "elk plain", "fall city", "federal way", "fort lewis", "fox island", "friday harbor", "gig harbor", "gold bar", "grand coulee", "grand mound", "granite falls",
-    "hunts point", "joint base lewis mcchord", "kettle falls", "la center", "la conner", "lake forest park", "lake stevens", "lake tapps", "liberty lake", "long beach", "loon lake", "lopez island",
-    "maple valley", "medical lake", "mercer island", "mill creek", "moses lake", "mount vernon", "mountlake terrace", "neah bay", "newman lake", "nine mile falls", "normandy park", "north bend",
-    "oak harbor", "ocean park", "ocean shores", "otis orchards", "pe ell", "point roberts", "port angeles", "port hadlock", "port ludlow", "port orchard", "port townsend", "royal city",
-    "sedro woolley", "snoqualmie pass", "soap lake", "south bend", "south cle elum", "south hill", "south prairie", "spokane valley", "union gap", "university place", "vashon island", "walla walla",
-    "west richland", "white center", "white salmon", "white swan", "yarrow point",
-  ],
-};
-
-/**
  * Where the street ends and the city begins in the words of a Zillow link:
  * before the last word, or before the name of a city of several words when
- * the link ends in one (the longest such name; a street's number and at
- * least one word of its name stay with the street).
+ * the link ends in one (the longest such name, in any state: lib/listing/cities.ts),
+ * or before the two last words when the first of them only ever begins a
+ * city's name ("San", "Fort", "Saint"…). A street's number and at least one
+ * word of its name stay with the street.
  */
 function splitStreetAndCity(words: string[], state: string): [string, string] {
   const known = CITIES_OF_SEVERAL_WORDS[state] ?? [];
   let cityWords = 1;
   for (const city of known) {
     const n = city.split(" ").length;
-    if (n > cityWords && words.length - n >= 2 && words.slice(-n).join(" ").toLowerCase() === city) cityWords = n;
+    if (n > cityWords && words.length - n >= 2 && cityKey(words.slice(-n)) === city) cityWords = n;
   }
+  if (cityWords === 1 && words.length - 2 >= 2 && CITY_LEADS.has(words[words.length - 2].toLowerCase())) cityWords = 2;
   return [words.slice(0, -cityWords).join(" "), words.slice(-cityWords).join(" ")];
 }
 

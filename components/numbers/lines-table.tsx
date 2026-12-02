@@ -1,4 +1,5 @@
-import type { MoneyLines } from "@/lib/engine/money";
+import type { MoneyLines, TransferLine } from "@/lib/engine/money";
+import { StateName, stateName } from "@/lib/engine/states";
 import { shownMoney, type ShownMoney } from "@/lib/engine/shown";
 import { EstMark } from "@/components/ui/demo";
 
@@ -8,12 +9,26 @@ const longDay = (iso: string) => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 };
 
-function Line({ k, v, sub, strong, data, est = false }: { k: string; v: string; sub?: string; strong?: boolean; data?: string; /** Rests on the resale estimate from real sold prices. */ est?: boolean }) {
+/**
+ * "est." beside a figure taken from a secondary source (a summary table, not the state's own page), with the source as
+ * its title. Not the sold-prices mark: that one says the figure rests on the resale estimate.
+ */
+function SourceEst({ source }: { source: string }) {
+  return (
+    <span title={source ? `From a secondary source: ${source}` : "From a secondary source"} className="ml-1.5 inline-block rounded bg-ink-100 px-1 py-0.5 align-middle text-[10px] font-semibold lowercase leading-none tracking-normal text-ink-700" data-source-est>
+      <span aria-hidden>est.</span>
+      <span className="sr-only">an estimate from a secondary source</span>
+    </span>
+  );
+}
+
+function Line({ k, v, sub, strong, data, est = false, sourceEst }: { k: string; v: string; sub?: string; strong?: boolean; data?: string; /** Rests on the resale estimate from real sold prices. */ est?: boolean; /** Taken from a secondary source (its name). */ sourceEst?: string }) {
   return (
     <div className={`flex items-baseline justify-between gap-4 py-1.5 text-sm ${strong ? "font-bold text-ink-950" : "text-ink-700"}`} data-money-line={data}>
       <span className="min-w-0">
         {k}
         {est && <EstMark className="ml-1.5" />}
+        {sourceEst !== undefined && <SourceEst source={sourceEst} />}
         {sub && <span className="block text-[11px] font-normal leading-snug text-ink-500">{sub}</span>}
       </span>
       <span className="tabular shrink-0" data-money-line-value>{v}</span>
@@ -37,6 +52,41 @@ function Group({ title, total, children, data, est = false }: { title: string; t
   );
 }
 
+/** The name of a state's tax on a line: "New York mansion tax", "Ohio conveyance fee". */
+const taxLabel = (t: Pick<TransferLine, "code" | "name">) => (t.code ? `${StateName(t.code)} ${t.name || "transfer tax"}` : "Transfer tax");
+
+/**
+ * What a state's tax on the sale says under its line: whose rate it is, the custom, the note, the source. A deal saved
+ * before 2026-12-01 has no kind: it says what it said then.
+ */
+function sellTaxWords(t: TransferLine, amount: number): string {
+  const kind = t.kind ?? (amount > 0 ? "mine" : "none");
+  if (kind === "mine") return "Your own rate (My numbers).";
+  if (kind === "none") return t.code ? `RenoFlip has no table for ${stateName(t.code)} yet: enter your state's or county's rate in My numbers.` : "None set: enter your state's or county's rate in My numbers.";
+  if (kind === "over") return `${t.note || `RenoFlip's table for ${stateName(t.code)} does not reach this price.`} Enter your own rate in My numbers.`;
+  const state = stateName(t.code);
+  const custom =
+    t.custom === "none"
+      ? `${StateName(t.code)} has no state tax on a sale.`
+      : t.custom === "buyer"
+        ? `In ${state} the buyer customarily pays it: nothing for you as the seller.`
+        : t.custom === "split"
+          ? `Customarily split between buyer and seller: your half.`
+          : t.custom === "both"
+            ? "The seller's part: the buyer pays a part of their own."
+            : t.custom === "varies"
+              ? "Custom varies in this state; counted in full."
+              : "The seller customarily pays it.";
+  return [custom, t.custom !== "none" && t.source ? `Source: ${t.source}.` : "", t.note].filter(Boolean).join(" ");
+}
+
+/** The same for the tax on the purchase, shown only where it is not nothing. */
+function buyTaxWords(t: TransferLine): string {
+  if (t.kind === "mine") return "Your own rate for the purchase (My numbers).";
+  const custom = t.share < 1 ? "Customarily split between buyer and seller: your half, as the buyer." : `In ${stateName(t.code)} the buyer customarily pays it, on the purchase price.`;
+  return [custom, t.source ? `Source: ${t.source}.` : "", t.note].filter(Boolean).join(" ");
+}
+
 /**
  * The costs of a deal beyond the price and the renovation (lib/engine/money.ts MoneyLines), in four groups: what the
  * lender charges, buying, holding and selling. Every group's lines add up to its total as shown, and the four totals
@@ -46,9 +96,28 @@ function Group({ title, total, children, data, est = false }: { title: string; t
 export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLines; shown?: ShownMoney; /** Real sold prices: the groups that rest on the resale estimate carry "est." (selling; the lender's where the loan is capped against the resale). */ est?: boolean }) {
   const { loan, buy, sell, hold } = lines;
   const s = shown ?? shownMoney(lines);
-  const tax = sell.excise;
-  const taxWords = { mine: "your own number", record: "a twelfth of the year's tax on the county record", listing: "a twelfth of the year's tax the listing states", typical: "a typical share of the price, as the record gives none" }[hold.taxFrom];
   const month = (n: number) => `${usd(n)} a month × ${hold.months}`;
+  const tax = sell.excise;
+  // A deal saved before 2026-12-01 keeps lines without the state's parts: read as they were then.
+  const kind = tax.kind ?? (tax.washington ? "wa" : tax.state > 0 ? "mine" : "none");
+  const code = tax.code ?? null;
+  const pctWords = (r: number) => `${(Math.round(r * 10_000) / 100).toLocaleString("en-US")}%`;
+  const taxWords = {
+    mine: "your own number",
+    record: "a twelfth of the year's tax on the county record",
+    listing: "a twelfth of the year's tax the listing states",
+    share: `your own share of the price (${pctWords(hold.taxShare ?? 0)} a year), as the record gives none`,
+    state: `${code ? `${stateName(code)}'s` : "the state's"} effective rate (${pctWords(hold.taxShare ?? 0)} of the price a year${hold.taxShareSource ? `, ${hold.taxShareSource}` : ""}), as the record gives none`,
+    typical: "a typical share of the price, as the record gives none",
+  }[hold.taxFrom];
+  const insuranceWords =
+    hold.insuranceFrom === "state" && code
+      ? `${month(hold.insurance)}: RenoFlip's typical $150 scaled to ${stateName(code)}'s homeowners premiums against Washington's (${hold.insuranceSource}). A vacant-home or builder's-risk policy usually costs more.`
+      : month(hold.insurance);
+  const buyTax = buy.transfer;
+  const ownerTitle = buy.ownerTitle ?? 0;
+  const titlePayer = sell.titlePayer ?? "seller";
+
   const closing = tax.closing ? longDay(tax.closing) : null;
   return (
     <div data-money-lines data-money-costs>
@@ -63,17 +132,29 @@ export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLine
       <Group title="When you buy" total={s.buy.total} data="buy">
         <Line k="Escrow / closing fee, your half" v={usd(s.buy.escrow)} data="buy-escrow" sub={buy.escrowTypical ? "Typical for the price" : undefined} />
         <Line k="Title and recording" v={usd(s.buy.title)} data="buy-title" />
+        {ownerTitle > 0 && (
+          <Line
+            k="Owner's title policy"
+            v={usd(s.buy.ownerTitle)}
+            data="buy-owner-title"
+            sourceEst=""
+            sub={`${titlePayer === "split" ? `Half of it: in ${code ? stateName(code) : "this state"} the buyer and the seller customarily split it.` : `In ${code ? stateName(code) : "this state"} the buyer customarily pays it.`} About 0.4% of the price (Fannie Mae research, 2024): ask your title company.`}
+          />
+        )}
+        {buyTax && buyTax.amount > 0 && (
+          <Line k={buyTax.kind === "mine" ? "Transfer tax on the purchase" : taxLabel(buyTax)} v={usd(s.buy.transfer)} data="buy-transfer-tax" sub={buyTaxWords(buyTax)} sourceEst={buyTax.verified === "secondary" ? buyTax.source : undefined} />
+        )}
         {buy.other > 0 && <Line k="Inspection and other" v={usd(s.buy.other)} data="buy-other" />}
       </Group>
       <Group title={`While you hold, ${hold.months} month${hold.months === 1 ? "" : "s"}`} total={s.hold.total} data="hold">
-        <Line k="Property tax" v={usd(s.hold.tax)} data="hold-tax" sub={`${month(hold.tax)}, from ${taxWords}.`} />
-        <Line k="Insurance" v={usd(s.hold.insurance)} data="hold-insurance" sub={month(hold.insurance)} />
+        <Line k="Property tax" v={usd(s.hold.tax)} data="hold-tax" sub={`${month(hold.tax)}, from ${taxWords}.`} sourceEst={hold.taxFrom === "state" ? hold.taxShareSource : undefined} />
+        <Line k="Insurance" v={usd(s.hold.insurance)} data="hold-insurance" sub={insuranceWords} sourceEst={hold.insuranceFrom === "state" ? hold.insuranceSource : undefined} />
         <Line k="Utilities" v={usd(s.hold.utilities)} data="hold-utilities" sub={month(hold.utilities)} />
         {hold.hoa > 0 && <Line k="HOA dues" v={usd(s.hold.hoa)} data="hold-hoa" sub={`${month(hold.hoa)}${hold.hoaFrom === "listing" ? ", as the listing states them" : ""}`} />}
       </Group>
       <Group title="When you sell" total={s.sell.total} data="sell" est={est}>
         <Line k="Agents' commission" v={usd(s.sell.commission)} data="commission" />
-        {tax.washington ? (
+        {kind === "wa" ? (
           <>
             <Line
               k="Washington excise tax, state"
@@ -84,10 +165,23 @@ export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLine
             {tax.local > 0 && <Line k="Excise tax, local" v={usd(s.sell.local)} data="excise-local" />}
           </>
         ) : (
-          <Line k="Transfer tax" v={usd(s.sell.state)} data="transfer-tax" sub={tax.state > 0 ? "Your own rate (My numbers)." : "None set: enter your state's or county's rate in My numbers."} />
+          <Line
+            k={kind === "table" || kind === "over" ? taxLabel(tax) : "Transfer tax"}
+            v={usd(s.sell.state)}
+            data="transfer-tax"
+            sub={sellTaxWords(tax, tax.state)}
+            sourceEst={kind === "table" && tax.verified === "secondary" && tax.state > 0 ? tax.source : undefined}
+          />
         )}
         <Line k="Escrow / closing fee, your half" v={usd(s.sell.escrow)} data="sell-escrow" sub={sell.escrowTypical ? "Typical for the sale price" : undefined} />
-        <Line k="Owner's title policy" v={usd(s.sell.title)} data="sell-title" />
+        {titlePayer !== "buyer" && (
+          <Line
+            k="Owner's title policy"
+            v={usd(s.sell.title)}
+            data="sell-title"
+            sub={titlePayer === "split" ? `Half of it: in ${code ? stateName(code) : "this state"} the buyer and the seller customarily split it.` : sell.titleVaries && code ? `Who pays it varies in ${stateName(code)}: counted as the seller's, as in Washington.` : undefined}
+          />
+        )}
         {sell.staging > 0 && <Line k="Staging and cleaning" v={usd(s.sell.staging)} data="staging" />}
         {sell.concessions > 0 && <Line k="Credits to the buyer" v={usd(s.sell.concessions)} data="concessions" />}
       </Group>

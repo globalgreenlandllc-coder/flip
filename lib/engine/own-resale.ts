@@ -13,6 +13,7 @@
  * Pure: no React, no network. The same function builds the report in the browser (as the person types) and on the
  * server (when a deal is saved), so the two never differ.
  */
+import { isStateCode, readStateCosts } from "./states";
 import type { ArvEstimate, DealResult, DealTerms, GateReason, NoPhotos, PropertyFacts, RehabRange, Report, RiskFlag } from "./types";
 import { evaluateDeal, fmt, wholeOffer } from "./deal";
 import { OWN_RESALE_REASON, worksByOwnResale } from "./gate";
@@ -163,6 +164,8 @@ function itemised(t: Record<string, unknown>): Partial<DealTerms> {
     h && typeof h === "object"
       ? {
           ...(typeof h.washington === "boolean" ? { washington: h.washington } : {}),
+          ...(isStateCode(h.state) ? { state: h.state } : {}),
+          ...(readStateCosts(h.stateCosts) ? { stateCosts: readStateCosts(h.stateCosts) } : {}),
           ...(typeof h.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h.asOf) ? { asOf: h.asOf } : {}),
           ...(numOrNull(h.taxAnnual) && h.taxAnnual !== undefined ? { taxAnnual: h.taxAnnual } : {}),
           ...(h.taxSource === "record" || h.taxSource === "listing" ? { taxSource: h.taxSource } : {}),

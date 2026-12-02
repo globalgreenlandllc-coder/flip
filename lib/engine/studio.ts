@@ -16,6 +16,7 @@
 import type { DealInputs, DealResult, GateReason, Report } from "./types";
 import { costsAt, evaluateDeal } from "./deal";
 import { SCOPE_WORDS, clampMoney, sameMoney, washingtonOf, type HouseMoney, type MoneyTerms, type MonthsRule } from "./money";
+import { isStateCode, readStateCosts, stateCostsFor, stateOf } from "./states";
 import { gateReasons, photoReasons, resaleAboveFullReason, withReasons, worksByOwnResale } from "./gate";
 
 /** What the person can change in PR 1 of Deal Studio. Rates are fractions (0.11 = 11%). */
@@ -127,12 +128,22 @@ export function studioBase(report: Report | null | undefined): StudioBase {
     closingBuyPct: t.closingBuyPct,
     closingSellPct: t.closingSellPct,
     reserve: t.hiddenRiskReserve,
-    ...(t.money ? { money: clampMoney(t.money), ...(t.house ? { house: t.house } : {}), ...(t.moneyFrom ? { moneyFrom: t.moneyFrom } : {}) } : {}),
+    ...(t.money ? { money: clampMoney(t.money), ...(t.house ? { house: heldHouse(t.house) } : {}), ...(t.moneyFrom ? { moneyFrom: t.moneyFrom } : {}) } : {}),
   };
   if (!STUDIO_KEYS.every((k) => Number.isFinite(inputs[k])) || !Number.isFinite(t.rehab)) return { editable: false, why: "numbers-differ" };
   const again = evaluateDeal(deal.arv, dealInputs(t.rehab, inputs));
   if (Math.abs(again.profit - deal.profit) > 1 || Math.abs(again.maxAllowableOffer - deal.maxAllowableOffer) > 1) return { editable: false, why: "numbers-differ" };
   return { editable: true, inputs, rehab: t.rehab, resale: deal.arv };
+}
+
+/**
+ * A deal's house facts as stored, its state and the state's figures held to their shape (lib/engine/states.ts
+ * readStateCosts). Figures that do not read are dropped, and the deal then works out as one that kept none.
+ */
+function heldHouse(h: HouseMoney): HouseMoney {
+  const { state, stateCosts, ...rest } = h;
+  const costs = readStateCosts(stateCosts);
+  return { ...rest, ...(isStateCode(state) ? { state } : {}), ...(costs ? { stateCosts: costs } : {}) };
 }
 
 /** The engine's own inputs from the Studio's. `rehab` is the base renovation, before the reserve. */
@@ -151,10 +162,15 @@ export function dealInputs(rehab: number, x: StudioInputs): DealInputs {
   };
 }
 
-/** What a report itself says about its house's costs, for a deal that kept none: its state (from its zip code) and the day it was analysed. */
+/**
+ * What a report itself says about its house's costs, for a deal that kept none: its state (from its zip code), what
+ * the state changes in the money as RenoFlip has it now (lib/engine/states.ts), and the day it was analysed.
+ */
 export function houseOfReport(report: Pick<Report, "subject" | "asOf">): HouseMoney {
   const washington = washingtonOf(report.subject?.submarket);
-  return { ...(washington === undefined ? {} : { washington }), asOf: report.asOf };
+  const state = stateOf(report.subject?.submarket);
+  const costs = state ? stateCostsFor(state, "house") : undefined;
+  return { ...(washington === undefined ? {} : { washington }), ...(state ? { state } : {}), ...(costs ? { stateCosts: costs } : {}), asOf: report.asOf };
 }
 
 /**

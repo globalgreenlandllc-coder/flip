@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { auth } from "@clerk/nextjs/server";
 import { rentcastFromEnv } from "@/lib/data/house-data";
-import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY } from "@/lib/engine/money";
+import { TYPICAL_FOR_EVERYONE, TYPICAL_INSURANCE, TYPICAL_MONEY, TYPICAL_TAX_SHARE } from "@/lib/engine/money";
 import { planSettings } from "@/lib/plans/store";
 import { withReturn } from "@/lib/auth/return-to";
 import { isPublished, pageMetadata, publicTitle } from "@/lib/seo/site";
@@ -49,7 +49,7 @@ function assumptions(): { name: string; value: string }[] {
     { name: "The loan", value: `${pct(m.lender.purchaseShare)} of the purchase and ${pct(m.lender.rehabShare)} of the renovation, and no more than ${pct(m.lender.resaleCap)} of the resale value` },
     { name: "Interest, points and fees", value: `${pct(m.lender.rate)} a year, ${pct(m.lender.points)} of the loan in points, ${usd(m.lender.flatFees)} in lender fees, and ${m.lender.draws} draws at ${usd(m.lender.drawFee)} each` },
     { name: "Reserve on the renovation", value: `${pct(m.reserve)} added for what photos cannot show` },
-    { name: "Holding, each month", value: `Insurance ${usd(m.hold.insurance)}, utilities ${usd(m.hold.utilities)}, and property tax at ${pct(m.hold.taxShare)} of the price a year` },
+    { name: "Holding, each month", value: `Insurance ${usd(m.hold.insurance ?? TYPICAL_INSURANCE)}, utilities ${usd(m.hold.utilities)}, and property tax at ${pct(m.hold.taxShare ?? TYPICAL_TAX_SHARE)} of the price a year` },
     { name: "Selling", value: `Agent commission ${pct(m.sell.commission)}, plus Washington excise tax, title and escrow` },
     { name: "Target profit", value: `${usd(m.target.dollars)}: the profit the offer limit is worked back from` },
   ];

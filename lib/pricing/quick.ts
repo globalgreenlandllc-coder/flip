@@ -7,11 +7,15 @@
 import { DEFAULT_MARKET_CONFIG } from "@/lib/engine/defaults";
 import type { MarketConfig, PropertyFacts, Report } from "@/lib/engine/types";
 import { priceHouse, rehabLaborFor, rehabPerSqftFor, sharedOutside, type PriceList } from "@/lib/engine/prices";
+import { areaFor } from "@/lib/engine/states";
 
 export function quickPricing(list: PriceList, subject: PropertyFacts, home: { propertyType?: string; hoaMonthly?: number; address?: string } = {}): { config: MarketConfig; stamp: NonNullable<Report["rehabPrices"]> } {
   // A condo's outside, and a townhouse's that pays an association, is the association's: left out, as in the analysis.
   const shared = sharedOutside({ types: [home.propertyType], hoaMonthly: home.hoaMonthly, address: home.address });
-  const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }), rehabLabor: rehabLaborFor(list, subject, { shared }) };
-  const stamp = { ...priceHouse(list, subject, /^\d{5}$/.test(subject.submarket) ? subject.submarket : null).list, ...(shared ? { shared: true as const } : {}) };
+  // The area it is priced for, outside Seattle–Tacoma, by its ZIP code (none until RenoFlip has the area's factor).
+  const zip = /^\d{5}$/.test(subject.submarket) ? subject.submarket : null;
+  const area = areaFor({ zip });
+  const config = { ...DEFAULT_MARKET_CONFIG, rehabPerSqft: rehabPerSqftFor(list, subject, { shared, area }), rehabLabor: rehabLaborFor(list, subject, { shared, area }) };
+  const stamp = { ...priceHouse(list, subject, zip, { area }).list, ...(shared ? { shared: true as const } : {}) };
   return { config, stamp };
 }
