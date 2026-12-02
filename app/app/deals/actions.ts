@@ -58,7 +58,9 @@ export async function saveScenario(id: string, inputs: unknown): Promise<SaveSce
     const worked = dealReport(isNoSalesProvider(deal.provider) ? payload : { ...payload, noSales: undefined });
     if (!worked) return { ok: false, why: (error = "That deal could not be read.") };
     if (worked.own && worked.own.resale === null) return { ok: false, why: (error = "Enter the resale value first: without it there is no deal to keep a scenario of.") };
-    const kept = scenarioFor(worked.report, inputs, { demo: isDemoProvider(deal.provider), now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
+    // The scenario kept before, if any: its house facts stand (lib/api/scenario.ts heldInputs), so a save never moves them.
+    const keptHouse = (payload.scenario as { inputs?: { house?: unknown } } | undefined)?.inputs?.house;
+    const kept = scenarioFor(worked.report, inputs, { demo: isDemoProvider(deal.provider), now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan), keptHouse });
     if (!kept.ok) return { ok: false, why: (error = kept.error) };
     const { scenario: _old, ...rest } = payload;
     void _old;
@@ -112,7 +114,7 @@ export async function saveOwnResale(id: string, value: unknown): Promise<SaveOwn
       let next: DealPayload = { ...rest, ownResale: worked.own.resale };
       if (old) {
         // The person's own inputs, worked again on the new value; the numbers kept with them are never carried over.
-        const again = scenarioFor(worked.report, old.advisor ? { inputs: old.inputs, advisor: old.advisor } : old.inputs, { demo: false, now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan) });
+        const again = scenarioFor(worked.report, old.advisor ? { inputs: old.inputs, advisor: old.advisor } : old.inputs, { demo: false, now: new Date(), plan: worked.plan, list: await listOfPlan(worked.plan), keptHouse: (old.inputs as { house?: unknown } | undefined)?.house });
         if (again.ok && again.scenario) next = { ...next, scenario: again.scenario };
       }
       const stored = JSON.stringify(next);

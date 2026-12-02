@@ -59,10 +59,19 @@ const ZIP3_RUNS: [number, number, string][] = [
   [900, 961, "CA"], [967, 968, "HI"], [970, 979, "OR"], [980, 994, "WA"], [995, 999, "AK"],
 ];
 
-/** The state a ZIP code is in ("98103" → "WA"), from its first three digits. Undefined: not a ZIP code, or no state's. */
+/**
+ * ZIP codes that are not in their prefix's state (the review of 2026-12-01): Fishers Island, New York, has
+ * Connecticut's 063; Alta, Wyoming, Idaho's 834; Texhoma, Texas, Oklahoma's 739. American Samoa's 96799 is a
+ * territory's: no state's.
+ */
+const ZIP_EXCEPTIONS: Record<string, string | null> = { "06390": "NY", "83414": "WY", "73960": "TX", "96799": null };
+
+/** The state a ZIP code is in ("98103" → "WA"), from its first three digits (a few ZIP codes first: ZIP_EXCEPTIONS). Undefined: not a ZIP code, or no state's. */
 export function stateOfZip(zip: string | null | undefined): string | undefined {
-  const m = typeof zip === "string" ? /^(\d{3})\d{2}(?:-\d{4})?$/.exec(zip.trim()) : null;
+  const m = typeof zip === "string" ? /^(\d{3})(\d{2})(?:-\d{4})?$/.exec(zip.trim()) : null;
   if (!m) return undefined;
+  const five = m[1] + m[2];
+  if (Object.hasOwn(ZIP_EXCEPTIONS, five)) return ZIP_EXCEPTIONS[five] ?? undefined;
   const n = Number(m[1]);
   for (const [from, to, code] of ZIP3_RUNS) if (n >= from && n <= to) return code;
   return undefined;
@@ -72,18 +81,19 @@ export function stateOfZip(zip: string | null | undefined): string | undefined {
 const ADDRESS_CODES = new Set([...Object.keys(STATE_NAMES), "PR", "VI", "GU", "AS", "MP"]);
 /** A state's name written out at the end of an address, to its code. */
 const NAME_TO_CODE: Record<string, string> = Object.fromEntries(Object.entries(STATE_NAMES).filter(([c]) => c !== "DC").map(([c, n]) => [n.toLowerCase(), c]));
-const NAMES_AT_END = new RegExp(`\\b(${Object.keys(NAME_TO_CODE).sort((a, b) => b.length - a.length).join("|")})\\s*$`, "i");
+/** A word that begins a unit's part of an address, or stands right before its number or letter ("Apt 4", "Suite IN", "#12"). */
+const UNIT_WORD = /^(?:apt|apartment|unit|suite|ste|bldg|building|lot|rm|room|fl|floor|spc|space|trlr|no|#.*)\.?$/i;
+/** State codes that are also a street's kind or a compass point: Court, Lane, Way, northeast. After other words they are a state only with a ZIP code that agrees. */
+const CODE_OR_STREET = new Set(["CT", "LA", "WY", "NE"]);
+/** A part of an address that can be a city's name: letters, never a house number, a unit, or anything with a digit in it. */
+const isCityPart = (part: string): boolean => /^[A-Za-z][A-Za-z .'-]*$/.test(part) && !UNIT_WORD.test(part.split(/\s+/)[0]);
 
 /**
- * The state one place is in, when it says so for certain; undefined when it does not. The same reading as
- * money.ts isWashingtonZip, for every state:
- *  - a two-letter code or a state's name where a city part ends ("…, Columbus, OH 43215", "…, Austin, Texas"); the
- *    two letters count only after a comma or before a ZIP code, never at the end of a street line ("8512 20th Ave NE");
- *  - else a ZIP code that is the text's last word, by its prefix. A Washington ZIP code counts only from 98001 to 99403,
- *    the run money.ts has always read as Washington's, so the two never disagree.
- * A territory's code is no state of the fifty-one: undefined.
+ * What one place says about its state, and whether the reading is sure: a ZIP code stands at its end, or it is written
+ * the standard way, the state as a part of its own after a city's part ("…, Kirkland, WA", "…, Portland, Oregon"). A
+ * state read from looser words ("…, Covington WA") is not sure: a ZIP code in another place outweighs it (stateOf).
  */
-export function stateOfPlace(place: string | null | undefined): string | undefined {
+function readPlace(place: string | null | undefined): { state: string; sure: boolean } | undefined {
   if (typeof place !== "string") return undefined;
   const text = place
     .trim()
@@ -93,36 +103,63 @@ export function stateOfPlace(place: string | null | undefined): string | undefin
     .replace(/[.,;]+$/, "");
   if (!text) return undefined;
   const zipAtEnd = /(?:^|[\s,])(\d{5})(?:-\d{4})?$/.exec(text);
+  // A Washington ZIP code counts only from 98001 to 99403, the run money.ts has always read as Washington's.
+  const byZip = zipAtEnd ? stateOfZip(zipAtEnd[1]) : undefined;
+  const zipState = byZip === "WA" && !(Number(zipAtEnd![1]) >= 98_001 && Number(zipAtEnd![1]) <= 99_403) ? undefined : byZip;
   const beforeZip = zipAtEnd ? text.slice(0, zipAtEnd.index).trim().replace(/[.,]+$/, "") : text;
-  const code = /(?:^|[\s,])([A-Za-z]{2})\.?$/.exec(beforeZip);
-  if (code && ADDRESS_CODES.has(code[1].toUpperCase())) {
-    const part = beforeZip.slice(beforeZip.lastIndexOf(",") + 1).trim();
-    if ((beforeZip.includes(",") || zipAtEnd) && !/^\d/.test(part)) {
-      const c = code[1].toUpperCase();
-      return isStateCode(c) ? c : undefined;
-    }
+  const parts = beforeZip.split(",").map((x) => x.trim()).filter(Boolean);
+  const last = parts[parts.length - 1] ?? "";
+  const prev = parts.length > 1 ? parts[parts.length - 2] : undefined;
+  const words = last.split(/\s+/).filter(Boolean);
+  const tail = (words[words.length - 1] ?? "").replace(/\.$/, "");
+  if (/^[A-Za-z]{2}$/.test(tail) && ADDRESS_CODES.has(tail.toUpperCase())) {
+    const code = tail.toUpperCase();
+    const before = words.slice(0, -1);
+    const ok =
+      before.length === 0
+        ? // The code alone after a comma ("…, Kirkland, WA"): a city's part must stand before it, not a street line or a unit.
+          prev !== undefined && isCityPart(prev)
+        : // The code after other words ("Covington WA"): after a comma or before a ZIP code, the words a city's and not a
+          // unit's ("Apt DE", "Suite IN"), and a code that is also a street's word ("Maple Ct") only with a ZIP code that agrees.
+          (parts.length > 1 || !!zipAtEnd) && isCityPart(before.join(" ")) && !UNIT_WORD.test(before[before.length - 1]) && (!CODE_OR_STREET.has(code) || zipState === code);
+    // A territory's code is no state of the fifty-one.
+    if (ok) return isStateCode(code) ? { state: code, sure: before.length === 0 || !!zipAtEnd } : undefined;
   }
-  const name = NAMES_AT_END.exec(beforeZip);
-  // A name is the state only after a comma; "Washington" alone is also a street's or a city's name.
-  if (name && /,\s*$/.test(beforeZip.slice(0, name.index)) && !/^washington$/i.test(text)) return NAME_TO_CODE[name[1].toLowerCase()];
-  if (zipAtEnd) {
-    const s = stateOfZip(zipAtEnd[1]);
-    if (s === "WA") {
-      const n = Number(zipAtEnd[1]);
-      return n >= 98_001 && n <= 99_403 ? "WA" : undefined;
-    }
-    return s;
-  }
-  return undefined;
+  // A state's name written out as a part of its own: after a city's part ("…, Kirkland, Washington"), or with a ZIP code
+  // that agrees. "Georgia" or "Washington" after a street line, or alone, is also a street's or a city's name.
+  const named = NAME_TO_CODE[last.toLowerCase()];
+  if (named && ((prev !== undefined && isCityPart(prev)) || zipState === named)) return { state: named, sure: true };
+  return zipState ? { state: zipState, sure: true } : undefined;
 }
 
-/** The state of a house, from the first of its places that says so for certain (its address, its record's, its ZIP code). */
+/**
+ * The state one place is in, when it says so for certain; undefined when it does not:
+ *  - a two-letter code or a state's name where a city part ends ("…, Columbus, OH 43215", "…, Austin, Texas",
+ *    "Spokane WA 99201"); never at the end of a street line ("8512 20th Ave NE", "Unit 5, Maple Ct"), right after a
+ *    unit word ("Apt DE", "Suite IN") or after a street line alone ("123 N Main, Hi");
+ *  - else a ZIP code that is the text's last word, by its prefix. A Washington ZIP code counts only from 98001 to
+ *    99403, the run money.ts isWashingtonZip has always read as Washington's.
+ * A territory's code is no state of the fifty-one: undefined.
+ */
+export function stateOfPlace(place: string | null | undefined): string | undefined {
+  return readPlace(place)?.state;
+}
+
+/**
+ * The state of a house, from its places best first (its address, its record's, its ZIP code). The first place that is
+ * sure decides: one with a ZIP code, or an address written the standard way ("…, Portland, OR", as before). A state
+ * read from looser words ("…, Covington WA") stands only where no place is sure, so a misread word never outweighs a
+ * ZIP code.
+ */
 export function stateOf(...places: (string | null | undefined)[]): string | undefined {
+  let loose: string | undefined;
   for (const p of places) {
-    const s = stateOfPlace(p);
-    if (s !== undefined) return s;
+    const r = readPlace(p);
+    if (!r) continue;
+    if (r.sure) return r.state;
+    loose ??= r.state;
   }
-  return undefined;
+  return loose;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -140,7 +177,10 @@ export type TaxSchedule = (
       brackets: { from: number; over?: true; rate: number }[];
     }
 ) & {
-  /** Where RenoFlip's table stops (Hawaii from $2M, New Jersey above $2M): a price past it has no tax worked out, and the person's own rate is used. */
+  /**
+   * Where RenoFlip's table stops (Hawaii from $2M, New Jersey above $2M; `included`: the price `at` itself is still in
+   * the table). Past it the last rate the table has is counted, as the least the tax can be, and the line says so.
+   */
   limit?: { at: number; included: boolean };
 };
 
@@ -172,10 +212,14 @@ export interface TransferRow {
   asOf: string;
 }
 
-/** The tax a schedule puts on a price. Null when the price is above what the table covers. */
-export function scheduleTax(price: number, schedule: TaxSchedule): number | null {
+/** Whether a price is past where a schedule's table stops: the tax worked out there is the least it can be. */
+export function pastLimit(price: number, schedule: TaxSchedule): boolean {
+  return !!schedule.limit && (schedule.limit.included ? price > schedule.limit.at : price >= schedule.limit.at);
+}
+
+/** The tax a schedule puts on a price. Past the table's end (pastLimit) the last rate it has still applies: never less as the price rises. */
+export function scheduleTax(price: number, schedule: TaxSchedule): number {
   if (!(price > 0)) return 0;
-  if (schedule.limit && (schedule.limit.included ? price > schedule.limit.at : price >= schedule.limit.at)) return null;
   if (schedule.mode === "marginal") return bandsTax(price, schedule.bands);
   let rate = 0;
   for (const b of schedule.brackets) if (b.over ? price > b.from : price >= b.from) rate = b.rate;
@@ -336,7 +380,7 @@ export const STATE_TABLES: StateTables = {
         share: 1,
         verified: "secondary",
       },
-      note: "From $2M the rates are not verified: there RenoFlip uses your own rate.",
+      note: "From $2M Hawaii's rates are higher and not verified: RenoFlip counts 0.30% there, the least it can be.",
       source: "Hawaii's conveyance tax form, as search results quote it; ListWithClever, Nov 2025",
       asOf: ASOF,
     },
@@ -357,7 +401,7 @@ export const STATE_TABLES: StateTables = {
     MT: none(),
     NE: seller(0.0023, "documentary stamp tax"),
     NV: varies(0.0039, "real property transfer tax"),
-    NH: { name: "real estate transfer tax", custom: "both", sell: all(0.0075), buy: all(0.0075), note: "0.75% from the seller and 0.75% from the buyer.", source: CLV_HL, asOf: ASOF },
+    NH: { name: "real estate transfer tax", custom: "both", sell: all(0.0075), buy: all(0.0075), note: "In New Hampshire the buyer and the seller each pay 0.75%.", source: CLV_HL, asOf: ASOF },
     NJ: {
       name: "realty transfer fee",
       custom: "seller",
@@ -367,7 +411,7 @@ export const STATE_TABLES: StateTables = {
         verified: "secondary",
         source: "about 0.80% (not verified on a primary page), and 1% of the whole price above $1M to $2M since July 10, 2025 (EY and NJCPA summaries)",
       },
-      note: "Above $2M the fee's higher bands are not verified: there RenoFlip uses your own rate.",
+      note: "Above $2M the fee's higher bands are not verified: RenoFlip counts 1.80% there, the least it can be.",
       source: "EY and NJCPA summaries; ListWithClever, Nov 2025",
       asOf: ASOF,
     },
@@ -435,8 +479,11 @@ export interface StateCosts {
   title?: { payer: TitleRow["payer"]; source: string; asOf: string };
 }
 
-/** Washington's typical insurance a month (money.ts TYPICAL_INSURANCE): the figure other states are scaled from. */
-const WA_INSURANCE_MONTHLY = 150;
+/**
+ * The typical insurance a month (vacant-house or builder's-risk), Washington's: the one figure other states' are scaled
+ * from, and what a deal uses where the state has none (money.ts reads it from here).
+ */
+export const TYPICAL_INSURANCE = 150;
 
 /** The figures for a state, from the tables. Washington's are its own (none of these): undefined parts throughout. */
 export function stateCostsFor(code: string | null | undefined, from: StateCosts["from"] = "house", tables: StateTables = STATE_TABLES): StateCosts | undefined {
@@ -444,12 +491,13 @@ export function stateCostsFor(code: string | null | undefined, from: StateCosts[
   const out: StateCosts = { code, from };
   if (code === "WA") return out;
   const t = tables.transfer[code];
-  if (t) out.transfer = structuredClone(t);
+  // A copy of its own (plain data: the tables have no top band without an end, see NO_TOP), so a deal's figures are never the table's own objects.
+  if (t) out.transfer = JSON.parse(JSON.stringify(t)) as TransferRow;
   const ins = tables.insurance[code];
   const wa = tables.insurance.WA;
   if (ins && wa && wa.annual > 0) {
     const ratio = ins.annual / wa.annual;
-    out.insurance = { monthly: Math.round(WA_INSURANCE_MONTHLY * ratio), ratio, source: ins.source, asOf: ins.asOf };
+    out.insurance = { monthly: Math.round(TYPICAL_INSURANCE * ratio), ratio, source: ins.source, asOf: ins.asOf };
   }
   const tax = tables.taxRate[code];
   if (tax) out.taxShare = { rate: tax.rate, source: tax.source, asOf: tax.asOf };

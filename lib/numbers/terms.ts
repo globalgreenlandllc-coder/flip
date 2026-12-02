@@ -74,8 +74,9 @@ export interface HouseFacts {
  */
 export function houseMoney(facts: HouseFacts, usualState?: string | null): HouseMoney {
   const places = facts.places ?? [];
-  const washington = washingtonOf(...places);
   const state = stateOf(...places);
+  // Washington or not: by the house's state where it is known, so the two never disagree; else as its places say.
+  const washington = state !== undefined ? state === "WA" : washingtonOf(...places);
   const costs = state ? stateCostsFor(state, "house") : washington === undefined ? stateCostsFor(usualState, "mine") : undefined;
   return {
     ...(washington === undefined ? {} : { washington }),

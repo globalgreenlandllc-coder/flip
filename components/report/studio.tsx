@@ -516,7 +516,7 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
 
       {x.money && (
         <div className="mt-5">
-          <NumbersLine money={x.money} whose={moneyWhose(x) ?? "deal"} />
+          <NumbersLine money={x.money} whose={moneyWhose(x) ?? "deal"} state={live.deal.lines?.sell.excise.code ?? null} />
         </div>
       )}
 

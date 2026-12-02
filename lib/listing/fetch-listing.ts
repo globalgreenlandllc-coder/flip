@@ -6,7 +6,7 @@
  * a pasted page there). The server-side read of a link is read-listing.ts.
  */
 
-import { CITIES_OF_SEVERAL_WORDS, CITY_LEADS, cityKey } from "./cities";
+import { CITIES_OF_SEVERAL_WORDS, CITY_LEADS, STREET_KINDS, cityKey } from "./cities";
 import { HOUSE_NUMBER, STREET_WORD, UNIT_LINE, mentionsHouse, sameAddress, streetLine } from "./address";
 import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./html";
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
@@ -412,9 +412,9 @@ export function parseListingHtml(url: string, html: string): ListingInfo {
  * Where the street ends and the city begins in the words of a Zillow link:
  * before the last word, or before the name of a city of several words when
  * the link ends in one (the longest such name, in any state: lib/listing/cities.ts),
- * or before the two last words when the first of them only ever begins a
- * city's name ("San", "Fort", "Saint"…). A street's number and at least one
- * word of its name stay with the street.
+ * or before the two last words when the first of them begins a city's name
+ * ("San", "Fort", "Saint"…) and the word before it ends the street (its
+ * kind). A street's number and at least one word of its name stay with the street.
  */
 function splitStreetAndCity(words: string[], state: string): [string, string] {
   const known = CITIES_OF_SEVERAL_WORDS[state] ?? [];
@@ -423,7 +423,9 @@ function splitStreetAndCity(words: string[], state: string): [string, string] {
     const n = city.split(" ").length;
     if (n > cityWords && words.length - n >= 2 && cityKey(words.slice(-n)) === city) cityWords = n;
   }
-  if (cityWords === 1 && words.length - 2 >= 2 && CITY_LEADS.has(words[words.length - 2].toLowerCase())) cityWords = 2;
+  // A town of two words on no list: only after a word that ends the street ("Oak Ave | Fort Smalltown"), never after a
+  // compass word alone or a unit's word ("4502 N Fort | Tacoma", "APT NEW | Seattle"): a street can be named Fort or New.
+  if (cityWords === 1 && words.length >= 4 && CITY_LEADS.has(words[words.length - 2].toLowerCase()) && STREET_KINDS.has(words[words.length - 3].toLowerCase().replace(/\./g, ""))) cityWords = 2;
   return [words.slice(0, -cityWords).join(" "), words.slice(-cityWords).join(" ")];
 }
 

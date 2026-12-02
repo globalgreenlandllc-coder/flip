@@ -12,10 +12,10 @@ const group = (id: string) => MONEY_GROUPS.find((g) => g.id === id)!;
 const NOT_HERE = ["months.cosmetic", "months.ready", "months.heavy", "months.sell", "crew", "target.dollars", "reserve"];
 
 /** In one line, whose numbers a deal is worked out with (lib/engine/studio.ts moneyWhose), and where to change them for good. */
-export function NumbersLine({ money, whose }: { money: MoneyTerms; whose: "mine" | "typical" | "deal" }) {
+export function NumbersLine({ money, whose, state }: { money: MoneyTerms; whose: "mine" | "typical" | "deal"; /** The state this deal's house is in (its lines'), null when not known: the line names that state's tax, not the person's usual one. */ state?: string | null }) {
   return (
     <p className="text-xs leading-relaxed text-ink-500" data-lab-numbers data-numbers-from={whose}>
-      <span className="font-semibold text-ink-700">{whose === "deal" ? "Changed for this deal" : whose === "mine" ? "Worked out with your numbers" : "Worked out with typical numbers"}:</span> {moneySummary(money).join(" · ")}.{" "}
+      <span className="font-semibold text-ink-700">{whose === "deal" ? "Changed for this deal" : whose === "mine" ? "Worked out with your numbers" : "Worked out with typical numbers"}:</span> {moneySummary(money, state).join(" · ")}.{" "}
       <Link href="/app/numbers" className="font-semibold text-ink-700 underline underline-offset-2">
         {whose === "typical" ? "Set your own in My numbers" : "My numbers"}
       </Link>
@@ -113,7 +113,7 @@ export function StudioMoney({
 
       <div data-studio-money-part="buy">
         <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-500">When you buy</p>
-        <MoneyGroupFields group={group("buy")} value={money} onChange={onMoney} idPrefix="studio" compact {...marks} />
+        <MoneyGroupFields group={group("buy")} value={money} onChange={onMoney} idPrefix="studio" compact washington={washington} {...marks} />
       </div>
 
       <div data-studio-money-part="sell">

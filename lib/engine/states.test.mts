@@ -5,13 +5,15 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TYPICAL_INSURANCE, TYPICAL_MONEY, clampMoney, moneyCosts, solveOffer, isWashingtonZip, type HouseMoney, type MoneyTerms } from "./money";
+import { TYPICAL_INSURANCE, TYPICAL_MONEY, clampMoney, moneyCosts, moneySummary, solveOffer, isWashingtonZip, type HouseMoney, type MoneyTerms } from "./money";
+import { houseUnder, withMoney, type StudioInputs } from "./studio";
 import { RESEARCHED_LIST, priceHouse } from "./prices";
 import {
   STATE_CODES,
   STATE_TABLES,
   areaByCode,
   areaFor,
+  pastLimit,
   readStateCosts,
   scheduleTax,
   stateCostsFor,
@@ -170,18 +172,25 @@ test("the tax on the sale and on the purchase, by each state's table and custom"
   near(at("DC", 300_000, 399_999).sell.excise.state, 399_999 * 0.011);
   near(at("DC", 300_000, 400_000).sell.excise.state, 400_000 * 0.0145);
   near(at("DC", 300_000, 400_000).buy.transfer.amount, 300_000 * 0.011);
-  // Hawaii: up to $2M; past it the person's own rate, and none without one.
+  // Hawaii: its table ends at $2M. From there its last rate, 0.30%, is counted as the least the tax can be ("over"),
+  // never nothing; a rate of the person's own wins as everywhere.
   near(at("HI", 300_000, 500_000).sell.excise.state, 500);
   near(at("HI", 300_000, 700_000).sell.excise.state, 1_400);
   near(at("HI", 300_000, 1_500_000).sell.excise.state, 4_500);
+  assert.equal(at("HI", 300_000, 1_999_999).sell.excise.kind, "table");
   assert.equal(at("HI", 300_000, 2_000_000).sell.excise.kind, "over");
-  assert.equal(at("HI", 300_000, 2_000_000).sell.excise.state, 0);
+  assert.equal(at("HI", 300_000, 2_000_000).sell.excise.past, "from $2M");
+  near(at("HI", 300_000, 2_000_000).sell.excise.state, 6_000);
+  near(at("HI", 300_000, 3_000_000).sell.excise.state, 9_000);
   near(at("HI", 300_000, 2_000_000, money((m) => (m.sell.transferTax = 0.004))).sell.excise.state, 8_000);
-  // New Jersey: 0.80%, and 1.80% above $1M to $2M (that included); past it, no table.
+  // New Jersey: 0.80%, and 1.80% above $1M to $2M (that included); past it 1.80% still, as the least it can be.
   near(at("NJ", 300_000, 1_000_000).sell.excise.state, 8_000);
   near(at("NJ", 300_000, 1_500_000).sell.excise.state, 27_000);
   near(at("NJ", 300_000, 2_000_000).sell.excise.state, 36_000);
+  assert.equal(at("NJ", 300_000, 2_000_000).sell.excise.kind, "table");
   assert.equal(at("NJ", 300_000, 2_000_001).sell.excise.kind, "over");
+  assert.equal(at("NJ", 300_000, 2_000_001).sell.excise.past, "above $2M");
+  near(at("NJ", 300_000, 2_500_000).sell.excise.state, 45_000);
   // No tax: Texas.
   const tx = at("TX", 200_000, 300_000);
   assert.equal(tx.sell.excise.kind, "table");
@@ -310,4 +319,148 @@ test("a real deal saved on 2026-11-30 (Washington, the typical numbers as an old
   near(again.maxAllowableOffer, saved.deal.maxAllowableOffer, 1e-6);
   near(again.closingSell, saved.deal.closingSell, 1e-6);
   near(again.holdingCost, saved.deal.holdingCost, 1e-6);
+});
+
+
+test("the review of 2026-12-01: ZIP codes that are not in their prefix's state", () => {
+  assert.equal(stateOfZip("06390"), "NY", "Fishers Island, New York, in Connecticut's 063");
+  assert.equal(stateOfZip("06385"), "CT");
+  assert.equal(stateOfZip("83414"), "WY", "Alta, Wyoming, in Idaho's 834");
+  assert.equal(stateOfZip("83422"), "ID");
+  assert.equal(stateOfZip("73960"), "TX", "Texhoma, Texas, in Oklahoma's 739");
+  assert.equal(stateOfZip("73949"), "OK");
+  assert.equal(stateOfZip("96799"), undefined, "American Samoa: a territory, no state's");
+  assert.equal(stateOfZip("06390-1234"), "NY");
+  assert.equal(stateOfPlace("1 Equestrian Ave, Fishers Island, NY 06390"), "NY");
+  assert.equal(stateOfPlace("06390"), "NY");
+});
+
+test("the review: two letters or a name are a state only where a city part can end, never a unit's or a street's word", () => {
+  // Misreads the review found: each says nothing now.
+  assert.equal(stateOfPlace("Unit 5, Maple Ct"), undefined, "Ct is the street's kind");
+  assert.equal(stateOfPlace("123 Main St, Apt DE"), undefined, "a unit's letters");
+  assert.equal(stateOfPlace("Apt DE"), undefined);
+  assert.equal(stateOfPlace("400 Oak Ave, Suite IN"), undefined);
+  assert.equal(stateOfPlace("123 N Main, Hi"), undefined, "no city part before it");
+  assert.equal(stateOfPlace("77 Elm Rd, Unit OK"), undefined);
+  assert.equal(stateOfPlace("12 Pine Way, #4, CO"), undefined, "a unit, not a city, before the code");
+  assert.equal(stateOfPlace("9 Lake Dr, Maple La"), undefined, "La is a lane without a ZIP code that agrees");
+  assert.equal(stateOfPlace("123 Main St, Georgia"), undefined, "a name after a street line is a city's or a street's");
+  assert.equal(stateOfPlace("Georgia"), undefined);
+  assert.equal(stateOfPlace("Washington"), undefined);
+  // With a ZIP code the ZIP code says, where the words do not.
+  assert.equal(stateOfPlace("Unit 5, Maple Ct 98103"), "WA");
+  assert.equal(stateOfPlace("123 N Main, Hi 96813"), "HI");
+  assert.equal(stateOfPlace("100 Main St, Washington 20001"), "DC");
+  assert.equal(stateOfPlace("Georgia 30305"), "GA");
+  // Every standard address reads as before.
+  for (const [place, state] of [
+    ["4803 College Ave, Everett, WA 98203", "WA"], ["12345 NE 85th St, Kirkland, WA", "WA"], ["16404 SE 260th St, Covington WA", "WA"], ["12345 NE 85th St, Kirkland, Washington", "WA"],
+    ["500 Pine St, Seattle, Washington 98101", "WA"], ["45 Elm La, Seattle, WA", "WA"], ["123 Maple Ct, Hartford, CT 06103", "CT"], ["1234 Ocean Dr, Miami, FL", "FL"],
+    ["12345 SE 312th St, Auburn, WA 98092, USA", "WA"], ["1 Main St, Seattle, Wa.", "WA"], ["100 Main St, Washington, DC 20001", "DC"], ["10 Main St, Washington, PA 15301", "PA"],
+    ["Seattle, WA, 98101", "WA"], ["Spokane WA 99201-1234", "WA"], ["WA 98101", "WA"], ["1234 Main St, Portland, OR 97201", "OR"], ["98101 Main St, Portland, OR", "OR"],
+    ["12345 Main St, Portland, Oregon", "OR"], ["1 Main St, Portland, OR 98203", "OR"], ["Hartford CT 06103", "CT"], ["Omaha NE 68102", "NE"], ["12 Canal St, New Orleans, LA", "LA"],
+    ["8512 20th Ave NE 98115", "WA"],
+  ] as const) {
+    assert.equal(stateOfPlace(place), state, place);
+  }
+  for (const place of ["8512 20th Ave NE", "123 Maple Ct", "100 Pine Wy", "45 Elm La", "8512 20th Ave NE, Seattle", "Apt 4, 8512 20th Ave NE", "12345 NE 85th St Kirkland WA", "98765 Some Rd, Somewhere", "12345 Washington St", ""]) {
+    assert.equal(stateOfPlace(place), undefined, place);
+  }
+  // Across a house's places: a ZIP code outweighs a state read from loose words; an address written the standard way stands.
+  assert.equal(stateOf("123 Main St, Covington WA", null, "97201"), "OR", "loose words against a ZIP code: the ZIP code");
+  assert.equal(stateOf("Unit 5, Maple Ct", "98103"), "WA");
+  assert.equal(stateOf("123 N Main, Hi", null, "98103"), "WA");
+  assert.equal(stateOf("12345 NE 85th St, Kirkland, WA", "zip not on record"), "WA");
+  assert.equal(stateOf("98101 Main St, Portland, OR", null, "98103"), "OR", "the standard address stands, as before");
+  assert.equal(stateOf("16404 SE 260th St, Covington WA", undefined, "zip not on record"), "WA", "loose words where no place is sure");
+  // A house keeps Washington-or-not and its state in step.
+  assert.deepEqual(houseMoney({ places: ["Unit 5, Maple Ct", "98103"] }).washington, true);
+  assert.deepEqual(houseMoney({ places: ["Unit 5, Maple Ct", "98103"] }).state, "WA");
+});
+
+test("the review: the tax on a sale or a purchase never falls as the price rises, in any state, from $100,000 to $5,000,000", () => {
+  for (const code of STATE_CODES) {
+    const row = STATE_TABLES.transfer[code];
+    if (!row) continue;
+    for (const part of [row.sell, row.buy]) {
+      if (!part) continue;
+      let last = -1;
+      for (let price = 100_000; price <= 5_000_000; price += 2_500) {
+        const tax = scheduleTax(price, part.schedule) * part.share;
+        assert.ok(tax >= last - 1e-9, `${code}: the tax falls at $${price} (${last} -> ${tax})`);
+        last = tax;
+      }
+      // Right at each table's end too.
+      const limit = part.schedule.limit;
+      if (limit) {
+        assert.ok(scheduleTax(limit.at + 1, part.schedule) >= scheduleTax(limit.at - 1, part.schedule), `${code}: the tax falls at its table's end`);
+        assert.equal(pastLimit(limit.at + 1, part.schedule), true);
+        assert.equal(pastLimit(limit.at - 1, part.schedule), false);
+      }
+    }
+    // And the whole deal's profit never rises with the resale because a tax dropped away.
+    const house = { state: code, stateCosts: stateCostsFor(code, "house") };
+    const below = moneyCosts(1_000_000, 1_999_999, 100_000, 5, T, house).sell.excise.state;
+    const above = moneyCosts(1_000_000, 2_000_001, 100_000, 5, T, house).sell.excise.state;
+    assert.ok(above >= below - 1e-9, `${code}: the sale's tax falls across $2M`);
+  }
+});
+
+test("the review: a house that does not say its state follows the state the person flips in NOW; one that says keeps its own", () => {
+  const ny = money((m) => ((m.sell.state = "NY"), (m.sell.washington = false)));
+  const oh = money((m) => ((m.sell.state = "OH"), (m.sell.washington = false)));
+  const wa = money();
+  // Analysed while the person flipped in New York: the house did not say its state.
+  const unknown = houseMoney({ places: ["zip not on record"], asOf: "2026-12-01" }, "NY");
+  assert.equal(unknown.stateCosts?.code, "NY");
+  assert.equal(houseUnder(ny, unknown), unknown, "the same state: the figures kept, as they were");
+  const moved = houseUnder(oh, unknown)!;
+  assert.equal(moved.stateCosts?.code, "OH");
+  assert.equal(moved.stateCosts?.from, "mine");
+  assert.equal(moved.asOf, "2026-12-01");
+  assert.equal(houseUnder(wa, unknown)?.stateCosts, undefined, "Washington needs no figures: its own tables");
+  assert.equal(moneyCosts(300_000, 500_000, 30_000, 5, wa, houseUnder(wa, unknown)).sell.excise.kind, "wa");
+  // A deal saved before every state, its house saying nothing at all: it gets the person's current state's table.
+  const older = houseUnder(oh, {});
+  assert.equal(older?.stateCosts?.code, "OH");
+  const line = moneyCosts(300_000, 500_000, 30_000, 5, oh, older).sell.excise;
+  assert.equal(line.kind, "table");
+  assert.equal(line.code, "OH");
+  near(line.state, 500);
+  assert.equal(houseUnder(wa, undefined), undefined);
+  // A house that says its state is never moved by the person's.
+  const texas = houseMoney({ places: ["512 Lone Star Dr, Austin, TX 78701"], asOf: "2026-12-01" }, "NY");
+  assert.equal(houseUnder(oh, texas), texas);
+  const washington = { washington: true, asOf: "2026-11-30" };
+  assert.equal(houseUnder(oh, washington), washington, "a deal saved before, in Washington");
+  // "Work it again with my current numbers" does the same on the screen's inputs.
+  const x = { purchase: 300_000, months: 5, targetProfit: 60_000, rate: 0.105, ltc: 0.9, points: 0.02, closingBuyPct: 0, closingSellPct: 0.05, monthlyHolding: 400, reserve: 0.12, money: ny, house: unknown } as StudioInputs;
+  assert.equal(withMoney(x, oh).house?.stateCosts?.code, "OH");
+  assert.equal(withMoney({ ...x, house: texas }, oh).house, texas);
+});
+
+test("the review: the line under a deal names the tax of the house's own state, not the person's usual one", () => {
+  const wa = money();
+  const oh = money((m) => ((m.sell.state = "OH"), (m.sell.washington = false)));
+  assert.ok(moneySummary(wa).includes("excise by Washington's table"));
+  assert.ok(moneySummary(wa, "OH").includes("Ohio's transfer tax"), "an Ohio house, a person who flips in Washington");
+  assert.ok(moneySummary(oh, "WA").includes("excise by Washington's table"), "a Washington house, a person who flips in Ohio");
+  assert.ok(moneySummary(oh).includes("Ohio's transfer tax"));
+  assert.ok(moneySummary(money((m) => ((m.sell.state = "OH"), (m.sell.washington = false), (m.sell.transferTax = 0.0125))), "TX").includes("own transfer tax rate 1.25%"), "a rate of the person's own is said to be theirs");
+  assert.ok(moneySummary(wa, null).includes("no state transfer tax counted"));
+});
+
+test("the review: the owner's title policy says the rate it was worked at, and the one $150 is one constant", () => {
+  const ny = moneyCosts(300_000, 500_000, 30_000, 5, T, houseIn("NY"));
+  assert.equal(ny.buy.ownerTitleRate, 0.004);
+  const own = moneyCosts(300_000, 500_000, 30_000, 5, money((m) => (m.sell.titlePct = 0.006)), houseIn("NY"));
+  assert.equal(own.buy.ownerTitleRate, 0.006);
+  near(own.buy.ownerTitle, 1_800);
+  assert.equal(TYPICAL_INSURANCE, 150);
+  assert.equal(stateCostsFor("OH")!.insurance!.monthly, Math.round((TYPICAL_INSURANCE * 2109) / 1766));
+  // A state's figures are a copy of their own, never the table's objects.
+  const a = stateCostsFor("CT")!;
+  assert.notEqual(a.transfer, STATE_TABLES.transfer.CT);
+  assert.deepEqual(a.transfer, STATE_TABLES.transfer.CT);
 });

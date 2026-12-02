@@ -1,5 +1,5 @@
 import type { MoneyLines, TransferLine } from "@/lib/engine/money";
-import { StateName, stateName } from "@/lib/engine/states";
+import { STATE_TABLES, StateName, stateName } from "@/lib/engine/states";
 import { shownMoney, type ShownMoney } from "@/lib/engine/shown";
 import { EstMark } from "@/components/ui/demo";
 
@@ -56,14 +56,29 @@ function Group({ title, total, children, data, est = false }: { title: string; t
 const taxLabel = (t: Pick<TransferLine, "code" | "name">) => (t.code ? `${StateName(t.code)} ${t.name || "transfer tax"}` : "Transfer tax");
 
 /**
- * What a state's tax on the sale says under its line: whose rate it is, the custom, the note, the source. A deal saved
- * before 2026-12-01 has no kind: it says what it said then.
+ * Where a rate of the person's own can be entered, said so that it can be followed: for one deal, in its own
+ * assumptions (the fields are there for any house outside Washington, whatever My numbers says); in My numbers'
+ * example, the fields on that page.
  */
-function sellTaxWords(t: TransferLine, amount: number): string {
+export type OwnRateWhere = "deal" | "numbers";
+const ownRateWords = (where: OwnRateWhere, side: "sale" | "purchase") =>
+  where === "numbers" ? `enter your own rate under "${side === "sale" ? "When I sell" : "When I buy"}" on this page` : `enter your own rate under "Edit all assumptions" (${side === "sale" ? "When you sell" : "When you buy"})`;
+
+/** "At least…": a price past the end of a state's table is taxed at the table's last rate, the least it can be. */
+const atLeastWords = (t: TransferLine, where: OwnRateWhere, side: "sale" | "purchase") => `At least: higher rates ${t.past || "above this price"} are not in RenoFlip's table; ${ownRateWords(where, side)}.`;
+
+/**
+ * What a state's tax on the sale says under its line: whose rate it is, the custom, the note, the source. A deal saved
+ * before 2026-12-01 has no kind: its tax was the person's own rate, or none.
+ */
+function sellTaxWords(t: TransferLine, amount: number, where: OwnRateWhere): string {
   const kind = t.kind ?? (amount > 0 ? "mine" : "none");
-  if (kind === "mine") return "Your own rate (My numbers).";
-  if (kind === "none") return t.code ? `RenoFlip has no table for ${stateName(t.code)} yet: enter your state's or county's rate in My numbers.` : "None set: enter your state's or county's rate in My numbers.";
-  if (kind === "over") return `${t.note || `RenoFlip's table for ${stateName(t.code)} does not reach this price.`} Enter your own rate in My numbers.`;
+  if (kind === "mine") return "Your own rate, not a state's table.";
+  if (kind === "none") {
+    // No table was used for this deal. RenoFlip may have the state's since (a deal worked out before, or before the person chose their state).
+    if (t.code && STATE_TABLES.transfer[t.code]) return `Not counted for this deal: work it again with your current numbers, or ${ownRateWords(where, "sale")}.`;
+    return t.code ? `RenoFlip has no table for ${stateName(t.code)} yet: ${ownRateWords(where, "sale")}.` : `None counted: the house's state is not known. To count one, ${ownRateWords(where, "sale")}.`;
+  }
   const state = stateName(t.code);
   const custom =
     t.custom === "none"
@@ -73,18 +88,23 @@ function sellTaxWords(t: TransferLine, amount: number): string {
         : t.custom === "split"
           ? `Customarily split between buyer and seller: your half.`
           : t.custom === "both"
-            ? "The seller's part: the buyer pays a part of their own."
+            ? `${t.note.replace(/\.$/, "")}: this is the seller's.`
             : t.custom === "varies"
               ? "Custom varies in this state; counted in full."
               : "The seller customarily pays it.";
-  return [custom, t.custom !== "none" && t.source ? `Source: ${t.source}.` : "", t.note].filter(Boolean).join(" ");
+  return [kind === "over" ? atLeastWords(t, where, "sale") : "", custom, t.custom !== "none" && t.source ? `Source: ${t.source}.` : "", t.custom === "both" ? "" : t.note].filter(Boolean).join(" ");
 }
 
 /** The same for the tax on the purchase, shown only where it is not nothing. */
-function buyTaxWords(t: TransferLine): string {
-  if (t.kind === "mine") return "Your own rate for the purchase (My numbers).";
-  const custom = t.share < 1 ? "Customarily split between buyer and seller: your half, as the buyer." : `In ${stateName(t.code)} the buyer customarily pays it, on the purchase price.`;
-  return [custom, t.source ? `Source: ${t.source}.` : "", t.note].filter(Boolean).join(" ");
+function buyTaxWords(t: TransferLine, where: OwnRateWhere): string {
+  if (t.kind === "mine") return "Your own rate for the purchase, not a state's table.";
+  const custom =
+    t.custom === "both"
+      ? `${t.note.replace(/\.$/, "")}: this is the buyer's.`
+      : t.share < 1
+        ? "Customarily split between buyer and seller: your half, as the buyer."
+        : `In ${stateName(t.code)} the buyer customarily pays it, on the purchase price.`;
+  return [t.kind === "over" ? atLeastWords(t, where, "purchase") : "", custom, t.source ? `Source: ${t.source}.` : "", t.custom === "both" ? "" : t.note].filter(Boolean).join(" ");
 }
 
 /**
@@ -93,7 +113,19 @@ function buyTaxWords(t: TransferLine): string {
  * with the price and the renovation to the deal's total project cost (lib/engine/shown.ts: whole dollars that add up;
  * `shown` is the deal table's, else each group is rounded to its own total). Nothing is worked out here.
  */
-export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLines; shown?: ShownMoney; /** Real sold prices: the groups that rest on the resale estimate carry "est." (selling; the lender's where the loan is capped against the resale). */ est?: boolean }) {
+export function MoneyCostLines({
+  lines,
+  shown,
+  est = false,
+  ownRate = "deal",
+}: {
+  lines: MoneyLines;
+  shown?: ShownMoney;
+  /** Real sold prices: the groups that rest on the resale estimate carry "est." (selling; the lender's where the loan is capped against the resale). */
+  est?: boolean;
+  /** Where a rate of the person's own is entered from here: this deal's assumptions, or My numbers' own page (its example). */
+  ownRate?: OwnRateWhere;
+}) {
   const { loan, buy, sell, hold } = lines;
   const s = shown ?? shownMoney(lines);
   const month = (n: number) => `${usd(n)} a month × ${hold.months}`;
@@ -112,10 +144,14 @@ export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLine
   }[hold.taxFrom];
   const insuranceWords =
     hold.insuranceFrom === "state" && code
-      ? `${month(hold.insurance)}: RenoFlip's typical $150 scaled to ${stateName(code)}'s homeowners premiums against Washington's (${hold.insuranceSource}). A vacant-home or builder's-risk policy usually costs more.`
+      ? `${month(hold.insurance)}: RenoFlip's typical $150 scaled to ${stateName(code)}'s homeowners premiums against Washington's (${hold.insuranceSource}). A vacant-home policy typically costs 50%–60% more (Compare.com, Aug 2026).`
       : month(hold.insurance);
   const buyTax = buy.transfer;
   const ownerTitle = buy.ownerTitle ?? 0;
+  // The typical 0.4% (Fannie Mae research), or the person's own title rate: said as what it is.
+  const titleRate = buy.ownerTitleRate ?? 0.004;
+  const titleTypical = Math.abs(titleRate - 0.004) < 1e-9;
+  const titleRateWords = titleTypical ? "About 0.4% of the price (Fannie Mae research, 2024): ask your title company." : `Your own title rate, ${pctWords(titleRate)} of the price.`;
   const titlePayer = sell.titlePayer ?? "seller";
 
   const closing = tax.closing ? longDay(tax.closing) : null;
@@ -137,12 +173,12 @@ export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLine
             k="Owner's title policy"
             v={usd(s.buy.ownerTitle)}
             data="buy-owner-title"
-            sourceEst=""
-            sub={`${titlePayer === "split" ? `Half of it: in ${code ? stateName(code) : "this state"} the buyer and the seller customarily split it.` : `In ${code ? stateName(code) : "this state"} the buyer customarily pays it.`} About 0.4% of the price (Fannie Mae research, 2024): ask your title company.`}
+            sourceEst={titleTypical ? "" : undefined}
+            sub={`${titlePayer === "split" ? `Half of it: in ${code ? stateName(code) : "this state"} the buyer and the seller customarily split it.` : `In ${code ? stateName(code) : "this state"} the buyer customarily pays it.`} ${titleRateWords}`}
           />
         )}
         {buyTax && buyTax.amount > 0 && (
-          <Line k={buyTax.kind === "mine" ? "Transfer tax on the purchase" : taxLabel(buyTax)} v={usd(s.buy.transfer)} data="buy-transfer-tax" sub={buyTaxWords(buyTax)} sourceEst={buyTax.verified === "secondary" ? buyTax.source : undefined} />
+          <Line k={buyTax.kind === "mine" ? "Transfer tax on the purchase" : taxLabel(buyTax)} v={usd(s.buy.transfer)} data="buy-transfer-tax" sub={buyTaxWords(buyTax, ownRate)} sourceEst={buyTax.kind !== "mine" && buyTax.verified === "secondary" ? buyTax.source : undefined} />
         )}
         {buy.other > 0 && <Line k="Inspection and other" v={usd(s.buy.other)} data="buy-other" />}
       </Group>
@@ -169,8 +205,8 @@ export function MoneyCostLines({ lines, shown, est = false }: { lines: MoneyLine
             k={kind === "table" || kind === "over" ? taxLabel(tax) : "Transfer tax"}
             v={usd(s.sell.state)}
             data="transfer-tax"
-            sub={sellTaxWords(tax, tax.state)}
-            sourceEst={kind === "table" && tax.verified === "secondary" && tax.state > 0 ? tax.source : undefined}
+            sub={sellTaxWords(tax, tax.state, ownRate)}
+            sourceEst={(kind === "table" || kind === "over") && tax.verified === "secondary" && tax.state > 0 ? tax.source : undefined}
           />
         )}
         <Line k="Escrow / closing fee, your half" v={usd(s.sell.escrow)} data="sell-escrow" sub={sell.escrowTypical ? "Typical for the sale price" : undefined} />
@@ -259,7 +295,7 @@ export function MoneyPaidFor({ lines, est = false }: { lines: MoneyLines; /** Re
 export function MoneyLinesTable({ lines }: { lines: MoneyLines }) {
   return (
     <div className="space-y-2">
-      <MoneyCostLines lines={lines} />
+      <MoneyCostLines lines={lines} ownRate="numbers" />
       <PartnerLine lines={lines} />
       <div className="border-t border-ink-200 pt-2">
         <MoneyPaidFor lines={lines} />

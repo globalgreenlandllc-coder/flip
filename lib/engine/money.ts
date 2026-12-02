@@ -18,7 +18,9 @@
  * who pays the owner's title policy (lib/engine/states.ts). The figures a deal used are kept with it
  * (HouseMoney.stateCosts). A deal that kept none (one saved before) works out exactly as it did.
  */
-import { isStateCode, scheduleTax, stateName, type StateCosts, type TaxPart } from "./states";
+import { TYPICAL_INSURANCE, isStateCode, pastLimit, scheduleTax, stateName, type StateCosts, type TaxPart } from "./states";
+
+export { TYPICAL_INSURANCE };
 
 /** How the flip is paid for. "private" is a private lender (the same terms as a lender); "partner" is a partner's or the person's own cash, no loan. */
 export type PayKind = "cash" | "lender" | "private" | "partner";
@@ -142,8 +144,6 @@ export interface HouseMoney {
  * The typical numbers a person starts from. Sources and what is NOT verified: the notes file named at the top. Every
  * one is editable in My numbers, and none is presented as a fact.
  */
-/** The typical insurance a month (vacant-house or builder's-risk), Washington's: other states' are scaled from it (states.ts). */
-export const TYPICAL_INSURANCE = 150;
 /** The typical property tax a year as a share of the price, where the record gives none and RenoFlip has no rate for the state. */
 export const TYPICAL_TAX_SHARE = 0.01;
 
@@ -479,9 +479,9 @@ export function targetFor(dollars: number, m: MoneyTerms | undefined, resale: nu
 
 /**
  * A tax on one side of a flip (the sale, or the purchase), as worked out. `kind`: Washington's own tables ("wa", the
- * sale only), the person's own rate ("mine"), the house's state's table ("table"), a price past the table's last band
- * with no rate of the person's ("over"), or nothing RenoFlip knows of ("none": no table for the state, or the state
- * not known). `code`: the state (null: not known).
+ * sale only), the person's own rate ("mine"), the house's state's table ("table"), the table's last rate for a price
+ * past its end ("over": the least the tax can be, `past` says from where), or nothing RenoFlip knows of ("none": no
+ * table for the state, or the state not known). `code`: the state (null: not known).
  */
 export interface TransferLine {
   kind: "wa" | "mine" | "table" | "over" | "none";
@@ -495,6 +495,8 @@ export interface TransferLine {
   /** The table's note (a local tax not counted) and its source. */
   note: string;
   source: string;
+  /** Where the table stops, for a price past it ("above $2M", "from $2M"); empty otherwise. */
+  past: string;
   /** The tax itself (for the sale, `state` is the same). */
   amount: number;
 }
@@ -524,7 +526,7 @@ export interface MoneyLines {
    * `ownerTitle`: the owner's title policy on the purchase, where the buyer customarily pays it (the house's state's
    * custom, states.ts); 0 where the seller does, as in Washington (then it is the sale's `title`).
    */
-  buy: { escrow: number; escrowTypical: boolean; title: number; ownerTitle: number; other: number; transfer: TransferLine; total: number };
+  buy: { escrow: number; escrowTypical: boolean; title: number; ownerTitle: number; /** The share of the price the owner's title policy was worked at. */ ownerTitleRate: number; other: number; transfer: TransferLine; total: number };
   sell: {
     commission: number;
     /**
@@ -634,15 +636,18 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
   // The tax on each side, outside Washington: the person's own rate, else the state's table (its part for this side).
   const row = own?.transfer;
   const side = (price: number, mine: number | null, part: TaxPart | undefined): TransferLine => {
-    const base = { code, name: part?.name ?? row?.name ?? "", custom: row?.custom ?? "", share: part?.share ?? 0, verified: part?.verified ?? ("" as const), note: row?.note ?? "", source: part?.source ?? row?.source ?? "" };
+    const base = { code, name: part?.name ?? row?.name ?? "", custom: row?.custom ?? "", share: part?.share ?? 0, verified: part?.verified ?? ("" as const), note: row?.note ?? "", source: part?.source ?? row?.source ?? "", past: "" };
     if (mine !== null) return { ...base, kind: "mine", share: 1, verified: "", amount: mine * price };
     if (!row) return { ...base, kind: "none", amount: 0 };
     if (!part) return { ...base, kind: "table", amount: 0 };
-    const t = scheduleTax(price, part.schedule);
-    return t === null ? { ...base, kind: "over", amount: 0 } : { ...base, kind: "table", amount: t * part.share };
+    // Past the table's end its last rate still counts (never less tax as the price rises), and the line says "at least".
+    const limit = part.schedule.limit;
+    const millions = limit ? limit.at / 1_000_000 : 0;
+    const over = limit && pastLimit(price, part.schedule) ? (limit.included ? "above " : "from ") + (Number.isInteger(millions) ? "$" + millions + "M" : "$" + limit.at.toLocaleString("en-US")) : "";
+    return { ...base, kind: over ? "over" : "table", past: over, amount: scheduleTax(price, part.schedule) * part.share };
   };
   const buyTransfer: TransferLine = washington
-    ? { kind: "wa", code, name: "", custom: "", share: 0, verified: "", note: "", source: "", amount: 0 }
+    ? { kind: "wa", code, name: "", custom: "", share: 0, verified: "", note: "", source: "", past: "", amount: 0 }
     : side(purchase, m.buy.transferTax ?? null, row?.buy);
   const buyEscrow = m.buy.escrow ?? typicalEscrowHalf(purchase);
   const buy = {
@@ -650,6 +655,7 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
     escrowTypical: m.buy.escrow === null,
     title: m.buy.title,
     ownerTitle,
+    ownerTitleRate: m.sell.titlePct,
     other: m.buy.other,
     transfer: buyTransfer,
     total: buyEscrow + m.buy.title + ownerTitle + m.buy.other + buyTransfer.amount,
@@ -657,7 +663,7 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
 
   const closing = house.asOf ? closingDay(house.asOf, months) : undefined;
   const sellTransfer: TransferLine = washington
-    ? { kind: "wa", code, name: "", custom: "", share: 1, verified: "official", note: "", source: "", amount: washingtonExcise(resale, closing) }
+    ? { kind: "wa", code, name: "", custom: "", share: 1, verified: "official", note: "", source: "", past: "", amount: washingtonExcise(resale, closing) }
     : side(resale, m.sell.transferTax, row?.sell);
   const state = sellTransfer.amount;
   const local = washington ? m.sell.localExcise * resale : 0;
@@ -751,8 +757,12 @@ export function solveOffer(resale: number, rehab: number, months: number, m: Mon
   return lo;
 }
 
-/** A person's numbers in a few words, for the summary card and the line under a result. */
-export function moneySummary(m: MoneyTerms): string[] {
+/**
+ * A person's numbers in a few words, for the summary card and the line under a result. `houseState`: the state of the
+ * house a deal is for (its lines' own: MoneyLines.sell.excise.code; null when it is not known), so the line names the
+ * tax that deal was worked with. Left out (My numbers): the state the person flips in.
+ */
+export function moneySummary(m: MoneyTerms, houseState?: string | null): string[] {
   const pct = (v: number, digits = 1) => `${(Math.round(v * 100 * 10 ** digits) / 10 ** digits).toLocaleString("en-US")}%`;
   const out: string[] = [];
   if (hasLoan(m)) {
@@ -762,9 +772,18 @@ export function moneySummary(m: MoneyTerms): string[] {
     out.push(m.pay === "partner" ? "A partner's cash" : "All cash");
   }
   if (m.partnerShare > 0) out.push(`partner takes ${pct(m.partnerShare, 0)} of the profit`);
+  const state = houseState !== undefined ? houseState : usualState(m);
   out.push(
     `agent ${pct(m.sell.commission, 2)}`,
-    usualState(m) === "WA" ? "excise by Washington's table" : m.sell.transferTax !== null ? `transfer tax ${pct(m.sell.transferTax, 2)}` : usualState(m) ? `${stateName(usualState(m))}'s transfer tax` : "the house's state's transfer tax",
+    state === "WA"
+      ? "excise by Washington's table"
+      : m.sell.transferTax !== null
+        ? `own transfer tax rate ${pct(m.sell.transferTax, 2)}`
+        : state
+          ? `${stateName(state)}'s transfer tax`
+          : houseState === null
+            ? "no state transfer tax counted"
+            : "each house's own state's transfer tax",
   );
   if (m.crew !== 0) out.push(`my crew's labor ${m.crew > 0 ? "−" : "+"}${pct(Math.abs(m.crew), 0)}`);
   return out;
