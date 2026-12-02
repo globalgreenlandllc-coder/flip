@@ -3,7 +3,8 @@ import { advisedChoices, renovationBasis, scopePlan, type CategoryKey, type Cate
 import type { PropertyFacts } from "./types";
 
 /*
- * The landing page's first-screen picture ("a sample of what RenoFlip points out", components/landing/hero-house.tsx):
+ * The landing page's sample house ("a sample of what RenoFlip points out": the first screen's picture until 2026-12-01;
+ * its lines still price the Kitchen and Exterior tabs of "See the work", components/landing/before-after.tsx):
  * a made-up rambler (public/brand/concept-exterior.jpg, an AI-generated illustration) with five spots on it. What is
  * said at each spot:
  *

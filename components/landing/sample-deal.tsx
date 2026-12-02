@@ -203,9 +203,9 @@ function useSample(): Sample {
 }
 
 /**
- * The sample as it stands now (the price, the level and the crew chosen), for the first screen's picture
- * (components/landing/hero-house.tsx): the panel's own figures, from the panel's own function, so the two cannot
- * disagree.
+ * The sample as it stands now (the price, the level and the crew chosen), for the whole house's three figures in
+ * "See the work" (components/landing/before-after.tsx; on the first screen until 2026-12-01): the panel's own figures,
+ * from the panel's own function, so the two cannot disagree.
  */
 export function useSampleNow(): { price: number; asking: number; level: string; months: number; deal: DealResult; standing: Standing } {
   const { price, plan, crew } = useSample();
