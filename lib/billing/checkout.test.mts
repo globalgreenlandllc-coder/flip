@@ -87,12 +87,12 @@ test("a new price is a new Stripe price: the old one is never edited, and each a
   await startCheckout(deps(store, gateway), ask("plan"));
   const dearer = resolveSettings({ "plan.priceCents": 8900 }, {});
   await startCheckout(deps(store, gateway), { ...ask("plan", { userId: "bob" }), settings: dearer });
-  assert.deepEqual(made.prices.map((p) => [p.kind, p.amount, p.product]), [["plan", 9900, "prod_plan"], ["plan", 8900, "prod_plan"]]);
-  assert.deepEqual(made.sessions.map((s) => s.priceId), ["price_plan_9900_0", "price_plan_8900_0"]);
-  // Back to $99: the price made for it the first time is used again.
+  assert.deepEqual(made.prices.map((p) => [p.kind, p.amount, p.product]), [["plan", 12900, "prod_plan"], ["plan", 8900, "prod_plan"]]);
+  assert.deepEqual(made.sessions.map((s) => s.priceId), ["price_plan_12900_0", "price_plan_8900_0"]);
+  // Back to $129: the price made for it the first time is used again.
   await startCheckout(deps(store, gateway), ask("plan", { userId: "cat" }));
   assert.equal(made.prices.length, 2);
-  assert.equal(made.sessions[2].priceId, "price_plan_9900_0");
+  assert.equal(made.sessions[2].priceId, "price_plan_12900_0");
   assert.equal(made.products.length, 1);
 });
 
@@ -250,6 +250,6 @@ test("ZIP codes: one price for a ZIP code, as many of it as there are ZIP codes,
   assert.deepEqual([none.ok, !none.ok && none.status], [false, 400]);
   assert.equal(made.sessions.length, 2);
   // Someone on the monthly plan buys them like anyone: the plan does not include them.
-  store.subs.push({ id: "s1", userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", priceCents: 9900, periodStart: new Date(T.getTime() - DAY), periodEnd: new Date(T.getTime() + 29 * DAY), cancelAtPeriodEnd: false, eventAt: T, revokedAt: null, revokedFor: null, paymentFailedAt: null, duplicateOf: null, paidPeriodStart: null, paidThrough: null, createdAt: T } as never);
+  store.subs.push({ id: "s1", userId: "ann", mode: "test", stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_ann", status: "active", priceCents: 12900, periodStart: new Date(T.getTime() - DAY), periodEnd: new Date(T.getTime() + 29 * DAY), cancelAtPeriodEnd: false, eventAt: T, revokedAt: null, revokedFor: null, paymentFailedAt: null, duplicateOf: null, paidPeriodStart: null, paidThrough: null, createdAt: T } as never);
   assert.equal((await startCheckout(deps(store, gateway), { ...ask("report"), kind: "zip", zips: ["98003"] })).ok, true);
 });

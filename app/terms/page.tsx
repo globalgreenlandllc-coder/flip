@@ -132,14 +132,15 @@ const sectionsFor = (operator: string | null): LegalSection[] => [
         </p>
         <p>
           Searching for homes by ZIP code in Find deals is paid by the ZIP code. An account&apos;s first ZIP code is free, once per account; after that a ZIP code is bought, in Find deals, before it is
-          searched. The monthly plan does not include ZIP codes.
+          searched. The monthly plan includes a number of ZIP codes in each billing cycle; more are bought one by one. Each open ZIP code also lets a number of its homes be looked at closer (Check homes).
         </p>
         <Points
           items={[
             "A full analysis is used only when a run gives a result. A house from Find deals that has no photos counts too when it is worked out from the repair choice you picked. A run that fails or ends without a result gives the analysis back, so trying it again is not a second charge.",
             "Quick numbers, Find deals searches, reopening a saved report and anything you change afterwards in Deal Studio do not use a full analysis.",
             `A ZIP code opened to your account in Find deals, your free one or one you bought, stays open for ${ZIP_PASS_DAYS} days, for as many searches as you like. Paying for a ZIP code again while it is open adds ${ZIP_PASS_DAYS} days after the ones it has. Find deals reads a limited amount of sold-price data in any 31 days, for everyone together and for each person; where a search could not run for that reason, RenoFlip does not offer the ZIP code for sale at that moment. A search of an open ZIP code can still be refused later while that limit is reached, and its ${ZIP_PASS_DAYS} days keep running meanwhile.`,
-            "The monthly plan's analyses are counted over each billing cycle, start again when it renews, and do not carry over.",
+            "The monthly plan's analyses, included ZIP codes and pictures are counted over each billing cycle, start again when it renews, and do not carry over. A ZIP code opened from the plan stays open for its days even where they run past the cycle's end.",
+            "When an allowance of the plan is used up, nothing more is charged by itself: a further analysis or ZIP code is a separate purchase you choose to make.",
             `A single listing analysis you bought is used one per full analysis, after a plan's own analyses are spent, and an unused one expires ${REPORT_CREDIT_MONTHS} months after you bought it.`,
             "RenoFlip has one daily limit for everyone together. On a very busy day analyses can pause until the next day, paid ones included.",
             "We may change the free first analysis and the free ZIP code, and what the monthly plan, a single listing analysis and a ZIP code give, at any time. A change to the monthly plan's allowances applies to subscribers from the moment it is made. A price change applies only to new subscriptions and purchases; single analyses already bought keep what they gave, and ZIP codes already open stay open until their day.",

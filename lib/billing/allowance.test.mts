@@ -37,10 +37,10 @@ test("no plan (2026-12-01): the free first analysis for life, no month; the offe
   const p = personPlan({ settings, subs: [], admin: false, now: T, buying: closed, env: {} });
   assert.deepEqual([p.plan, p.usage.monthlyAnalyses, p.usage.first, p.usage.period, p.pictures.monthlyPictures, p.pictures.monthlyStaging, p.pictures.period], ["free", 0, 1, undefined, 10, 5, undefined]);
   // Nothing on sale: the offers are still there with their prices, marked not open (Choose how to continue says so).
-  assert.deepEqual(p.usage.offers, { href: "/app/billing", report: { price: "$10", analyses: 1 }, plan: { price: "$99", analyses: 20 }, open: false, test: false });
+  assert.deepEqual(p.usage.offers, { href: "/app/billing", report: { price: "$10", analyses: 1 }, plan: { price: "$129", analyses: 20 }, open: false, test: false });
   // On sale: open.
   const o = personPlan({ settings, subs: [], admin: false, now: T, buying: open, env: {} }).usage.offers;
-  assert.deepEqual(o, { href: "/app/billing", report: { price: "$10", analyses: 1 }, plan: { price: "$99", analyses: 20 }, open: true, test: false });
+  assert.deepEqual(o, { href: "/app/billing", report: { price: "$10", analyses: 1 }, plan: { price: "$129", analyses: 20 }, open: true, test: false });
 });
 
 test("a subscriber: the plan's numbers over their own billing cycle, no free first analysis, and only a single analysis is offered", () => {
@@ -90,7 +90,7 @@ test("the order of use without a plan: the free first analysis, then single anal
   assert.equal(fifth.ok, false);
   if (!fifth.ok) {
     assert.equal(fifth.reason, "monthly");
-    assert.equal(fifth.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue under Plan & billing: a single listing analysis for $10, or the monthly plan, $99 for 20 analyses each billing cycle.");
+    assert.equal(fifth.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue under Plan & billing: a single listing analysis for $10, or the monthly plan, $129 for 20 analyses each billing cycle.");
     assert.deepEqual([fifth.usage.first, fifth.usage.credits, fifth.usage.offers?.href, fifth.usage.offers?.open], [{ allowance: 1, used: 1 }, 0, "/app/billing", true]);
   }
   assert.deepEqual(await usageSummary(store, limits, "ann", new Date(T.getTime() + 10_000)), { used: 0, limit: 0, resetsOn: "2027-01-01", first: { allowance: 1, used: 1 } });
@@ -175,7 +175,7 @@ test("with no Stripe key the usage record is exactly what it was: nothing bought
   const limits = personPlan({ settings, subs: [], admin: false, now: T, buying: closed, env: {} }).usage;
   assert.equal((await run(store, limits, T)).ok, true);
   const over = await run(store, limits, new Date(T.getTime() + 10));
-  assert.equal(!over.ok && over.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue: a single listing analysis for $10, or the monthly plan, $99 for 20 analyses each billing cycle. Buying is not open yet; it will be under Plan & billing.");
+  assert.equal(!over.ok && over.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue: a single listing analysis for $10, or the monthly plan, $129 for 20 analyses each billing cycle. Buying is not open yet; it will be under Plan & billing.");
 });
 
 test("pictures follow the plan: 40 and 5 in the billing cycle, 10 and 5 a calendar month without one", async () => {
@@ -187,7 +187,7 @@ test("pictures follow the plan: 40 and 5 in the billing cycle, 10 and 5 a calend
   }
   const over = await admitPicture(pics, free, { userId: "ann", kind: "picture", at: new Date(T.getTime() + 100) });
   assert.equal(over.ok, false);
-  assert.match(!over.ok ? over.message : "", /You have used all 10 renovation pictures for this month\. The count starts again on January 1\..*The monthly plan \(\$99\) gives 40 renovation pictures and 5 staged ones each billing cycle: see Plan & billing\.$/);
+  assert.match(!over.ok ? over.message : "", /You have used all 10 renovation pictures for this month\. The count starts again on January 1\..*The monthly plan \(\$129\) gives 40 renovation pictures and 5 staged ones each billing cycle: see Plan & billing\.$/);
   // Nothing on sale: the pictures' message offers nothing (Plan & billing would say buying is not open).
   const closedPics = personPlan({ settings, subs: [], admin: false, now: T, buying: closed, env: {} }).pictures;
   assert.equal(closedPics.offer, undefined);

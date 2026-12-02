@@ -547,3 +547,51 @@ test("with the zip code's market statistics: after every zip code's own homes, o
   const off = create({ rentcast: settings, store: new Store(), now: () => today, fetcher: api.fetch, houseData: house({ rentcast: settings, store, now: () => today, fetcher: api.fetch }) });
   assert.equal((await off.estimate(search, "bob")).upTo, before.upTo - 2);
 });
+
+test("a closer look under an allowance: a home past it says so and nothing is looked up for it; afterwards the allowance is told which looks gave a result", async () => {
+  const { records, forSale } = area();
+  const gone = record(502, { north: -0.1 }).formattedAddress;
+  const t = finder(records.filter((r) => r.formattedAddress !== gone), forSale);
+  const wide = { ...SEARCH, price: [0, 2_000_000] as [number, number] };
+  const first = await t.f.find(wide, "ann");
+  const missing = first.homes.find((h) => h.listing.mlsNumber === "F100502")!.listing.id;
+  const [good, past] = first.homes.filter((h) => h.screen.heat === "hot").map((h) => h.listing.id);
+  const ids = [missing, good, past];
+  const told: unknown[] = [];
+  const checked = await t.f.check(wide, ids, "ann", {
+    before: async (homes) => {
+      told.push(homes);
+      return { allowed: [missing, good], message: (zip) => `no room left in ${zip}` };
+    },
+    after: async (result) => void told.push(result),
+  });
+  const of = (id: string) => checked.homes.find((h) => h.listing.id === id)!.checked;
+  assert.deepEqual([of(missing)?.status, of(good)?.status, of(past)?.status, of(past)?.message], ["demo", "ok", "limit", "no room left in 98000"]);
+  // Asked once, before any lookup, with each home's ZIP code; told once, after: the one with a result, and the one without.
+  assert.deepEqual(told, [ids.map((id) => ({ id, zip: "98000" })), { done: [good], failed: [missing] }]);
+  // The home past the allowance cost nothing: two records were asked for, not three.
+  assert.equal(t.api.calls.filter((c) => c.kind === "property").length, 2);
+  // No allowance here (the answer is null): every home goes ahead, and nothing is told afterwards.
+  const free = await t.f.check(wide, [past], "ann", { before: async () => null, after: async (result) => void told.push(result) });
+  assert.equal(free.homes.find((h) => h.listing.id === past)!.checked?.status, "ok");
+  assert.equal(told.length, 2);
+});
+
+test("a closer look that throws part-way still settles the allowance: the home that had a result keeps its place, every other home let through gives its back", async () => {
+  const { records, forSale } = area();
+  const api = fakeRentcast(records, forSale);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: BUDGET });
+  const fetcher = (url: string, init: Parameters<typeof api.fetch>[1]) => api.fetch(url, init);
+  const real = createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher });
+  let looks = 0;
+  // The second home's look throws (the data layer fell over mid-way); the third is never reached.
+  const f = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher, houseData: async (ask) => (++looks === 2 ? Promise.reject(new Error("the data layer fell over")) : real(ask)) });
+  const wide = { ...SEARCH, price: [0, 2_000_000] as [number, number] };
+  const first = await f.find(wide, "ann");
+  const ids = first.homes.filter((h) => h.screen.heat !== "unknown").slice(0, 3).map((h) => h.listing.id);
+  assert.equal(ids.length, 3);
+  const told: { done: string[]; failed: string[] }[] = [];
+  await assert.rejects(() => f.check(wide, ids, "ann", { before: async () => ({ allowed: ids, message: () => "no room" }), after: async (result) => void told.push(result) }), /the data layer fell over/);
+  assert.deepEqual(told, [{ done: [ids[0]], failed: [ids[1], ids[2]] }]);
+});

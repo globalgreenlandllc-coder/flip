@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BOUNDS, DEFAULT_PLAN, DEFAULT_REPORT, SETTING_KEYS, checkChanges, effectWords, getSetting, money, pictureLimitsOf, pricingWords, resolveSettings, settingsFromEnv, settingsWarnings, usageLimitsOf, validValue } from "./settings.ts";
 
-test("the defaults are the owner's pricing of 2026-12-01 at his prices of 2026-12-02: the first analysis free once, $99 for 20 analyses a cycle and 40 pictures, $10 for a single analysis, $15 a ZIP-code search (planned), selling off", () => {
+test("the defaults are the owner's pricing of 2026-12-01 at his prices of 2026-12-02: the first analysis free once, $129 for 20 analyses a cycle and 40 pictures, $10 for a single analysis, $15 a ZIP-code search (planned), selling off", () => {
   const s = settingsFromEnv({});
-  assert.deepEqual(s, { free: { first: 1, pictures: 10, staging: 5 }, plan: { priceCents: 9900, analyses: 20, pictures: 40, staging: 5 }, report: { priceCents: 1000, analyses: 1 }, zip: { priceCents: 1500 }, daily: { analyses: 60, pictures: 200 }, selling: false });
+  assert.deepEqual(s, { free: { first: 1, pictures: 10, staging: 5 }, plan: { priceCents: 12900, analyses: 20, pictures: 40, staging: 5, zips: 5, lookups: 300 }, report: { priceCents: 1000, analyses: 1 }, zip: { priceCents: 1500, checks: 5 }, daily: { analyses: 60, pictures: 200 }, selling: false });
   assert.deepEqual(DEFAULT_PLAN, s.plan);
   assert.deepEqual(DEFAULT_REPORT, s.report);
 });
@@ -49,12 +49,12 @@ test("bounds: no negative number, no free paid item, no slip of the keyboard tha
 
 test("an admin's changes: each checked, the whole checked, and only what really changes is a change", () => {
   const now = settingsFromEnv({});
-  const ok = checkChanges(now, { "plan.analyses": 25, "plan.priceCents": 9900, "free.first": 1, "free.analyses": 5, nonsense: 1 });
+  const ok = checkChanges(now, { "plan.analyses": 25, "plan.priceCents": 12900, "free.first": 1, "free.analyses": 5, nonsense: 1 });
   assert.equal(ok.ok, true);
   if (ok.ok) {
     assert.deepEqual(ok.changed, [{ key: "plan.analyses", from: 20, to: 25 }]);
     assert.equal(ok.next.plan.analyses, 25);
-    assert.equal(getSetting(ok.next, "plan.priceCents"), 9900);
+    assert.equal(getSetting(ok.next, "plan.priceCents"), 12900);
   }
   const bad = checkChanges(now, { "plan.analyses": 5000, "report.priceCents": 0 });
   assert.equal(bad.ok, false);
@@ -69,14 +69,18 @@ test("an admin's changes: each checked, the whole checked, and only what really 
 });
 
 test("the words: prices as written, and what a change does", () => {
-  assert.deepEqual([money(9900), money(1000), money(950), money(100_000), money(905)], ["$99", "$10", "$9.50", "$1,000", "$9.05"]);
+  assert.deepEqual([money(12900), money(1000), money(950), money(100_000), money(905)], ["$129", "$10", "$9.50", "$1,000", "$9.05"]);
   const words = pricingWords(settingsFromEnv({}), true);
   assert.equal(words.free, "Your first full analysis free, once per account. No card needed.");
   assert.equal(pricingWords(resolveSettings({ "free.first": 3 }, {}), true).free, "Your first 3 full analyses free, once per account. No card needed.");
   assert.match(pricingWords(resolveSettings({ "free.first": 0 }, {}), true).free, /^Full analyses are paid/);
-  assert.equal(words.plan.price, "$99");
+  assert.equal(words.plan.price, "$129");
   assert.equal(words.report.price, "$10");
-  assert.match(words.plan.gives, /^20 full analyses, 40 renovation pictures and 5 staged pictures in each billing cycle, no rollover\. Cancel any time/);
+  assert.match(words.plan.gives, /^20 full analyses, 5 ZIP codes in Find deals, 40 renovation pictures and 5 staged pictures in each billing cycle, no rollover\. Cancel any time/);
+  assert.match(pricingWords(resolveSettings({ "plan.zips": 1 }, {}), true).plan.gives, /^20 full analyses, 1 ZIP code in Find deals, /);
+  assert.doesNotMatch(pricingWords(resolveSettings({ "plan.zips": 0 }, {}), true).plan.gives, /ZIP/);
+  // Where Find deals does not run (no sold prices connected), the plan names no ZIP codes.
+  assert.doesNotMatch(pricingWords(settingsFromEnv({}), true, false).plan.gives, /ZIP|Find deals/);
   assert.match(words.report.gives, /^One full analysis, bought once, when you need one more\. Used only after a plan's own analyses are spent, and good for 12 months\./);
   // No free month is promised anywhere.
   for (const w of [words.free, words.plan.gives, words.report.gives]) assert.doesNotMatch(w, /a month for each|free plan/i);
@@ -84,11 +88,17 @@ test("the words: prices as written, and what a change does", () => {
   assert.equal(pricingWords(settingsFromEnv({}), false).freePictures, null);
   assert.doesNotMatch(pricingWords(settingsFromEnv({}), false).plan.gives, /picture/);
   // A price reaches new purchases only; a quota reaches everyone on the plan at once.
-  assert.match(effectWords("plan.priceCents", 9900, 8900), /from \$99 to \$89 for NEW subscribers only\. Everyone already subscribed keeps paying the price they signed up at\./);
+  assert.match(effectWords("plan.priceCents", 12900, 8900), /from \$129 to \$89 for NEW subscribers only\. Everyone already subscribed keeps paying the price they signed up at\./);
   assert.match(effectWords("plan.analyses", 20, 25), /20 becomes 25\. Every subscriber of the monthly plan has the new number from now on, in the billing cycle they are already in too/);
   assert.match(effectWords("free.pictures", 10, 5), /Everyone without a plan has the new number from now on/);
   assert.match(effectWords("free.first", 1, 2), /2 full analyses free for life, once per account \(it was 1\)/);
   assert.match(effectWords("report.priceCents", 1000, 1500), /A single listing analysis's price goes from \$10 to \$15/);
+  // The package of 2026-12-02: what the plan includes of ZIP codes, checked homes and lookups, each said as what it changes.
+  assert.match(effectWords("plan.zips", 5, 3), /3/);
+  assert.equal(effectWords("zip.checks", 5, 3), "Each open ZIP code lets 3 of its homes be checked closer (it was 5), for everyone, in the ZIP codes they have open now too.");
+  assert.equal(effectWords("plan.lookups", 300, 400), "One subscriber may use 400 sold-price lookups in any 31 days (it was 300). Everyone together is still held to the project's own number (FLIP_RENTCAST_REQUESTS).");
+  // An admin's numbers are held to their bounds: a ZIP code always lets at least one home be checked.
+  assert.deepEqual([resolveSettings({ "zip.checks": 0 }, {}).zip.checks, resolveSettings({ "zip.checks": 3 }, {}).zip.checks, resolveSettings({ "plan.zips": 0 }, {}).plan.zips, resolveSettings({ "plan.lookups": 9_999_999 }, {}).plan.lookups], [5, 3, 0, 300]);
   assert.match(effectWords("selling", false, true), /Selling is switched ON\. With a live Stripe key connected, everyone sees the buy buttons and can pay; with a test key, still only admins\./);
 });
 

@@ -63,7 +63,7 @@ export default async function PlansPage() {
     onSale,
     realSales: rentcast !== null,
     pictures: picturesSetUp() ? pictureLimitsOf(plans) : null,
-    lookups: rentcast ? lookupWords(rentcast.budget) : null,
+    lookups: rentcast ? lookupWords(rentcast.budget, plans.plan.lookups) : null,
   });
 
   const sub = plan?.sub ?? null;

@@ -167,6 +167,12 @@ export function PlanCards({ offer, sample, tone = "dark", landing = false, foldO
                   </li>
                 ))}
               </ul>
+              {/* The plan's saving, always with the condition it holds under (2026-12-02): never a former price. */}
+              {c.saving && (
+                <p className={`mt-4 text-[13px] leading-relaxed ${lead ? "font-semibold" : ""}`} data-plan-saving>
+                  {c.saving}
+                </p>
+              )}
               <div className="mt-auto pt-6">
                 {onSale && !c.planned && c.buyHref && (
                   <Link href={c.buyHref} className={`${lead ? "btn-accent" : "btn-primary"} mb-2.5 w-full justify-center`} data-pricing-buy={c.key}>

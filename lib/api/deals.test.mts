@@ -244,3 +244,122 @@ test("deals: through the door, a ZIP code searched says so, a closer look goes t
   const looked = await live.check({ ...GOOD, ids: [id] });
   assert.deepEqual([looked.status, looked.body.zipsOpen.map((z: { zip: string }) => z.zip)], [200, ["98000"]]);
 });
+
+test("deals: a subscriber opens ZIP codes with the ones the plan includes: `use` says yes, the answer says what is open, and one whose homes could not be read is given back", async () => {
+  const { zipGate, zipSearched } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  // The free one is spent long ago; the plan's billing cycle began yesterday.
+  await billing.addZipPass({ userId: "ann", mode: "free", zip: "98009", source: "free", purchaseId: null, startsAt: new Date(TODAY.getTime() - 30 * 86_400_000), until: new Date(TODAY.getTime() - 23 * 86_400_000), endedAt: null, searchedAt: TODAY, failedAt: null });
+  const gateDeps = { settings: async () => resolveSettings({ selling: true }, {}), mode: () => "live" as const, isAdmin: async () => false, plan: async () => ({ periodStart: new Date(TODAY.getTime() - 86_400_000) }), store: billing, now: () => TODAY };
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  const rigged = (requests: number) => {
+    const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 })], [listing(501, { asking: 250_000, north: 0.1 })]);
+    const store = new MemoryDataStore();
+    const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests, perPerson: requests, windowDays: 31 } });
+    const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+    const deps = { userId: async () => "ann", finder, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipSearched: (q: Parameters<typeof zipSearched>[1]) => zipSearched(gateDeps, q) };
+    return { api, find: (body: unknown) => post(createFindHandler(deps), body) };
+  };
+  const planPasses = () => billing.zipPasses.filter((p) => p.source === "plan").map((p) => [p.zip, Boolean(p.searchedAt)]);
+  const live = rigged(45);
+  // Asked first: what the search needs is one of the plan's, nothing is charged, nothing is taken or looked up.
+  const asked = await live.find(GOOD);
+  assert.deepEqual([asked.status, asked.body.zipGate.needs, asked.body.zipGate.totalCents, asked.body.zipGate.plan, asked.body.zipGate.title], [402, [{ zip: "98000", how: "plan" }], 0, { left: 5, of: 5 }, "Use an included ZIP code on 98000"]);
+  assert.deepEqual([live.api.calls.length, planPasses()], [0, []]);
+  // A ZIP code that is not the search's, or junk, is no yes.
+  assert.equal((await live.find({ ...GOOD, use: ["98001", "<script>", 98000] })).status, 402);
+  const ran = await live.find({ ...GOOD, use: ["98000"] });
+  assert.deepEqual([ran.status, ran.body.areas[0].status, ran.body.zipsOpen.map((z: { zip: string }) => z.zip), ran.body.zipsReturned, planPasses()], [200, "ok", ["98000"], undefined, [["98000", true]]]);
+  // The answer says what the plan has left now (the page shows the server's count, not one of its own).
+  assert.deepEqual(ran.body.zipPlan, { left: 4, of: 5 });
+  // Another, asked with one lookup left: the door says the search cannot run, and offers nothing to take.
+  const stopped = await rigged(1).find({ ...GOOD, zips: ["98001"] });
+  assert.equal(stopped.status, 402);
+  assert.match(stopped.body.zipGate.blocked, /^Find deals cannot run this search right now/);
+  // Said yes to all the same, with nothing left to read its homes with: the included ZIP code is the plan's again,
+  // and the answer says so (it is not the free one that came back).
+  const failedRun = await rigged(0).find({ ...GOOD, zips: ["98001"], use: ["98001"] });
+  assert.equal(failedRun.status, 200);
+  assert.notEqual(failedRun.body.areas[0].status, "ok");
+  assert.deepEqual([failedRun.body.zipsOpen, failedRun.body.zipsReturned, failedRun.body.freeZipReturned, planPasses()], [[], ["98001"], undefined, [["98000", true]]]);
+  assert.deepEqual(failedRun.body.zipPlan, { left: 4, of: 5 });
+  // The search itself fails after the door took an included ZIP code (the review of 2026-12-02): the answer is an
+  // error, and the ZIP code is the plan's again, not spent on a search that read nothing.
+  const base = rigged(45);
+  const broken = createDealFinder({ rentcast: () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 45, windowDays: 31 } }), store: new MemoryDataStore(), now: () => TODAY, fetcher: base.api.fetch, houseData: async () => Promise.reject(new Error("unused")) });
+  const failing = { userId: async () => "ann", finder: { ...broken, find: async () => Promise.reject(new Error("the search fell over")) }, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipSearched: (q: Parameters<typeof zipSearched>[1]) => zipSearched(gateDeps, q) };
+  const fell = await post(createFindHandler(failing), { ...GOOD, zips: ["98002"], use: ["98002"] });
+  assert.deepEqual([fell.status, fell.body.error, planPasses()], [500, "The search failed. Try again in a minute.", [["98000", true]]]);
+});
+
+test("deals: Check homes counts on the open ZIP code: a home past what it allows says so and is not looked up, and a look that gave no result gives its place back", async () => {
+  const { zipChecked, zipChecks, zipGate, zipSearched } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  // Two homes may be checked in an open ZIP code here.
+  const gateDeps = { settings: async () => resolveSettings({ selling: true, "zip.checks": 2 }, {}), mode: () => "live" as const, isAdmin: async (id: string) => id === "owner", store: billing, now: () => TODAY };
+  // Three homes for sale; the public record of 503 is missing, so its closer look gives no result.
+  const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 }), record(502, { north: 0.15 })], [listing(501, { asking: 250_000, north: 0.1 }), listing(502, { asking: 255_000, north: 0.15 }), listing(503, { asking: 260_000, north: 0.12 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 45, windowDays: 31 } });
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+  const deps = (user: string) => ({ userId: async () => user, finder, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipSearched: (q: Parameters<typeof zipSearched>[1]) => zipSearched(gateDeps, q), zipChecks: (q: Parameters<typeof zipChecks>[1]) => zipChecks(gateDeps, q), zipChecked: (q: Parameters<typeof zipChecked>[1]) => zipChecked(gateDeps, q) });
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  const ran = await post(createFindHandler(deps("ann")), { ...GOOD, freeZip: "98000" });
+  const idOf = (mls: string) => ran.body.homes.find((h: { listing: { mlsNumber: string } }) => h.listing.mlsNumber === mls).listing.id as string;
+  const [a, b, c] = [idOf("F100501"), idOf("F100502"), idOf("F100503")];
+  const records = () => api.calls.filter((call) => call.kind === "property").length;
+  const statusOf = (res: { body: { homes: { listing: { id: string }; checked?: { status: string; message?: string } }[] } }, id: string) => res.body.homes.find((h) => h.listing.id === id)!.checked;
+  // The first look: 501 gives a result, 503 does not, so one place is used and one is free again.
+  const first = await post(createCheckHandler(deps("ann")), { ...GOOD, ids: [a, c] });
+  assert.deepEqual([first.status, statusOf(first, a)?.status, statusOf(first, c)?.status, first.body.zipChecks], [200, "ok", "demo", [{ zip: "98000", used: 1, of: 2 }]]);
+  assert.deepEqual(billing.zipChecks.map((k) => [k.listingId, k.status]), [[a, "done"]]);
+  // The second: 501 again costs no place, 502 takes the last one, 503 is past it and is not looked up.
+  const before = records();
+  const second = await post(createCheckHandler(deps("ann")), { ...GOOD, ids: [a, b, c] });
+  assert.deepEqual([statusOf(second, a)?.status, statusOf(second, b)?.status, statusOf(second, c)?.status, second.body.zipChecks], ["ok", "ok", "limit", [{ zip: "98000", used: 2, of: 2 }]]);
+  assert.equal(statusOf(second, c)?.message, "The 2 homes you can check in ZIP code 98000 are used. A full analysis of this home is separate.");
+  assert.ok(records() - before <= 2);
+  // An admin has no count at all.
+  const owner = await post(createFindHandler(deps("owner")), GOOD);
+  const looked = await post(createCheckHandler(deps("owner")), { ...GOOD, ids: owner.body.homes.map((h: { listing: { id: string } }) => h.listing.id) });
+  assert.deepEqual([looked.status, looked.body.zipChecks, looked.body.homes.some((h: { checked?: { status: string } }) => h.checked?.status === "limit")], [200, undefined, false]);
+});
+
+test("deals: a closer look that fails part-way leaves no place held: the homes can be checked again at once", async () => {
+  const { zipChecked, zipChecks, zipGate } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  await billing.addZipPass({ userId: "ann", mode: "live", zip: "98000", source: "purchase", purchaseId: "pur_1", startsAt: TODAY, until: new Date(TODAY.getTime() + 7 * 86_400_000), endedAt: null, searchedAt: TODAY, failedAt: null });
+  const gateDeps = { settings: async () => resolveSettings({ selling: true }, {}), mode: () => "live" as const, isAdmin: async () => false, store: billing, now: () => TODAY };
+  const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 }), record(502, { north: 0.15 })], [listing(501, { asking: 250_000, north: 0.1 }), listing(502, { asking: 255_000, north: 0.15 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 45, windowDays: 31 } });
+  const real = createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch });
+  let down = true;
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: async (ask) => (down ? Promise.reject(new Error("the data layer fell over")) : real(ask)) });
+  const deps = { userId: async () => "ann", finder, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipChecks: (q: Parameters<typeof zipChecks>[1]) => zipChecks(gateDeps, q), zipChecked: (q: Parameters<typeof zipChecked>[1]) => zipChecked(gateDeps, q) };
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  const ran = await post(createFindHandler(deps), GOOD);
+  const ids = ran.body.homes.map((h: { listing: { id: string } }) => h.listing.id) as string[];
+  assert.equal(ids.length, 2);
+  const fell = await post(createCheckHandler(deps), { ...GOOD, ids });
+  assert.deepEqual([fell.status, billing.zipChecks.length], [500, 0]);
+  // Once it works again both go through: nothing was left reserved against them.
+  down = false;
+  const again = await post(createCheckHandler(deps), { ...GOOD, ids });
+  assert.deepEqual([again.status, again.body.zipChecks, billing.zipChecks.map((c) => c.status)], [200, [{ zip: "98000", used: 2, of: 5 }], ["done", "done"]]);
+});

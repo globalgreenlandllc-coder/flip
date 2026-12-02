@@ -14,7 +14,7 @@ import { analysesLeft } from "@/lib/usage/limits";
 import { planSettings } from "@/lib/plans/store";
 import { CREDIT_REFUND_DAYS, LEGAL } from "@/lib/legal";
 import { ContactLine } from "@/components/legal/legal-page";
-import { ZIP_PASS_DAYS } from "@/lib/billing/zip-pass";
+import { ZIP_PASS_DAYS, planZipsUsed } from "@/lib/billing/zip-pass";
 
 export const metadata = { title: "Plan & billing" };
 export const dynamic = "force-dynamic";
@@ -68,6 +68,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const purchases = allPurchases ? allPurchases.filter((p) => p.kind === "report") : allPurchases;
   const zips = (zipPasses ?? []).filter((p) => p.mode === "free" || p.mode === mode).sort((a, b) => b.until.getTime() - a.until.getTime());
   const zipPaid = new Map((allPurchases ?? []).filter((p) => p.kind === "zip").map((p) => [p.id, p]));
+  // On the monthly plan: the ZIP codes it includes this billing cycle, and how many are opened (lib/billing/zip-pass.ts).
+  const planZips = plan.sub && mode && plan.usage.period && settings.plan.zips > 0 ? { of: settings.plan.zips, used: planZipsUsed(zipPasses ?? [], plan.usage.period.start, mode) } : null;
   const sub = plan.sub;
   const credits = usage?.credits ?? 0;
   const open = (purchases ?? []).filter((p) => p.status === "paid" && p.used < p.credits && p.expiresAt > now);
@@ -200,6 +202,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         <PlanCards
           settings={settings}
           pictures={picturesSetUp()}
+          finder={rentcastFromEnv() !== null}
           sale={sale}
           hasPlan={Boolean(sub)}
           report={<BuyButton kind="report" label={`Buy a single analysis for ${money(settings.report.priceCents)}`} />}
@@ -241,11 +244,16 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         <ContactLine className="text-xs text-ink-700" label="Questions about a charge or a refund" />
       </section>
 
-      {zips.length > 0 && (
+      {(zips.length > 0 || planZips) && (
         <section className="card p-5 sm:p-7" data-billing-zips>
           <h2 className="text-[15px] font-bold tracking-tight text-ink-900">Your ZIP codes in Find deals</h2>
+          {planZips && (
+            <p className="mt-1 text-sm text-ink-900" data-plan-zips>
+              Your monthly plan includes {planZips.of} ZIP codes each billing cycle: <span className="tabular font-semibold">{Math.min(planZips.used, planZips.of)}</span> opened, {Math.max(0, planZips.of - planZips.used)} left.
+            </p>
+          )}
           <p className="mt-1 text-xs text-ink-500">
-            A ZIP code is open for {ZIP_PASS_DAYS} days: search it as often as you like. {money(settings.zip.priceCents)} each after your free one; paid in{" "}
+            A ZIP code is open for {ZIP_PASS_DAYS} days: search it as often as you like{settings.zip.checks > 0 ? `, and check up to ${settings.zip.checks} of its homes closer` : ""}. {money(settings.zip.priceCents)} each after your free one{planZips ? " and the ones your plan includes" : ""}; paid in{" "}
             <Link href="/app/find" className="font-semibold text-ink-900 underline underline-offset-2">
               Find deals
             </Link>
@@ -258,7 +266,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               return (
                 <li key={z.id} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5" data-zip-pass={z.endedAt ? "closed" : z.until <= now ? "over" : "open"}>
                   <span className="text-ink-900">
-                    <strong className="font-semibold">{z.zip}</strong> · {z.source === "free" ? "your free ZIP code" : `bought ${day(paid?.createdAt ?? z.startsAt)}`}
+                    <strong className="font-semibold">{z.zip}</strong> · {z.source === "free" ? "your free ZIP code" : z.source === "plan" ? "included in your plan" : `bought ${day(paid?.createdAt ?? z.startsAt)}`}
                   </span>
                   <span className="text-ink-500" data-zip-searched={z.searchedAt ? "yes" : "no"}>
                     {state}

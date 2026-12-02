@@ -265,7 +265,7 @@ export default async function PaymentsAdminPage() {
                 {zipPasses.map((z) => (
                   <li key={z.id} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-1.5" data-admin-zip={z.searchedAt ? "searched" : refundOwed(z) ? "refund-owed" : "unsearched"}>
                     <span className="text-ink-900">
-                      <strong className="font-semibold">{z.zip}</strong> · {z.source === "free" ? "free" : "bought"} · {z.userId}
+                      <strong className="font-semibold">{z.zip}</strong> · {z.source === "free" ? "free" : z.source === "plan" ? "included in a plan" : "bought"} · {z.userId}
                     </span>
                     <span>
                       {z.endedAt ? `closed ${z.endedAt.toISOString().slice(0, 10)}` : `${z.startsAt.toISOString().slice(0, 10)} to ${z.until.toISOString().slice(0, 10)}`} · {z.searchedAt ? `searched ${z.searchedAt.toISOString().slice(0, 10)}` : z.failedAt ? `search failed ${z.failedAt.toISOString().slice(0, 10)}${refundOwed(z) ? ": refund owed" : ""}` : "not searched"}

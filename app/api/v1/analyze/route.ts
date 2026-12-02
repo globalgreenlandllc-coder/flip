@@ -6,7 +6,7 @@ import { prismaDataStore } from "@/lib/data/prisma-data-store";
 import { fetchListing } from "@/lib/listing/read-listing";
 import { resolveByAddress } from "@/lib/listing/resolve";
 import { appUsageStore, myPlan } from "@/lib/billing/me";
-import { rentcastFor } from "@/lib/data/rentcast-for";
+import { rentcastForPerson } from "@/lib/billing/me";
 import { analyzePhotos } from "@/lib/vision/analyze-photos";
 import { fetchPhotos } from "@/lib/vision/fetch-photo";
 import { resultSealKey } from "@/lib/api/result-seal-store";
@@ -28,10 +28,10 @@ export const POST = createAnalyzeHandler({
   now: () => new Date(),
   // Real sold prices when RENTCAST_API_KEY is set on the project, the demo's made-up ones when it is not. Each person
   // has a share of the lookups; the admins test with a pool of their own (lib/data/rentcast-for.ts).
-  houseData: createHouseData({ rentcast: (userId) => rentcastFor(userId), store: prismaDataStore, now: () => new Date() }),
+  houseData: createHouseData({ rentcast: (userId) => rentcastForPerson(userId), store: prismaDataStore, now: () => new Date() }),
   // The zip code's market statistics for where to open (lib/data/zip-stats.ts): the same settings, store and clock, kept a
   // week and shared with Find deals' searches of the zip code.
-  zipStats: createZipStatsReader({ rentcast: (userId) => rentcastFor(userId), store: prismaDataStore, now: () => new Date() }),
+  zipStats: createZipStatsReader({ rentcast: (userId) => rentcastForPerson(userId), store: prismaDataStore, now: () => new Date() }),
   fetchListing: (url) => fetchListing(url),
   resolveByAddress,
   fetchPhotos,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BudgetExhausted, DEFAULT_DATA_BUDGET, MemoryDataStore, budgetUsed, dataBudgetFromEnv, reserve, withoutPersonShare, type DataBudget, type DataStore } from "./budget.ts";
+import { BudgetExhausted, DEFAULT_DATA_BUDGET, MemoryDataStore, budgetUsed, dataBudgetFromEnv, reserve, subscriberShare, withoutPersonShare, type DataBudget, type DataStore } from "./budget.ts";
 
 const AT = new Date("2026-11-10T10:00:00.000Z");
 const days = (n: number) => new Date(AT.getTime() + n * 86_400_000);
@@ -190,4 +190,21 @@ test("the admins' pool comes from FLIP_RENTCAST_ADMIN_REQUESTS: 300 unless set, 
   assert.equal(adminRequestsFromEnv({ FLIP_RENTCAST_ADMIN_REQUESTS: "1000" }), 1000);
   assert.equal(adminRequestsFromEnv({ FLIP_RENTCAST_ADMIN_REQUESTS: "0" }), 0);
   assert.equal(adminRequestsFromEnv({ FLIP_RENTCAST_ADMIN_REQUESTS: "lots" }), 300);
+});
+
+test("a subscriber's share of the lookups: more than anyone's, never more than everyone's budget, never less than the share everyone has", async () => {
+  const site = { requests: 900, perPerson: 50, windowDays: 31 };
+  assert.deepEqual(subscriberShare(site, 300), { requests: 900, perPerson: 300, windowDays: 31 });
+  // The whole budget at most; a number below the common share (or nonsense) leaves the common share.
+  assert.deepEqual([subscriberShare(site, 5_000).perPerson, subscriberShare(site, 20).perPerson, subscriberShare(site, 0).perPerson, subscriberShare(site, -4).perPerson, subscriberShare(site, 300.9).perPerson], [900, 50, 50, 50, 300]);
+  assert.equal(subscriberShare({ requests: 40, perPerson: 30, windowDays: 31 }, 300).perPerson, 40);
+  // Whose pool it counts in is kept.
+  const pool = { name: "customers" as const, admins: ["boss"] };
+  assert.deepEqual(subscriberShare({ ...site, pool }, 300).pool, pool);
+  // In use: someone on the common share of 2 is refused a third lookup as theirs; a subscriber with 3 of the 3 is not.
+  const store = new MemoryDataStore();
+  const row = (userId: string, minute: number) => ({ provider: "rentcast", kind: "property", userId, at: new Date(Date.UTC(2026, 10, 10, 10, minute)) });
+  for (const minute of [0, 1]) await store.finish(await reserve(store, subscriberShare(BUDGET, 3), row("sub", minute)), { status: "billed" });
+  await store.finish(await reserve(store, subscriberShare(BUDGET, 3), row("sub", 2)), { status: "billed" });
+  await assert.rejects(() => reserve(store, subscriberShare(BUDGET, 3), row("sub", 3)), (err: unknown) => err instanceof BudgetExhausted);
 });

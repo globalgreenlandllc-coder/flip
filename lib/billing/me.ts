@@ -18,7 +18,9 @@ import { refreshPlans, type Asked } from "./refresh";
 import { buying, type StripeMode } from "./rules";
 import { stripeConfig, stripeGateway } from "./stripe";
 import { usageWithCredits } from "./usage";
-import { zipGate, zipSearched, zipStanding, type ZipGateDeps } from "./zip-gate";
+import { zipChecked, zipChecks, zipGate, zipSearched, zipStanding, type CheckHeld, type TookPass, type ZipGateDeps } from "./zip-gate";
+import { subscriberShare } from "@/lib/data/budget";
+import { rentcastFor } from "@/lib/data/rentcast-for";
 
 export const billingMode = (): StripeMode | null => stripeConfig()?.mode ?? null;
 
@@ -26,9 +28,40 @@ export const billingMode = (): StripeMode | null => stripeConfig()?.mode ?? null
 export const appUsageStore = (): UsageStore => usageWithCredits(prismaUsageStore, prismaBillingStore, billingMode());
 
 /** The ZIP codes' door (zip-gate.ts) in the app's own surroundings. */
-const zipGateDeps: ZipGateDeps = { settings: () => planSettings(), mode: billingMode, isAdmin: (userId) => isAdminId(userId), store: prismaBillingStore, now: () => new Date() };
-export const appZipGate = (q: { userId: string; zips: string[]; freeZip?: string | null; take: boolean }) => zipGate(zipGateDeps, q);
-export const appZipSearched = (q: { userId: string; read: string[]; failed?: string[]; tookFree?: string }) => zipSearched(zipGateDeps, q);
+const zipGateDeps: ZipGateDeps = {
+  settings: () => planSettings(),
+  mode: billingMode,
+  isAdmin: (userId) => isAdminId(userId),
+  // The plan as stored (never asking Stripe while a search waits): its billing cycle is what the included ZIP codes are counted over.
+  plan: async (userId) => {
+    const plan = await readPlan(planDeps, userId, new Date(), { refresh: false });
+    return plan.plan === "plan" && plan.usage.period ? { periodStart: plan.usage.period.start } : null;
+  },
+  store: prismaBillingStore,
+  now: () => new Date(),
+};
+export const appZipGate = (q: { userId: string; zips: string[]; freeZip?: string | null; use?: string[]; take: boolean }) => zipGate(zipGateDeps, q);
+export const appZipChecks = (q: { userId: string; homes: { id: string; zip: string | null }[] }) => zipChecks(zipGateDeps, q);
+export const appZipChecked = (q: { userId: string; held: CheckHeld; done: string[]; failed: string[] }) => zipChecked(zipGateDeps, q);
+
+/**
+ * RentCast for the person asking, with a subscriber's own share of the sold-price lookups (the owner's package of
+ * 2026-12-02: what the monthly plan includes needs more than one person's share of the budget gives; `plan.lookups`).
+ * Never more than everyone's budget, never for an admin (their pool is their own), and with the plan out of reach the
+ * share everyone has.
+ */
+export async function rentcastForPerson(userId: string | null) {
+  const settings = await rentcastFor(userId);
+  if (!settings || !userId || settings.budget.pool?.name === "admins") return settings;
+  try {
+    const plan = await readPlan(planDeps, userId, new Date(), { refresh: false });
+    if (plan.plan !== "plan") return settings;
+    return { ...settings, budget: subscriberShare(settings.budget, (await planSettings()).plan.lookups) };
+  } catch {
+    return settings;
+  }
+}
+export const appZipSearched = (q: { userId: string; read: string[]; failed?: string[]; took?: TookPass[] }) => zipSearched(zipGateDeps, q);
 /** What Find deals shows of a person's ZIP codes; with the records out of reach, nothing (the search itself still asks the door). */
 export const appZipStanding = (userId: string) => zipStanding(zipGateDeps, userId).catch(() => null);
 

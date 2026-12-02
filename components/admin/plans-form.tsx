@@ -8,9 +8,9 @@ import { BOUNDS, SETTING_KEYS, getSetting, money, pricingWords, resolveSettings,
 
 const GROUPS: { title: string; note: string; keys: NumberKey[] }[] = [
   { title: "No plan", note: "Everyone without a paid plan: the free full analyses are once per account, for life (not a month); the pictures are counted over the calendar month.", keys: ["free.first", "free.pictures", "free.staging"] },
-  { title: "Monthly plan", note: "Counted over each subscriber's billing cycle, no rollover. A quota change reaches every subscriber from now on. A new price is for new subscribers only: everyone already subscribed keeps the price they signed up at.", keys: ["plan.priceCents", "plan.analyses", "plan.pictures", "plan.staging"] },
+  { title: "Monthly plan", note: "Counted over each subscriber's billing cycle, no rollover. A quota change reaches every subscriber from now on. A new price is for new subscribers only: everyone already subscribed keeps the price they signed up at.", keys: ["plan.priceCents", "plan.analyses", "plan.zips", "plan.pictures", "plan.staging", "plan.lookups"] },
   { title: "Single listing analysis", note: "Bought once, used one per full analysis (after a plan's own are spent), good for 12 months.", keys: ["report.priceCents", "report.analyses"] },
-  { title: "ZIP-code search (planned)", note: "The launch price the pricing page shows for one ZIP-code search. Planned: nothing sells it yet, and Find deals stays free until it does.", keys: ["zip.priceCents"] },
+  { title: "ZIP-code search", note: "One ZIP code in Find deals, open for 7 days: its price for the next one bought, and how many of its homes may be checked closer. The first ZIP code is free, once per account; the monthly plan includes some each billing cycle.", keys: ["zip.priceCents", "zip.checks"] },
   { title: "Everyone together, per day", note: "What bounds one day's bill, whatever the number of accounts. Past it, that thing closes for everyone until the next day (UTC).", keys: ["daily.analyses", "daily.pictures"] },
 ];
 const NUMBER_KEYS = SETTING_KEYS.filter((k): k is NumberKey => k !== "selling");
@@ -22,9 +22,12 @@ const SHORT: Record<NumberKey, string> = {
   "plan.analyses": "Full analyses each billing cycle",
   "plan.pictures": "Renovation pictures each billing cycle",
   "plan.staging": "Staged pictures each billing cycle",
+  "plan.zips": "ZIP codes included each billing cycle",
+  "plan.lookups": "Sold-price lookups a subscriber may use in 31 days",
   "report.priceCents": "Price",
   "report.analyses": "Full analyses it gives",
-  "zip.priceCents": "Price a search (planned)",
+  "zip.priceCents": "Price of one ZIP code (7 days)",
+  "zip.checks": "Homes that may be checked in an open ZIP code",
   "daily.analyses": "Full analyses a day",
   "daily.pictures": "AI pictures a day",
 };
@@ -42,7 +45,7 @@ const shown = (key: NumberKey, value: number) => (BOUNDS[key].unit === "cents" ?
  * Admin → Plans & limits: every number in one form, a preview of what the pricing will say, and a confirm step that
  * states in words what each change does before anything is saved (the server checks and words it: plans/actions.ts).
  */
-export function PlansForm({ settings, savedKeys, pictures, review, save }: { settings: PlanSettings; savedKeys: SettingKey[]; pictures: boolean; review: (changes: unknown) => Promise<Review>; save: (changes: unknown) => Promise<Saved> }) {
+export function PlansForm({ settings, savedKeys, pictures, finder = true, review, save }: { settings: PlanSettings; savedKeys: SettingKey[]; pictures: boolean; /** Find deals runs here (real sold prices are connected): the pricing page names the plan's ZIP codes only then. */ finder?: boolean; review: (changes: unknown) => Promise<Review>; save: (changes: unknown) => Promise<Saved> }) {
   const router = useRouter();
   const [text, setText] = useState<Record<NumberKey, string>>(() => Object.fromEntries(NUMBER_KEYS.map((k) => [k, shown(k, getSetting(settings, k) as number)])) as Record<NumberKey, string>);
   const [confirm, setConfirm] = useState<{ effects: { key: SettingKey; words: string }[]; changes: Record<string, number> } | null>(null);
@@ -70,7 +73,7 @@ export function PlansForm({ settings, savedKeys, pictures, review, save }: { set
     }
     return resolveSettings(valid, {});
   }, [text, settings]);
-  const words = pricingWords(preview, pictures);
+  const words = pricingWords(preview, pictures, finder);
   const dirty = Object.keys(changes).length > 0;
   const problemOf = (key: SettingKey) => problems.find((p) => p.key === key)?.message;
 
@@ -124,7 +127,7 @@ export function PlansForm({ settings, savedKeys, pictures, review, save }: { set
         <p className="text-sm text-ink-700" data-preview-free>
           {words.free}{words.freePictures ? ` ${words.freePictures}.` : ""}
         </p>
-        <PlanCards settings={preview} pictures={pictures} sale="soon" />
+        <PlanCards settings={preview} pictures={pictures} finder={finder} sale="soon" />
         <p className="text-xs text-ink-500">The cards say &quot;Coming soon&quot; here; whether the public page shows buy buttons instead is the Selling switch on Admin → Payments.</p>
       </section>
 

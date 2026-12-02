@@ -11,8 +11,8 @@ import { pricingWords, type PlanSettings } from "@/lib/plans/settings";
  *   "open"  on sale: the slot holds the way to buy;
  *   "test"  an admin on a test key: the slot holds a buy button, and the card says no real money moves.
  */
-export function PlanCards({ settings, pictures, sale, report, plan, hasPlan = false }: { settings: PlanSettings; pictures: boolean; sale: "soon" | "open" | "test"; report?: ReactNode; plan?: ReactNode; hasPlan?: boolean }) {
-  const words = pricingWords(settings, pictures);
+export function PlanCards({ settings, pictures, finder = true, sale, report, plan, hasPlan = false }: { settings: PlanSettings; pictures: boolean; /** Find deals runs here (real sold prices are connected). */ finder?: boolean; sale: "soon" | "open" | "test"; report?: ReactNode; plan?: ReactNode; hasPlan?: boolean }) {
+  const words = pricingWords(settings, pictures, finder);
   const cards = [
     { key: "report", kicker: "Pay as you go", name: "Single listing analysis", price: words.report.price, per: "once", gives: words.report.gives, slot: report },
     { key: "plan", kicker: "Keep exploring", name: "Monthly plan", price: words.plan.price, per: "a month", gives: words.plan.gives, slot: plan },

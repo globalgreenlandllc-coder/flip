@@ -41,12 +41,13 @@ export interface LookupWords {
  * changed on the project, the smaller is the one that binds, and it is the one said. Where a person's share is not
  * smaller than everyone's budget, only the budget is said.
  */
-export function lookupWords(budget: DataBudget): LookupWords {
+export function lookupWords(budget: DataBudget, /** What one subscriber of the monthly plan may use (plan.lookups), where that is more than anyone's share. */ subscriber = 0): LookupWords {
   const everyone = budget.requests;
   const person = Math.min(budget.perPerson, everyone);
+  const onPlan = Math.min(subscriber, everyone);
   const all = "RenoFlip has " + everyone + " in any " + budget.windowDays + " days for everyone together";
   return {
-    budget: person < everyone ? all + ", and one person may use up to " + person + " of them." : all + ".",
+    budget: person < everyone ? all + ", and one person may use up to " + person + " of them" + (onPlan > person ? " (" + onPlan + " on the monthly plan)." : ".") : all + ".",
     uses:
       "An analysis uses " + LEAST_PER_HOUSE + " to " + MOST_PER_ANALYSIS + " lookups; a search " + LEAST_PER_ZIP + " to " + MOST_PER_ZIP + " for each ZIP code not searched that day (its market figures once a week among them); a closer look (“Check the hot ones”) " + LEAST_PER_HOUSE + " to " + MOST_PER_HOUSE + " for each home, " + MAX_CHECK + " homes at most.",
     runOut: WHEN_LOOKUPS_RUN_OUT,

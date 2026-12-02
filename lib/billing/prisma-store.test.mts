@@ -322,3 +322,70 @@ test("the database store, ZIP codes: one free ZIP code per account under request
     await db.billingTask.deleteMany({ where: { userId: { endsWith: tag } } });
   }
 });
+
+test("the database store, the monthly plan's ZIP codes and Check homes: never more than the plan includes, or than a ZIP code lets be checked, under requests that arrive together; a look that gave no result gives its place back", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL is not a database on this machine" : false }, async () => {
+  process.env.DATABASE_URL = url;
+  process.env.DATABASE_URL_UNPOOLED = url;
+  const { prismaBillingStore: store } = await import("./prisma-store.ts");
+  const { planZipsUsed } = await import("./zip-pass.ts");
+  const { db } = await import("../db.ts");
+  const tag = `k${Date.now()}${Math.random().toString(36).slice(2, 7)}`;
+  const ann = `ann_${tag}`;
+  const T = new Date();
+  const cycle = new Date(T.getTime() - 3 * 86_400_000);
+  try {
+    // Six searches at once, each asking for one of a plan's three ZIP codes: three are opened, no more.
+    const asked = ["98300", "98301", "98302", "98303", "98304", "98305"];
+    const made = (await Promise.all(asked.map((zip) => store.takePlanZips({ userId: ann, mode: "test", zips: [zip], at: T, periodStart: cycle, allowance: 3 })))).flat();
+    const mine = await store.zipPassesOf(ann);
+    assert.deepEqual([made.length, mine.length, mine.every((p) => p.source === "plan" && p.mode === "test" && p.purchaseId === null), planZipsUsed(mine, cycle, "test")], [3, 3, true, 3]);
+    // One open already needs none of the plan's, whatever room there is.
+    assert.deepEqual(await store.takePlanZips({ userId: ann, mode: "test", zips: [made[0].zip], at: T, periodStart: new Date(T.getTime() + 1), allowance: 3 }), []);
+    // Given back while never searched; kept for good once it was.
+    await store.returnFreeZip({ userId: ann, passId: made[2].id });
+    await store.markZipsSearched({ userId: ann, zips: [made[1].zip], at: T, mode: "test" });
+    await store.returnFreeZip({ userId: ann, passId: made[1].id });
+    assert.deepEqual((await store.zipPassesOf(ann)).map((p) => p.id).sort(), [made[0].id, made[1].id].sort());
+    // Check homes: two presses at once, three homes each, in a ZIP code that lets five be checked: five places, no more.
+    const open = made[0].zip;
+    const homes = (ids: string[]) => ids.map((id) => ({ id, zip: open }));
+    const both = await Promise.all([["a", "b", "c"], ["d", "e", "f"]].map((ids) => store.reserveZipChecks({ userId: ann, mode: "test", at: T, homes: homes(ids), perPass: 5 })));
+    const allowed = both.flatMap((b) => b.allowed);
+    assert.deepEqual([allowed.length, both.flatMap((b) => b.refused).length, (await store.zipChecksOf(ann)).length], [5, 1, 5]);
+    // Three gave a result, two did not: those two places are free again.
+    const placeOf = (id: string) => both.flatMap((b) => b.places).find((p) => p.id === id)!;
+    await store.finishZipChecks({ userId: ann, at: T, done: allowed.slice(0, 3).map(placeOf), failed: allowed.slice(3).map(placeOf) });
+    assert.deepEqual((await store.zipChecksOf(ann)).map((c) => c.status), ["done", "done", "done"]);
+    // One done goes again for nothing; two new ones take the last places; the next is refused.
+    const again = await store.reserveZipChecks({ userId: ann, mode: "test", at: T, homes: homes([allowed[0], "x", "y", "z"]), perPass: 5 });
+    assert.deepEqual([again.allowed, again.refused, again.places.filter((p) => p.own).map((p) => p.id), again.zips], [[allowed[0], "x", "y"], ["z"], ["x", "y"], [{ zip: open, used: 5, of: 5 }]]);
+    // A look at a home another look has reserved: failing, it gives back nothing that is not its own; a result is
+    // written on the home's own pass even where the reservation it went ahead on is gone (the review of 2026-12-02).
+    const mate = await store.reserveZipChecks({ userId: ann, mode: "test", at: T, homes: homes(["x"]), perPass: 5 });
+    assert.deepEqual(mate.places.map((p) => [p.id, p.own]), [["x", false]]);
+    await store.finishZipChecks({ userId: ann, at: T, done: [], failed: mate.places.filter((p) => p.own) });
+    assert.equal((await store.zipChecksOf(ann)).filter((c) => c.listingId === "x" && c.status === "reserved").length, 1);
+    await store.finishZipChecks({ userId: ann, at: T, done: [], failed: again.places.filter((p) => p.own && p.id === "x") });
+    await store.finishZipChecks({ userId: ann, at: T, done: mate.places, failed: [] });
+    assert.deepEqual((await store.zipChecksOf(ann)).filter((c) => c.listingId === "x").map((c) => c.status), ["done"]);
+    // A place held by a look that never came back is let go after ten minutes, and taken up again as the same row.
+    const late = await store.reserveZipChecks({ userId: ann, mode: "test", at: new Date(T.getTime() + 11 * 60_000), homes: homes(["x", "y", "z"]), perPass: 5 });
+    // (x holds a result now, so it goes again for nothing; y's reservation ran out and is taken up again; z has no place.)
+    assert.deepEqual([late.allowed, late.refused, late.places.map((p) => [p.id, p.own]), (await store.zipChecksOf(ann)).length], [["x", "y"], ["z"], [["x", false], ["y", true]], 5]);
+    // A ZIP code that is not open to them lets nothing be checked.
+    const closed = await store.reserveZipChecks({ userId: ann, mode: "test", at: T, homes: [{ id: "q", zip: "98399" }, { id: "r", zip: null }], perPass: 5 });
+    assert.deepEqual([closed.allowed, closed.refused], [[], ["q", "r"]]);
+    // The plan's billing cycle taken back (refunded, disputed): the ZIP codes its allowance opened close; one of the
+    // cycle before, and another person's, do not.
+    const bob = `bob_${tag}`;
+    await store.tx((tx) => tx.addZipPass({ userId: ann, mode: "test", zip: "98390", source: "plan", purchaseId: null, startsAt: new Date(cycle.getTime() - 86_400_000), until: new Date(cycle.getTime() + 6 * 86_400_000), endedAt: null, searchedAt: null, failedAt: null }));
+    await store.takePlanZips({ userId: bob, mode: "test", zips: ["98300"], at: T, periodStart: cycle, allowance: 3 });
+    await store.tx((tx) => tx.endPlanZips({ userId: ann, mode: "test", from: cycle, at: T }));
+    const afterRefund = await store.zipPassesOf(ann);
+    assert.deepEqual(afterRefund.map((p) => [p.zip, Boolean(p.endedAt)]).sort(), [[made[0].zip, true], [made[1].zip, true], ["98390", false]].sort());
+    assert.equal((await store.zipPassesOf(bob)).every((p) => !p.endedAt), true);
+  } finally {
+    await db.billingZipCheck.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingZipPass.deleteMany({ where: { userId: { endsWith: tag } } });
+  }
+});

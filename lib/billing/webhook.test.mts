@@ -169,9 +169,17 @@ test("a plan refunded in full, or disputed, ends at once and is stopped at Strip
     const d = deps({ paymentContext: planPayment(NOW) });
     await handleEvent(store, ev("customer.subscription.created", subscription()), d);
     assert.ok(activeSubscription(store.subs, at(NOW + DAY)));
+    // ZIP codes of theirs: one opened from this cycle's allowance, one from the cycle before, one bought, the free one.
+    const zipPass = (zip: string, source: "plan" | "purchase" | "free", from: number) => store.addZipPass({ userId: "ann", mode: source === "free" ? "free" : "test", zip, source, purchaseId: source === "purchase" ? "pur_zip" : null, startsAt: at(from), until: at(from + 7 * DAY), endedAt: null, searchedAt: at(from), failedAt: null });
+    await zipPass("98001", "plan", NOW + 3600);
+    await zipPass("98002", "plan", NOW - 2 * DAY);
+    await zipPass("98003", "purchase", NOW + 3600);
+    await zipPass("98004", "free", NOW + 3600);
     const event = why === "refund" ? ev("charge.refunded", { id: "ch_plan", refunded: true, payment_intent: "pi_plan", customer: "cus_ann" }, NOW + DAY) : ev("charge.dispute.created", { id: "dp_1", charge: "ch_plan", payment_intent: "pi_plan" }, NOW + DAY);
     assert.equal((await handleEvent(store, event, d)).outcome, "applied");
     assert.equal(activeSubscription(store.subs, at(NOW + DAY + 1)), null, why);
+    // The cycle taken back closes the ZIP code its allowance opened, and nothing else of theirs.
+    assert.deepEqual(store.zipPasses.map((p) => [p.zip, p.endedAt?.getTime() ?? null]), [["98001", (NOW + DAY) * 1000], ["98002", null], ["98003", null], ["98004", null]], why);
     // Stopped at Stripe by its task, run right after the event.
     assert.deepEqual([store.subs[0].revokedFor, d.cancelled, store.tasks.map((t) => [t.kind, Boolean(t.doneAt)])], [why, ["sub_1"], [["cancel_subscription", true]]]);
     // Stripe's own "still active" a moment later does not undo it for this period.
@@ -273,9 +281,13 @@ test("S3: a second plan of the same person gives nothing, and is cancelled and i
   assert.equal(activeSubscription(store.subs, at(NOW + 60))?.stripeSubscriptionId, "sub_a");
   assert.deepEqual([refunded, d.cancelled], [["sub_b"], ["sub_b"]]);
   assert.deepEqual(store.tasks.map((t) => [t.kind, t.stripeSubscriptionId, Boolean(t.doneAt)]), [["cancel_duplicate", "sub_b", true]]);
+  // A ZIP code the person opened from their plan's allowance this cycle (the review of 2026-12-02).
+  await store.addZipPass({ userId: "ann", mode: "test", zip: "98001", source: "plan", purchaseId: null, startsAt: at(NOW + 6), until: at(NOW + 6 + 7 * DAY), endedAt: null, searchedAt: at(NOW + 6), failedAt: null });
   // The refund's own event (Stripe sends it) resolves to the second plan: the plan kept is not touched.
   await handleEvent(store, ev("charge.refunded", { id: "ch_b", refunded: true, payment_intent: "pi_b", customer: "cus_ann" }, NOW + 10), deps({ paymentContext: planPayment(NOW, "sub_b") }));
   assert.equal(activeSubscription(store.subs, at(NOW + 60))?.stripeSubscriptionId, "sub_a");
+  // …and neither is what its allowance opened: the duplicate's refund closes no ZIP code of theirs.
+  assert.deepEqual(store.zipPasses.map((p) => [p.zip, p.endedAt]), [["98001", null]]);
   // Shown on Admin -> Payments.
   assert.deepEqual((await store.attention("test", at(NOW + 60))).duplicates, [{ userId: "ann", stripeSubscriptionId: "sub_b", duplicateOf: "sub_a", done: true, lastError: null }]);
   // A plan the person had before, now over, is not "another plan".

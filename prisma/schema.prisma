@@ -426,7 +426,7 @@ model BillingZipPass {
   /// "test" | "live" for a bought one (the Stripe mode it was paid in); "free" for the free one.
   mode       String
   zip        String
-  /// "free" | "purchase"
+  /// "free" | "purchase" | "plan" (one of the ZIP codes the monthly plan includes each billing cycle)
   source     String
   purchaseId String?
   freeKey    String?   @unique
@@ -439,6 +439,24 @@ model BillingZipPass {
 
   @@unique([purchaseId, zip])
   @@index([userId, until])
+}
+
+/// A home checked closer in Find deals (Check homes) on an open ZIP code (2026-12-02, the owner's package: one batch
+/// with each open ZIP code, up to `zip.checks` homes). One row per home and pass: "reserved" while the check runs (a
+/// reservation older than a few minutes no longer counts), "done" once its closer look gave a result; a home whose
+/// check failed keeps no row, so trying it again costs nothing, and a home checked again is the same row.
+model BillingZipCheck {
+  id        String   @id @default(cuid())
+  passId    String
+  userId    String
+  zip       String
+  listingId String
+  /// "reserved" | "done"
+  status    String
+  at        DateTime
+
+  @@unique([passId, listingId])
+  @@index([userId, zip])
 }
 
 /// Each Stripe event handled, by Stripe's own id: an event delivered twice is applied once.

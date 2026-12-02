@@ -5,10 +5,14 @@
  * and nothing else.
  *
  * The pricing (2026-12-01, the owner's choice "Use the design's pricing", replacing 5 free a month, $39 and $9; the
- * prices his of 2026-12-02: "$10 per listing, $15 per zip code, $99 per month", after $12 and $79):
+ * prices his of 2026-12-02: "$10 per listing, $15 per zip code", and the monthly plan at $129 with its package, after
+ * $12, $79 and $99):
  *   - the first full analysis free, once per account, no card (`free.first`);
  *   - a single listing analysis, $10 (kept as "report" in the records and the keys);
- *   - the monthly plan, $99 for 20 full analyses in each billing cycle, no rollover;
+ *   - the monthly plan, $129 (the owner's package of 2026-12-02, reviewed against the code and the providers' prices
+ *     that day): in each billing cycle 20 full analyses and 5 ZIP codes in Find deals (`plan.zips`), no rollover; a
+ *     subscriber may use `plan.lookups` sold-price lookups in 31 days, where anyone else has the project's share;
+ *   - every open ZIP code, however it was opened, lets `zip.checks` of its homes be looked at closer (Check homes);
  *   - AI pictures as before: a small allowance each month without a plan, more with it.
  *   - a ZIP code in Find deals, $15 (`zip.priceCents`), sold since 2026-12-02 (lib/billing/zip-pass.ts: one ZIP code
  *     open for 7 days, the first one free once per account, never part of the monthly plan). Where nothing is on sale
@@ -31,15 +35,21 @@ export interface PlanSettings {
    * and `staging`, AI pictures per calendar month (UTC).
    */
   free: { first: number; pictures: number; staging: number };
-  /** The monthly plan: its price in cents, and what a subscriber has in each of their billing cycles. */
-  plan: { priceCents: number; analyses: number; pictures: number; staging: number };
+  /**
+   * The monthly plan: its price in cents, and what a subscriber has in each of their billing cycles: full analyses, AI
+   * pictures, and ZIP codes opened in Find deals (`zips`, each for the pass's 7 days: lib/billing/zip-pass.ts).
+   * `lookups`: the sold-price lookups one subscriber may use in the data budget's window (31 days), in place of the
+   * project's share for one person (lib/data/budget.ts): what the plan includes needs more than that share gives.
+   */
+  plan: { priceCents: number; analyses: number; pictures: number; staging: number; zips: number; lookups: number };
   /** A single listing analysis, bought once: its price in cents and the full analyses it gives. */
   report: { priceCents: number; analyses: number };
   /**
    * A ZIP code opened in Find deals (lib/billing/zip-pass.ts): its price for one ZIP code, open for 7 days. Sold since
    * 2026-12-02; the first ZIP code is free, once per account.
    */
-  zip: { priceCents: number };
+  /** `checks`: how many homes of an open ZIP code may be looked at closer (Check homes), whoever opened it and however. */
+  zip: { priceCents: number; checks: number };
   /** The most in one day (UTC), everyone together: what bounds a day's bill whatever the number of accounts. */
   daily: { analyses: number; pictures: number };
   /** The owner's switch. Off: nobody but an admin sees a way to buy, whatever key is connected. */
@@ -55,9 +65,12 @@ export const SETTING_KEYS = [
   "plan.analyses",
   "plan.pictures",
   "plan.staging",
+  "plan.zips",
+  "plan.lookups",
   "report.priceCents",
   "report.analyses",
   "zip.priceCents",
+  "zip.checks",
   "daily.analyses",
   "daily.pictures",
   "selling",
@@ -68,14 +81,14 @@ export type SettingValue = number | boolean;
 export type SavedSettings = Partial<Record<SettingKey, SettingValue>>;
 
 /**
- * The owner's prices of 2026-12-02: $99 a month for 20 analyses (and 40 pictures, 5 staged), $10 for a single analysis
- * ($79 and $12 for a day before). A price an admin saved on Admin → Plans & limits still wins over these; someone
+ * The owner's package of 2026-12-02: $129 a month for 20 analyses, 5 ZIP codes (and 40 pictures, 5 staged), with 300
+ * sold-price lookups in 31 days for a subscriber; $10 for a single analysis ($79, then $99, and $12 before). A price an admin saved on Admin → Plans & limits still wins over these; someone
  * already on the plan keeps the price they started at (Stripe bills their own price: checkout.ts priceFor).
  */
-export const DEFAULT_PLAN = { priceCents: 9900, analyses: 20, pictures: 40, staging: 5 };
+export const DEFAULT_PLAN = { priceCents: 12900, analyses: 20, pictures: 40, staging: 5, zips: 5, lookups: 300 };
 export const DEFAULT_REPORT = { priceCents: 1000, analyses: 1 };
 /** The owner's price (2026-12-01, kept on 2026-12-02: "$15 per zip code"): one ZIP code in Find deals, open for 7 days. */
-export const DEFAULT_ZIP = { priceCents: 1500 };
+export const DEFAULT_ZIP = { priceCents: 1500, checks: 5 };
 
 /** A single listing analysis bought is good for this long after the purchase. */
 export const REPORT_CREDIT_MONTHS = 12;
@@ -92,9 +105,12 @@ export const BOUNDS: Record<NumberKey, { min: number; max: number; label: string
   "plan.analyses": { min: 1, max: 300, label: "Monthly plan: full analyses each billing cycle", unit: "count" },
   "plan.pictures": { min: 0, max: 1_000, label: "Monthly plan: renovation pictures each billing cycle", unit: "count" },
   "plan.staging": { min: 0, max: 1_000, label: "Monthly plan: staged pictures each billing cycle", unit: "count" },
+  "plan.zips": { min: 0, max: 50, label: "Monthly plan: ZIP codes included each billing cycle", unit: "count" },
+  "plan.lookups": { min: 0, max: 5_000, label: "Monthly plan: sold-price lookups one subscriber may use in 31 days", unit: "count" },
   "report.priceCents": { min: 100, max: 50_000, label: "Single listing analysis: price", unit: "cents" },
   "report.analyses": { min: 1, max: 20, label: "Single listing analysis: full analyses it gives", unit: "count" },
   "zip.priceCents": { min: 100, max: 50_000, label: "ZIP-code search: price of one ZIP code (7 days)", unit: "cents" },
+  "zip.checks": { min: 1, max: 25, label: "An open ZIP code: homes that may be checked closer (Check homes)", unit: "count" },
   "daily.analyses": { min: 0, max: 5_000, label: "Everyone together: full analyses a day", unit: "count" },
   "daily.pictures": { min: 0, max: 20_000, label: "Everyone together: AI pictures a day", unit: "count" },
 };
@@ -245,6 +261,10 @@ export function effectWords(key: SettingKey, from: SettingValue, to: SettingValu
       return `A single listing analysis's price goes from ${was} to ${now} for purchases from now on. Analyses already bought are not touched.`;
     case "zip.priceCents":
       return `A ZIP code in Find deals goes from ${was} to ${now} for the next one bought. ZIP codes already open stay open until their day.`;
+    case "zip.checks":
+      return `Each open ZIP code lets ${now} of its homes be checked closer (it was ${was}), for everyone, in the ZIP codes they have open now too.`;
+    case "plan.lookups":
+      return `One subscriber may use ${now} sold-price lookups in any 31 days (it was ${was}). Everyone together is still held to the project's own number (FLIP_RENTCAST_REQUESTS).`;
     case "report.analyses":
       return `A single listing analysis bought from now on gives ${analysesWords(to as number)} (it was ${was}). Ones already bought keep what they gave.`;
     case "free.first":
@@ -268,12 +288,15 @@ export function firstWords(n: number): string {
 }
 
 /** The sentences the pricing section says about each offer: the page and the admin's preview show these same words. */
-export function pricingWords(s: PlanSettings, pictures: boolean): { free: string; freePictures: string | null; plan: { price: string; gives: string }; report: { price: string; gives: string } } {
+export function pricingWords(s: PlanSettings, pictures: boolean, /** Find deals runs here (real sold prices are connected): false, and the plan's ZIP codes are not named. */ finder = true): { free: string; freePictures: string | null; plan: { price: string; gives: string }; report: { price: string; gives: string } } {
   const planPictures = pictures ? `, ${many(s.plan.pictures, "renovation picture", "renovation pictures")} and ${many(s.plan.staging, "staged picture", "staged pictures")}` : "";
   return {
     free: `${firstWords(s.free.first)}, once per account. No card needed.`,
     freePictures: pictures ? `AI concept pictures without a plan: ${s.free.pictures} of a room after the work and ${s.free.staging} staged, each month` : null,
-    plan: { price: money(s.plan.priceCents), gives: `${analysesWords(s.plan.analyses)}${planPictures} in each billing cycle, no rollover. Cancel any time; the plan runs to the end of the cycle paid for.` },
+    plan: {
+      price: money(s.plan.priceCents),
+      gives: `${analysesWords(s.plan.analyses)}${s.plan.zips > 0 && finder ? `, ${many(s.plan.zips, "ZIP code", "ZIP codes")} in Find deals` : ""}${planPictures} in each billing cycle, no rollover. Cancel any time; the plan runs to the end of the cycle paid for.`,
+    },
     report: {
       price: money(s.report.priceCents),
       gives: `${s.report.analyses === 1 ? "One full analysis" : analysesWords(s.report.analyses)}, bought once, when you need one more. Used only after a plan's own analyses are spent, and good for ${REPORT_CREDIT_MONTHS} months.`,

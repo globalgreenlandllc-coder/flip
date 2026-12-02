@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { PlansForm } from "@/components/admin/plans-form";
 import { adminUser } from "@/lib/admin/me";
+import { rentcastFromEnv } from "@/lib/data/house-data";
 import { picturesSetUp } from "@/lib/pictures/setup";
 import { BOUNDS, RETIRED_KEYS, historyWords, isRetiredKey, type NumberKey } from "@/lib/plans/settings";
 import { planSettings, planWarnings, savedKeys, settingHistory, type HistoryLine } from "@/lib/plans/store";
@@ -52,7 +53,7 @@ export default async function PlansAdminPage() {
         </p>
       ))}
 
-      <PlansForm settings={settings} savedKeys={[...keys]} pictures={picturesSetUp()} review={reviewPlanChanges} save={savePlanChanges} />
+      <PlansForm settings={settings} savedKeys={[...keys]} pictures={picturesSetUp()} finder={rentcastFromEnv() !== null} review={reviewPlanChanges} save={savePlanChanges} />
 
       <section className="card p-5 sm:p-7" data-plans-history>
         <h2 className="text-[16px] font-bold tracking-tight text-ink-900">Changes</h2>
