@@ -240,6 +240,13 @@ export interface LiveNumbers {
   oneMoreMonth: { profit: number; cost: number };
   /** The downside (resale 10% lower, the work 20% higher) with one more month on top. */
   downsideWithMonth: number;
+  /**
+   * The cash each other view of the deal needs (the audit of 2026-12-02, RF-04: "Cash needed" stayed the plan's while
+   * the downside's work was 20% higher). On the downside the loan was sized on the work expected, so what the work
+   * runs over is the buyer's own cash; one month longer is a month more of holding costs and interest out of pocket.
+   */
+  cashOnDownside: number;
+  cashWithMonth: number;
 }
 
 const ratio = (a: number, b: number) => (b > 0 && Number.isFinite(a) ? a / b : null);
@@ -256,9 +263,15 @@ export function liveNumbers(rehab: number, resale: number, x: StudioInputs, aski
   const deal = evaluateDeal(resale, d, { price: isAskingPrice(x.purchase, asking) ? "Asking" : "Your price" });
   const cashNeeded = deal.lines ? deal.lines.cashNeeded : deal.totalCost - deal.closingSell - x.ltc * (x.purchase + deal.rehabWithReserve);
   const longer = { ...d, holdingMonths: x.months + 1 };
-  const month = costsAt(x.purchase, resale, deal.rehabWithReserve, longer).profit;
+  const monthCosts = costsAt(x.purchase, resale, deal.rehabWithReserve, longer);
+  const month = monthCosts.profit;
   // The downside: the loan was sized on the resale and the renovation expected (deal.ts).
   const downsideWithMonth = costsAt(x.purchase, resale * 0.9, deal.rehabWithReserve * 1.2, longer, { resale, rehab: deal.rehabWithReserve }).profit;
+  // The cash of a stressed deal: every cost paid before the sale, less its loan. With itemised terms the loan is the one
+  // sized on the plan (what the work runs over is cash). On the six rough terms a loan is a share of the price and the
+  // work whatever they are, and its cost was worked out so: the same loan is taken off here (the review of 2026-12-02).
+  const cashOf = (c: ReturnType<typeof costsAt>) => (c.lines ? c.lines.cashNeeded : c.total - c.closingSell - x.ltc * (x.purchase + c.rehab));
+  const cashOnDownside = cashOf(costsAt(x.purchase, resale * 0.9, deal.rehabWithReserve * 1.2, d, { resale, rehab: deal.rehabWithReserve }));
   return {
     deal,
     margin: ratio(deal.profit, resale),
@@ -267,6 +280,8 @@ export function liveNumbers(rehab: number, resale: number, x: StudioInputs, aski
     cashNeeded,
     oneMoreMonth: { profit: month, cost: deal.profit - month },
     downsideWithMonth,
+    cashOnDownside,
+    cashWithMonth: cashOf(monthCosts),
   };
 }
 

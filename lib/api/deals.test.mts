@@ -438,3 +438,55 @@ test("deals: a comparison opens no ZIP code: one that is not open answers 402 an
   const two = await post(createCompareHandler(deps), { zips: ["98000", "98001"], setups: THREE });
   assert.deepEqual([two.status, two.body.zipGate.needs, api.calls.length], [402, [{ zip: "98001", how: "buy" }], asked]);
 });
+
+test("deals: a comparison asked for only from what is kept (the lists after a reload) asks the provider nothing, ever, and answers each setup whose homes are kept", async () => {
+  const r = rig();
+  // Nothing kept yet: no list, what the three may cost, nothing asked of the provider.
+  const first = await r.compare({ zips: ["98000"], setups: THREE, free: true });
+  assert.deepEqual([first.status, first.body.answers, first.body.estimate.upTo, r.api.calls.length], [200, [null, null, null], 3, 0]);
+  // A search has read the ZIP code since: the three are answered, each as its own search, with nothing more asked.
+  assert.equal((await r.find({ zips: ["98000"], ...SETUP })).status, 200);
+  const asked = r.api.calls.length;
+  const again = await r.compare({ zips: ["98000"], setups: THREE, free: true });
+  assert.deepEqual([again.status, again.body.answers.map((a: { search: { repair: string }; areas: { status: string }[] } | null) => a && [a.search.repair, a.areas[0].status]), again.body.estimate, r.api.calls.length], [200, [["medium", "ok"], ["medium", "ok"], ["heavy", "ok"]], undefined, asked]);
+  assert.deepEqual(again.body.answers[1].homes, (await r.find({ zips: ["98000"], ...THREE[1] })).body.homes);
+  // Each setup by itself (the review of 2026-12-02): another kind of home is not kept, so that setup has no list and
+  // what it may cost is said; the kept one has its list all the same. Nothing is asked for either.
+  const mixed = await r.compare({ zips: ["98000"], setups: [SETUP, { ...SETUP, propertyType: "Condo" }], free: true });
+  assert.deepEqual([mixed.body.answers.map((a: unknown) => a !== null), mixed.body.estimate.upTo, r.api.calls.length], [[true, false], 3, asked]);
+  // Not connected: said, nothing answered.
+  const off = await rig("ann", false).compare({ zips: ["98000"], setups: THREE, free: true });
+  assert.deepEqual([off.status, off.body.answers, off.body.estimate.connected], [200, [null, null, null], false]);
+  // A reload is not a search the person made: it is not noted as one (the three finds above are).
+  assert.equal(r.searched.length, 2);
+});
+
+test("deals: the lists after a reload note nothing on the person's ZIP codes: a paid one whose own search failed is not turned into a searched one", async () => {
+  const { zipGate, zipSearched } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 })], [listing(501, { asking: 250_000, north: 0.1 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } });
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+  const gateDeps = { settings: async () => resolveSettings({ selling: true }, {}), mode: () => "live" as const, isAdmin: async (id: string) => id === "owner", store: billing, now: () => TODAY };
+  const noted: string[] = [];
+  const deps = (user: string) => ({ userId: async () => user, finder, searched: async (who: string) => void noted.push(who), zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipSearched: (q: Parameters<typeof zipSearched>[1]) => zipSearched(gateDeps, q) });
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  // Ann paid for 98000 and her own search failed (the refund the policy owes is noted on the pass).
+  await billing.addZipPass({ userId: "ann", mode: "live", zip: "98000", source: "purchase", purchaseId: "pur_1", startsAt: TODAY, until: new Date(TODAY.getTime() + 7 * 86_400_000), endedAt: null, searchedAt: null, failedAt: TODAY });
+  // Someone else's search has kept the ZIP code's homes since.
+  assert.equal((await post(createFindHandler(deps("owner")), { zips: ["98000"], ...SETUP })).status, 200);
+  const asked = api.calls.length;
+  noted.length = 0;
+  const back = await post(createCompareHandler(deps("ann")), { zips: ["98000"], setups: THREE, free: true });
+  assert.deepEqual([back.status, back.body.answers.every((a: unknown) => a !== null), api.calls.length, noted], [200, true, asked, []]);
+  assert.deepEqual(billing.zipPasses.map((p) => [p.searchedAt, p.failedAt?.toISOString()]), [[null, TODAY.toISOString()]], "the pass is as it was: not searched, its failure still noted");
+  // A comparison she presses herself is hers: it is noted, as a search is.
+  assert.equal((await post(createCompareHandler(deps("ann")), { zips: ["98000"], setups: THREE })).status, 200);
+  assert.deepEqual([billing.zipPasses[0].searchedAt?.toISOString(), noted], [TODAY.toISOString(), ["ann"]]);
+});

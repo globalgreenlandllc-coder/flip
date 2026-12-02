@@ -10,6 +10,8 @@ import type { ScreenResult } from "@/lib/engine/screen";
 
 /** A home for sale as the map and the list show it. */
 export interface MapHome {
+  /** The profit its search asked for: goes with its "Full analysis" link (the audit of 2026-12-02, RF-01). */
+  target?: number;
   id: string;
   address: string;
   lat: number;
@@ -61,14 +63,16 @@ export function zillowHref(address: string): string {
  * The full analysis of the home: the address, asking price, size and rooms filled in (lib/listing/prefill.ts,
  * from=finder), the photos looked for on the server by the address. Nothing in the link starts it; the click's
  * note does (lib/finder/hand-off.ts). `repair`: the search's repair, what the analysis is worked on where no photo of the
- * home can be had (lib/finder/no-photos.ts).
+ * home can be had (lib/finder/no-photos.ts). `target`: the profit the search (the setup) asked for: the analysis is held
+ * to it too, never to another figure (the audit of 2026-12-02, RF-01: a $45,000 setup opened an analysis on $60,000).
  */
-export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "baths" | "sqft">, repair?: RepairLevel, market?: ListingMarket): string {
+export function analyzeHref(home: Pick<MapHome, "address" | "price" | "beds" | "baths" | "sqft">, repair?: RepairLevel, market?: ListingMarket, target?: number): string {
   const params = new URLSearchParams({ from: "finder", address: home.address, price: String(Math.round(home.price)) });
   if (home.beds !== null) params.set("beds", String(home.beds));
   if (home.baths !== null) params.set("baths", String(home.baths));
   if (home.sqft !== null) params.set("sqft", String(home.sqft));
   if (repair) params.set("repair", repair);
+  if (typeof target === "number" && Number.isFinite(target) && target > 0) params.set("target", String(Math.round(target)));
   // Its zip code's market as this search read it, for where to open in its full analysis (lib/listing/listing-market.ts).
   if (market) for (const [k, v] of Object.entries(marketParams(market))) params.set(k, v);
   return `/app/analyze?${params.toString()}`;

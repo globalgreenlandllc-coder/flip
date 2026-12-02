@@ -69,3 +69,13 @@ test("setups: one setup read by itself: as it would be kept, or nothing when its
   // A number half typed (the page reads it as null), the lowest above the highest, a profit too small: not kept.
   for (const bad of [{ ...ONE, price: [null, 400_000] }, { ...ONE, price: [500_000, 400_000] }, { ...ONE, targetProfit: null }, { ...ONE, targetProfit: 999 }, { ...ONE, price: [0, 9_000] }, null, "x"]) assert.equal(readSetup(bad, 1), null);
 });
+
+test("setups: that the three were last side by side is kept, as a plain yes (the audit of 2026-12-02, RF-05)", () => {
+  const side = readSetups(doc({ comparing: true }));
+  assert.ok(side.ok && side.setups.comparing === true);
+  for (const comparing of [false, "yes", 1, null, undefined]) {
+    const read = readSetups(doc({ comparing }));
+    assert.ok(read.ok && !("comparing" in read.setups));
+  }
+  assert.equal(setupsFromStored(JSON.stringify(doc({ comparing: true })), 60_000).setups.comparing, true);
+});

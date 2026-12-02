@@ -32,6 +32,8 @@ export interface FinderSetups {
   zips: string[];
   /** The setup last shown: 0, 1 or 2. */
   active: number;
+  /** The three were last shown side by side (Compare): what a reload brings back (the audit of 2026-12-02, RF-05). */
+  comparing?: boolean;
   setups: FinderSetup[];
 }
 
@@ -91,7 +93,7 @@ export function readSetups(raw: unknown): { ok: true; setups: FinderSetups } | {
   }
   const zips = Array.isArray(r.zips) ? [...new Set(r.zips.filter((z): z is string => typeof z === "string" && /^\d{5}$/.test(z)))].slice(0, ZIPS_KEPT) : [];
   const active = whole(r.active, 0, SETUPS - 1) ?? 0;
-  return { ok: true, setups: { zips, active, setups } };
+  return { ok: true, setups: { zips, active, ...(r.comparing === true ? { comparing: true } : {}), setups } };
 }
 
 /** What was kept for a person, or the setups everyone starts with: a document that cannot be read is not an error. */

@@ -405,10 +405,21 @@ export function DealLine({
             <>
               <span className={`${small} text-ink-500`}>The renovation, with a reserve for what photos cannot show</span>
               {studio.live && (
-                <span className={`${small} text-ink-700`} data-line-cash>
-                  Cash needed: <span className="tabular font-bold text-ink-950">{money(studio.live.cashNeeded)}</span>
+                <span className={`${small} text-ink-700`} data-line-cash data-line-cash-view={view.cash !== undefined ? view.key : "base"}>
+                  {/* The cash of the view showing (RF-04): on the downside the loan does not grow with the work, so what
+                      the work runs over is cash; a month longer is a month more out of pocket. Said beside the plan's. */}
+                  Cash needed{view.key === "downside" && view.cash !== undefined ? " on the downside" : view.key === "month" && view.cash !== undefined ? " with the month" : ""}:{" "}
+                  <span className="tabular font-bold text-ink-950">{money(view.cash ?? studio.live.cashNeeded)}</span>
                   {/* The loan held by its limit against the resale value: the cash rests on the resale estimate. */}
                   {est && studio.live.deal.lines?.loan.binding === "resale" && <EstMark className="ml-1" />}
+                  {view.key !== "base" && view.cash !== undefined && Math.abs(view.cash - studio.live.cashNeeded) >= 0.5 && (
+                    <span className="block text-ink-500" data-line-cash-plan>
+                      {money(studio.live.cashNeeded)} as planned, {money(Math.abs(view.cash - studio.live.cashNeeded))} {view.cash > studio.live.cashNeeded ? "more" : "less"}
+                      {/* Why, only where it is so: itemised terms with a loan (it was sized on the work expected). */}
+                      {view.key === "downside" && (studio.live.deal.lines?.loan.amount ?? 0) > 0 ? ": the loan does not grow with the work" : ""}
+                    </span>
+                  )}
+                  {view.key !== "base" && view.cash === undefined && <span className="block text-ink-500">As planned: not worked out for this view</span>}
                 </span>
               )}
             </>

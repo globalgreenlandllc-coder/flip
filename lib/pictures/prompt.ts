@@ -37,7 +37,7 @@ const WORK: Partial<Record<CategoryKey, Partial<Record<LineWork, string>>>> = {
       "Bathroom, full remodel in the same layout: a white vanity with a quartz top and sink where the old sink is; a new toilet in the same place; the tub or shower where it is now, with a modern tile surround; new floor tile; a new mirror and wall light; new chrome fixtures.",
   },
   flooring: {
-    refresh: "Floors: clean and refinish the existing floor in its own material and colour.",
+    refresh: "Floors: clean the existing floor and give it a fresh coat of its own finish: the very same floor, the same boards, planks or tiles in the same pattern, direction and width, in the same colour (no new stain). Never a different floor.",
     replace: "Floors: new light oak luxury vinyl plank (tile in wet areas) with new baseboards; floor and wall vents stay where they are, with new covers.",
   },
   paint: {
@@ -125,6 +125,15 @@ const STAGE: Record<RoomKind, string> = {
 const OUTDOORS =
   "OUTDOORS: this photo is outside. Never add flooring, decking, rugs, interior finishes or indoor furniture. Every ground surface keeps its kind: bare soil becomes planting beds, bark mulch or lawn, never a floor or a deck; gravel stays gravel; concrete, pavers and wood stay as they are, cleaned; paths, steps and boardwalks keep their route, size and material. Keep the trees and the big shrubs, and the fences, walls, sheds and outbuildings where and as they are, unless the work names them.";
 
+/**
+ * A floor the plan keeps (the audit of 2026-12-02, RF-06: the plan said to keep a living room's wood floor, and its
+ * picture laid one of another pattern and tone, as if new flooring were in the budget). "Left exactly as they are" at
+ * the end of the work list was not enough: it is said by itself, right after the work, for every room whose floor the
+ * plan does not touch.
+ */
+const KEEP_FLOOR =
+  "FLOOR: the floor is NOT in the work and must stay the very floor in the photo: the same material; the same boards, planks or tiles, in the same pattern, direction, width and joints; the same colour, grain and sheen. Do not refinish, restain, re-lay, replace or cover it, and add no rug over it. Only the photo's own light falls on it.";
+
 const RULES =
   "Edit this exact photo of a real property. It is a before-and-after concept for a renovation estimate, so everything not in the work list must stay exactly as it is in the photo. " +
   "GEOMETRY: keep the camera position, framing and lens; keep the roof shape, every roof plane, the pitch, ridge, eaves and overhangs; keep the chimney, gutters and downspouts where they are; keep every wall, the ceiling height and soffits; keep every window and door opening in the same place and size, with the same number of panes and the same grid pattern; keep the room layout, the cabinet and counter footprint, and the places of the appliances, sinks, toilet, tub, radiators, outlets, switches and vents. " +
@@ -165,7 +174,12 @@ export function buildPicturePrompt(input: { kind: RoomKind; mode: PictureMode; l
   const work = lines.map((l) => workWords(input.kind, l.key, l.work)!).join(" ");
   const untouched = roomLines(input.kind).filter((k) => !lines.some((l) => l.key === k));
   const untouchedLine = untouched.length ? ` Not in the work list, so left exactly as they are: ${untouched.map((k) => NAMES[k]).join(", ")}.` : "";
-  return `WORK: ${work}${untouchedLine} ${RULES}${outdoors}`;
+  // A room with a floor of its own that the plan keeps: said by itself, before the rules (RF-06). Not where the
+  // room's own work lays a floor (a bathroom remodeled has new floor tile, a basement finished new flooring): the two
+  // would contradict each other (the review of 2026-12-02).
+  const laysFloor = lines.some((l) => (l.key === "baths" || l.key === "basement") && l.work === "replace");
+  const keepFloor = untouched.includes("flooring") && !laysFloor && !isOutside(input.kind) ? ` ${KEEP_FLOOR}` : "";
+  return `WORK: ${work}${untouchedLine}${keepFloor} ${RULES}${outdoors}`;
 }
 
 /** A renovation picture's lines, read back from its signature (pictureSignature). */

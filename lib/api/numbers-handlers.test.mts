@@ -547,3 +547,18 @@ test("the review of 2026-12-01: a house that does not say its state follows the 
   assert.ok(fixed.ok && fixed.scenario);
   if (fixed.ok && fixed.scenario) assert.deepEqual(fixed.scenario.inputs.house, report.deal.terms?.house);
 });
+
+test("analyze: a home sent with its search's profit target (the audit of 2026-12-02, RF-01) is held to it, and to nothing else of the search: the rest is the person's own numbers", async () => {
+  const person = mine((m) => ((m.lender.rate = 0.09), (m.target.dollars = 60_000), (m.reserve = 0.1)));
+  // As the page sends a home opened from a $45,000 setup in Find deals: the asking price and that target.
+  const fromSetup = await rig({ numbers: person }).analyze({ ...HOUSE, deal: { askingPrice: 640_000, targetProfit: 45_000 } });
+  const own = await rig({ numbers: person }).analyze(HOUSE);
+  assert.deepEqual([fromSetup.status, own.status], [200, 200]);
+  const [a, b] = [fromSetup.body.report.deal, own.body.report.deal];
+  assert.deepEqual([a.targetProfit, a.terms?.targetProfit, b.targetProfit, b.terms?.targetProfit], [45_000, 45_000, 60_000, 60_000]);
+  // Still worked out from the person's own numbers, line by line: only the target differs, so the profit is the same
+  // and the most to pay is higher by what a lower target leaves room for.
+  assert.deepEqual([a.terms?.moneyFrom, a.terms?.money, a.terms?.hiddenRiskReserve], ["mine", person.money, 0.1]);
+  near(a.profit, b.profit);
+  assert.ok(a.maxAllowableOffer > b.maxAllowableOffer);
+});

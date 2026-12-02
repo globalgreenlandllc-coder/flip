@@ -102,6 +102,13 @@ export interface MoneyTerms {
     utilities: number;
     /** HOA dues a month, where the listing states none. */
     hoa: number;
+    /**
+     * These dues are the person's own for this deal: they stand over the dues the listing states, zero included (the
+     * audit of 2026-12-02, RF-02: $180 a month typed in Deal Studio was ignored for the listing's $90). Set by Deal
+     * Studio when its HOA field is typed in, taken off when the field is emptied. Absent (My numbers, and every deal
+     * before it): `hoa` is used only where the listing states none.
+     */
+    hoaOwn?: boolean;
   };
   /** Months from purchase to sale by how heavy the work is, the time to sell included; `sell` is the part of them the house is for sale. */
   months: { cosmetic: number; ready: number; heavy: number; sell: number };
@@ -265,6 +272,8 @@ export function clampMoney(raw: unknown, base: MoneyTerms = TYPICAL_MONEY): Mone
       insurance: legacyNull(h.insurance, TYPICAL_INSURANCE) ? null : holdOrNull(h.insurance, B.hold.insurance, base.hold.insurance),
       utilities: hold(h.utilities, B.hold.utilities, base.hold.utilities),
       hoa: hold(h.hoa, B.hold.hoa, base.hold.hoa),
+      // Only as the document itself says it: never taken from the typical numbers.
+      ...(h.hoaOwn === true ? { hoaOwn: true } : {}),
     },
     months: {
       cosmetic: Math.round(hold(m.cosmetic, B.months.cosmetic, base.months.cosmetic)),
@@ -282,9 +291,20 @@ const flat = (m: MoneyTerms): (number | string | boolean | null)[] => [
   m.pay, m.lender.purchaseShare, m.lender.rehabShare, m.lender.resaleCap, m.lender.rate, m.lender.points, m.lender.flatFees, m.lender.drawFee, m.lender.draws, m.lender.interestOn,
   m.partnerShare, m.buy.escrow, m.buy.title, m.buy.other, m.buy.transferTax,
   m.sell.commission, m.sell.washington, m.sell.state, m.sell.localExcise, m.sell.transferTax, m.sell.escrow, m.sell.titlePct, m.sell.titleDiscount, m.sell.staging, m.sell.concessions,
-  m.hold.tax, m.hold.taxShare, m.hold.insurance, m.hold.utilities, m.hold.hoa,
+  m.hold.tax, m.hold.taxShare, m.hold.insurance, m.hold.utilities, m.hold.hoa, m.hold.hoaOwn === true,
   m.months.cosmetic, m.months.ready, m.months.heavy, m.months.sell, m.target.dollars, m.target.share, m.crew, m.reserve,
 ];
+
+/**
+ * A person's standing numbers (My numbers): "these dues are mine for this deal" is one deal's to say (Deal Studio),
+ * never a standing setting, where it would put the person's dues over every listing's (the review of 2026-12-02).
+ */
+export function standingMoney(m: MoneyTerms): MoneyTerms {
+  if (m.hold.hoaOwn === undefined) return m;
+  const { hoaOwn: _own, ...hold } = m.hold;
+  void _own;
+  return { ...m, hold };
+}
 
 /** Two sets of numbers that work out the same deal (to half a cent, and to a twenty-thousandth of a rate). */
 export function sameMoney(a: MoneyTerms | undefined, b: MoneyTerms | undefined): boolean {
@@ -573,6 +593,8 @@ export interface MoneyLines {
     utilities: number;
     hoa: number;
     hoaFrom: "listing" | "mine";
+    /** The dues the listing states, where it states them and the person's own are used in their place (hoaOwn). Null otherwise; absent on lines kept before 2026-12-02. */
+    hoaListed?: number | null;
     monthly: number;
     total: number;
   };
@@ -699,7 +721,9 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
   const tax = m.hold.tax !== null ? m.hold.tax : fromRecord ? (house.taxAnnual as number) / 12 : (taxShare * purchase) / 12;
   const insurance = m.hold.insurance ?? own?.insurance?.monthly ?? TYPICAL_INSURANCE;
   const listed = typeof house.hoaMonthly === "number" && house.hoaMonthly >= 0;
-  const hoa = listed ? (house.hoaMonthly as number) : m.hold.hoa;
+  // The person's own dues for this deal stand over the listing's (RF-02); otherwise the listing's, else the person's.
+  const ownHoa = m.hold.hoaOwn === true;
+  const hoa = listed && !ownHoa ? (house.hoaMonthly as number) : m.hold.hoa;
   const monthly = tax + insurance + m.hold.utilities + hoa;
   const holding = {
     months,
@@ -712,7 +736,8 @@ export function moneyCosts(purchase: number, resale: number, rehab: number, mont
     taxShareSource: m.hold.tax === null && !fromRecord && m.hold.taxShare === null && own?.taxShare ? own.taxShare.source : "",
     utilities: m.hold.utilities,
     hoa,
-    hoaFrom: (listed ? "listing" : "mine") as "listing" | "mine",
+    hoaFrom: (listed && !ownHoa ? "listing" : "mine") as "listing" | "mine",
+    hoaListed: listed && ownHoa ? (house.hoaMonthly as number) : null,
     monthly,
     total: monthly * months,
   };

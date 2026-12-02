@@ -358,6 +358,22 @@ export interface CoveredAddOn {
   line: string;
 }
 
+/**
+ * A plan line a ticked job takes the place of (the audit of 2026-12-02, RF-03): the job is that line's own work at
+ * "replace" (a new panel is the Electrical line replaced, a new furnace the Heating line), and the plan does less to the
+ * line (a service, a repair). The two were both paid for: a $2,250 electrical service and the $3,500 panel came to
+ * $5,750, where replacing the one with the other is $3,500. The line is left out of the sum while the job is ticked,
+ * and comes back, with its own cost, when the job is unticked.
+ */
+export interface ReplacedLine {
+  key: PlanItem["key"];
+  label: string;
+  /** The ticked job that takes its place, by its id and name. */
+  by: { id: string; label: string };
+  /** What the line would have cost (the person's own cost for it, where they typed one): not counted. */
+  cost: number;
+}
+
 /** The cost of a scope: what is shown, and what the deal is worked on. */
 export interface ScopeCostResult {
   /** The renovation shown: the lines and the added jobs, before the reserve. */
@@ -366,6 +382,8 @@ export interface ScopeCostResult {
   addons: AddOnLine[];
   /** Ticked jobs not counted because the plan already does them (a new furnace while Heating is replaced). */
   covered: CoveredAddOn[];
+  /** Plan lines not counted because a ticked job takes their place (the Electrical service while a new panel is ticked). */
+  replaced: ReplacedLine[];
   linesTotal: number;
   addonsTotal: number;
 }
@@ -401,6 +419,11 @@ const atReplace = (i: PlanItem) => i.action === "replace" || (i.action === "requ
  */
 export function scopeCost(plan: RenovationPlan, state: CostState, available: HouseAddOn[] = []): ScopeCostResult {
   const lines: CostLine[] = [];
+  const wanted = new Set(state.addons ?? []);
+  // The ticked jobs that are a plan line's own work at "replace", by that line (the first ticked, where two are).
+  const takesPlace = new Map<PlanItem["key"], HouseAddOn>();
+  for (const a of available) if (wanted.has(a.id) && a.sameAs && !takesPlace.has(a.sameAs)) takesPlace.set(a.sameAs, a);
+  const replaced: ReplacedLine[] = [];
   for (const i of plan.items) {
     if (!doing(i.action, i.costLikely)) continue;
     const edit = state.costs.find((c) => c.key === i.key && c.action === i.action);
@@ -414,12 +437,17 @@ export function scopeCost(plan: RenovationPlan, state: CostState, available: Hou
     // The crew discount comes off the labor share of the listed cost: a count prices the line, it does not replace the crew.
     const standard = afterCrew(listed, state.crewPct, i.labor);
     const from = i.how !== undefined ? { labor: i.labor, how, estimated: counted ? false : i.estimated, confidence: i.confidence, sized } : {};
+    // A ticked job that is this line replaced takes its place: the line's lesser work is not paid for as well (RF-03).
+    const by = atReplace(i) ? undefined : takesPlace.get(i.key);
+    if (by) {
+      replaced.push({ key: i.key, label: i.label, by: { id: by.id, label: by.label }, cost: edit ? edit.cost : standard });
+      continue;
+    }
     lines.push({
       key: i.key, label: i.label, action: i.action, costLow, costHigh, standard, edited: edit ? edit.cost : null, used: edit ? edit.cost : standard, listed, ...from,
       ...(counted ? { count: { qty: counted.qty, unit: counted.unit }, estimate: { qty: sized!.qty, low: i.costLow, high: i.costHigh } } : mine ? { countUnused: { qty: mine.qty, unit: mine.unit } } : {}),
     });
   }
-  const wanted = new Set(state.addons ?? []);
   const covered: CoveredAddOn[] = [];
   const addons: AddOnLine[] = [];
   for (const a of available) {
@@ -430,7 +458,12 @@ export function scopeCost(plan: RenovationPlan, state: CostState, available: Hou
   }
   const linesTotal = lines.reduce((s, l) => s + l.used, 0);
   const addonsTotal = addons.reduce((s, a) => s + a.used, 0);
-  return { rehab: linesTotal + addonsTotal, lines, addons, covered, linesTotal, addonsTotal };
+  return { rehab: linesTotal + addonsTotal, lines, addons, covered, replaced, linesTotal, addonsTotal };
+}
+
+/** The plan line a ticked job takes the place of, if it does (for the box beside the job: "takes the place of the Electrical line"). */
+export function takesPlaceOf(cost: Pick<ScopeCostResult, "replaced">, addonId: string): ReplacedLine | null {
+  return cost.replaced.find((r) => r.by.id === addonId) ?? null;
 }
 
 /** The ticked job a plan line already does, if any (for the box beside it: "already in the plan as the Heating / cooling line"). */

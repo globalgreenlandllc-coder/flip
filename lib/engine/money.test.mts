@@ -650,3 +650,82 @@ test("the months line says whose months they are, and a typed renovation is not 
   assert.equal(monthsRuleFor(T, 90_000, 2_000, true).rule.typed, true);
   assert.equal("typed" in monthsRuleFor(T, 90_000, 2_000).rule, false);
 });
+
+// ---- The audit of 2026-12-02 ----
+
+test("audit RF-02: HOA dues typed for one deal stand over the listing's, zero included; a standing figure is still used only where the listing states none", async () => {
+  const house = { hoaMonthly: 90 };
+  const at = (m: MoneyTerms, h: { hoaMonthly?: number } = house) => moneyCosts(400_000, 570_000, 40_000, 3, m, h);
+  const listing = at(T);
+  assert.deepEqual([listing.hold.hoa, listing.hold.hoaFrom, listing.hold.hoaListed], [90, "listing", null]);
+  // My numbers' own figure, as it always was: for a house whose listing states none.
+  const standing = at(money((x) => (x.hold.hoa = 180)));
+  assert.deepEqual([standing.hold.hoa, standing.hold.hoaFrom, at(money((x) => (x.hold.hoa = 180)), {}).hold.hoa], [90, "listing", 180]);
+  // Typed for this deal: $180 in place of the listing's $90, over 3 months, is $270 more cost and $270 less profit.
+  const own = at(money((x) => ((x.hold.hoa = 180), (x.hold.hoaOwn = true))));
+  assert.deepEqual([own.hold.hoa, own.hold.hoaFrom, own.hold.hoaListed], [180, "mine", 90]);
+  near(own.hold.total - listing.hold.total, 270);
+  near(own.costs - listing.costs, 270);
+  near(listing.profit - own.profit, 270);
+  near(own.cashNeeded - listing.cashNeeded, 270);
+  // A typed zero is a figure: no dues, where the listing states $90.
+  const zero = at(money((x) => ((x.hold.hoa = 0), (x.hold.hoaOwn = true))));
+  assert.deepEqual([zero.hold.hoa, zero.hold.hoaFrom, zero.hold.hoaListed], [0, "mine", 90]);
+  near(listing.profit - zero.profit, -270);
+  // Kept as the document says it, and only where it says true; two sets of numbers that differ by it are not the same.
+  assert.equal(clampMoney(money((x) => (x.hold.hoaOwn = true))).hold.hoaOwn, true);
+  assert.equal("hoaOwn" in clampMoney(T).hold, false);
+  assert.equal("hoaOwn" in clampMoney({ ...T, hold: { ...T.hold, hoaOwn: "yes" } }).hold, false);
+  assert.equal(sameMoney(T, money((x) => (x.hold.hoaOwn = true))), false);
+  // A saved scenario may carry it (lib/numbers/schema.ts): true or false, nothing else.
+  const { readMoney } = await import("../numbers/schema");
+  const sent = (hoaOwn: unknown) => readMoney({ ...T, hold: { ...T.hold, hoa: 180, hoaOwn } });
+  const kept = sent(true);
+  assert.ok(kept.ok && kept.money.hold.hoaOwn === true && kept.money.hold.hoa === 180);
+  assert.equal(sent("yes").ok, false);
+});
+
+test("audit RF-04: the cash a view needs is that view's own: on the downside what the work runs over is cash, the loan being sized on the plan", () => {
+  const x: StudioInputs = withMoney({ purchase: 400_000, months: 3, reserve: 0.12, targetProfit: 60_000, ltc: 0.9, rate: 0.105, points: 0.02, monthlyHolding: 600, closingBuyPct: 0.015, closingSellPct: 0.08 } as StudioInputs, T, { hoaMonthly: 90 });
+  const live = liveNumbers(36_000, 570_000, x);
+  const work = live.deal.rehabWithReserve;
+  near(work, 36_000 * 1.12);
+  // The loan does not grow with the work: all of the 20% over is the buyer's own cash.
+  near(live.cashOnDownside - live.cashNeeded, work * 0.2, 0.01);
+  near(work * 0.2, 8_064, 0.01);
+  // One month longer: a month more of holding costs and loan interest out of pocket.
+  assert.ok(live.cashWithMonth > live.cashNeeded);
+  near(live.cashWithMonth - live.cashNeeded, live.oneMoreMonth.cost, 0.01);
+});
+
+test("audit RF-04, the six rough terms: a stressed deal's cash takes off the loan its costs were worked out with (the review of 2026-12-02)", () => {
+  const x = { purchase: 400_000, months: 3, reserve: 0.12, targetProfit: 60_000, ltc: 0.9, rate: 0.105, points: 0.02, monthlyHolding: 600, closingBuyPct: 0.015, closingSellPct: 0.08 } as StudioInputs;
+  const live = liveNumbers(36_000, 570_000, x);
+  assert.equal(live.deal.lines, undefined, "no itemised terms: the rough model");
+  const d = dealInputs(36_000, x);
+  const work = live.deal.rehabWithReserve;
+  const down = costsAt(x.purchase, 570_000 * 0.9, work * 1.2, d, { resale: 570_000, rehab: work });
+  // On rough terms the loan is a share of the price and the work whatever they are: its interest and points were
+  // charged on the larger loan, so the larger loan is what is taken off.
+  near(live.cashOnDownside, down.total - down.closingSell - x.ltc * (x.purchase + work * 1.2), 0.01);
+  near(live.cashNeeded, live.deal.totalCost - live.deal.closingSell - x.ltc * (x.purchase + work), 0.01);
+  assert.ok(live.cashOnDownside > live.cashNeeded && live.cashOnDownside - live.cashNeeded < work * 0.2, "the lender funds its share of the overrun here");
+});
+
+test("standing numbers never carry what only one deal may say: My numbers stores and opens without the deal's own HOA mark (the review of 2026-12-02)", async () => {
+  const { standingMoney } = await import("./money");
+  const marked = money((x) => ((x.hold.hoa = 180), (x.hold.hoaOwn = true)));
+  assert.deepEqual(["hoaOwn" in standingMoney(marked).hold, standingMoney(marked).hold.hoa, standingMoney(T)], [false, 180, T]);
+  const { personFromStored } = await import("../numbers/terms");
+  const opened = personFromStored(JSON.stringify(marked));
+  assert.deepEqual([opened.saved, "hoaOwn" in opened.money.hold, opened.money.hold.hoa], [true, false, 180]);
+  // Saved through the API with the mark: kept without it, so a listing's own dues are still used for every deal.
+  const { createNumbersHandlers } = await import("../api/numbers");
+  const rows = new Map<string, string>();
+  const api = createNumbersHandlers({ userId: async () => "ann", store: { read: async (id) => rows.get(id) ?? null, write: async (id, data) => void rows.set(id, data), remove: async (id) => void rows.delete(id) } });
+  const res = await api.PUT(new Request("http://x/api/v1/numbers", { method: "PUT", body: JSON.stringify({ money: marked }) }));
+  const body = (await res.json()) as { money: MoneyTerms; saved: boolean };
+  assert.deepEqual([res.status, "hoaOwn" in body.money.hold, "hoaOwn" in (JSON.parse(rows.get("ann")!) as MoneyTerms).hold], [200, false, false]);
+  const at = moneyCosts(400_000, 570_000, 40_000, 3, body.money, { hoaMonthly: 90 });
+  assert.deepEqual([at.hold.hoa, at.hold.hoaFrom], [90, "listing"]);
+});
