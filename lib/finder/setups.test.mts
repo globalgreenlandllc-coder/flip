@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { SETUP_NAME_MAX, cleanName, defaultSetups, readSetup, readSetups, sameSearch, searchOf, setupsFromStored } from "./setups.ts";
+
+const ONE = { name: "Low budget", price: [150_000, 400_000], targetProfit: 50_000, repair: "light", propertyType: "Single Family" };
+const doc = (over: Record<string, unknown> = {}, setups: unknown[] = [ONE, { ...ONE, name: "Middle", price: [300_000, 550_000] }, { ...ONE, name: "", repair: "heavy", propertyType: "Condo" }]) => ({ zips: ["98000"], active: 1, setups, ...over });
+
+test("setups: everyone starts with three, each the form as it always began, on their own target", () => {
+  const start = defaultSetups(72_400.4);
+  assert.deepEqual([start.zips, start.active, start.setups.length], [[], 0, 3]);
+  assert.deepEqual(start.setups.map((s) => [s.name, s.price, s.targetProfit, s.repair, s.propertyType]), [1, 2, 3].map((n) => [`Setup ${n}`, [150_000, 600_000], 72_400, "medium", "Single Family"]));
+  // A target that could not be searched with is not started on.
+  assert.deepEqual([defaultSetups(500).setups[0].targetProfit, defaultSetups(Number.NaN).setups[2].targetProfit], [60_000, 60_000]);
+});
+
+test("setups: what is sent is read field by field, with a search's own limits, and the first problem is said in words", () => {
+  const read = readSetups(doc());
+  assert.ok(read.ok);
+  assert.deepEqual([read.setups.zips, read.setups.active], [["98000"], 1]);
+  // A setup with no name has its slot's; the numbers are whole.
+  assert.deepEqual(read.setups.setups.map((s) => s.name), ["Low budget", "Middle", "Setup 3"]);
+  assert.deepEqual(read.setups.setups[2], { name: "Setup 3", price: [150_000, 400_000], targetProfit: 50_000, repair: "heavy", propertyType: "Condo" });
+
+  const problem = (setups: unknown[], over: Record<string, unknown> = {}) => {
+    const r = readSetups(doc(over, setups));
+    return r.ok ? null : r.error;
+  };
+  assert.equal(problem([ONE, ONE]), "There are 3 setups.");
+  assert.equal(problem([ONE, ONE, ONE, ONE]), "There are 3 setups.");
+  assert.equal(problem([ONE, "x", ONE]), "Setup 2 could not be read.");
+  assert.equal(problem([ONE, { ...ONE, price: [400_000, 150_000] }, ONE]), "Low budget: the lowest price is above the highest.");
+  assert.equal(problem([{ ...ONE, price: ["150000", 400_000] }, ONE, ONE]), "Low budget: type the prices as numbers.");
+  assert.equal(problem([{ ...ONE, price: [0, 25_000_000] }, ONE, ONE]), "Low budget: type the prices as numbers.");
+  assert.equal(problem([{ ...ONE, targetProfit: 500 }, ONE, ONE]), "Low budget: the profit you want must be at least $1,000.");
+  assert.equal(problem([{ ...ONE, repair: "gut" }, ONE, ONE]), "Low budget: the repair is light, medium or heavy.");
+  assert.equal(problem([{ ...ONE, propertyType: "Castle" }, ONE, ONE]), "Low budget: the kind of home is one of: Single Family, Townhouse, Condo.");
+  for (const junk of [null, "x", [], 7]) assert.deepEqual(readSetups(junk), { ok: false, error: "The setups could not be read." });
+});
+
+test("setups: a name is one line of at most 24 characters; ZIP codes that are not ZIP codes, and a setup that is not there, are dropped", () => {
+  assert.equal(cleanName("  High   profit\n strategy  ", 0), "High profit strategy");
+  assert.equal(cleanName("x".repeat(60), 0).length, SETUP_NAME_MAX);
+  assert.deepEqual([cleanName("   ", 1), cleanName(undefined, 2), cleanName(42, 0)], ["Setup 2", "Setup 3", "Setup 1"]);
+  const read = readSetups(doc({ zips: ["98000", "9800", "98000", "<script>", 98001, "98002", "98003", "98004", "98005", "98006"], active: 7 }));
+  assert.ok(read.ok);
+  assert.deepEqual([read.setups.zips, read.setups.active], [["98000", "98002", "98003", "98004", "98005"], 0]);
+});
+
+test("setups: what was kept is read back; nothing kept, or a document that cannot be read, is the starting three", () => {
+  const kept = setupsFromStored(JSON.stringify(doc()), 60_000);
+  assert.deepEqual([kept.saved, kept.setups.setups[0].name, kept.setups.active], [true, "Low budget", 1]);
+  for (const text of [null, "", "not json", JSON.stringify({ setups: [ONE] })]) {
+    const none = setupsFromStored(text, 80_000);
+    assert.deepEqual([none.saved, none.setups.setups.map((s) => s.targetProfit)], [false, [80_000, 80_000, 80_000]]);
+  }
+});
+
+test("setups: a setup is a search of the ZIP codes typed, and two searches are the same when every number and the ZIP codes are", () => {
+  const read = readSetups(doc());
+  assert.ok(read.ok);
+  const a = searchOf(["98000", "98001"], read.setups.setups[0]);
+  assert.deepEqual(a, { zips: ["98000", "98001"], price: [150_000, 400_000], targetProfit: 50_000, repair: "light", propertyType: "Single Family" });
+  assert.equal(sameSearch(a, { ...a, zips: ["98001", "98000"] }), true);
+  for (const other of [{ ...a, zips: ["98000"] }, { ...a, zips: ["98000", "98002"] }, { ...a, price: [150_000, 400_001] as [number, number] }, { ...a, targetProfit: 50_001 }, { ...a, repair: "medium" as const }, { ...a, propertyType: "Condo" as const }]) assert.equal(sameSearch(a, other), false);
+});
+
+test("setups: one setup read by itself: as it would be kept, or nothing when its numbers cannot be kept as they stand", () => {
+  assert.deepEqual(readSetup({ ...ONE, name: "  Low   budget " }, 0), { name: "Low budget", price: [150_000, 400_000], targetProfit: 50_000, repair: "light", propertyType: "Single Family" });
+  // A number half typed (the page reads it as null), the lowest above the highest, a profit too small: not kept.
+  for (const bad of [{ ...ONE, price: [null, 400_000] }, { ...ONE, price: [500_000, 400_000] }, { ...ONE, targetProfit: null }, { ...ONE, targetProfit: 999 }, { ...ONE, price: [0, 9_000] }, null, "x"]) assert.equal(readSetup(bad, 1), null);
+});

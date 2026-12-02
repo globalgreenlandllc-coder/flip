@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCheckHandler, createFindHandler, readSearch } from "./deals.ts";
+import { createCheckHandler, createCompareHandler, createFindHandler, readCompared, readSearch } from "./deals.ts";
 import { marketSealed } from "../listing/market-seal.ts";
 import { marketOfHome } from "../listing/listing-market.ts";
 import { MemoryDataStore } from "../data/budget.ts";
@@ -21,7 +21,7 @@ function rig(user: string | null = "ann", connected = true) {
     const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }));
     return { status: res.status, body: await res.json() };
   };
-  return { api, store, searched, find: (body: unknown) => call(createFindHandler(deps), body), check: (body: unknown) => call(createCheckHandler(deps), body) };
+  return { api, store, searched, find: (body: unknown) => call(createFindHandler(deps), body), check: (body: unknown) => call(createCheckHandler(deps), body), compare: (body: unknown) => call(createCompareHandler(deps), body) };
 }
 
 test("deals: a signed-out caller gets 401 and nothing is asked", async () => {
@@ -362,4 +362,79 @@ test("deals: a closer look that fails part-way leaves no place held: the homes c
   down = false;
   const again = await post(createCheckHandler(deps), { ...GOOD, ids });
   assert.deepEqual([again.status, again.body.zipChecks, billing.zipChecks.map((c) => c.status)], [200, [{ zip: "98000", used: 2, of: 5 }], ["done", "done"]]);
+});
+
+const SETUP = { price: { min: 200_000, max: 600_000 }, targetProfit: 60_000, repair: "medium", propertyType: "Single Family" };
+const THREE = [SETUP, { ...SETUP, price: { min: 200_000, max: 300_000 } }, { ...SETUP, repair: "heavy", targetProfit: 30_000 }];
+
+test("deals: a comparison answers up to three setups of the same ZIP codes from one read, each as its own search would be answered", async () => {
+  const r = rig();
+  // What it may cost first, asking nothing: the three are one kind of home, so what one search may cost.
+  const cost = await r.compare({ zips: ["98000"], setups: THREE, estimate: true });
+  assert.deepEqual([cost.status, cost.body.estimate.upTo, cost.body.answers, r.api.calls.length], [200, 3, undefined, 0]);
+  const got = await r.compare({ zips: ["98000"], setups: THREE });
+  assert.equal(got.status, 200);
+  assert.deepEqual(r.api.calls.map((c) => c.kind), ["listings", "area-sales"]);
+  // Each answer names its own search, in the order sent, and is marked as a first look.
+  assert.deepEqual(got.body.answers.map((a: { untested: boolean; search: { zips: string[]; price: number[]; repair: string }; areas: { status: string }[] }) => [a.untested, a.search.zips, a.search.price, a.search.repair, a.areas[0].status]), [
+    [true, ["98000"], [200_000, 600_000], "medium", "ok"],
+    [true, ["98000"], [200_000, 300_000], "medium", "ok"],
+    [true, ["98000"], [200_000, 600_000], "heavy", "ok"],
+  ]);
+  assert.deepEqual(got.body.answers.map((a: { inRange: number }) => a.inRange), [2, 1, 2]);
+  // The same homes and figures its own search gives (nothing more is asked: all of it was kept).
+  for (const [i, setup] of THREE.entries()) assert.deepEqual(got.body.answers[i].homes, (await r.find({ zips: ["98000"], ...setup })).body.homes);
+  assert.deepEqual(r.api.calls.map((c) => c.kind), ["listings", "area-sales"]);
+  // The person is noted as having searched, once for the comparison.
+  assert.equal(r.searched.length, 4);
+});
+
+test("deals: a comparison that is not well formed is refused in words before anything is asked, and a signed-out caller gets 401", async () => {
+  const r = rig();
+  const refused = async (body: unknown) => {
+    const res = await r.compare(body);
+    return [res.status, res.body.error];
+  };
+  assert.deepEqual(await refused({ zips: ["98000"] }), [400, "Give the setups to compare."]);
+  assert.deepEqual(await refused({ zips: ["98000"], setups: [] }), [400, "Give the setups to compare."]);
+  assert.deepEqual(await refused({ zips: ["98000"], setups: [SETUP, SETUP, SETUP, SETUP] }), [400, "Compare at most 3 setups at a time."]);
+  assert.deepEqual(await refused({ zips: [], setups: [SETUP] }), [400, "Give at least one zip code."]);
+  assert.deepEqual(await refused({ zips: ["98000"], setups: [SETUP, { ...SETUP, repair: "gut" }] }), [400, "The repair is light, medium or heavy."]);
+  assert.deepEqual(await refused({ zips: ["98000"], setups: [SETUP, "x"] }), [400, "The lowest price must be a number from 0 to 20,000,000."]);
+  // A setup's own ZIP codes are nothing: the comparison's are the ones searched.
+  assert.deepEqual(readCompared({ zips: ["98000"], setups: [{ ...SETUP, zips: ["98001", "98002"] }] }).map((s) => s.zips), [["98000"]]);
+  assert.equal(r.api.calls.length, 0);
+  assert.equal((await rig(null).compare({ zips: ["98000"], setups: THREE })).status, 401);
+});
+
+test("deals: a comparison opens no ZIP code: one that is not open answers 402 and nothing is read; an open one is compared, takes nothing more and is marked searched", async () => {
+  const { zipGate, zipSearched } = await import("../billing/zip-gate.ts");
+  const { MemoryBillingStore } = await import("../billing/store.ts");
+  const { resolveSettings } = await import("../plans/settings.ts");
+  const billing = new MemoryBillingStore();
+  const api = fakeRentcast([...soldHomes(40), record(501, { north: 0.1 })], [listing(501, { asking: 250_000, north: 0.1 })]);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: { requests: 45, perPerson: 30, windowDays: 31 } });
+  const finder = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }) });
+  const gateDeps = { settings: async () => resolveSettings({ selling: true }, {}), mode: () => "live" as const, isAdmin: async () => false, store: billing, now: () => TODAY };
+  const deps = { userId: async () => "ann", finder, zipGate: (q: Parameters<typeof zipGate>[1]) => zipGate(gateDeps, q), zipSearched: (q: Parameters<typeof zipSearched>[1]) => zipSearched(gateDeps, q) };
+  const post = async (handler: (req: Request) => Promise<Response>, body: unknown) => {
+    const res = await handler(new Request("http://flip.test/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  // Not open: stopped at the door, its cost too; the free ZIP code is not taken by a comparison, even when it is offered.
+  for (const more of [{}, { estimate: true }, { freeZip: "98000", use: ["98000"] }]) {
+    const stopped = await post(createCompareHandler(deps), { zips: ["98000"], setups: THREE, ...more });
+    assert.deepEqual([stopped.status, stopped.body.zipGate.needs, stopped.body.answers], [402, [{ zip: "98000", how: "free" }], undefined]);
+  }
+  assert.deepEqual([api.calls.length, billing.zipPasses.length], [0, 0]);
+  // A search opens it, on the person's yes (their free one); the comparison then goes through and takes nothing more.
+  assert.equal((await post(createFindHandler(deps), { zips: ["98000"], ...SETUP, freeZip: "98000" })).status, 200);
+  const asked = api.calls.length;
+  const got = await post(createCompareHandler(deps), { zips: ["98000"], setups: THREE });
+  assert.deepEqual([got.status, got.body.answers.length, got.body.zipsOpen.map((z: { zip: string }) => z.zip), billing.zipPasses.length, api.calls.length], [200, 3, ["98000"], 1, asked]);
+  assert.deepEqual(billing.zipPasses.map((p) => [p.source, Boolean(p.searchedAt), p.failedAt]), [["free", true, null]]);
+  // With a second ZIP code that is not open, the whole comparison waits at the door: nothing of it is read.
+  const two = await post(createCompareHandler(deps), { zips: ["98000", "98001"], setups: THREE });
+  assert.deepEqual([two.status, two.body.zipGate.needs, api.calls.length], [402, [{ zip: "98001", how: "buy" }], asked]);
 });

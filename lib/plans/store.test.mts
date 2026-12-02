@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RETIRED_KEYS, historyWords } from "./settings.ts";
+import { RETIRED_KEYS, historyWords, settingsFromEnv } from "./settings.ts";
 
 /**
  * The plan settings against a real Postgres: saved values win, every change leaves a line of history, a refused change
@@ -19,21 +19,23 @@ test("plan settings in the database: what is saved wins, with who and when; out 
   const admin = { userId: `admin_${Date.now()}`, name: "Test Owner" };
   try {
     await db.planSetting.deleteMany({});
+    // The prices as they ship (whatever they are today): what a first save is a change from, and what a refused one leaves.
+    const shipped = settingsFromEnv({});
     assert.equal((await planSettings({ fresh: true })).plan.analyses, 20);
     const saved = await saveSettings({ "plan.analyses": 25, "plan.priceCents": 4900, "free.first": 2 }, admin);
     assert.equal(saved.ok, true);
-    if (saved.ok) assert.deepEqual(saved.changed.map((c) => [c.key, c.from, c.to]), [["plan.analyses", 20, 25], ["plan.priceCents", 7900, 4900], ["free.first", 1, 2]]);
+    if (saved.ok) assert.deepEqual(saved.changed.map((c) => [c.key, c.from, c.to]), [["plan.analyses", 20, 25], ["plan.priceCents", shipped.plan.priceCents, 4900], ["free.first", 1, 2]]);
     // In force at once for this copy of the server, and in the database for the others.
     const now = await planSettings();
     assert.deepEqual([now.plan.analyses, now.plan.priceCents, now.free.first], [25, 4900, 2]);
     assert.deepEqual([...(await savedKeys())].sort(), ["free.first", "plan.analyses", "plan.priceCents"]);
     const history = (await settingHistory(10)).filter((h) => h.byName === "Test Owner");
-    assert.deepEqual(history.map((h) => [h.key, h.from, h.to]).sort(), [["free.first", 1, 2], ["plan.analyses", 20, 25], ["plan.priceCents", 7900, 4900]]);
+    assert.deepEqual(history.map((h) => [h.key, h.from, h.to]).sort(), [["free.first", 1, 2], ["plan.analyses", 20, 25], ["plan.priceCents", shipped.plan.priceCents, 4900]]);
     assert.equal((await db.planSettingChange.findFirst({ where: { byUserId: admin.userId } }))?.byUserId, admin.userId);
     // A change that is out of bounds, or breaks a rule of the whole, saves nothing at all: not even its good part.
     const refused = await saveSettings({ "plan.analyses": 5000, "report.priceCents": 1500 }, admin);
     assert.equal(refused.ok, false);
-    assert.equal((await planSettings({ fresh: true })).report.priceCents, 1200);
+    assert.equal((await planSettings({ fresh: true })).report.priceCents, shipped.report.priceCents);
     assert.equal((await saveSettings({ "free.pictures": 500 }, admin)).ok, false);
     assert.equal(await db.planSettingChange.count({ where: { byUserId: admin.userId } }), 3);
     // The switch is a setting like the rest.

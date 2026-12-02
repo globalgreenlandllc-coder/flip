@@ -15,7 +15,7 @@ test("the pricing's words are the settings in force: the defaults give $10, $15 
       ["plan", "$129", "/month", false],
     ],
   );
-  assert.deepEqual(o.cards[1].ticks, ["One ZIP code open for 7 days: search it as often as you like", "Check homes: a closer look at up to 5 of its homes", "Your first ZIP code is free, once per account", "Individual listing analyses are separate", "The monthly plan includes 5 each billing month"]);
+  assert.deepEqual(o.cards[1].ticks, ["One ZIP code open for 7 days: search it as often as you like", "Three setups of your own: compare three budgets side by side", "Check homes: a closer look at up to 5 of its homes", "Your first ZIP code is free, once per account", "Individual listing analyses are separate", "The monthly plan includes 5 each billing month"]);
   assert.equal(o.free?.allowance, "Your first full analysis free, once per account");
   assert.equal(o.free?.line, "1 free listing analysis per new account. No credit card required. This is a one-time allowance, not a monthly free plan.");
   // The monthly card as the owner worded it (2026-12-02): four allowances, and what full use of two of them saves.

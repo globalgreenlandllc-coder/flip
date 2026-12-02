@@ -39,6 +39,9 @@ export interface MapHome {
   why?: string;
 }
 
+/** When something was read, as the person's own clock says it: "Dec 2, 9:14 AM". */
+export const readWhen = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 export const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
 
 export const HEAT_WORDS: Record<Heat, string> = {

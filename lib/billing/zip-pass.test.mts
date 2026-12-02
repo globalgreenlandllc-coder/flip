@@ -51,7 +51,7 @@ test("what a search needs: the open ones, then the free ZIP code on the first th
 test("the words before anything is searched or charged: which are free, which are bought, and the sum", () => {
   assert.deepEqual(needsWords([{ zip: "98000", how: "free" }], 1500), {
     title: "Use your free ZIP code on 98000",
-    lines: ["98000: your free ZIP code. It stays open for 7 days.", "An open ZIP code can be searched as often as you like, with any price range, target or repair level. Listing analyses are separate."],
+    lines: ["98000: your free ZIP code. It stays open for 7 days.", "An open ZIP code can be searched as often as you like, with any price range, target or repair level, in three setups you can compare. Listing analyses are separate."],
     totalCents: 0,
   });
   const one = needsWords([{ zip: "98001", how: "buy" }], 1500);

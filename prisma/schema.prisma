@@ -247,6 +247,17 @@ model PersonNumbers {
   updatedAt DateTime @updatedAt
 }
 
+/// A person's three setups in Find deals (lib/finder/setups.ts, 2026-12-02): the ZIP codes last typed and, for each
+/// setup, its name, price range, profit wanted, repair and kind of home. One row a person, read and written only by
+/// that person's id. A setup is what the form is filled in with: no search, no lookup and no ZIP code is kept here.
+model FinderSetups {
+  userId    String   @id
+  /// JSON: FinderSetups (lib/finder/setups.ts)
+  data      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 /// The owner's own price for one job of the renovation price list, on top of the researched value that ships in code
 /// (lib/engine/prices.ts RESEARCHED_PRICES). A job with no row here uses the researched value. `rowId` is the list's
 /// row ("kitchen.replace", "addon.sewer-scope"), or "setting.region-factor" for the factor every price is multiplied

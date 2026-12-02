@@ -12,6 +12,9 @@ import { json } from "./analyze";
  * find   { zips: string[], price: { min, max }, targetProfit, repair, propertyType }
  *        with { estimate: true }: what the search may cost, from what is kept, asking nothing
  * check  the same, and { ids: string[] }: up to MAX_CHECK homes of the search, as it was kept, looked at one by one
+ * compare { zips: string[], setups: [{ price: { min, max }, targetProfit, repair, propertyType }] }: up to three
+ *         searches of the same ZIP codes (a person's setups, lib/finder/setups.ts), answered together from one read
+ *         with { estimate: true }: what that may cost, asking nothing
  *
  * Since 2026-12-02 a ZIP code has to be open to the person where ZIP codes are on sale (lib/billing/zip-gate.ts): a
  * search or a closer look of one that is not answers 402 with `zipGate` (what each ZIP code needs: the free one, with
@@ -188,6 +191,61 @@ export function createFindHandler(deps: DealsDeps) {
       // The search failed after the door (the review of 2026-12-02): what it took there read nothing, and goes back.
       if (unsettled?.length && deps.zipSearched) await deps.zipSearched({ userId, read: [], took: unsettled }).catch((e) => console.error("[deals] what the failed search took could not be given back", e instanceof Error ? e.name : typeof e));
       return json({ error: "The search failed. Try again in a minute." }, 500);
+    }
+  };
+}
+
+/** The most searches one comparison answers: a person's setups (lib/finder/setups.ts SETUPS). */
+export const MAX_COMPARED = 3;
+
+/** The setups of a comparison as searches of the same ZIP codes, each checked as a search is. */
+export function readCompared(raw: unknown): DealSearch[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadSearch("Body must be a JSON object.");
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.setups) || r.setups.length === 0) throw new BadSearch("Give the setups to compare.");
+  if (r.setups.length > MAX_COMPARED) throw new BadSearch(`Compare at most ${MAX_COMPARED} setups at a time.`);
+  return r.setups.map((one) => readSearch({ ...(one && typeof one === "object" && !Array.isArray(one) ? (one as Record<string, unknown>) : {}), zips: r.zips }));
+}
+
+/**
+ * A person's setups worked out together (2026-12-02): the same ZIP codes under up to three sets of numbers, from one
+ * read (lib/data/deal-finder.ts findMany), so setups of one kind of home cost the lookups of one search. The ZIP codes
+ * have to be open already: a comparison opens none, takes no free one and none of a plan's (a search does that, on the
+ * person's yes). Each answer is the answer its own search would have had.
+ */
+export function createCompareHandler(deps: DealsDeps) {
+  return async function POST(req: Request): Promise<Response> {
+    const userId = await deps.userId();
+    if (!userId) return json({ error: "Sign in to use the API." }, 401);
+    let searches: DealSearch[];
+    let estimateOnly = false;
+    try {
+      const raw = await body(req);
+      searches = readCompared(raw);
+      estimateOnly = (raw as Record<string, unknown>).estimate === true;
+    } catch (err) {
+      if (err instanceof BadSearch) return json({ error: err.message }, 400);
+      throw err;
+    }
+    try {
+      const gate = await gateOf(deps, { userId, search: searches[0], take: false });
+      if (gate.stop) return gate.stop;
+      if (estimateOnly) return json({ estimate: await deps.finder.estimateMany(searches, userId), ...(gate.open ? { zipsOpen: gate.open } : {}) });
+      const found = await deps.finder.findMany(searches, userId);
+      const answers = await Promise.all(found.map((a) => withMarketSeals(a, userId, deps)));
+      // A ZIP code was read when any setup read it (setups of one kind of home share the read).
+      const zips = searches[0].zips;
+      const read = zips.filter((zip) => answers.some((a) => a.connected && a.areas.some((area) => area.zip === zip && area.status === "ok")));
+      if (deps.searched && read.length > 0) {
+        await deps.searched(userId).catch((err) => console.error("[deals] the search could not be noted", err instanceof Error ? err.name : typeof err));
+      }
+      if (gate.open && deps.zipSearched) {
+        await deps.zipSearched({ userId, read, failed: zips.filter((zip) => !read.includes(zip)) }).catch((err) => console.error("[deals] the ZIP codes searched could not be noted", err instanceof Error ? err.name : typeof err));
+      }
+      return json({ untested: true, answers: answers.map((a, i) => ({ untested: true, search: searches[i], ...a })), ...(gate.open ? { zipsOpen: gate.open } : {}) });
+    } catch (err) {
+      console.error("[deals] compare failed", err instanceof Error ? err.name : typeof err);
+      return json({ error: "The comparison failed. Try again in a minute." }, 500);
     }
   };
 }

@@ -595,3 +595,53 @@ test("a closer look that throws part-way still settles the allowance: the home t
   await assert.rejects(() => f.check(wide, ids, "ann", { before: async () => ({ allowed: ids, message: () => "no room" }), after: async (result) => void told.push(result) }), /the data layer fell over/);
   assert.deepEqual(told, [{ done: [ids[0]], failed: [ids[1], ids[2]] }]);
 });
+
+test("several setups at once: the zip code is read once for the ones of one kind of home, and each is answered as its own search would be", async () => {
+  const { records, forSale } = area();
+  const t = finder(records, forSale);
+  const low: DealSearch = { ...SEARCH, price: [200_000, 300_000] };
+  const heavy: DealSearch = { ...SEARCH, repair: "heavy", targetProfit: 30_000 };
+  const answers = await t.f.findMany([SEARCH, low, heavy], "ann");
+  // Three setups, one read: the homes for sale whatever their price, and the sold homes.
+  assert.deepEqual(t.asked(), ["listings", "area-sales"]);
+  assert.equal(t.store.requests.length, 2);
+  // Each is the answer its own search has (asking nothing more: all of it was kept).
+  for (const [i, search] of [SEARCH, low, heavy].entries()) assert.deepEqual(answers[i], await t.f.find(search, "ann"));
+  assert.deepEqual(t.asked(), ["listings", "area-sales"]);
+  // And they are three different looks at the same homes: a narrower price range holds fewer of them (a home priced
+  // above it was read all the same, and is in the wider one), and a heavier repair leaves less.
+  assert.deepEqual(answers.map((a) => [a.inRange, a.outOfRange]), [[6, 2], [4, 4], [6, 2]]);
+  const profitOf = (a: (typeof answers)[number]) => a.homes.find((h) => h.listing.mlsNumber === "F100501")?.screen.profit ?? 0;
+  assert.ok(profitOf(answers[2]) < profitOf(answers[0]));
+  assert.deepEqual(answers.map((a) => a.lookups?.used), [2, 2, 2]);
+});
+
+test("several setups: another kind of home is read by itself, and what the setups may cost counts each zip code and kind once, its market statistics once", async () => {
+  const { records, forSale } = area();
+  const condo: DealSearch = { ...SEARCH, propertyType: "Condo" };
+  const t = finder(records, forSale);
+  // Before anything is kept: one kind is three lookups at most, two kinds six; the same kind twice is not counted twice.
+  assert.deepEqual([(await t.f.estimate(SEARCH, "ann")).upTo, (await t.f.estimateMany([SEARCH, { ...SEARCH, repair: "light" }], "ann")).upTo, (await t.f.estimateMany([SEARCH, condo, { ...condo, repair: "light" }], "ann")).zips], [3, 3, [{ zip: "98000", upTo: 6 }]]);
+  assert.equal(t.api.calls.length, 0);
+  const answers = await t.f.findMany([SEARCH, condo], "ann");
+  assert.deepEqual(t.api.calls.map((c) => `${c.kind}:${c.params.propertyType}`), ["listings:Single Family", "area-sales:Single Family", "listings:Condo", "area-sales:Condo"]);
+  // No condo is for sale there: said as its own search says it, beside the single homes found.
+  assert.deepEqual(answers.map((a) => [a.areas[0].status, a.areas[0].listings.found, a.homes.length]), [["ok", 8, 6], ["ok", 0, 0]]);
+  // All of it kept: the same again today costs nothing.
+  assert.equal((await t.f.estimateMany([SEARCH, condo], "ann")).upTo, 0);
+
+  // With the zip code's market statistics on: they are the zip code's, whatever the kind of home, so counted once.
+  const api = fakeRentcast(records, forSale);
+  const store = new MemoryDataStore();
+  const settings = () => ({ key: "test-key", baseUrl: "https://api.test/v1", budget: BUDGET });
+  const withStats = createDealFinder({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch, houseData: createHouseData({ rentcast: settings, store, now: () => TODAY, fetcher: api.fetch }), marketStats: true });
+  assert.deepEqual([(await withStats.estimate(SEARCH, "ann")).upTo, (await withStats.estimateMany([SEARCH, condo], "ann")).upTo, (await withStats.estimateMany([{ ...SEARCH, zips: ["98000", "98001"] }, { ...condo, zips: ["98000", "98001"] }], "ann")).zips], [4, 7, [{ zip: "98000", upTo: 7 }, { zip: "98001", upTo: 7 }]]);
+  assert.equal(api.calls.length, 0);
+});
+
+test("several setups, not connected: each says so and nothing is asked", async () => {
+  const api = fakeRentcast([], []);
+  const f = createDealFinder({ rentcast: () => null, store: new MemoryDataStore(), now: () => TODAY, fetcher: api.fetch, houseData: async () => assert.fail("not asked") });
+  const answers = await f.findMany([SEARCH, { ...SEARCH, repair: "heavy" }], "ann");
+  assert.deepEqual([answers.map((a) => a.connected), (await f.estimateMany([SEARCH], "ann")).connected, api.calls.length], [[false, false], false, 0]);
+});

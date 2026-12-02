@@ -83,6 +83,8 @@ returns a JSON 401.
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
 | `POST /api/v1/evaluate` | Facts + deal terms → report |
 | `GET`, `PUT`, `DELETE /api/v1/numbers` | The person's own numbers: read, save, back to typical |
+| `POST /api/v1/deals/find`, `/check`, `/compare` | The deal finder: a search, a closer look at a few homes, up to three setups of the same ZIP codes worked out together |
+| `PUT /api/v1/deals/setups` | The person's three Find deals setups, saved as the form changes |
 | `POST /api/v1/billing/checkout`, `/portal`, `GET /status` | Start a Stripe checkout, open Stripe's billing portal, ask whether a payment is recorded |
 | `POST /api/billing/stripe-webhook` | Stripe's signed events: the only place access is given or taken away |
 
@@ -409,7 +411,8 @@ Until then the ZIP-code search was a price on the pricing page and nothing more,
   `until` (7 days). The first is free (`source` "free", one per account by a unique key); the rest are bought. A ZIP
   code paid for again while it is open runs on from where the open one ends. A pass paid with a test key opens nothing
   where a live key is connected.
-- The door (`lib/billing/zip-gate.ts`, asked by `POST /api/v1/deals/find` and `/check`): where buying is open to the
+- The door (`lib/billing/zip-gate.ts`, asked by `POST /api/v1/deals/find`, `/check` and `/compare`; a comparison
+  opens no ZIP code and takes none: the ZIP codes have to be open already): where buying is open to the
   public (a live key and the Selling switch) and the person is not an admin, every ZIP code of a search has to be open
   to them. One that is not answers 402 with `zipGate`: what each needs (the free one, or a purchase) and what it
   costs; nothing is estimated, searched, looked up or charged. The free one is taken only when the person says so
@@ -1133,6 +1136,29 @@ the homes sold there in the last year, gives every home for sale a first
 look, and shows them on a map and in a list, the most promising first (a
 thousand at most, with how many there were). It needs real sold prices
 (`RENTCAST_API_KEY`); without them the page says it cannot search.
+
+**Three setups** (2026-12-02; `lib/finder/setups.ts`, `components/finder/compare.tsx`). The numbers of the form
+are one of three sets a person keeps, each under a name of their own ("Low budget"): its price range, the profit
+wanted, the repair and the kind of home. The ZIP codes are the same for the three. Each setup has its own list of
+homes; moving between setups searches nothing and looks nothing up (a list already worked out is shown as it was),
+and a list that is for earlier numbers says so and offers to update. A question a search has to put (what it may
+cost, a ZIP code that is not open) is put only while its own setup is showing. **Compare** shows the three side by side (homes in the price
+range, hot, to check, warm, and the most promising home with its profit, asking price, repair and most to pay), each
+figure the one the setup's own list shows; "the same homes" is said only where the three are one kind of home from
+one read, and a ZIP code a setup could not read is named in its column and read again by the next comparison. The
+setups still to work out go in one request
+(`POST /api/v1/deals/compare`, `findMany`): the ZIP codes are read once for all the setups of a kind of home, so
+three setups of one kind cost the lookups of one search, and a setup of another kind is its own read, said before it
+is made. A comparison opens no ZIP code, takes no free one and none of a plan's: with one that is not open it stops
+at the door like a search, and the search of the setup showing is what opens it. An open ZIP code is never opened or
+charged again for another setup. The list says when its homes for sale were read; working a setup out again never
+moves that time. The setups, the setup last shown and the ZIP codes last typed are kept on the account
+(`FinderSetups`, one row a person; `PUT /api/v1/deals/setups`, checked with a search's own limits), a little after
+the form changes (a setup whose numbers cannot be kept as they stand is kept with the last that could; a save that
+failed is tried again and the form says so; a change made just before leaving is sent as the page goes). Once a
+setup is changed its profit wanted is its own and no longer follows My numbers. The lists are not kept (they are
+worked out again from what was read, for nothing). ZIP codes
+handed over in the page's link stand over the ones last typed.
 
 **What is asked, and what it costs.** For each zip code and kind of home:
 its homes for sale (RentCast's sale listings), whatever their price, one
