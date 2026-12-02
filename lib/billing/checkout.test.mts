@@ -66,7 +66,7 @@ test("a report: one customer, one product, one price for the amount, and a check
   const started = await startCheckout(deps(store, gateway), ask("report"));
   assert.deepEqual(started, { ok: true, url: "https://checkout.stripe.test/pay/1" });
   const minute = Math.floor(T.getTime() / 60_000);
-  assert.deepEqual(made.sessions[0], { kind: "report", customerId: "cus_ann", priceId: "price_report_1200_0", userId: "ann", credits: 1, successUrl: "https://www.example-flip.app/app/billing/done?kind=report&session_id={CHECKOUT_SESSION_ID}", cancelUrl: "https://www.example-flip.app/app/billing?canceled=1", expiresAt: minute * 60 + 32 * 60, idempotencyKey: `renoflip:checkout:test:ann:report:price_report_1200_0:cus_ann:${minute}` });
+  assert.deepEqual(made.sessions[0], { kind: "report", customerId: "cus_ann", priceId: "price_report_1000_0", userId: "ann", credits: 1, successUrl: "https://www.example-flip.app/app/billing/done?kind=report&session_id={CHECKOUT_SESSION_ID}", cancelUrl: "https://www.example-flip.app/app/billing?canceled=1", expiresAt: minute * 60 + 32 * 60, idempotencyKey: `renoflip:checkout:test:ann:report:price_report_1000_0:cus_ann:${minute}` });
   // Again a minute later: nothing is made twice but the page.
   await startCheckout(deps(store, gateway), { ...ask("report"), now: new Date(T.getTime() + 60_000) });
   assert.deepEqual([made.customers.length, made.products.length, made.prices.length, made.sessions.length], [1, 1, 1, 2]);
@@ -87,12 +87,12 @@ test("a new price is a new Stripe price: the old one is never edited, and each a
   await startCheckout(deps(store, gateway), ask("plan"));
   const dearer = resolveSettings({ "plan.priceCents": 8900 }, {});
   await startCheckout(deps(store, gateway), { ...ask("plan", { userId: "bob" }), settings: dearer });
-  assert.deepEqual(made.prices.map((p) => [p.kind, p.amount, p.product]), [["plan", 7900, "prod_plan"], ["plan", 8900, "prod_plan"]]);
-  assert.deepEqual(made.sessions.map((s) => s.priceId), ["price_plan_7900_0", "price_plan_8900_0"]);
-  // Back to $79: the price made for it the first time is used again.
+  assert.deepEqual(made.prices.map((p) => [p.kind, p.amount, p.product]), [["plan", 9900, "prod_plan"], ["plan", 8900, "prod_plan"]]);
+  assert.deepEqual(made.sessions.map((s) => s.priceId), ["price_plan_9900_0", "price_plan_8900_0"]);
+  // Back to $99: the price made for it the first time is used again.
   await startCheckout(deps(store, gateway), ask("plan", { userId: "cat" }));
   assert.equal(made.prices.length, 2);
-  assert.equal(made.sessions[2].priceId, "price_plan_7900_0");
+  assert.equal(made.sessions[2].priceId, "price_plan_9900_0");
   assert.equal(made.products.length, 1);
 });
 
@@ -100,11 +100,11 @@ test("a price Stripe no longer has is forgotten, made again and asked once more"
   const store = new MemoryBillingStore();
   const { gateway, made, gone } = fakeStripe();
   await startCheckout(deps(store, gateway), ask("report"));
-  gone.add("price_report_1200_0");
+  gone.add("price_report_1000_0");
   const again = await startCheckout(deps(store, gateway), ask("report"));
   assert.equal(again.ok, true);
-  assert.equal(made.sessions.at(-1)?.priceId, "price_report_1200_1");
-  assert.deepEqual(store.prices.map((p) => p.stripePriceId), ["price_report_1200_1"]);
+  assert.equal(made.sessions.at(-1)?.priceId, "price_report_1000_1");
+  assert.deepEqual(store.prices.map((p) => p.stripePriceId), ["price_report_1000_1"]);
   // Any other failure is not swallowed.
   const broken: Gateway = { ...gateway, createCheckout: async () => Promise.reject(new Error("Stripe is down")) };
   await assert.rejects(startCheckout(deps(store, broken), ask("report")), /Stripe is down/);

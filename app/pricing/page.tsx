@@ -42,7 +42,7 @@ const TITLE = publicTitle("Pricing: Pay per Listing Analysis or Monthly Plan");
 /** The search result's two lines, and the sentence under the heading, in the words of the settings in force. */
 function describe(plans: PlanSettings, onSale: boolean): string {
   const free = plans.free.first > 0 ? `Your first ${plans.free.first === 1 ? "listing analysis is" : `${plans.free.first} listing analyses are`} free, with no credit card. ` : "";
-  // As the home page's last answer words it: "a single listing analysis is $12", or "… is $12 for 3 full analyses".
+  // As the home page's last answer words it: "a single listing analysis is $10", or "… is $10 for 3 full analyses".
   const report = `${money(plans.report.priceCents)}${plans.report.analyses === 1 ? "" : ` for ${analysesWords(plans.report.analyses)}`}`;
   const plan = `${money(plans.plan.priceCents)} for ${analysesWords(plans.plan.analyses)} in each billing cycle`;
   return onSale

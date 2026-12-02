@@ -26,7 +26,7 @@ function stores() {
   return { usage, billing, store };
 }
 const report = (billing: MemoryBillingStore, credits: number, at = T, id = `cs_${Math.random().toString(36).slice(2)}`) =>
-  billing.addPurchase({ userId: "ann", mode: "live", kind: "report", credits, amountCents: 1200, status: "paid", stripeSessionId: id, stripePaymentIntentId: `pi_${id}`, createdAt: at, expiresAt: new Date(at.getTime() + 365 * DAY) });
+  billing.addPurchase({ userId: "ann", mode: "live", kind: "report", credits, amountCents: 1000, status: "paid", stripeSessionId: id, stripePaymentIntentId: `pi_${id}`, createdAt: at, expiresAt: new Date(at.getTime() + 365 * DAY) });
 async function run(store: UsageStore, limits: Parameters<typeof admit>[1], at: Date, outcome: "ok" | "free" | "started" = "ok") {
   const gate = await admit(store, limits, { userId: "ann", kind: "analyze", at });
   if (gate.ok && outcome !== "started") await store.finish(gate.runId, { status: outcome });
@@ -37,10 +37,10 @@ test("no plan (2026-12-01): the free first analysis for life, no month; the offe
   const p = personPlan({ settings, subs: [], admin: false, now: T, buying: closed, env: {} });
   assert.deepEqual([p.plan, p.usage.monthlyAnalyses, p.usage.first, p.usage.period, p.pictures.monthlyPictures, p.pictures.monthlyStaging, p.pictures.period], ["free", 0, 1, undefined, 10, 5, undefined]);
   // Nothing on sale: the offers are still there with their prices, marked not open (Choose how to continue says so).
-  assert.deepEqual(p.usage.offers, { href: "/app/billing", report: { price: "$12", analyses: 1 }, plan: { price: "$79", analyses: 20 }, open: false, test: false });
+  assert.deepEqual(p.usage.offers, { href: "/app/billing", report: { price: "$10", analyses: 1 }, plan: { price: "$99", analyses: 20 }, open: false, test: false });
   // On sale: open.
   const o = personPlan({ settings, subs: [], admin: false, now: T, buying: open, env: {} }).usage.offers;
-  assert.deepEqual(o, { href: "/app/billing", report: { price: "$12", analyses: 1 }, plan: { price: "$79", analyses: 20 }, open: true, test: false });
+  assert.deepEqual(o, { href: "/app/billing", report: { price: "$10", analyses: 1 }, plan: { price: "$99", analyses: 20 }, open: true, test: false });
 });
 
 test("a subscriber: the plan's numbers over their own billing cycle, no free first analysis, and only a single analysis is offered", () => {
@@ -49,7 +49,7 @@ test("a subscriber: the plan's numbers over their own billing cycle, no free fir
   assert.deepEqual(p.usage.period, { start: sub().periodStart, end: sub().periodEnd });
   assert.deepEqual(p.pictures.period, p.usage.period);
   assert.equal(p.usage.offers?.plan, null);
-  assert.equal(p.usage.offers?.report?.price, "$12");
+  assert.equal(p.usage.offers?.report?.price, "$10");
   // A quota an admin changed reaches the subscriber at once: the numbers are the settings in force.
   const more = personPlan({ settings: resolveSettings({ "plan.analyses": 30, "plan.pictures": 60 }, {}), subs: [sub()], admin: false, now: T, buying: open, env: {} });
   assert.deepEqual([more.usage.monthlyAnalyses, more.pictures.monthlyPictures], [30, 60]);
@@ -90,7 +90,7 @@ test("the order of use without a plan: the free first analysis, then single anal
   assert.equal(fifth.ok, false);
   if (!fifth.ok) {
     assert.equal(fifth.reason, "monthly");
-    assert.equal(fifth.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue under Plan & billing: a single listing analysis for $12, or the monthly plan, $79 for 20 analyses each billing cycle.");
+    assert.equal(fifth.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue under Plan & billing: a single listing analysis for $10, or the monthly plan, $99 for 20 analyses each billing cycle.");
     assert.deepEqual([fifth.usage.first, fifth.usage.credits, fifth.usage.offers?.href, fifth.usage.offers?.open], [{ allowance: 1, used: 1 }, 0, "/app/billing", true]);
   }
   assert.deepEqual(await usageSummary(store, limits, "ann", new Date(T.getTime() + 10_000)), { used: 0, limit: 0, resetsOn: "2027-01-01", first: { allowance: 1, used: 1 } });
@@ -107,7 +107,7 @@ test("a subscriber's allowance is their billing cycle: runs before it began do n
   assert.equal(over.ok, false);
   if (!over.ok) {
     assert.match(over.message, /^You have used all 20 analyses of this billing cycle\. The count starts again on January 4\./);
-    assert.match(over.message, /Choose how to continue under Plan & billing: a single listing analysis for \$12\.$/);
+    assert.match(over.message, /Choose how to continue under Plan & billing: a single listing analysis for \$10\.$/);
     assert.deepEqual([over.usage.used, over.usage.limit, over.usage.resetsOn, over.usage.plan], [20, 20, "2027-01-04", "plan"]);
   }
 });
@@ -163,7 +163,7 @@ test("single analyses that are refunded, expired or of the other mode are not th
   await report(billing, 1, new Date(T.getTime() - 400 * DAY), "cs_expired");
   await report(billing, 1, T, "cs_refunded");
   await billing.endPurchase(billing.purchases[1].id, "refunded", T);
-  await billing.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 5, amountCents: 1200, status: "paid", stripeSessionId: "cs_test", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 365 * DAY) });
+  await billing.addPurchase({ userId: "ann", mode: "test", kind: "report", credits: 5, amountCents: 1000, status: "paid", stripeSessionId: "cs_test", stripePaymentIntentId: null, createdAt: T, expiresAt: new Date(T.getTime() + 365 * DAY) });
   assert.equal((await run(store, limits, T)).ok, true);
   assert.equal((await run(store, limits, new Date(T.getTime() + 10))).ok, false);
 });
@@ -175,7 +175,7 @@ test("with no Stripe key the usage record is exactly what it was: nothing bought
   const limits = personPlan({ settings, subs: [], admin: false, now: T, buying: closed, env: {} }).usage;
   assert.equal((await run(store, limits, T)).ok, true);
   const over = await run(store, limits, new Date(T.getTime() + 10));
-  assert.equal(!over.ok && over.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue: a single listing analysis for $12, or the monthly plan, $79 for 20 analyses each billing cycle. Buying is not open yet; it will be under Plan & billing.");
+  assert.equal(!over.ok && over.message, "Your free analysis is used. Your saved reports stay open, and Quick numbers still works. Choose how to continue: a single listing analysis for $10, or the monthly plan, $99 for 20 analyses each billing cycle. Buying is not open yet; it will be under Plan & billing.");
 });
 
 test("pictures follow the plan: 40 and 5 in the billing cycle, 10 and 5 a calendar month without one", async () => {
@@ -187,7 +187,7 @@ test("pictures follow the plan: 40 and 5 in the billing cycle, 10 and 5 a calend
   }
   const over = await admitPicture(pics, free, { userId: "ann", kind: "picture", at: new Date(T.getTime() + 100) });
   assert.equal(over.ok, false);
-  assert.match(!over.ok ? over.message : "", /You have used all 10 renovation pictures for this month\. The count starts again on January 1\..*The monthly plan \(\$79\) gives 40 renovation pictures and 5 staged ones each billing cycle: see Plan & billing\.$/);
+  assert.match(!over.ok ? over.message : "", /You have used all 10 renovation pictures for this month\. The count starts again on January 1\..*The monthly plan \(\$99\) gives 40 renovation pictures and 5 staged ones each billing cycle: see Plan & billing\.$/);
   // Nothing on sale: the pictures' message offers nothing (Plan & billing would say buying is not open).
   const closedPics = personPlan({ settings, subs: [], admin: false, now: T, buying: closed, env: {} }).pictures;
   assert.equal(closedPics.offer, undefined);
