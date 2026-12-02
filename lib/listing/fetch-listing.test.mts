@@ -119,9 +119,38 @@ test("a Zillow link's city is not cut in half where the city is known to be of s
   assert.equal(zillow("77-Broadway-Seattle-WA-98102"), "77 Broadway, Seattle, WA 98102");
   assert.equal(zillow("12-Avenue-C-Brooklyn-NY-11218"), "12 Avenue C, Brooklyn, NY 11218");
   assert.equal(zillow("500-N-St-Paul-St-Dallas-TX-75201"), "500 N St Paul St, Dallas, TX 75201");
-  // Outside Washington a city of several words is still cut at its last word, as it always was: a known limit.
-  assert.equal(zillow("300-Broadway-New-York-NY-10007"), "300 Broadway New, York, NY 10007");
-  assert.equal(zillow("123-Main-St-St-Louis-MO-63101"), "123 Main St St, Louis, MO 63101");
+  // Every state (2026-12-01): its cities of several words, and the two last words where the first only begins a city's name.
+  assert.equal(zillow("300-Broadway-New-York-NY-10007"), "300 Broadway, New York, NY 10007");
+  assert.equal(zillow("123-Main-St-St-Louis-MO-63101"), "123 Main St, St Louis, MO 63101");
+  assert.equal(zillow("123-Main-St-Saint-Louis-MO-63101"), "123 Main St, Saint Louis, MO 63101");
+  assert.equal(zillow("4500-W-Pico-Blvd-Los-Angeles-CA-90001"), "4500 W Pico Blvd, Los Angeles, CA 90001");
+  assert.equal(zillow("100-Military-Plz-San-Antonio-TX-78205"), "100 Military Plz, San Antonio, TX 78205");
+  assert.equal(zillow("200-Texas-St-Fort-Worth-TX-76102"), "200 Texas St, Fort Worth, TX 76102");
+  assert.equal(zillow("451-S-State-St-Salt-Lake-City-UT-84111"), "451 S State St, Salt Lake City, UT 84111");
+  assert.equal(zillow("15-Kellogg-Blvd-W-Saint-Paul-MN-55102"), "15 Kellogg Blvd W, Saint Paul, MN 55102");
+  assert.equal(zillow("1-Ocean-Dr-West-Palm-Beach-FL-33401"), "1 Ocean Dr, West Palm Beach, FL 33401");
+  assert.equal(zillow("22-Elm-St-Overland-Park-KS-66210"), "22 Elm St, Overland Park, KS 66210");
+  // A town of several words on no list, after no word that only begins one: the last word, as it always was.
+  assert.equal(zillow("9-Pine-St-Smalltown-Hollow-OH-43001"), "9 Pine St Smalltown, Hollow, OH 43001");
+  // A street's "St" before a one-word city is the street's: never read as "Saint".
+  assert.equal(zillow("700-Elm-St-Dallas-TX-75201"), "700 Elm St, Dallas, TX 75201");
+  // The review of 2026-12-01. A street can be named Fort or New: a word that begins a city's name makes a two-word city
+  // only on the state's list, or right after a word that ends the street; never after a compass word alone or a unit's word.
+  assert.equal(zillow("4502-N-Fort-Tacoma-WA-98407"), "4502 N Fort, Tacoma, WA 98407");
+  assert.equal(zillow("500-Pine-St-APT-NEW-Seattle-WA-98101"), "500 Pine St APT NEW, Seattle, WA 98101");
+  assert.equal(zillow("77-Main-St-N-Fort-Smalltown-OH-43001"), "77 Main St N Fort, Smalltown, OH 43001");
+  assert.equal(zillow("12-Oak-Ave-Fort-Smalltown-OH-43001"), "12 Oak Ave, Fort Smalltown, OH 43001");
+  assert.equal(zillow("12-Oak-Ave-New-Smalltown-OH-43001"), "12 Oak Ave, New Smalltown, OH 43001");
+  // "St" as Saint, at the start of a listed city or inside it.
+  assert.equal(zillow("1234-SW-Cashmere-Blvd-Port-St-Lucie-FL-34953"), "1234 SW Cashmere Blvd, Port St Lucie, FL 34953");
+  assert.equal(zillow("100-N-Main-St-St-Charles-MO-63301"), "100 N Main St, St Charles, MO 63301");
+  assert.equal(zillow("12-Osborne-St-St-Marys-GA-31558"), "12 Osborne St, St Marys, GA 31558");
+  assert.equal(zillow("200-Central-Ave-St-Petersburg-FL-33701"), "200 Central Ave, St Petersburg, FL 33701");
+  assert.equal(zillow("15-Kellogg-Blvd-W-St-Paul-MN-55102"), "15 Kellogg Blvd W, St Paul, MN 55102");
+  assert.equal(zillow("50-S-Main-St-St-George-UT-84770"), "50 S Main St, St George, UT 84770");
+  assert.equal(zillow("48-King-St-St-Augustine-FL-32084"), "48 King St, St Augustine, FL 32084");
+  assert.equal(zillow("400-2nd-St-S-St-Cloud-MN-56301"), "400 2nd St S, St Cloud, MN 56301");
+  assert.equal(zillow("9-Water-St-Sault-Ste-Marie-MI-49783"), "9 Water St, Sault Ste Marie, MI 49783");
   // Not an address.
   assert.equal(zillow("Seattle-WA-98102"), undefined);
   assert.equal(zillow("123-Main-St-Unit-4-WA-98102"), undefined);
@@ -517,4 +546,14 @@ test("\"Property value\" over a price is a label a site may give its asking pric
   assert.equal(five(["Property value", "$549,000", HOUSE_ADDRESS, "4 bd 3 ba 2,340 sqft", "x"])[0], 549_000);
   // "Home value" and "Market value" are what somebody thinks it is worth.
   assert.equal(five(["$549,000", "Home value", "$561,200", HOUSE_ADDRESS, "4 bd 3 ba 2,340 sqft"])[0], 549_000);
+});
+
+test("the lists of cities of several words: no name twice in a state, every name lower-case words, two at least", async () => {
+  const { CITIES_OF_SEVERAL_WORDS } = await import("./cities.ts");
+  // Every state; the District has no town of several words.
+  assert.equal(Object.keys(CITIES_OF_SEVERAL_WORDS).length, 50);
+  for (const [state, names] of Object.entries(CITIES_OF_SEVERAL_WORDS)) {
+    assert.equal(new Set(names).size, names.length, `${state}: a name is listed twice`);
+    for (const n of names) assert.match(n, /^[a-z]+( [a-z]+)+$/, `${state}: ${n}`);
+  }
 });

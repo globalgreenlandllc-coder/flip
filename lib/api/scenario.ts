@@ -18,7 +18,8 @@ import type { RenovationPlan } from "@/lib/engine/renovation";
 import type { PriceList } from "@/lib/engine/prices";
 import { planForPricing } from "@/lib/pricing/plan-check";
 import { DEFAULT_RENOVATION_COSTS, type CategoryKey } from "@/lib/engine/renovation";
-import { STUDIO_BOUNDS, STUDIO_KEYS, clampInputs, houseOfReport, liveNumbers, liveReport, sameInputs, studioBase, type StudioBase, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
+import { STUDIO_BOUNDS, STUDIO_KEYS, clampInputs, heldHouse, houseOfReport, houseSaysState, houseUnder, liveNumbers, liveReport, sameInputs, studioBase, type StudioBase, type StudioInputs, type StudioNumber } from "@/lib/engine/studio";
+import type { HouseMoney } from "@/lib/engine/money";
 import { moneySchema } from "@/lib/numbers/schema";
 import { ADVISOR_BOUNDS, COUNT_BOUNDS, COUNT_UNITS, WHOLE_COUNT_UNITS, advisorBase, advisorLive, cleanAdvisor, defaultAdvisor, estimateFor, sameAdvisor, scopeNotes, withPutBack, type AdvisorBase, type AdvisorState, type LineCount, type ResaleBasis } from "@/lib/engine/advisor";
 
@@ -88,13 +89,19 @@ export const scenarioInputs = z.strictObject({
  * rough numbers may be taken over to itemised ones (the person's "Work it again with my current numbers"); its house
  * then says what its report says (its state by its zip code, the day it was analysed).
  */
-function heldInputs(report: Report, base: Extract<StudioBase, { editable: true }>, raw: StudioInputs): StudioInputs {
+function heldInputs(report: Report, base: Extract<StudioBase, { editable: true }>, raw: StudioInputs, kept?: unknown): StudioInputs {
   const { house: _sent, follow: _rule, ...rest } = raw;
   void _sent;
   void _rule;
   // A deal worked out with itemised numbers is never worked again without them: where none are sent, its own stand.
   const money = rest.money ?? base.inputs.money;
-  const house = base.inputs.house ?? (money ? houseOfReport(report) : undefined);
+  // The house: the deal's own where it says its state. Else what this deal's scenario was last kept with (`kept`, stored
+  // by the server), so saving again never moves the state's figures to today's tables; else the deal's own, or for a
+  // deal that kept none, what its report says. One that does not say its state follows the state the numbers flip in.
+  const own = base.inputs.house;
+  const before = kept && typeof kept === "object" ? heldHouse(kept as HouseMoney) : undefined;
+  const start = houseSaysState(own) ? own : (before ?? own ?? (money ? houseOfReport(report) : undefined));
+  const house = money ? houseUnder(money, start) : start;
   return clampInputs({ ...rest, ...(money ? { money } : {}), ...(money && house ? { house } : {}) });
 }
 
@@ -156,7 +163,7 @@ export const PLAN_UNCHECKED = "This deal's renovation prices could not be checke
  * from it here and never from the prices the browser sent with it (lib/pricing/plan-check.ts). For a plan priced from
  * the researched list (version 0) it may be left out.
  */
-export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean; now: Date; plan?: RenovationPlan | null; list?: PriceList | null }): ScenarioResult {
+export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean; now: Date; plan?: RenovationPlan | null; list?: PriceList | null; /** The house facts the deal's scenario was last kept with (its stored inputs' `house`), when one was. */ keptHouse?: unknown }): ScenarioResult {
   // Version 1 sends the inputs alone; version 2 sends { inputs, advisor }.
   const isV2 = !!raw && typeof raw === "object" && "inputs" in (raw as object);
   const parsed = isV2 ? scenarioV2.safeParse(raw) : scenarioInputs.safeParse(raw);
@@ -165,7 +172,7 @@ export function scenarioFor(report: Report, raw: unknown, opts: { demo: boolean;
   const rawAdvisor = isV2 ? (parsed.data as z.infer<typeof scenarioV2>).advisor : undefined;
   const base = studioBase(report);
   if (!base.editable) return { ok: false, error: "This deal was saved before RenoFlip kept its assumptions, so it can only be shown as it was analyzed." };
-  const inputs = heldInputs(report, base, rawInputs);
+  const inputs = heldInputs(report, base, rawInputs, opts.keptHouse);
 
   if (rawAdvisor) {
     // The plan came back from the browser: held to bounds, and priced again from the list it names.

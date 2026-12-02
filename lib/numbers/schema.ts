@@ -4,7 +4,8 @@
  * never quietly moved (the screen holds its fields to the same bounds, so this is the second check, not the first).
  */
 import { z } from "zod";
-import { PAY_KINDS, type MoneyTerms } from "@/lib/engine/money";
+import { PAY_KINDS, clampMoney, type MoneyTerms } from "@/lib/engine/money";
+import { isStateCode } from "@/lib/engine/states";
 import { MONEY_FIELDS, moneyWords, type MoneyField } from "./fields";
 
 function numberFor(field: MoneyField) {
@@ -38,19 +39,26 @@ export const moneySchema = z.strictObject({
     interestOn: z.enum(["whole", "drawn"], { error: "Choose how your lender charges interest." }),
   }),
   partnerShare: at("partnerShare"),
-  buy: z.strictObject({ escrow: orTypical("buy.escrow"), title: at("buy.title"), other: at("buy.other") }),
+  // The buyer's transfer tax rate (2026-12-01): a page opened before it may send none.
+  buy: z.strictObject({ escrow: orTypical("buy.escrow"), title: at("buy.title"), other: at("buy.other"), transferTax: orTypical("buy.transferTax").optional() }),
   sell: z.strictObject({
     commission: at("sell.commission"),
     washington: z.boolean({ error: "Say whether you flip in Washington." }),
+    // Where the person flips (2026-12-01): a state's two letters, null for "a state RenoFlip was not told"; a page opened before it sends none.
+    state: z
+      .string()
+      .refine((c) => isStateCode(c), { error: "Choose the state you flip in." })
+      .nullable()
+      .optional(),
     localExcise: at("sell.localExcise"),
-    transferTax: at("sell.transferTax"),
+    transferTax: orTypical("sell.transferTax"),
     escrow: orTypical("sell.escrow"),
     titlePct: at("sell.titlePct"),
     titleDiscount: at("sell.titleDiscount"),
     staging: at("sell.staging"),
     concessions: at("sell.concessions"),
   }),
-  hold: z.strictObject({ tax: orTypical("hold.tax"), taxShare: at("hold.taxShare"), insurance: at("hold.insurance"), utilities: at("hold.utilities"), hoa: at("hold.hoa") }),
+  hold: z.strictObject({ tax: orTypical("hold.tax"), taxShare: orTypical("hold.taxShare"), insurance: orTypical("hold.insurance"), utilities: at("hold.utilities"), hoa: at("hold.hoa") }),
   months: z.strictObject({ cosmetic: at("months.cosmetic"), ready: at("months.ready"), heavy: at("months.heavy"), sell: at("months.sell") }),
   target: z.strictObject({ dollars: at("target.dollars"), share: at("target.share") }),
   crew: at("crew"),
@@ -63,7 +71,9 @@ export type ReadMoney = { ok: true; money: MoneyTerms } | { ok: false; error: st
 export function readMoney(value: unknown): ReadMoney {
   const parsed = moneySchema.safeParse(value);
   if (parsed.success) {
-    const m = parsed.data as MoneyTerms;
+    // Every number is in range already; read the way a stored document is read, so one sent by a page opened before
+    // 2026-12-01 (no state) means what it meant then.
+    const m = clampMoney(parsed.data);
     // The months on the market are part of each hold, so they cannot be all of the shortest one.
     if (m.months.sell >= Math.min(m.months.cosmetic, m.months.ready, m.months.heavy)) return { ok: false, error: "The months on the market must be fewer than the months of each kind of work." };
     return { ok: true, money: m };

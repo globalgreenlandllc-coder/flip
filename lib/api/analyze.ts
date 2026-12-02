@@ -1,3 +1,4 @@
+import { areaFor, stateOf } from "@/lib/engine/states";
 import { zipSignals, type ZipSignals, type ZipStats } from "@/lib/data/zip-stats";
 import { searchTypeFor } from "@/lib/data/house-data";
 import { forSale } from "@/lib/listing/listing-offer";
@@ -551,7 +552,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const zipMarket = zipSaid && deps.sealKey && listing?.address ? await sealedZip(zipSaid, userId, listing.address) : null;
     const shared = sharedOutside({ types: [record?.propertyType, listingType], hoaMonthly: feeOf(hoaFact && !hoaFact.loose && typeof hoaFact.value === "number" ? hoaFact.value : null, record?.hoaMonthly), address: listing?.address });
     const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
-    const priced = priceHouse(list, { sqft: subject.sqft, baths: subject.baths, yearBuilt: subject.yearBuilt }, zip, { shared });
+    // Outside Seattle–Tacoma, priced for the house's area where RenoFlip has its cost factor (lib/engine/states.ts areaFor;
+    // none yet: the list's own prices, and the costs say the house is outside that area).
+    const area = areaFor({ zip, state: stateOf(...(house.places ?? [])) });
+    const priced = priceHouse(list, { sqft: subject.sqft, baths: subject.baths, yearBuilt: subject.yearBuilt }, zip, { shared, area });
     // No sold prices for this house: what is real, and nothing in place of the rest (lib/engine/own-resale.ts). The
     // work the photos show, priced from the list; nothing of what it adds.
     if (data.noSales) {
@@ -564,7 +568,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       const base: NoSalesBase = {
         subject,
         asOf,
-        rehab: rehabFromCondition(subject.condition, subject.sqft, { ...data.config, rehabPerSqft: rehabPerSqftFor(list, subject, { shared }) }),
+        rehab: rehabFromCondition(subject.condition, subject.sqft, { ...data.config, rehabPerSqft: rehabPerSqftFor(list, subject, { shared, area }) }),
         askingPrice,
         terms: { ...ownTerms, rehab: ownRehab, ...(crew !== 0 ? { crew } : {}) },
         riskFlags: [...photoFlags, ...typeFlags(data.typeDiffers, taxSetAside), ...recordDiffers(data.recorded, fromListing), ...ageFlags(subject.yearBuilt).map((f) => ({ ...f, basis: f.code === "YEAR_UNKNOWN" ? ("record" as const) : fromAge }))],

@@ -34,7 +34,7 @@ export function roundToTotal(parts: number[], total: number): number[] {
 /** The lines of an itemised deal as shown, each group's lines adding up to its total shown. */
 export interface ShownMoney {
   lender: { interest: number; points: number; flatFees: number; drawFees: number; total: number };
-  buy: { escrow: number; title: number; other: number; total: number };
+  buy: { escrow: number; title: number; ownerTitle: number; transfer: number; other: number; total: number };
   /** The months' totals (a month's figure times the months). */
   hold: { tax: number; insurance: number; utilities: number; hoa: number; total: number };
   sell: { commission: number; state: number; local: number; escrow: number; title: number; staging: number; concessions: number; total: number };
@@ -49,7 +49,8 @@ export function shownMoney(lines: MoneyLines, totals?: { lender: number; buy: nu
   const holdTotal = totals?.hold ?? Math.round(hold.total);
   const sellTotal = totals?.sell ?? Math.round(sell.total);
   const [interest, points, flatFees, drawFees] = roundToTotal([lender.interest, lender.points, lender.flatFees, lender.drawFees], lenderTotal);
-  const [escrow, title, other] = roundToTotal([buy.escrow, buy.title, buy.other], buyTotal);
+  // The owner's title policy is a purchase cost only where the buyer customarily pays it (0 elsewhere, and on a deal saved before 2026-12-01).
+  const [escrow, title, other, ownerTitle, transfer] = roundToTotal([buy.escrow, buy.title, buy.other, buy.ownerTitle ?? 0, buy.transfer?.amount ?? 0], buyTotal);
   const [tax, insurance, utilities, hoa] = roundToTotal([hold.tax * m, hold.insurance * m, hold.utilities * m, hold.hoa * m], holdTotal);
   const [commission, state, local, sellEscrow, sellTitle, staging, concessions] = roundToTotal(
     [sell.commission, sell.excise.state, sell.excise.local, sell.escrow, sell.title, sell.staging, sell.concessions],
@@ -57,7 +58,7 @@ export function shownMoney(lines: MoneyLines, totals?: { lender: number; buy: nu
   );
   return {
     lender: { interest, points, flatFees, drawFees, total: lenderTotal },
-    buy: { escrow, title, other, total: buyTotal },
+    buy: { escrow, title, ownerTitle, transfer, other, total: buyTotal },
     hold: { tax, insurance, utilities, hoa, total: holdTotal },
     sell: { commission, state, local, escrow: sellEscrow, title: sellTitle, staging, concessions, total: sellTotal },
   };

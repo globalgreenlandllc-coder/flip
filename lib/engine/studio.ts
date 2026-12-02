@@ -15,7 +15,8 @@
  */
 import type { DealInputs, DealResult, GateReason, Report } from "./types";
 import { costsAt, evaluateDeal } from "./deal";
-import { SCOPE_WORDS, clampMoney, sameMoney, washingtonOf, type HouseMoney, type MoneyTerms, type MonthsRule } from "./money";
+import { SCOPE_WORDS, clampMoney, sameMoney, usualState, washingtonOf, type HouseMoney, type MoneyTerms, type MonthsRule } from "./money";
+import { isStateCode, readStateCosts, stateCostsFor, stateOf } from "./states";
 import { gateReasons, photoReasons, resaleAboveFullReason, withReasons, worksByOwnResale } from "./gate";
 
 /** What the person can change in PR 1 of Deal Studio. Rates are fractions (0.11 = 11%). */
@@ -127,12 +128,42 @@ export function studioBase(report: Report | null | undefined): StudioBase {
     closingBuyPct: t.closingBuyPct,
     closingSellPct: t.closingSellPct,
     reserve: t.hiddenRiskReserve,
-    ...(t.money ? { money: clampMoney(t.money), ...(t.house ? { house: t.house } : {}), ...(t.moneyFrom ? { moneyFrom: t.moneyFrom } : {}) } : {}),
+    ...(t.money ? { money: clampMoney(t.money), ...(t.house ? { house: heldHouse(t.house) } : {}), ...(t.moneyFrom ? { moneyFrom: t.moneyFrom } : {}) } : {}),
   };
   if (!STUDIO_KEYS.every((k) => Number.isFinite(inputs[k])) || !Number.isFinite(t.rehab)) return { editable: false, why: "numbers-differ" };
   const again = evaluateDeal(deal.arv, dealInputs(t.rehab, inputs));
   if (Math.abs(again.profit - deal.profit) > 1 || Math.abs(again.maxAllowableOffer - deal.maxAllowableOffer) > 1) return { editable: false, why: "numbers-differ" };
   return { editable: true, inputs, rehab: t.rehab, resale: deal.arv };
+}
+
+/**
+ * A deal's house facts as stored, its state and the state's figures held to their shape (lib/engine/states.ts
+ * readStateCosts). Figures that do not read are dropped, and the deal then works out as one that kept none.
+ */
+export function heldHouse(h: HouseMoney): HouseMoney {
+  const { state, stateCosts, ...rest } = h;
+  const costs = readStateCosts(stateCosts);
+  return { ...rest, ...(isStateCode(state) ? { state } : {}), ...(costs ? { stateCosts: costs } : {}) };
+}
+
+/** True when a house says its own state (its address, its record or its ZIP code did): then nothing about the person moves it. */
+export const houseSaysState = (h: HouseMoney | undefined): boolean => !!h && (h.state !== undefined || h.washington !== undefined);
+
+/**
+ * A deal's house facts under a set of numbers. A house that says its own state keeps its facts as they are. One that
+ * does not follows the state the person flips in: its state figures stay while that state is the same, and become that
+ * state's, as the tables have them now, once the person has changed it ("Work it again with my current numbers" after
+ * choosing a state in My numbers). Washington and "not told" need no figures: the numbers themselves say.
+ */
+export function houseUnder(money: MoneyTerms, house: HouseMoney | undefined): HouseMoney | undefined {
+  if (houseSaysState(house)) return house;
+  const usual = usualState(money);
+  if ((house?.stateCosts?.code ?? null) === usual) return house;
+  const { stateCosts: _was, ...rest } = house ?? {};
+  void _was;
+  const costs = usual && usual !== "WA" ? stateCostsFor(usual, "mine") : undefined;
+  if (!house && !costs) return undefined;
+  return { ...rest, ...(costs ? { stateCosts: costs } : {}) };
 }
 
 /** The engine's own inputs from the Studio's. `rehab` is the base renovation, before the reserve. */
@@ -151,10 +182,15 @@ export function dealInputs(rehab: number, x: StudioInputs): DealInputs {
   };
 }
 
-/** What a report itself says about its house's costs, for a deal that kept none: its state (from its zip code) and the day it was analysed. */
+/**
+ * What a report itself says about its house's costs, for a deal that kept none: its state (from its zip code), what
+ * the state changes in the money as RenoFlip has it now (lib/engine/states.ts), and the day it was analysed.
+ */
 export function houseOfReport(report: Pick<Report, "subject" | "asOf">): HouseMoney {
   const washington = washingtonOf(report.subject?.submarket);
-  return { ...(washington === undefined ? {} : { washington }), asOf: report.asOf };
+  const state = stateOf(report.subject?.submarket);
+  const costs = state ? stateCostsFor(state, "house") : undefined;
+  return { ...(washington === undefined ? {} : { washington }), ...(state ? { state } : {}), ...(costs ? { stateCosts: costs } : {}), asOf: report.asOf };
 }
 
 /**
@@ -162,7 +198,8 @@ export function houseOfReport(report: Pick<Report, "subject" | "asOf">): HouseMo
  * timeline stay; the reserve and the target become the person's; the house's facts are the deal's own.
  */
 export function withMoney(x: StudioInputs, money: MoneyTerms, house?: HouseMoney, from: "mine" | "typical" = "mine"): StudioInputs {
-  const h = x.house ?? house;
+  // A house that does not say its state follows the state these numbers flip in (houseUnder).
+  const h = houseUnder(money, x.house ?? house);
   return clampInputs({ ...x, reserve: money.reserve, targetProfit: money.target.dollars, money, moneyFrom: from, ...(h ? { house: h } : {}) });
 }
 

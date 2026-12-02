@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { MoneyTerms } from "@/lib/engine/money";
 import { TYPICAL_MONEY } from "@/lib/engine/money";
+import { STATE_CODES, StateName, stateName } from "@/lib/engine/states";
 import { PAY_WORDS, moneyAt, moneyWords, typicalAt, withMoneyAt, type MoneyField, type MoneyGroup } from "@/lib/numbers/fields";
 
 /** What a field shows: dollars with commas; a percentage as used, to the field's decimals at most (10.5, not 11). */
@@ -132,36 +133,67 @@ export function InterestChoice({ value, onChange, name }: { value: MoneyTerms["l
   );
 }
 
-/** Where the person flips, when a house does not say: it decides between Washington's excise table and their own transfer tax. */
-export function StateChoice({ value, onChange, name }: { value: boolean; onChange: (washington: boolean) => void; name: string }) {
+/**
+ * Where the person usually flips, for a house that does not say where it is: Washington (its excise table and a local
+ * rate), or another state, chosen from the list (RenoFlip has its tax on a sale, insurance, property tax and title
+ * custom for each: lib/engine/states.ts). A document saved before 2026-12-01 with "Another state" has no state yet
+ * (null) until one is chosen.
+ */
+export function StateChoice({ value, onChange, name }: { value: string | null; onChange: (state: string | null) => void; name: string }) {
+  const wa = value === "WA";
   return (
     <fieldset className="space-y-2" data-money-state>
-      <legend className="mb-1.5 text-xs font-semibold text-ink-700">Where you flip</legend>
+      <legend className="mb-1.5 text-xs font-semibold text-ink-700">Where you usually flip</legend>
       <label className="flex cursor-pointer gap-2 text-sm text-ink-900">
-        <input type="radio" name={name} className="mt-1 accent-[#e8572c]" checked={value} onChange={() => onChange(true)} value="wa" />
+        <input type="radio" name={name} className="mt-1 accent-[#e8572c]" checked={wa} onChange={() => onChange("WA")} value="wa" />
         <span>
           Washington
           <span className="block text-[11px] leading-snug text-ink-500">The state excise tax is worked out from each sale price by the Department of Revenue&apos;s graduated table, plus your local rate.</span>
         </span>
       </label>
       <label className="flex cursor-pointer gap-2 text-sm text-ink-900">
-        <input type="radio" name={name} className="mt-1 accent-[#e8572c]" checked={!value} onChange={() => onChange(false)} value="other" />
-        <span>
+        <input type="radio" name={name} className="mt-1 accent-[#e8572c]" checked={!wa} onChange={() => !wa || onChange(null)} value="other" />
+        <span className="min-w-0">
           Another state
-          <span className="block text-[11px] leading-snug text-ink-500">RenoFlip has no table for it: your transfer tax rate below is used. A house whose zip code is in Washington still gets Washington&apos;s table.</span>
+          <span className="block text-[11px] leading-snug text-ink-500">
+            {wa
+              ? "RenoFlip works out each state's tax on a sale, its typical insurance and property tax, and who pays the title policy."
+              : value
+                ? `RenoFlip works out ${stateName(value)}'s tax on the sale (and the buyer's part on a purchase, where there is one), its typical insurance and property tax, and who pays the owner's title policy. Rates from a secondary source say "est.".`
+                : "Choose it below. Until you do, a house that does not say its state uses your own transfer tax rate, or none."}{" "}
+            A house whose address says its state always gets that state&apos;s.
+          </span>
         </span>
       </label>
+      {!wa && (
+        <div className="pl-6">
+          <label htmlFor={`${name}-pick`} className="sr-only">
+            Your state
+          </label>
+          <select id={`${name}-pick`} className="input max-w-xs py-2 text-sm" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} data-money-state-pick>
+            <option value="">Choose a state…</option>
+            {STATE_CODES.filter((c) => c !== "WA").map((c) => (
+              <option key={c} value={c}>
+                {StateName(c)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </fieldset>
   );
 }
 
-/** Which of a group's fields apply to a way of paying and a state: no lender's terms for cash, one tax field for each side of the state line. */
+/**
+ * Which of a group's fields apply to a way of paying and a state: no lender's terms for cash; Washington's local rate
+ * in Washington, the person's own transfer tax rates (sale and purchase) everywhere else.
+ */
 export function fieldsShown(group: MoneyGroup, m: MoneyTerms, opts: { washington?: boolean; skip?: string[] } = {}): MoneyField[] {
   const washington = opts.washington ?? m.sell.washington;
   return group.fields.filter((f) => {
     if (opts.skip?.includes(f.path)) return false;
     if (f.path === "sell.localExcise") return washington;
-    if (f.path === "sell.transferTax") return !washington;
+    if (f.path === "sell.transferTax" || f.path === "buy.transferTax") return !washington;
     return true;
   });
 }

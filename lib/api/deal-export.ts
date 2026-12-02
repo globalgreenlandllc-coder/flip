@@ -9,6 +9,7 @@
  *
  * Pure: built in the browser from what the result already holds; nothing is sent anywhere.
  */
+import { StateName } from "@/lib/engine/states";
 import type { Report } from "@/lib/engine/types";
 import { inTodaysWords } from "@/lib/engine/deal";
 import { moneyWhose, type StudioInputs, type LiveNumbers } from "@/lib/engine/studio";
@@ -139,7 +140,18 @@ function marks(x: ExportInput): string[] {
   if (shown.lines) {
     const who = moneyWhose(x.scenario ? x.scenario.inputs : x.report.deal.terms);
     const whose = who === "deal" ? "as changed for this deal" : who === "mine" ? "the person's own (My numbers)" : "typical starting points, not quotes or a fee schedule";
-    out.push(`The lender's terms and the buying, holding and selling costs are ${whose}; each line is under "lines".${shown.lines.sell.excise.washington ? " Washington's state excise tax is worked out from the sale price by the Department of Revenue's graduated table." : ""}`);
+    const tax = shown.lines.sell.excise;
+    const state = tax.code ? StateName(tax.code) : "";
+    const taxWords = tax.washington
+      ? " Washington's state excise tax is worked out from the sale price by the Department of Revenue's graduated table."
+      : tax.kind === "table" && state
+        ? ` ${state}'s tax on the sale is worked out by RenoFlip's table for the state (${tax.source}${tax.verified === "secondary" ? ", a secondary source: an estimate" : ""}); local taxes are not counted.`
+        : tax.kind === "mine"
+          ? " The tax on the sale is the person's own rate."
+          : state
+            ? ` RenoFlip has no table for ${state}'s tax on this sale: none is counted.`
+            : "";
+    out.push(`The lender's terms and the buying, holding and selling costs are ${whose}; each line is under "lines".${taxWords}`);
   }
   out.push("Every figure is before income tax. A GO is a modelled result on these inputs, not an appraisal, an inspection or a lender's approval.");
   return out;
@@ -203,7 +215,16 @@ export function buildDealExport(x: ExportInput) {
       ? x.plan.items.map((i) => ({ key: i.key, line: i.label, need: i.need, action: i.action, costLikely: i.costLikely, costLow: i.costLow, costHigh: i.costHigh, addsToResale: x.own ? null : i.valueAdded, reason: i.reason, ...(i.estimateNote && !x.own ? { roughEstimate: i.estimateNote } : {}), ...(i.how ? { pricedAs: i.how, priceIs: i.confidence } : {}) }))
       : null,
     // Which price list the plan's costs are from; null for a plan priced before the list.
-    priceList: x.plan?.basis?.priceList ? { region: x.plan.basis.priceList.region, updated: x.plan.basis.priceList.updatedAt, version: x.plan.basis.priceList.version, houseInRegion: x.plan.basis.priceList.inRegion } : null,
+    priceList: x.plan?.basis?.priceList
+      ? {
+          region: x.plan.basis.priceList.region,
+          updated: x.plan.basis.priceList.updatedAt,
+          version: x.plan.basis.priceList.version,
+          houseInRegion: x.plan.basis.priceList.inRegion,
+          // Priced for the house's area, outside Seattle–Tacoma (2026-12-01): the list's prices times the area's factor against Seattle's.
+          ...(x.plan.basis.priceList.area ? { pricedFor: x.plan.basis.priceList.area.name, areaMultiplier: x.plan.basis.priceList.area.multiplier, areaSource: x.plan.basis.priceList.area.source } : {}),
+        }
+      : null,
     rooms: x.assessment ? x.assessment.rooms.map((r) => ({ room: r.label, kind: areaKind(r.room, r.label), condition: r.condition, finish: r.finishLevel, needsWork: r.issues, keep: r.keep })) : null,
     soldHomes: report.arv.comps.map((c) => ({
       address: x.demo ? null : (c.sale.address ?? null),

@@ -11,6 +11,7 @@
  */
 import { DEFAULT_RENOVATION_COSTS, type CategoryKey, type RenovationBasis, type RenovationPlan } from "@/lib/engine/renovation";
 import { FACTOR_BOUNDS, RESEARCHED_LIST, SHARED_OUTSIDE, priceHouse, type PriceList } from "@/lib/engine/prices";
+import { areaByCode } from "@/lib/engine/states";
 
 const KEYS = Object.keys(DEFAULT_RENOVATION_COSTS) as CategoryKey[];
 const NEEDS = ["none", "refresh", "replace", "unknown"];
@@ -65,7 +66,11 @@ export function planForPricing(plan: RenovationPlan | null | undefined, opts: { 
   const version = basis.priceList.version;
   const list = opts.list ?? (version === 0 ? RESEARCHED_LIST : null);
   if (!list || list.version !== version) return { ok: false, why: "list" };
-  const priced = priceHouse(list, { sqft: basis.sqft, baths: basis.baths, yearBuilt: opts.yearBuilt ?? null }, null, { shared: !!basis.shared?.length });
-  const again: RenovationBasis = { ...basis, prices: priced.prices, addons: priced.addons, priceList: { ...basis.priceList, factor: list.factor, updatedAt: list.updatedAt, region: priced.list.region } };
+  // The area it was priced for, by the code it names, as RenoFlip's table has it (never a factor a browser sent).
+  const area = areaByCode(basis.priceList.area?.code);
+  const priced = priceHouse(list, { sqft: basis.sqft, baths: basis.baths, yearBuilt: opts.yearBuilt ?? null }, null, { shared: !!basis.shared?.length, area });
+  const { area: _sentArea, ...stamp } = basis.priceList;
+  void _sentArea;
+  const again: RenovationBasis = { ...basis, prices: priced.prices, addons: priced.addons, priceList: { ...stamp, factor: list.factor, updatedAt: list.updatedAt, region: priced.list.region, ...(area ? { area } : {}) } };
   return { ok: true, plan: { ...plan, basis: again } };
 }

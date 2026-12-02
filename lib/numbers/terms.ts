@@ -8,9 +8,10 @@
  */
 import type { DealInputs } from "@/lib/engine/types";
 import { DEFAULT_DEAL_TERMS } from "@/lib/engine/defaults";
-import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, clampMoney, monthsFor, monthsRuleFor, termsFromMoney, washingtonOf, type HouseMoney, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
+import { TYPICAL_FOR_EVERYONE, TYPICAL_MONEY, clampMoney, monthsFor, monthsRuleFor, termsFromMoney, usualState, washingtonOf, type HouseMoney, type MoneyTerms, type ScopeWeight } from "@/lib/engine/money";
 import type { DealOverrides } from "@/lib/api/inputs";
 import { mergeDeal } from "@/lib/api/inputs";
+import { stateCostsFor, stateOf } from "@/lib/engine/states";
 
 /** A person's numbers as the app holds them: theirs when they saved any, else the typical ones. */
 export interface PersonNumbers {
@@ -66,11 +67,21 @@ export interface HouseFacts {
   hoaMonthly?: number | null;
 }
 
-/** What a house says about its costs, in the shape a deal keeps. */
-export function houseMoney(facts: HouseFacts): HouseMoney {
-  const washington = washingtonOf(...(facts.places ?? []));
+/**
+ * What a house says about its costs, in the shape a deal keeps: its state and what the state changes in the money
+ * (lib/engine/states.ts, kept with the deal), its tax and its HOA dues. `usualState`: where the person flips, used for
+ * the state's figures when the house does not say where it is.
+ */
+export function houseMoney(facts: HouseFacts, usualState?: string | null): HouseMoney {
+  const places = facts.places ?? [];
+  const state = stateOf(...places);
+  // Washington or not: by the house's state where it is known, so the two never disagree; else as its places say.
+  const washington = state !== undefined ? state === "WA" : washingtonOf(...places);
+  const costs = state ? stateCostsFor(state, "house") : washington === undefined ? stateCostsFor(usualState, "mine") : undefined;
   return {
     ...(washington === undefined ? {} : { washington }),
+    ...(state ? { state } : {}),
+    ...(costs ? { stateCosts: costs } : {}),
     ...(facts.asOf ? { asOf: facts.asOf } : {}),
     ...(typeof facts.taxAnnual === "number" && facts.taxAnnual > 0 ? { taxAnnual: facts.taxAnnual, ...(typeof facts.taxYear === "number" ? { taxYear: facts.taxYear } : {}), ...(facts.taxSource === "listing" ? { taxSource: "listing" as const } : {}) } : {}),
     ...(typeof facts.hoaMonthly === "number" && facts.hoaMonthly >= 0 ? { hoaMonthly: facts.hoaMonthly } : {}),
@@ -94,7 +105,7 @@ export function dealTermsFor(person: PersonNumbers, opts: { rehab: number; sqft:
   // renovation's typical cost a square foot, which the result then says).
   const rule = o.holdingMonths === undefined && !opts.weight ? monthsRuleFor(person.money, opts.rehab, opts.sqft, opts.rehabTyped === true) : null;
   const months = o.holdingMonths ?? (opts.weight ? monthsFor(person.money, opts.weight) : rule!.months);
-  const base = termsFromMoney(person.money, { months, house: houseMoney(opts.house), from: person.saved ? "mine" : "typical", ...(rule ? { monthsRule: rule.rule } : {}) });
+  const base = termsFromMoney(person.money, { months, house: houseMoney(opts.house, usualState(person.money)), from: person.saved ? "mine" : "typical", ...(rule ? { monthsRule: rule.rule } : {}) });
   return {
     ...base,
     ...(o.hiddenRiskReserve !== undefined ? { hiddenRiskReserve: o.hiddenRiskReserve } : {}),

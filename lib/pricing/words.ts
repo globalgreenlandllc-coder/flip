@@ -22,8 +22,13 @@ export const OLD_COSTS_NOTE = "Costs are placeholder contractor rates for the Se
  */
 export function costsNote(stamp: PriceListStamp | null | undefined): string {
   if (!stamp) return OLD_COSTS_NOTE;
-  const elsewhere = stamp.inRegion === false ? ` This house is outside that area: adjust the costs in the plan.` : "";
+  const elsewhere = stamp.area ? ` ${areaWords(stamp.area)}` : stamp.inRegion === false ? ` This house is outside that area: adjust the costs in the plan.` : "";
   return `Costs are ${pricesWords(stamp)} from RenoFlip's price list (updated ${listDay(stamp.updatedAt)}), not a quote for this house. Set your own in the plan or in My numbers.${elsewhere}`;
+}
+
+/** Where a house outside Seattle–Tacoma was priced for: "Priced for Ohio: the list's prices × 0.78 (area cost factor, <source>)." */
+export function areaWords(area: NonNullable<PriceListStamp["area"]>): string {
+  return `Priced for ${area.name}: the list's prices × ${area.multiplier.toFixed(2)} (${area.name}'s area cost factor against Seattle's, ${area.source}).`;
 }
 
 /** "typical Seattle–Tacoma prices", or "typical Seattle–Tacoma prices × 1.15" when the admin has set a region factor. */

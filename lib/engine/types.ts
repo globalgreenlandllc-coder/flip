@@ -396,6 +396,8 @@ export interface Report {
     region: string;
     factor: number;
     inRegion: boolean | null;
+    /** Where it was priced for, outside Seattle–Tacoma (2026-12-01; lib/engine/states.ts AreaStamp). Absent: the list's own prices. */
+    area?: import("./states").AreaStamp;
     /** The outside (exterior, roof, windows, yard) was left out: usually the association's (a condo, a townhome that pays one). */
     shared?: true;
   };

@@ -281,9 +281,9 @@ function slowProfit(p: number, resale: number, rehab: number, months: number, m:
   }
   const lender = interest + loan * m.lender.points + (loan > 0 ? m.lender.flatFees : 0) + (workLoan > 0 ? m.lender.drawFee * m.lender.draws : 0);
   const buy = (m.buy.escrow ?? typicalEscrowHalf(p)) + m.buy.title + m.buy.other;
-  const tax = wa ? washingtonExcise(resale) + m.sell.localExcise * resale : m.sell.transferTax * resale;
+  const tax = wa ? washingtonExcise(resale) + m.sell.localExcise * resale : (m.sell.transferTax ?? 0) * resale;
   const sell = m.sell.commission * resale + tax + (m.sell.escrow ?? typicalEscrowHalf(resale)) + m.sell.titlePct * resale * (1 - m.sell.titleDiscount) + m.sell.staging + m.sell.concessions * resale;
-  const holdMonthly = (m.hold.tax ?? (m.hold.taxShare * p) / 12) + m.hold.insurance + m.hold.utilities + m.hold.hoa;
+  const holdMonthly = (m.hold.tax ?? ((m.hold.taxShare ?? 0.01) * p) / 12) + (m.hold.insurance ?? 150) + m.hold.utilities + m.hold.hoa;
   const before = resale - p - rehab - buy - lender - holdMonthly * months - sell;
   return before > 0 ? before * (1 - m.partnerShare) : before;
 }

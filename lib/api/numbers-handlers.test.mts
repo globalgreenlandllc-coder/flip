@@ -505,3 +505,45 @@ test("Quick numbers and the finder: My numbers' crew moves the labor share of th
   const screen = (crew: number) => screenListing({ subject, askingPrice: 400_000, sales, asOf: "2026-09-01", config, tiers: RELAXATION_TIERS, terms: DEFAULT_DEAL_TERMS, crew }).rehab.likely;
   near(screen(0.2), screen(0) * (1 - 0.2 * labor[subject.condition]), 0.01);
 });
+
+test("the review of 2026-12-01: a house that does not say its state follows the person's current state, and a save keeps the figures it was last kept with", async () => {
+  const { evaluateDeal } = await import("../engine/deal.ts");
+  const { stateCostsFor } = await import("../engine/states.ts");
+  const inState = (code: string) => mine((m) => ((m.sell.state = code), (m.sell.washington = false))).money;
+  const res = await rig({ numbers: mine() }).analyze(HOUSE);
+  const report = res.body.report;
+  // The same deal as it would have been kept for a house that says nothing of its state, analysed while the person flipped in New York.
+  const unknown = { asOf: report.asOf, stateCosts: stateCostsFor("NY", "mine") };
+  const worked = evaluateDeal(report.deal.arv, { ...report.deal.terms!, askingPrice: report.deal.purchasePrice, money: inState("NY"), house: unknown });
+  const elsewhere: Report = { ...report, deal: { ...report.deal, ...worked } };
+  const base = studioBase(elsewhere);
+  assert.ok(base.editable, JSON.stringify(base));
+  if (!base.editable) return;
+  assert.equal(base.inputs.house?.stateCosts?.code, "NY");
+  // "Work it again with my current numbers", the person now flipping in Ohio: the server follows, whatever house is sent.
+  const sent = { ...base.inputs, money: inState("OH"), moneyFrom: "mine" as const, house: { state: "TX" } };
+  const first = scenarioFor(elsewhere, { inputs: sent }, { demo: true, now: new Date("2026-12-01T00:00:00Z"), plan: res.body.plan });
+  assert.ok(first.ok && first.scenario, first.ok ? "" : first.error);
+  if (!first.ok || !first.scenario) return;
+  const kept = first.scenario.inputs.house!;
+  assert.equal(kept.state, undefined, "what the browser sent as the house's facts was dropped");
+  assert.equal(kept.stateCosts?.code, "OH");
+  assert.equal(kept.stateCosts?.from, "mine");
+  near(first.scenario.snapshot.profit, liveNumbers(base.rehab, base.resale, withMoney(base.inputs, inState("OH"))).deal.profit);
+  // Saved again: the figures it was kept with stand (marked here with an insurance figure no table has), not today's.
+  const marked = { ...kept, stateCosts: { ...kept.stateCosts!, insurance: { ...kept.stateCosts!.insurance!, monthly: 987 } } };
+  const again = scenarioFor(elsewhere, { inputs: { ...sent, purchase: sent.purchase - 5_000 } }, { demo: true, now: new Date("2026-12-02T00:00:00Z"), plan: res.body.plan, keptHouse: marked });
+  assert.ok(again.ok && again.scenario);
+  if (again.ok && again.scenario) assert.equal(again.scenario.inputs.house?.stateCosts?.insurance?.monthly, 987);
+  // Unless the person has changed state since: then that state's, as the tables have it now.
+  const moved = scenarioFor(elsewhere, { inputs: { ...sent, money: inState("TX") } }, { demo: true, now: new Date(), plan: res.body.plan, keptHouse: marked });
+  assert.ok(moved.ok && moved.scenario);
+  if (moved.ok && moved.scenario) assert.equal(moved.scenario.inputs.house?.stateCosts?.code, "TX");
+  // A house that says its own state is never moved: neither by what was kept nor by the person's state.
+  const own = studioBase(report);
+  assert.ok(own.editable);
+  if (!own.editable) return;
+  const fixed = scenarioFor(report, { inputs: { ...own.inputs, money: inState("OH"), purchase: own.inputs.purchase - 5_000 } }, { demo: true, now: new Date(), plan: res.body.plan, keptHouse: marked });
+  assert.ok(fixed.ok && fixed.scenario);
+  if (fixed.ok && fixed.scenario) assert.deepEqual(fixed.scenario.inputs.house, report.deal.terms?.house);
+});

@@ -51,7 +51,7 @@ export function NumbersNudge({ saved, className = "mb-6" }: { saved: boolean; cl
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold text-ink-900">Make the margin yours</p>
         <p className="text-xs leading-relaxed text-ink-500">
-          RenoFlip works out every deal with typical lender, closing and holding costs until you tell it yours: your lender&apos;s rate and points, the agents, escrow, title and excise tax, your crew. It takes about two minutes.
+          RenoFlip works out every deal with typical lender, closing and holding costs until you tell it yours: your lender&apos;s rate and points, the agents, escrow, title and transfer or excise tax, your crew. It takes about two minutes.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
