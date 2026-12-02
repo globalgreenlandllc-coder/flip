@@ -241,7 +241,7 @@ export function needsWords(needs: ZipNeed[], priceCents: number, plan?: { left: 
     lines.push(`${list(included)}: ${included.length === 1 ? "one" : included.length} of the ZIP codes your monthly plan includes${plan ? ` (${after} of ${plan.of} left this billing month after ${included.length === 1 ? "it" : "them"})` : ""}. ${included.length > 1 ? "Each stays" : "It stays"} open for ${ZIP_PASS_DAYS} days.`);
   }
   if (buy.length) lines.push(`${list(buy)}: ${dollars(priceCents)}${buy.length > 1 ? ` each, ${dollars(totalCents)} together` : ""}. ${buy.length > 1 ? "Each stays" : "It stays"} open for ${ZIP_PASS_DAYS} days.`);
-  lines.push(`An open ZIP code can be searched as often as you like, with any price range, target or repair level. Listing analyses are separate.`);
+  lines.push(`An open ZIP code can be searched as often as you like, with any price range, target or repair level, in three setups you can compare. Listing analyses are separate.`);
   const title = buy.length
     ? buy.length === 1
       ? `Open ZIP code ${buy[0]} for ${dollars(priceCents)}`

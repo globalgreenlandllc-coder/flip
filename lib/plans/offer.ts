@@ -115,6 +115,7 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
       text: "Explore an area using your property and deal criteria.",
       ticks: [
         `One ZIP code open for ${ZIP_PASS_DAYS} days: search it as often as you like`,
+        "Three setups of your own: compare three budgets side by side",
         ...(plans.zip.checks > 0 ? [`Check homes: a closer look at up to ${plans.zip.checks} of its homes`] : []),
         "Your first ZIP code is free, once per account",
         "Individual listing analyses are separate",
@@ -178,6 +179,7 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
       lines: o.realSales
         ? [
             `${zipPrice} opens one ZIP code in Find deals for ${ZIP_PASS_DAYS} days: its homes for sale, worked out against your criteria, searched as often as you like with any price range, target or repair level.`,
+            "One ZIP code, three setups: keep three sets of numbers of your own (say a low, a middle and a high budget) and compare what each finds, side by side. Changing a setup or comparing never charges an open ZIP code again.",
             `Your first ZIP code is free, once per account, for the same ${ZIP_PASS_DAYS} days. A ZIP code paid for again while it is open runs ${ZIP_PASS_DAYS} days longer.`,
             ...(plans.zip.checks > 0 ? [`Check homes: each open ZIP code lets you look closer at up to ${plans.zip.checks} of its homes (their own records and the homes sold right around them). A home whose closer look fails can be tried again; a full analysis of a home is separate.`] : []),
             plans.plan.zips > 0

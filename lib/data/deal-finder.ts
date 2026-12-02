@@ -203,6 +203,14 @@ function screenTerms(person: PersonNumbers | null, search: DealSearch, home: { a
 export interface DealFinder {
   estimate(search: DealSearch, userId: string): Promise<DealSearchEstimate>;
   find(search: DealSearch, userId: string): Promise<DealSearchAnswer>;
+  /**
+   * Several searches at once (a person's setups, lib/finder/setups.ts), each answered as `find` answers it. The zip
+   * codes of each kind of home are read once for all the searches of that kind, so searches that differ only in price,
+   * profit or repair cost what one of them does.
+   */
+  findMany(searches: DealSearch[], userId: string): Promise<DealSearchAnswer[]>;
+  /** What `findMany` may cost, from what is kept, asking nothing: each zip code and kind of home counted once. */
+  estimateMany(searches: DealSearch[], userId: string): Promise<DealSearchEstimate>;
   /** The search as it was kept (nothing is searched again), with the chosen homes, MAX_CHECK at most, looked at one by one. */
   check(search: DealSearch, ids: string[], userId: string, gate?: CheckGateHooks): Promise<DealSearchAnswer>;
 }
@@ -299,8 +307,7 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     return { records, readAt, sampled };
   }
 
-  async function readArea(settings: RentcastSettings, zip: string, search: DealSearch, userId: string, run: Run, timeLeft: () => number, keptOnly: boolean): Promise<{ area: AreaRead; listings: ListingRecord[]; sales: PropertyRecord[]; stats: ZipStats | null }> {
-    const type = search.propertyType;
+  async function readArea(settings: RentcastSettings, zip: string, type: HomeType, userId: string, run: Run, timeLeft: () => number, keptOnly: boolean): Promise<{ area: AreaRead; listings: ListingRecord[]; sales: PropertyRecord[]; stats: ZipStats | null }> {
     const empty = { listings: { found: 0, sampled: false, readAt: null }, sales: { found: 0, usable: 0, sampled: false, newestSale: null, readAt: null } };
     try {
       const listed = await pages<ListingRecord>(
@@ -443,10 +450,15 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     return { homes: homes.slice(0, MAX_HOMES_SHOWN), inRange: homes.length, outOfRange };
   }
 
-  async function searchAreas(search: DealSearch, userId: string, keptOnly: boolean): Promise<DealSearchAnswer> {
+  /**
+   * One or several searches. What is read depends only on the zip codes and the kind of home: each such group is read
+   * once (its homes for sale whatever their price, its sold homes), and every search of the group is then worked out
+   * from that same read, each with its own price range, profit and repair. One clock for all of it.
+   */
+  async function searchMany(searches: DealSearch[], userId: string, keptOnly: boolean): Promise<DealSearchAnswer[]> {
     const asOf = today();
     const settings = await deps.rentcast(userId);
-    if (!settings) return { connected: false, areas: [], homes: [], inRange: 0, outOfRange: 0, lookups: null, asOf };
+    if (!settings) return searches.map(() => ({ connected: false, areas: [], homes: [], inRange: 0, outOfRange: 0, lookups: null, asOf }));
     const run: Run = { over: false };
     const began = performance.now();
     const deadline = deps.deadlineMs ?? SEARCH_DEADLINE_MS;
@@ -455,50 +467,66 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
       if (left < 2_000) throw new OutOfTime();
       return Math.min(20_000, left);
     };
-    // The zip codes one after another: the same budget is counted for each, and a search of five costs what five searches do.
-    const read: Awaited<ReturnType<typeof readArea>>[] = [];
+    const groupOf = (search: DealSearch) => `${search.propertyType}|${search.zips.join(",")}`;
+    const groups = new Map<string, Awaited<ReturnType<typeof readArea>>[]>();
     try {
-      for (const zip of search.zips) read.push(await readArea(settings, zip, search, userId, run, timeLeft, keptOnly));
-      // Then each zip code's market statistics (zip-stats.ts), a bonus: only after every zip code's own homes were read
-      // (they never take the budget or the time those need), only where homes for sale came back, with a short limit,
-      // one lookup a week shared by every search of the zip code. Not to be had, and the search goes on without them.
-      if (deps.marketStats) {
-        // All the zip codes at once, under one limit: a hung service costs the search ZIP_STATS_TIMEOUT_MS, once.
-        let limit = 0;
-        try {
-          limit = Math.min(ZIP_STATS_TIMEOUT_MS, timeLeft());
-        } catch {
-          limit = 0;
-        }
-        if (limit > 0) {
-          await Promise.all(
-            read
-              .filter((r) => r.area.status === "ok" && r.listings.length > 0)
-              .map(async (r) => {
-                try {
-                  const got = await asker.question<ZipStats>(settings, marketsQuestion(settings, r.area.zip, { timeoutMs: limit, keptOnly }), userId, run);
-                  r.stats = got.reply.records[0] ?? null;
-                } catch (err) {
-                  if (!(err instanceof NotKept) && !(err instanceof NotAnswered)) console.error("[deals] the zip code's statistics could not be read", kind(err));
-                }
-              }),
-          );
+      for (const search of searches) {
+        if (groups.has(groupOf(search))) continue;
+        // The zip codes one after another: the same budget is counted for each, and a search of five costs what five searches do.
+        const read: Awaited<ReturnType<typeof readArea>>[] = [];
+        groups.set(groupOf(search), read);
+        for (const zip of search.zips) read.push(await readArea(settings, zip, search.propertyType, userId, run, timeLeft, keptOnly));
+        // Then each zip code's market statistics (zip-stats.ts), a bonus: only after every zip code's own homes were read
+        // (they never take the budget or the time those need), only where homes for sale came back, with a short limit,
+        // one lookup a week shared by every search of the zip code. Not to be had, and the search goes on without them.
+        if (deps.marketStats) {
+          // All the zip codes at once, under one limit: a hung service costs the search ZIP_STATS_TIMEOUT_MS, once.
+          let limit = 0;
+          try {
+            limit = Math.min(ZIP_STATS_TIMEOUT_MS, timeLeft());
+          } catch {
+            limit = 0;
+          }
+          if (limit > 0) {
+            await Promise.all(
+              read
+                .filter((r) => r.area.status === "ok" && r.listings.length > 0)
+                .map(async (r) => {
+                  try {
+                    const got = await asker.question<ZipStats>(settings, marketsQuestion(settings, r.area.zip, { timeoutMs: limit, keptOnly }), userId, run);
+                    r.stats = got.reply.records[0] ?? null;
+                  } catch (err) {
+                    if (!(err instanceof NotKept) && !(err instanceof NotAnswered)) console.error("[deals] the zip code's statistics could not be read", kind(err));
+                  }
+                }),
+            );
+          }
         }
       }
     } finally {
       run.over = true;
     }
-    const { homes, inRange, outOfRange } = screenAll(
-      search,
-      read.flatMap((r) => r.listings),
-      read.flatMap((r) => r.sales),
-      asOf,
-      deps.numbers ? await deps.numbers(userId) : null,
-      deps.prices ? await deps.prices() : RESEARCHED_LIST,
-      new Map(read.flatMap((r) => (r.stats ? [[r.area.zip, r.stats] as const] : []))),
-    );
-    return { connected: true, areas: read.map((r) => r.area), homes, inRange, outOfRange, lookups: await lookups(settings, userId), asOf };
+    const person = deps.numbers ? await deps.numbers(userId) : null;
+    const list = deps.prices ? await deps.prices() : RESEARCHED_LIST;
+    const answers = searches.map((search) => {
+      const read = groups.get(groupOf(search)) ?? [];
+      const { homes, inRange, outOfRange } = screenAll(
+        search,
+        read.flatMap((r) => r.listings),
+        read.flatMap((r) => r.sales),
+        asOf,
+        person,
+        list,
+        new Map(read.flatMap((r) => (r.stats ? [[r.area.zip, r.stats] as const] : []))),
+      );
+      return { connected: true, areas: read.map((r) => r.area), homes, inRange, outOfRange };
+    });
+    // Counted once, after everything was read: the same for each answer.
+    const counted = await lookups(settings, userId);
+    return answers.map((a) => ({ ...a, lookups: counted, asOf }));
   }
+
+  const searchAreas = async (search: DealSearch, userId: string, keptOnly: boolean): Promise<DealSearchAnswer> => (await searchMany([search], userId, keptOnly))[0];
 
   /** The kept answer under `key`, without asking anything; null when nothing is kept (or the database cannot say). */
   async function kept(key: string): Promise<{ total: number | null; returned: number } | null> {
@@ -512,21 +540,27 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     }
   }
 
-  async function estimate(search: DealSearch, userId: string): Promise<DealSearchEstimate> {
+  async function estimateMany(searches: DealSearch[], userId: string): Promise<DealSearchEstimate> {
     const settings = await deps.rentcast(userId);
     if (!settings) return { connected: false, zips: [], upTo: 0, lookups: null };
-    const type = search.propertyType;
-    const zips: DealSearchEstimate["zips"] = [];
-    for (const zip of search.zips) {
-      let upTo = (await kept(listingsKey(zip, type, 0))) ? 0 : MAX_LISTING_PAGES;
-      // Sold homes: the first page, and the second only where the first says more sold than it holds.
-      const first = await kept(salesKey(zip, type, 0));
-      if (!first) upTo += MAX_SALES_PAGES;
-      else if ((first.total ?? (first.returned >= RENTCAST_PAGE ? Infinity : 0)) > RENTCAST_PAGE && !(await kept(salesKey(zip, type, 1)))) upTo += 1;
-      // Its market statistics, once a week.
-      if (deps.marketStats && !(await kept(zipStatsKey(zip)))) upTo += 1;
-      zips.push({ zip, upTo });
+    const perZip = new Map<string, number>();
+    const counted = new Set<string>();
+    for (const search of searches) {
+      const type = search.propertyType;
+      for (const zip of search.zips) {
+        if (counted.has(`${zip}|${type}`)) continue;
+        counted.add(`${zip}|${type}`);
+        let upTo = (await kept(listingsKey(zip, type, 0))) ? 0 : MAX_LISTING_PAGES;
+        // Sold homes: the first page, and the second only where the first says more sold than it holds.
+        const first = await kept(salesKey(zip, type, 0));
+        if (!first) upTo += MAX_SALES_PAGES;
+        else if ((first.total ?? (first.returned >= RENTCAST_PAGE ? Infinity : 0)) > RENTCAST_PAGE && !(await kept(salesKey(zip, type, 1)))) upTo += 1;
+        // Its market statistics, once a week: the zip code's, whatever the kind of home, so counted once.
+        if (deps.marketStats && !perZip.has(zip) && !(await kept(zipStatsKey(zip)))) upTo += 1;
+        perZip.set(zip, (perZip.get(zip) ?? 0) + upTo);
+      }
     }
+    const zips = [...perZip].map(([zip, upTo]) => ({ zip, upTo }));
     return { connected: true, zips, upTo: zips.reduce((sum, z) => sum + z.upTo, 0), lookups: await lookups(settings, userId) };
   }
 
@@ -599,5 +633,5 @@ export function createDealFinder(deps: DealFinderDeps): DealFinder {
     return { ...found, ...(notFound.length ? { notFound } : {}), lookups: settings ? await lookups(settings, userId) : found.lookups };
   }
 
-  return { estimate, find: (search, userId) => searchAreas(search, userId, false), check };
+  return { estimate: (search, userId) => estimateMany([search], userId), find: (search, userId) => searchAreas(search, userId, false), findMany: (searches, userId) => searchMany(searches, userId, false), estimateMany, check };
 }

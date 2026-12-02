@@ -2,16 +2,19 @@
 
 import { EstMark } from "@/components/ui/demo";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { RepairLevel, ScreenResult } from "@/lib/engine/screen";
+import type { RepairLevel } from "@/lib/engine/screen";
 import { HEAT_RANK, heatShown, screenLowWords, type Heat } from "@/lib/engine/heat";
 import type { DealSearch, DealSearchAnswer, DealSearchEstimate, FoundHome, HomeType } from "@/lib/data/deal-finder";
 import { parseMoney } from "@/lib/finder/money";
 import { typedZips } from "@/lib/finder/zips";
 import { browserNotes, noteFullAnalysis } from "@/lib/finder/hand-off";
 import { keepEarlierChecks } from "@/lib/finder/checked";
+import { byShownPromise, readAtOf, shownScreen } from "@/lib/finder/compare";
+import { SETUP_NAME_MAX, cleanName, defaultSetups, readSetup, sameSearch, type FinderSetup, type FinderSetups } from "@/lib/finder/setups";
 import { homePicture, type CoverByAddress } from "@/lib/finder/home-picture";
 import { DealMap, type MapLooks } from "./deal-map";
-import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, zillowHref, type MapHome } from "./shared";
+import { CompareSetups } from "./compare";
+import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, readWhen, zillowHref, type MapHome } from "./shared";
 import { OpenAt } from "./open-at";
 import { ListedBy } from "./listed-by";
 import { HereLine } from "@/components/report/neighborhood";
@@ -70,15 +73,23 @@ const COUNT_STYLE: Partial<Record<Heat, string>> = { hot: "text-orange-700", che
 
 const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-/** The numbers a home is shown with: its closer look's when it has had one, its first look's otherwise. */
-const shownScreen = (h: FoundHome): ScreenResult => (h.checked?.status === "ok" && h.checked.screen ? h.checked.screen : h.screen);
-
-/**
- * The most promising first, by the numbers shown (lib/engine/screen.ts byPromise, on a closer look's figures once a home
- * has had one): hot, then the ones to check the comps of, warm, no profit, and the ones that cannot be valued; within
- * each, the most profit first. The server sends them in this order; a closer look can move a home down.
- */
-const byShownPromise = (a: FoundHome, b: FoundHome) => HEAT_RANK[heatShown(shownScreen(a))] - HEAT_RANK[heatShown(shownScreen(b))] || (shownScreen(b).profit ?? -Infinity) - (shownScreen(a).profit ?? -Infinity);
+/** A setup as the form holds it (lib/finder/setups.ts): the money as it is typed ("250k"), read when it is searched. */
+interface SetupForm {
+  name: string;
+  min: string;
+  max: string;
+  target: string;
+  repair: RepairLevel;
+  type: HomeType;
+}
+const formOf = (s: FinderSetup): SetupForm => ({ name: s.name, min: String(s.price[0]), max: String(s.price[1]), target: String(s.targetProfit), repair: s.repair, type: s.propertyType });
+/** A search as the form sends it, as the search an answer names. */
+const asSearch = (body: Record<string, unknown>): DealSearch => {
+  const price = body.price as { min: number; max: number };
+  return { zips: body.zips as string[], price: [price.min, price.max], targetProfit: body.targetProfit as number, repair: body.repair as RepairLevel, propertyType: body.propertyType as HomeType };
+};
+/** A search as the form sends it, as one setup of a comparison (POST /api/v1/deals/compare). */
+const asSetup = (body: Record<string, unknown>) => ({ price: body.price, targetProfit: body.targetProfit, repair: body.repair, propertyType: body.propertyType });
 
 /** Is the window at least this wide? False on the server and before the page has run in the browser. */
 function useMinWidth(px: number): boolean {
@@ -104,6 +115,16 @@ function useMinWidth(px: number): boolean {
  * person's own (My numbers): the profit field starts on its dollars, and where they also hold a share of the resale, a
  * home is held to the greater (the rule under the results says so). `covers`: the photos of homes the person has saved
  * (lib/finder/home-picture.ts), for the cards of the same homes.
+ *
+ * Three setups (2026-12-02, lib/finder/setups.ts): the numbers of the form are one of three sets the person keeps, each
+ * with its own list of homes; the ZIP codes are the same for the three. Moving between them searches nothing (a list
+ * already worked out is shown as it was); "Compare" works out the ones still missing in one request and shows the three
+ * side by side (components/finder/compare.tsx). `saved`: the setups as the account keeps them. Once a person has
+ * changed a setup, its profit wanted is the setup's own: it no longer follows My numbers.
+ *
+ * A question a search has to put to the person (what it may cost, a ZIP code that is not open) is put only while its
+ * own setup is still showing: moved to another one meanwhile, it is dropped, and nothing was spent or taken (the
+ * review of 2026-12-02: the box of one setup's search could come up under another setup).
  */
 export function Finder({
   connected,
@@ -114,6 +135,7 @@ export function Finder({
   covers = [],
   zipAccess = null,
   adminBuy = false,
+  saved = null,
 }: {
   connected: boolean;
   looks: MapLooks | null;
@@ -126,16 +148,39 @@ export function Finder({
   zipAccess?: ZipAccess | null;
   /** An admin, with payments set up: a way to try the ZIP-code purchase (they have no door of their own). */
   adminBuy?: boolean;
+  /** The person's three setups as their account keeps them (lib/finder/setups-store.ts). Null: the starting ones. */
+  saved?: FinderSetups | null;
 }) {
-  const [zips, setZips] = useState(startZips);
-  const [min, setMin] = useState("150000");
-  const [max, setMax] = useState("600000");
-  const [target, setTarget] = useState(String(Math.round(mine.dollars)));
-  const [repair, setRepair] = useState<RepairLevel>("medium");
-  const [type, setType] = useState<HomeType>("Single Family");
+  // The three setups: as the account keeps them, or the starting ones (the form as it always began, on the person's target).
+  const [start] = useState<FinderSetups>(() => saved ?? defaultSetups(mine.dollars));
+  // ZIP codes handed over in the page's link stand over the ones last typed.
+  const [zips, setZips] = useState(startZips || start.zips.join(", "));
+  const [setups, setSetups] = useState<SetupForm[]>(() => start.setups.map(formOf));
+  const [active, setActive] = useState(start.active);
+  const { min, max, target, repair, type } = setups[active];
+  const edit = (patch: Partial<SetupForm>) => setSetups((all) => all.map((s, slot) => (slot === active ? { ...s, ...patch } : s)));
+  const setMin = (v: string) => edit({ min: v });
+  const setMax = (v: string) => edit({ max: v });
+  const setTarget = (v: string) => edit({ target: v });
+  const setRepair = (v: RepairLevel) => edit({ repair: v });
+  const setType = (v: HomeType) => edit({ type: v });
+  /** The three setups side by side, in place of one setup's list. */
+  const [comparing, setComparing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  /** Each setup's own list of homes, as its last search (or the comparison) answered. */
+  const [answers, setAnswers] = useState<(Answer | null)[]>(() => start.setups.map(() => null));
+  const answer = answers[active];
+  const putAnswer = (slot: number, next: Answer | null) => setAnswers((all) => all.map((a, i) => (i === slot ? next : a)));
+  // The setup showing, for a search that answers after the person has moved to another one.
+  const activeNow = useRef(active);
+  useEffect(() => {
+    activeNow.current = active;
+  }, [active]);
+  // Counted up by every search, comparison and move to another setup: what was asked before the last of them may still
+  // fill in its own setup's list, but puts no question to the person and does not change what is showing.
+  const turn = useRef(0);
   const [selected, setSelected] = useState<string | null>(null);
   // Counted up each time a home is chosen in the list, the same one again too: the map opens its card again.
   const [pick, setPick] = useState(0);
@@ -144,9 +189,9 @@ export function Finder({
   /** The homes a closer look is being made of right now. */
   const [checking, setChecking] = useState<string[]>([]);
   /** A search that may cost lookups, waiting for the person's yes: what it is, and what it may cost. */
-  const [pending, setPending] = useState<{ body: Record<string, unknown>; estimate: DealSearchEstimate } | null>(null);
+  const [pending, setPending] = useState<{ estimate: DealSearchEstimate; go: () => void } | null>(null);
   /** A search stopped at the ZIP codes' door, waiting for the person: their free ZIP code, or a purchase. */
-  const [gate, setGate] = useState<{ body: Record<string, unknown>; needs: ZipNeeds } | null>(null);
+  const [gate, setGate] = useState<{ body: Record<string, unknown>; needs: ZipNeeds; slot: number } | null>(null);
   /** The ZIP codes open to the person, as the page was given them and as each answer since has said. */
   const [openZips, setOpenZips] = useState<{ zip: string; until: string }[]>(zipAccess?.open ?? []);
   const [freeLeft, setFreeLeft] = useState(zipAccess?.freeLeft ?? false);
@@ -188,8 +233,9 @@ export function Finder({
     return json;
   }
 
-  /** The form as a search, or a sentence saying what is wrong with it. */
-  function searchFromForm(): Record<string, unknown> | string {
+  /** A setup of the form (the one showing, unless another is named) as a search, or a sentence saying what is wrong with it. */
+  function searchFromForm(slot: number = active): Record<string, unknown> | string {
+    const form = setups[slot];
     // The ZIP codes are read as Home's box reads them (lib/finder/zips.ts): typed in a row as a phone's number pad
     // leaves them ("9810398117"), or as ZIP+4, they are the codes they are.
     const typed = typedZips(zips, 5);
@@ -197,37 +243,41 @@ export function Finder({
     if (list.length === 0 && typed.bad.length === 0) return "Type one or more zip codes, like 98103, 98117.";
     if (typed.bad.length > 0) return "A zip code is five digits.";
     if (typed.more > 0) return "Search at most 5 zip codes at a time.";
-    const [low, high, wanted] = [parseMoney(min), parseMoney(max), parseMoney(target)];
+    const [low, high, wanted] = [parseMoney(form.min), parseMoney(form.max), parseMoney(form.target)];
     if (low === null || high === null) return "Type the prices as numbers, like 250000 or 250k.";
     if (low > high) return "The lowest price is above the highest.";
     if (wanted === null) return "Type the profit you want as a number, like 60000 or 60k.";
     if (wanted < 1_000) return "The profit you want must be at least $1,000.";
-    return { zips: list, price: { min: low, max: high }, targetProfit: wanted, repair, propertyType: type };
+    return { zips: list, price: { min: low, max: high }, targetProfit: wanted, repair: form.repair, propertyType: form.type };
   }
 
   /** Stopped at the ZIP codes' door: its box is shown, and its answer says what the plan has left this billing month. */
-  const stopAtGate = (body: Record<string, unknown>, needs: ZipNeeds) => {
+  const stopAtGate = (body: Record<string, unknown>, needs: ZipNeeds, slot: number) => {
     if (needs.plan) setPlanLeft(needs.plan.left);
-    setGate({ body, needs });
+    setGate({ body, needs, slot });
   };
 
-  async function run(body: Record<string, unknown>) {
+  /** A search of one setup: its answer is that setup's list, whichever setup is showing when it comes. */
+  async function run(body: Record<string, unknown>, slot: number) {
+    const mine = ++turn.current;
     setPending(null);
     const list = body.zips as string[];
     setBusy(`Searching ${list.join(", ")}: reading the homes for sale and the homes sold there in the last year…`);
     try {
       const found = await post<Answer & { zipsOpen?: { zip: string; until: string }[]; freeZipReturned?: boolean; zipsReturned?: string[]; zipPlan?: { left: number; of: number } }>("/api/v1/deals/find", body);
-      setAnswer(found);
+      putAnswer(slot, found);
       // A free ZIP code taken for a search that read nothing was given back (lib/api/deals.ts): it is still theirs.
       noteOpen(found.zipsOpen, typeof body.freeZip === "string" && !found.freeZipReturned);
       // What the plan still includes, as the server counts it after this search.
       if (found.zipPlan) setPlanLeft(found.zipPlan.left);
       if (found.zipsReturned?.length) setError(`That search could not read the homes of ${found.zipsReturned.join(", ")}, so ${found.freeZipReturned && found.zipsReturned.length === 1 ? "your free ZIP code was not used" : "what you had for it was not used"}. Try again in a little while.`);
-      setSelected(null);
-      setShown(PAGE);
+      if (activeNow.current === slot) {
+        setSelected(null);
+        setShown(PAGE);
+      }
     } catch (err) {
-      if (err instanceof ZipGateStop) stopAtGate(body, err.gate);
-      else setError(err instanceof Error ? err.message : String(err));
+      if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
+      else if (turn.current === mine) stopAtGate(body, err.gate, slot);
     } finally {
       setBusy(null);
     }
@@ -236,6 +286,8 @@ export function Finder({
   /** First what the search may cost (asking nothing); a search that costs nothing runs at once, any other waits for a yes. */
   async function search(e: React.FormEvent) {
     e.preventDefault();
+    // While the three are side by side there is no one setup to search (Enter in the ZIP codes' field): they are compared.
+    if (comparing) return compare();
     // What an earlier search left waiting goes first, whatever this one turns out to be.
     setError(null);
     setAsking(null);
@@ -246,10 +298,12 @@ export function Finder({
       setError(body);
       return;
     }
-    return searchWith(body);
+    setComparing(false);
+    return searchWith(body, active);
   }
 
-  async function searchWith(body: Record<string, unknown>) {
+  async function searchWith(body: Record<string, unknown>, slot: number) {
+    const mine = ++turn.current;
     setError(null);
     setAsking(null);
     setPending(null);
@@ -258,12 +312,107 @@ export function Finder({
     try {
       const { estimate } = await post<{ estimate: DealSearchEstimate }>("/api/v1/deals/find", { ...body, estimate: true });
       setBusy(null);
-      if (estimate.upTo === 0) return run(body);
-      setPending({ body, estimate });
+      if (estimate.upTo === 0) return run(body, slot);
+      // The person has moved to another setup meanwhile: the question is not put under it. Nothing was spent.
+      if (turn.current !== mine) return;
+      setPending({ estimate, go: () => void run(body, slot) });
     } catch (err) {
       setBusy(null);
-      if (err instanceof ZipGateStop) stopAtGate(body, err.gate);
-      else setError(err instanceof Error ? err.message : String(err));
+      if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
+      else if (turn.current === mine) stopAtGate(body, err.gate, slot);
+    }
+  }
+
+  /** Another setup (or back from the comparison): its own list is shown as it was. Nothing is asked. */
+  const show = (slot: number) => {
+    turn.current += 1;
+    setRenaming(false);
+    setComparing(false);
+    setAsking(null);
+    setPending(null);
+    setGate(null);
+    if (slot === active) return;
+    setActive(slot);
+    setError(null);
+    setSelected(null);
+    setShown(PAGE);
+  };
+
+  /**
+   * A setup's list is the one its numbers and the ZIP codes typed would give, with every ZIP code read: nothing to work
+   * out again. A list with a ZIP code that could not be read (the lookups used up, the service down, out of time) is
+   * worked out again by the next comparison, never left saying "search again" for good (the review of 2026-12-02).
+   */
+  const upToDate = (slot: number, body: Record<string, unknown>) => {
+    const had = answers[slot];
+    return had !== null && had.connected && had.areas.length > 0 && had.areas.every((a) => a.status === "ok") && sameSearch(had.search, asSearch(body));
+  };
+
+  /**
+   * The three setups side by side. The ones whose list is not the one their numbers would give are worked out first, in
+   * one request (POST /api/v1/deals/compare: the ZIP codes are read once for all of them); what that may cost is said
+   * first, and a comparison that costs lookups waits for a yes. With nothing to work out, nothing is asked.
+   */
+  async function compare() {
+    const asked = ++turn.current;
+    setError(null);
+    setAsking(null);
+    setPending(null);
+    setGate(null);
+    setRenaming(false);
+    const bodies = setups.map((_, slot) => searchFromForm(slot));
+    const wrong = bodies.findIndex((b) => typeof b === "string");
+    if (wrong >= 0) {
+      // What is wrong with the ZIP codes is everyone's; anything else is that setup's.
+      const zipsWrong = typeof searchFromForm(active) === "string" && /zip/i.test(String(bodies[wrong]));
+      setError(zipsWrong ? String(bodies[wrong]) : `${cleanName(setups[wrong].name, wrong)}: ${bodies[wrong]}`);
+      return;
+    }
+    const all = bodies as Record<string, unknown>[];
+    const need = all.map((_, slot) => slot).filter((slot) => !upToDate(slot, all[slot]));
+    if (need.length === 0) {
+      setComparing(true);
+      return;
+    }
+    const body = { zips: all[0].zips, setups: need.map((slot) => asSetup(all[slot])) };
+    const go = async () => {
+      const mine = ++turn.current;
+      setPending(null);
+      setBusy(`Comparing your setups in ${(all[0].zips as string[]).join(", ")}: the homes for sale and the homes sold there are read once for all of them…`);
+      try {
+        const got = await post<{ answers: Answer[]; zipsOpen?: { zip: string; until: string }[] }>("/api/v1/deals/compare", body);
+        setAnswers((had) => had.map((a, slot) => (need.includes(slot) ? got.answers[need.indexOf(slot)] ?? a : a)));
+        noteOpen(got.zipsOpen, false);
+        // The lists are filled in whatever is showing; the three side by side only if the person has not moved on.
+        if (turn.current !== mine) return;
+        setSelected(null);
+        setShown(PAGE);
+        setComparing(true);
+      } catch (err) {
+        // A ZIP code that is not open: the setup showing is the search that opens it, and its own list is what comes next.
+        if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
+        else if (turn.current === mine) {
+          setComparing(false);
+          stopAtGate(all[activeNow.current], err.gate, activeNow.current);
+        }
+      } finally {
+        setBusy(null);
+      }
+    };
+    setBusy("Working out what comparing may cost…");
+    try {
+      const { estimate } = await post<{ estimate: DealSearchEstimate }>("/api/v1/deals/compare", { ...body, estimate: true });
+      setBusy(null);
+      if (estimate.upTo === 0) return go();
+      if (turn.current !== asked) return;
+      setPending({ estimate, go: () => void go() });
+    } catch (err) {
+      setBusy(null);
+      if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
+      else if (turn.current === asked) {
+        setComparing(false);
+        stopAtGate(all[activeNow.current], err.gate, activeNow.current);
+      }
     }
   }
 
@@ -279,6 +428,68 @@ export function Finder({
       setError(err instanceof Error ? err.message : String(err));
     }
   }
+
+  /** The name typed is kept as a name is (one line, not empty, lib/finder/setups.ts cleanName). */
+  const doneRenaming = () => {
+    setSetups((all) => all.map((one, slot) => (slot === active ? { ...one, name: cleanName(one.name, slot) } : one)));
+    setRenaming(false);
+  };
+
+  // The setups are kept on the account as they change (PUT /api/v1/deals/setups): a little after the last change, and
+  // never what the page began with. Nothing is searched or looked up by it. What the review of 2026-12-02 asked of it:
+  //   - a setup whose numbers cannot be kept as they stand (half typed, the lowest above the highest) is kept with the
+  //     last numbers that could, so the names, the ZIP codes and the other setups are still saved;
+  //   - a save that failed is tried again by itself a few times, and the form says it is not saved yet;
+  //   - a change made just before the page is left is sent as it goes.
+  const keptDoc = useRef<string | null>(null);
+  const wantDoc = useRef<string | null>(null);
+  const lastGood = useRef<FinderSetup[]>(start.setups);
+  const saveTries = useRef(0);
+  const [saveAgain, setSaveAgain] = useState(0);
+  const [unsaved, setUnsaved] = useState(false);
+  const sendSetups = useCallback(async (doc: string, leaving = false) => {
+    try {
+      const res = await fetch("/api/v1/deals/setups", { method: "PUT", headers: { "content-type": "application/json" }, body: doc, keepalive: leaving });
+      if (!res.ok) throw new Error(String(res.status));
+      keptDoc.current = doc;
+      saveTries.current = 0;
+      if (!leaving) setUnsaved(false);
+    } catch {
+      if (leaving) return;
+      setUnsaved(true);
+      if (saveTries.current >= 3) return;
+      saveTries.current += 1;
+      setTimeout(() => setSaveAgain((n) => n + 1), 5_000);
+    }
+  }, []);
+  useEffect(() => {
+    const kept = setups.map((one, slot) => {
+      const good = readSetup({ name: one.name, price: [parseMoney(one.min), parseMoney(one.max)], targetProfit: parseMoney(one.target), repair: one.repair, propertyType: one.type }, slot);
+      return good ?? { ...lastGood.current[slot], name: cleanName(one.name, slot), repair: one.repair, propertyType: one.type };
+    });
+    lastGood.current = kept;
+    const doc = JSON.stringify({ zips: typedZips(zips, 5).zips, active, setups: kept });
+    wantDoc.current = doc;
+    if (keptDoc.current === null) keptDoc.current = doc;
+    if (doc === keptDoc.current) return;
+    const timer = setTimeout(() => void sendSetups(doc), 1_200);
+    return () => clearTimeout(timer);
+  }, [setups, active, zips, saveAgain, sendSetups]);
+  useEffect(() => {
+    const flush = () => {
+      if (wantDoc.current !== null && wantDoc.current !== keptDoc.current) void sendSetups(wantDoc.current, true);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [sendSetups]);
+
+  // The list showing is for an earlier search when the form now says another one (the ZIP codes or the setup's numbers).
+  const formNow = searchFromForm();
+  const stale = answer !== null && typeof formNow !== "string" && !sameSearch(answer.search, asSearch(formNow));
+  const readAt = answer ? readAtOf(answer) : null;
 
   const homes = useMemo(() => [...(answer?.homes ?? [])].sort(byShownPromise), [answer]);
   // The profit the search asked for: what a home's standing is told against (lib/engine/deal-line.ts screenStanding).
@@ -312,16 +523,17 @@ export function Finder({
     setChecking(asked);
     setBusy(`Looking at ${asked.length} home${asked.length === 1 ? "" : "s"} one by one: each one's own record and the homes sold right around it…`);
     const showing = answer;
+    const slot = active;
     try {
       const next = await post("/api/v1/deals/check", { ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] }, ids: asked });
       // A press marks only the homes it asked about: one checked by an earlier press of the same search stays checked
       // (lib/finder/checked.ts), so it is neither shown as its first look again nor offered again.
-      setAnswer(keepEarlierChecks(next, showing, asked));
+      putAnswer(slot, keepEarlierChecks(next, showing, asked));
       const stand = (next as { zipChecks?: { zip: string; used: number; of: number }[] }).zipChecks;
       if (stand) setChecksStand((had) => [...had.filter((h) => !stand.some((s) => s.zip === h.zip)), ...stand]);
     } catch (err) {
       // A ZIP code of the search has run out since: the same box, for the search as it was.
-      if (err instanceof ZipGateStop) stopAtGate({ ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] } }, err.gate);
+      if (err instanceof ZipGateStop) stopAtGate({ ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] } }, err.gate, slot);
       else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
@@ -443,8 +655,9 @@ export function Finder({
       )}
 
       <form onSubmit={search} className="rounded-[16px] border border-ink-200 bg-white p-5 sm:p-6" data-finder-form>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-4 md:gap-x-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.45fr)_minmax(0,0.95fr)_minmax(0,0.95fr)]">
-          <div className="col-span-2 md:col-span-1">
+        {/* The ZIP codes: the same for the three setups. */}
+        <div>
+          <div className="md:max-w-md">
             <label className="label text-ink-900" htmlFor="zips">
               ZIP codes <span className="font-normal text-ink-500">(up to 5)</span>
             </label>
@@ -453,6 +666,70 @@ export function Finder({
               <input id="zips" className="input rf-input-icon" value={zips} onChange={(e) => setZips(e.target.value)} placeholder="98103, 98117" inputMode="numeric" autoComplete="off" />
             </span>
           </div>
+        </div>
+
+        {/* The three setups: each its own numbers and its own list of homes. Moving between them asks nothing. */}
+        <div className="mt-4 border-t border-ink-100 pt-4" data-finder-setups>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="label mb-0 text-ink-900" id="finder-setups-label">
+              Your setups
+            </span>
+            <div className="inline-flex max-w-full flex-wrap rounded-[10px] bg-[#eef0ea] p-1" role="group" aria-labelledby="finder-setups-label">
+              {setups.map((one, slot) => {
+                const on = !comparing && active === slot;
+                return (
+                  <button key={slot} type="button" aria-pressed={on} title={one.name} onClick={() => show(slot)} className={`max-w-[11rem] truncate rounded-[8px] px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-1 focus-visible:outline-brand-700 ${on ? "bg-white text-ink-950 shadow-[0_1px_3px_rgb(16_24_32_/_0.14)]" : "text-ink-700 hover:text-ink-950"}`} data-finder-setup={slot}>
+                    {cleanName(one.name, slot)}
+                  </button>
+                );
+              })}
+              <button type="button" aria-pressed={comparing} onClick={() => void compare()} disabled={Boolean(busy) || !connected} className={`inline-flex items-center gap-1.5 rounded-[8px] px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-1 focus-visible:outline-brand-700 disabled:opacity-50 ${comparing ? "bg-white text-ink-950 shadow-[0_1px_3px_rgb(16_24_32_/_0.14)]" : "text-ink-700 hover:text-ink-950"}`} data-finder-compare>
+                <Icon name="grid" className="h-4 w-4" />
+                Compare
+              </button>
+            </div>
+            {!comparing &&
+              (renaming ? (
+                <span className="flex items-center gap-2">
+                  <label className="sr-only" htmlFor="finder-setup-name">
+                    Name of this setup
+                  </label>
+                  <input
+                    id="finder-setup-name"
+                    className="input h-9 w-44 py-1 text-sm"
+                    value={setups[active].name}
+                    maxLength={SETUP_NAME_MAX}
+                    autoFocus
+                    onChange={(e) => edit({ name: e.target.value })}
+                    onBlur={doneRenaming}
+                    onKeyDown={(e) => {
+                      // Enter names the setup: it does not search.
+                      if (e.key !== "Enter") return;
+                      e.preventDefault();
+                      doneRenaming();
+                    }}
+                    data-finder-setup-name
+                  />
+                  <button type="button" className="text-xs font-semibold text-ink-900 underline underline-offset-2" onClick={doneRenaming}>
+                    Done
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="text-xs font-semibold text-ink-700 underline decoration-ink-300 underline-offset-2 hover:text-ink-950" onClick={() => setRenaming(true)} data-finder-rename>
+                  Rename
+                </button>
+              ))}
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-ink-500" data-finder-setups-hint>
+            {comparing
+              ? "The three setups side by side. Choose a setup to change its numbers; change the ZIP codes and press Compare to compare them there."
+              : `Three ways to look at the same ZIP codes: each setup keeps its own price range, profit, kind of home and repair, and its own list of homes. ${unsaved ? "Your last change is not saved yet: RenoFlip keeps trying." : "Saved to your account."}`}
+          </p>
+        </div>
+
+        {!comparing && (
+        <>
+        <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)] md:gap-x-4">
           <div className="col-span-2 md:col-span-1">
             <label className="label text-ink-900" htmlFor="min">
               Price range
@@ -506,8 +783,10 @@ export function Finder({
             </button>
           </div>
         </div>
+        </>
+        )}
         <p className="mt-3 text-xs leading-relaxed text-ink-500" data-finder-cost>
-          A ZIP code and kind of home not searched today uses 2 to 4 sold-price lookups (its market figures once a week among them); the same again today uses none, whatever the prices, profit or repair. RenoFlip says what a search may cost before it runs.
+          A ZIP code and kind of home not searched today uses 2 to 4 sold-price lookups (its market figures once a week among them); the same again today uses none, whatever the prices, profit or repair, so your three setups of one kind of home cost what one does. RenoFlip says what a search may cost before it runs.
         </p>
       </form>
 
@@ -552,7 +831,7 @@ export function Finder({
             const keep = ((gate.body.zips as string[] | undefined) ?? mine).filter((z) => !toBuy.includes(z));
             if (alone) setZips(keep.join(", "));
             const free = gate.needs.needs.find((n) => n.how === "free" && mine.includes(n.zip))?.zip;
-            void searchWith({ ...gate.body, ...(alone ? { zips: keep } : {}), use: mine, ...(free ? { freeZip: free } : {}) });
+            void searchWith({ ...gate.body, ...(alone ? { zips: keep } : {}), use: mine, ...(free ? { freeZip: free } : {}) }, gate.slot);
           }}
           onBuy={(list) => void buyZips(list, (gate.body.zips as string[] | undefined) ?? list)}
           onCancel={() => setGate(null)}
@@ -593,7 +872,7 @@ export function Finder({
             . The same search again today will use none.
           </p>
           <div className="flex shrink-0 gap-2">
-            <button type="button" className="btn-primary" onClick={() => run(pending.body)}>
+            <button type="button" className="btn-primary" onClick={pending.go}>
               Search
             </button>
             <button type="button" className="btn-secondary" onClick={() => setPending(null)}>
@@ -604,7 +883,14 @@ export function Finder({
       )}
 
       {/* Before a first search: what the three presses are, where the homes will be listed. */}
-      {connected && !answer && !pending && !busy && (
+      {/* A setup with no list yet, beside ones that have theirs: one line, not the first steps again. */}
+      {connected && !answer && !comparing && !pending && !busy && !gate && answers.some((a) => a !== null) && (
+        <p className="rounded-[14px] border border-ink-200 bg-white p-4 text-sm leading-relaxed text-ink-700" data-finder-setup-empty>
+          <span className="font-semibold text-ink-950">{cleanName(setups[active].name, active)} has no list of homes yet.</span> Set its numbers and press Find deals: an open ZIP code is not opened or charged again, and the same kind of home uses no more lookups today.
+        </p>
+      )}
+
+      {connected && !answer && !comparing && !pending && !busy && answers.every((a) => a === null) && (
         <ol className="grid gap-3 sm:grid-cols-3" aria-label="How Find deals works" data-finder-first>
           {[
             { t: "Type your ZIP codes and your numbers", d: "The price range you buy in, the profit you want and how much repair you expect." },
@@ -639,8 +925,34 @@ export function Finder({
         </p>
       )}
 
-      {answer && (
+      {comparing && (
+        <CompareSetups
+          rows={setups.map((one, slot) => ({ slot, name: cleanName(one.name, slot), answer: answers[slot] }))}
+          zips={zipWords(answers.find((a) => a !== null)?.search.zips ?? [])}
+          doorOn={zipAccess !== null}
+          onShow={show}
+        />
+      )}
+
+      {answer && !comparing && (
         <section className="space-y-4" aria-label="The homes found" data-finder-results>
+          {stale && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[12px] border border-ink-200 bg-white px-3.5 py-3 text-sm text-ink-700" data-finder-stale>
+              <span>These homes are for the numbers you searched before.</span>
+              <button
+                type="button"
+                className="font-semibold text-ink-950 underline underline-offset-2 disabled:opacity-50"
+                disabled={Boolean(busy)}
+                onClick={() => {
+                  const body = searchFromForm();
+                  if (typeof body === "string") return setError(body);
+                  void searchWith(body, active);
+                }}
+              >
+                Update the list
+              </button>
+            </p>
+          )}
           {answer.areas
             .filter((a) => a.status !== "ok")
             .map((a) => (
@@ -676,6 +988,11 @@ export function Finder({
               {searched.length > 0 && (
                 <p className="mt-1 text-sm text-ink-700" data-finder-search-line>
                   In {zipWords(searched)}, between {money(answer.search.price[0])} and {money(answer.search.price[1])} · {answer.search.repair} repair · {money(answer.search.targetProfit)} profit wanted
+                </p>
+              )}
+              {readAt && (
+                <p className="mt-1 text-xs text-ink-500" data-finder-read-at>
+                  Homes for sale as read {readWhen(readAt)}. Another price range, profit or repair is worked out from this same read; the homes are read again at most once a day.
                 </p>
               )}
               <p className="mt-3 text-xs leading-relaxed text-ink-500" data-finder-rule>

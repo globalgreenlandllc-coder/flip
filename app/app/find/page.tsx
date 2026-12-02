@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { dealCovers } from "@/lib/deal-covers";
 import { coversByAddress, type CoverByAddress } from "@/lib/finder/home-picture";
 import { appZipStanding, billingMode } from "@/lib/billing/me";
+import { setupsOf } from "@/lib/finder/setups-store";
 
 export const metadata = { title: "Find deals" };
 export const dynamic = "force-dynamic";
@@ -52,6 +53,8 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
   // one is left, said under the form. No door (selling off, an admin), or the records out of reach: nothing is said, and
   // the search itself still asks the door.
   const standing = userId ? await appZipStanding(userId) : null;
+  // The person's three setups as their account keeps them (lib/finder/setups.ts), or the starting ones on their target.
+  const { setups } = await setupsOf(userId, target.dollars);
   const zipAccess = standing?.gated ? { open: standing.open, freeLeft: standing.freeLeft, priceCents: standing.priceCents, days: standing.days, checks: standing.checks, plan: standing.plan } : null;
   return (
     <div>
@@ -62,7 +65,7 @@ export default async function FindDealsPage({ searchParams }: { searchParams: Pr
         </h1>
         <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-ink-500">Homes for sale in your ZIP codes, the most promising first.</p>
       </div>
-      <Finder connected={rentcastFromEnv() !== null} looks={mapLooks()} startZips={startZips} target={target} sourcesCheck={admin} covers={covers} zipAccess={zipAccess} adminBuy={admin && billingMode() !== null} />
+      <Finder connected={rentcastFromEnv() !== null} looks={mapLooks()} startZips={startZips} target={target} sourcesCheck={admin} covers={covers} zipAccess={zipAccess} adminBuy={admin && billingMode() !== null} saved={setups} />
     </div>
   );
 }
