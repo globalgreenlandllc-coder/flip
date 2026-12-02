@@ -6,6 +6,7 @@ import { authLocalization } from "@/lib/auth/copy";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { siteWords } from "@/lib/site";
 import { planSettings } from "@/lib/plans/store";
+import { HOME_TITLE, SITE_NAME, homeDescription, metadataOrigin, siteRobots } from "@/lib/seo/site";
 import "./globals.css";
 
 // Plus Jakarta Sans, kept with the app (SIL Open Font License, app/fonts/OFL.txt): nothing is fetched to build or show it.
@@ -21,32 +22,26 @@ const jakarta = localFont({
   ],
 });
 
-const siteUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
-  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-  : "http://localhost:3000";
-
 /**
- * What a search result and a shared link say. As on the landing page, only what this deployment does: the deal finder
- * and the sold prices are named when real sold prices are connected (lib/data/house-data.ts), and not otherwise.
+ * What a search result and a shared link say when a page says nothing of its own (lib/seo/site.ts): the owner's approved
+ * title and description (the SEO brief of 2026-12-01), the free part with the number that is enforced. The title
+ * promises no search, so it is true with or without the deal finder. Every public page sets its own head
+ * (pageMetadata), so this one reaches the sign pages and the workspace: their shared link keeps the short title, which
+ * says "find" only where real sold prices are connected (lib/site.ts).
+ *
+ * No canonical address here: each public page names its own (a layout's would be inherited by every page under it).
+ * Indexable in Production only (siteRobots); the workspace and the sign pages say "noindex" themselves.
  */
-export function generateMetadata(): Metadata {
+export async function generateMetadata(): Promise<Metadata> {
   const realSales = rentcastFromEnv() !== null;
   const words = siteWords(realSales);
-  const tells = "it reads the photos room by room and tells you what to offer, what to renovate, how much you put in and what you would make";
+  const description = homeDescription((await planSettings()).free.first);
   return {
-    metadataBase: new URL(siteUrl),
-    title: { default: words.title, template: "%s · RenoFlip" },
-    description: realSales
-      ? `RenoFlip looks through the homes for sale in your ZIP codes, or checks one house you bring: ${tells}. Sold prices from public records where a house can be looked up, with an estimate not yet accuracy-tested. Free to start, no card.`
-      : `RenoFlip checks a house you bring: ${tells}. The sales behind the resale numbers are demo data for now, and marked DEMO. Free to start, no card.`,
-    openGraph: {
-      siteName: "RenoFlip",
-      type: "website",
-      title: words.shortTitle,
-      description: realSales
-        ? "Find houses for sale worth a look, or check one: a renovation plan from the photos, the most you can offer, the cash you need and what is left. Sold prices from public records where a house can be looked up; the estimate is not yet accuracy-tested."
-        : "Check a house: a renovation plan from the photos, the most you can offer, the cash you need and what is left. The sales behind the resale numbers are demo data for now.",
-    },
+    metadataBase: new URL(metadataOrigin()),
+    title: { default: HOME_TITLE, template: "%s · RenoFlip" },
+    description,
+    robots: siteRobots(),
+    openGraph: { siteName: SITE_NAME, type: "website", title: words.shortTitle, description },
     twitter: { card: "summary_large_image" },
   };
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/ui/logo";
+import { PublicLinks } from "@/components/public/public-links";
 import { LEGAL, LEGAL_TITLES, LEGAL_UPDATED_ON, legalContact, legalName, type LegalPage } from "@/lib/legal";
 
 /**
@@ -125,7 +126,10 @@ export function LegalPageFrame({ page, intro, sections }: { page: LegalPage; int
       <footer className="mx-auto w-full max-w-[1280px] px-4 sm:px-7">
         <div className="flex flex-col gap-3 border-t border-[#dfe3e8] py-6 text-xs text-[#626a77] sm:flex-row sm:items-center sm:justify-between">
           <span>© {new Date().getUTCFullYear()} RenoFlip</span>
-          <LegalLinks current={page} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <PublicLinks className="[&_a:hover]:text-[#141820]" />
+            <LegalLinks current={page} />
+          </div>
         </div>
       </footer>
     </div>

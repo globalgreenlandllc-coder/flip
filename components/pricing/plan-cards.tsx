@@ -20,6 +20,7 @@ import type { PlanOffer } from "@/lib/plans/offer";
  * `sample`: a second button on the free card, to a sample to try first (the landing's explorer), where there is one.
  * `tone`: "dark" on the landing's night ground (the default); "light" on the workspace's desk, as the design's Plans &
  * pricing page has it (its own colours: a white card, a pale peach-bordered free card, the plan's orange).
+ * `foldOpen`: the fold starts open, on the public /pricing page, where how the allowances work is what the page is for.
  */
 
 /** Each part's classes, on the landing's dark ground and on the workspace's light desk. */
@@ -84,10 +85,10 @@ const TONES = {
   },
 } as const;
 
-export function PlanCards({ offer, sample, tone = "dark", landing = false }: { offer: PlanOffer; sample?: { href: string; label: string }; tone?: keyof typeof TONES; landing?: boolean }) {
+export function PlanCards({ offer, sample, tone = "dark", landing = false, foldOpen = false }: { offer: PlanOffer; sample?: { href: string; label: string }; tone?: keyof typeof TONES; landing?: boolean; foldOpen?: boolean }) {
   const { free, cards, onSale } = offer;
   const S = TONES[tone];
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(foldOpen);
   const foldRef = useRef<HTMLDetailsElement>(null);
   /** Opens the fold at one part and brings it into view. */
   const show = (id: string) => {

@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { ContactAddress, LegalPageFrame, PolicyLink, Points, type LegalSection } from "@/components/legal/legal-page";
 import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
 import { legalName } from "@/lib/legal";
+import { pageMetadata, publicTitle } from "@/lib/seo/site";
 
 /*
  * The Terms of Service (2026-11-30, reworded for the pricing of 2026-12-01; lib/legal.ts). Every promise in it is what
@@ -19,11 +20,10 @@ import { legalName } from "@/lib/legal";
  * fact-check (2026-11-30).
  */
 
-export const metadata: Metadata = {
-  title: "Terms of Service",
+export const metadata: Metadata = pageMetadata("/terms", {
+  title: publicTitle("Terms of Service"),
   description: "The terms for using RenoFlip: what it is and is not, plans and credits, payments, acceptable use, and the limits of our liability.",
-  alternates: { canonical: "/terms" },
-};
+});
 
 /** The sections; `operator` is the business behind RenoFlip when FLIP_LEGAL_NAME names one (lib/legal.ts legalName). */
 const sectionsFor = (operator: string | null): LegalSection[] => [

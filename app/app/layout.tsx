@@ -11,7 +11,15 @@ import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
 import { myUsage } from "@/lib/billing/me";
 import { allowanceWords } from "@/lib/usage/limits";
+import { NOT_FOR_SEARCH } from "@/lib/seo/site";
 
+
+/**
+ * The workspace is not for search: it is a person's own (and behind sign-in, proxy.ts, which is what keeps it private;
+ * this line and robots.txt only tell a crawler it has nothing to index here). A page under it that sets its title keeps
+ * this, since it sets no `robots` of its own.
+ */
+export const metadata = { robots: NOT_FOR_SEARCH };
 
 export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const [user, { userId }] = await Promise.all([currentUser(), auth()]);
