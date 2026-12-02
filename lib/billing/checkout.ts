@@ -1,5 +1,6 @@
 /**
- * Starting a payment (2026-11-30). A signed-in person asks for a single listing analysis or the monthly plan; RenoFlip makes
+ * Starting a payment (2026-11-30). A signed-in person asks for a single listing analysis, the monthly plan or (since
+ * 2026-12-02) ZIP codes to open in Find deals (zip-pass.ts: one price, as many of it as ZIP codes); RenoFlip makes
  * sure they have a customer at Stripe (one, however many requests arrive together), that Stripe has a price for the
  * amount in force (a new amount is a new price: nothing is ever edited in place), and sends them to Stripe's own
  * checkout page. Nothing is granted here or on the page they come back to: only Stripe's signed event grants
@@ -14,7 +15,7 @@
  */
 import type { PlanSettings } from "../plans/settings";
 import { legalContact } from "../legal";
-import { planBlocker, type PlanBlock, type StripeMode } from "./rules";
+import { planBlocker, type PlanBlock, type SoldKind, type StripeMode } from "./rules";
 import type { BillingStore } from "./store";
 import type { Gateway } from "./stripe";
 
@@ -61,7 +62,7 @@ export async function customerFor(deps: CheckoutDeps, userId: string, email: str
 }
 
 /** The Stripe price for what is sold at the amount in force, made the first time that amount is asked for. */
-export async function priceFor(deps: CheckoutDeps, kind: "plan" | "report", amountCents: number): Promise<string> {
+export async function priceFor(deps: CheckoutDeps, kind: SoldKind, amountCents: number): Promise<string> {
   const have = await deps.store.priceFor(deps.mode, kind, amountCents);
   if (have) return have.stripePriceId;
   const kept = await deps.store.productFor(deps.mode, kind);
@@ -84,7 +85,7 @@ async function patiently<T>(deps: CheckoutDeps, ask: () => Promise<T>): Promise<
   }
 }
 
-export async function startCheckout(deps: CheckoutDeps, p: { userId: string; email: string | null; kind: "plan" | "report"; origin: string; settings: PlanSettings; now: Date }): Promise<Started> {
+export async function startCheckout(deps: CheckoutDeps, p: { userId: string; email: string | null; kind: SoldKind; /** ZIP codes: the ones to open, each a five-digit ZIP code, each once (zip-pass.ts cleanZips). */ zips?: string[]; /** ZIP codes: every ZIP code of the search they are bought for (the ones already open too), to come back to it. */ searchZips?: string[]; origin: string; settings: PlanSettings; now: Date }): Promise<Started> {
   if (await deps.store.hasDispute(p.userId, deps.mode)) return { ok: false, status: 403, error: disputedWords() };
   if (p.kind === "plan") {
     // Any plan of theirs still open at Stripe: finished, paid or cancelled first (in the billing portal), so a second
@@ -92,7 +93,11 @@ export async function startCheckout(deps: CheckoutDeps, p: { userId: string; ema
     const blocker = planBlocker(await deps.store.subscriptionsOf(p.userId, deps.mode), p.now);
     if (blocker) return { ok: false, status: 409, error: BLOCKED_WORDS[blocker.why], ...(blocker.why === "active" ? {} : { portal: true as const }) };
   }
-  const amountCents = p.kind === "plan" ? p.settings.plan.priceCents : p.settings.report.priceCents;
+  const zips = p.kind === "zip" ? (p.zips ?? []) : [];
+  const back = encodeURIComponent((p.searchZips?.length ? p.searchZips : zips).join(","));
+  if (p.kind === "zip" && zips.length === 0) return { ok: false, status: 400, error: "Say which ZIP codes to open." };
+  // The price of ONE: a ZIP-code checkout holds as many of it as there are ZIP codes.
+  const amountCents = p.kind === "plan" ? p.settings.plan.priceCents : p.kind === "zip" ? p.settings.zip.priceCents : p.settings.report.priceCents;
   // The same person pressing Buy twice in the same minute gets the same checkout page (its idempotency key and its
   // closing time are both fixed by the minute, so the two requests are the same request to Stripe).
   const minute = Math.floor(p.now.getTime() / 60_000);
@@ -103,12 +108,14 @@ export async function startCheckout(deps: CheckoutDeps, p: { userId: string; ema
         customerId,
         priceId,
         userId: p.userId,
-        credits: p.kind === "report" ? p.settings.report.analyses : 0,
+        credits: p.kind === "report" ? p.settings.report.analyses : p.kind === "zip" ? zips.length : 0,
+        ...(p.kind === "zip" ? { zips } : {}),
         // Stripe fills in the session's id; the page it names shows what the webhook recorded, and grants nothing.
-        successUrl: `${p.origin}/app/billing/done?kind=${p.kind}&session_id={CHECKOUT_SESSION_ID}`,
-        cancelUrl: `${p.origin}/app/billing?canceled=1`,
+        successUrl: `${p.origin}/app/billing/done?kind=${p.kind}&session_id={CHECKOUT_SESSION_ID}${p.kind === "zip" ? `&zips=${back}` : ""}`,
+        // Leaving a ZIP-code checkout goes back to the search it came from, nothing searched or charged.
+        cancelUrl: p.kind === "zip" ? `${p.origin}/app/find?zips=${back}` : `${p.origin}/app/billing?canceled=1`,
         expiresAt: minute * 60 + CHECKOUT_LIFE_S,
-        idempotencyKey: `renoflip:checkout:${deps.mode}:${p.userId}:${p.kind}:${priceId}:${customerId}:${minute}`,
+        idempotencyKey: `renoflip:checkout:${deps.mode}:${p.userId}:${p.kind}${p.kind === "zip" ? `:${zips.join("+")}` : ""}:${priceId}:${customerId}:${minute}`,
       }),
     );
   let customerId = await patiently(deps, () => customerFor(deps, p.userId, p.email));

@@ -26,7 +26,7 @@ import { PublicFrame, WRAP } from "@/components/public/public-frame";
  *
  * What it may say can be bought is `onSale` (a live Stripe key AND the owner's Selling switch, lib/billing/rules.ts):
  * off, the cards say "Opens soon" and the sentences under the heading say what will be sold, not what is. The ZIP-code
- * search is PLANNED either way: its price is stated as the price it will have, and nothing sells it yet.
+ * search is sold since 2026-12-02: its way to buy is Find deals itself, where the ZIP code is named.
  *
  * The terms under the cards (what counts as an analysis, renewal, cancelling, refunds, when a bought analysis expires)
  * are the ones the Terms of Service and the Refund Policy give, with the same numbers from the same constants, and link

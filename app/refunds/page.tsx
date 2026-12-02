@@ -5,6 +5,7 @@ import { ContactAddress, LegalPageFrame, PolicyLink, Points, type LegalSection }
 import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
 import { CREDIT_REFUND_DAYS } from "@/lib/legal";
 import { pageMetadata, publicTitle } from "@/lib/seo/site";
+import { ZIP_PASS_DAYS } from "@/lib/billing/zip-pass";
 
 /*
  * The Refund Policy (2026-11-30; lib/legal.ts), the owner's "Standard" choice: the monthly plan can be cancelled any time
@@ -23,7 +24,7 @@ import { pageMetadata, publicTitle } from "@/lib/seo/site";
 
 export const metadata: Metadata = pageMetadata("/refunds", {
   title: publicTitle("Refund Policy"),
-  description: "How cancelling and refunds work for RenoFlip's monthly plan and single listing analyses.",
+  description: "How cancelling and refunds work for RenoFlip's monthly plan, single listing analyses and ZIP codes in Find deals.",
 });
 
 const sections: LegalSection[] = [
@@ -53,6 +54,21 @@ const sections: LegalSection[] = [
           "One that has been used, in part or in full, is not refunded.",
           `An unused single listing analysis expires ${REPORT_CREDIT_MONTHS} months after you bought it, and is not refunded after it expires.`,
           "Your first full analysis is free: there is nothing to refund for it.",
+        ]}
+      />
+    ),
+  },
+  {
+    id: "zips",
+    title: "ZIP codes in Find deals",
+    body: (
+      <Points
+        items={[
+          "What you pay for is the search of a ZIP code, not a result. Once a search of a ZIP code you paid for has worked, that payment is not refunded, even if the search found no deals.",
+          "If a ZIP code you paid for could not be searched because of an error on our side, and no search of it has worked since, we refund what you paid for it when you ask. RenoFlip records each ZIP code's first search and any search that failed, and Plan & billing shows them.",
+          `A ZIP code stays open for ${ZIP_PASS_DAYS} days from when the payment was recorded, or from the end of the days it already had. Days that ran out are not refunded or added back.`,
+          "Check the ZIP code before you pay: one typed wrong is a ZIP code like any other.",
+          "Your first ZIP code is free: there is nothing to refund for it.",
         ]}
       />
     ),
@@ -88,6 +104,7 @@ const sections: LegalSection[] = [
       <Points
         items={[
           "A refund of a single listing analysis in full takes back what of it is unused, so it can no longer be used.",
+          "A full refund of a payment for ZIP codes closes every ZIP code it opened. If you had paid for the same ZIP code twice, the other payment's days start at once. A refund of part of a payment (one ZIP code of several) changes nothing in RenoFlip.",
           "A full refund of the plan's current billing cycle ends that cycle at once and stops the plan.",
           "A refund of an earlier billing cycle changes nothing in RenoFlip.",
           "If you dispute a charge with your bank instead of asking us, what that payment bought is taken back for good (for the plan's current billing cycle, the plan is stopped at Stripe), and buying stays paused until we have reviewed it by hand. Please write to us first: it is quicker.",
@@ -100,7 +117,7 @@ const sections: LegalSection[] = [
     title: "Your rights under the law",
     body: (
       <p>
-        Nothing in this policy takes away a right to a refund that the law gives you. The <PolicyLink page="terms" /> say more about plans, single listing analyses and payments.
+        Nothing in this policy takes away a right to a refund that the law gives you. The <PolicyLink page="terms" /> say more about plans, single listing analyses, ZIP codes and payments.
       </p>
     ),
   },
@@ -114,8 +131,9 @@ export default async function RefundsPage() {
       page="refunds"
       intro={
         <p>
-          Your first full analysis on RenoFlip is free and needs no card. This page is about what you pay for: the monthly plan and single listing analyses. In short: cancel any time, a started
-          billing cycle is not refunded, an unused single listing analysis is refunded within {CREDIT_REFUND_DAYS} days, and mistakes are always put right.
+          Your first full analysis on RenoFlip is free and needs no card. This page is about what you pay for: the monthly plan, single listing analyses and ZIP codes in Find deals. In short: cancel
+          any time, a started billing cycle is not refunded, an unused single listing analysis is refunded within {CREDIT_REFUND_DAYS} days, a ZIP code search that worked is paid for even if it
+          found no deals, one that failed by our error is refunded, and mistakes are always put right.
         </p>
       }
       sections={sections}

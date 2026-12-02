@@ -42,6 +42,7 @@
 import { creditExpiry, isEndedStatus, subscriptionActive, type StripeMode, type Sub } from "./rules";
 import type { BillingStore, BillingTx } from "./store";
 import { REPORT_CREDIT_MONTHS } from "../plans/settings";
+import { cleanZips, passPeriod } from "./zip-pass";
 
 export const APP_MARK = "renoflip";
 
@@ -224,7 +225,7 @@ export async function applySubscription(tx: BillingTx, mode: StripeMode, state: 
   return "applied";
 }
 
-async function onCheckout(tx: BillingTx, event: StripeEvent, mode: StripeMode): Promise<"applied" | "ignored"> {
+async function onCheckout(tx: BillingTx, event: StripeEvent, mode: StripeMode, nowMs: number): Promise<"applied" | "ignored"> {
   const o = obj(event.data.object);
   const meta = obj(o?.metadata) ?? {};
   const sessionId = str(o?.id);
@@ -234,23 +235,55 @@ async function onCheckout(tx: BillingTx, event: StripeEvent, mode: StripeMode): 
   const customer = idOf(o.customer);
   if (customer) await tx.linkCustomer(userId, mode, customer);
   // A plan's access comes with its own subscription events; here only the customer is remembered.
-  if (o.mode !== "payment" || meta.kind !== "report") return customer ? "applied" : "ignored";
+  if (o.mode !== "payment" || (meta.kind !== "report" && meta.kind !== "zip")) return customer ? "applied" : "ignored";
   // Paid, or nothing. "no_payment_required" (a 100% discount) grants nothing: every price RenoFlip sells is at least
   // a dollar (lib/plans/settings.ts), so a session that cost nothing was not one of the owner's prices.
   if (o.payment_status !== "paid") {
-    if (o.payment_status === "no_payment_required") console.warn("[billing] a report checkout completed with nothing paid; nothing was granted");
+    if (o.payment_status === "no_payment_required") console.warn(`[billing] a ${meta.kind} checkout completed with nothing paid; nothing was granted`);
     return "ignored";
   }
   if (await tx.purchaseBySession(sessionId)) return "ignored";
-  const credits = Math.min(20, Math.max(1, Math.round(Number(meta.credits)) || 1));
   const at = new Date(event.created * 1000);
   const paymentIntent = idOf(o.payment_intent);
+  // ZIP codes run from when they are recorded, never from before: a notice that arrives days late costs no days.
+  if (meta.kind === "zip") return onZipCheckout(tx, { userId, mode, sessionId, paymentIntent, at, opensAt: new Date(Math.max(at.getTime(), nowMs)), zips: str(meta.zips), amountCents: num(o.amount_total) ?? 0 });
+  const credits = Math.min(20, Math.max(1, Math.round(Number(meta.credits)) || 1));
   await tx.addPurchase({ userId, mode, kind: "report", credits, amountCents: num(o.amount_total) ?? 0, status: "paid", stripeSessionId: sessionId, stripePaymentIntentId: paymentIntent, createdAt: at, expiresAt: creditExpiry(at, REPORT_CREDIT_MONTHS) });
   // A full refund or a dispute of this payment that arrived before this did: applied now.
   const reversed = paymentIntent ? await tx.takeReversal(paymentIntent, at) : null;
   if (reversed) {
     const purchase = await tx.purchaseBySession(sessionId);
     if (purchase) await tx.endPurchase(purchase.id, reversed === "refund" ? "refunded" : "disputed", at);
+  }
+  return "applied";
+}
+
+/**
+ * ZIP codes paid for (zip-pass.ts): the purchase, and one pass for each ZIP code the checkout named, open from the
+ * payment for its days; a ZIP code the person still has open runs on from where that one ends. One person's passes are
+ * written one at a time (the same lock as their free ZIP code: prisma-store.ts takeFreeZip).
+ */
+async function onZipCheckout(tx: BillingTx, p: { userId: string; mode: StripeMode; sessionId: string; paymentIntent: string | null; /** The payment's own time (Stripe's). */ at: Date; /** When its ZIP codes open: now, where the notice came late. */ opensAt: Date; zips: string | null; amountCents: number }): Promise<"applied" | "ignored"> {
+  const zips = cleanZips((p.zips ?? "").split(","));
+  if (!zips) {
+    // Never one of RenoFlip's own checkouts (checkout.ts names the ZIP codes): money with nothing to open needs a person.
+    console.error("[billing] a ZIP-code checkout was paid but named no ZIP codes; nothing was opened. Refund it at Stripe.");
+    return "ignored";
+  }
+  await tx.lock(`zip:${p.userId}`);
+  const had = await tx.zipPassesOf(p.userId);
+  const periods = zips.map((zip) => ({ zip, ...passPeriod(had, zip, p.opensAt, p.mode) }));
+  const last = periods.reduce((a, b) => (b.until.getTime() > a.getTime() ? b.until : a), p.opensAt);
+  // All its ZIP codes are used at once (`used`): a ZIP-code purchase is never an analysis credit.
+  await tx.addPurchase({ userId: p.userId, mode: p.mode, kind: "zip", credits: zips.length, used: zips.length, amountCents: p.amountCents, status: "paid", stripeSessionId: p.sessionId, stripePaymentIntentId: p.paymentIntent, createdAt: p.at, expiresAt: last });
+  const purchase = await tx.purchaseBySession(p.sessionId);
+  if (!purchase) return "ignored";
+  for (const period of periods) await tx.addZipPass({ userId: p.userId, mode: p.mode, zip: period.zip, source: "purchase", purchaseId: purchase.id, startsAt: period.startsAt, until: period.until, endedAt: null, searchedAt: null, failedAt: null });
+  // A full refund or a dispute of this payment that arrived before this did: applied now.
+  const reversed = p.paymentIntent ? await tx.takeReversal(p.paymentIntent, p.at) : null;
+  if (reversed) {
+    await tx.endPurchase(purchase.id, reversed === "refund" ? "refunded" : "disputed", p.opensAt);
+    await tx.endZipPasses(purchase.id, p.opensAt);
   }
   return "applied";
 }
@@ -295,11 +328,13 @@ async function onInvoice(tx: BillingTx, event: StripeEvent, mode: StripeMode, fr
 
 /** Take back what a refunded or disputed payment bought. A dispute is also kept as its own record (`disputeId`). */
 async function takeBack(tx: BillingTx, mode: StripeMode, why: "refund" | "dispute", at: Date, paymentIntent: string | null, eventCustomer: string | null, ctx: PaymentContext | null, disputeId: string | null): Promise<"applied" | "ignored"> {
-  const disputed = (userId: string, what: "report" | "plan" | "payment") => (why === "dispute" && disputeId ? tx.addDispute({ userId, mode, stripeDisputeId: disputeId, paymentIntent, what, at }) : Promise.resolve());
+  const disputed = (userId: string, what: "report" | "zip" | "plan" | "payment") => (why === "dispute" && disputeId ? tx.addDispute({ userId, mode, stripeDisputeId: disputeId, paymentIntent, what, at }) : Promise.resolve());
   const purchase = paymentIntent ? await tx.purchaseByPaymentIntent(paymentIntent) : null;
   if (purchase) {
     await tx.endPurchase(purchase.id, why === "refund" ? "refunded" : "disputed", at);
-    await disputed(purchase.userId, "report");
+    // ZIP codes it opened close with it.
+    if (purchase.kind === "zip") await tx.endZipPasses(purchase.id, at);
+    await disputed(purchase.userId, purchase.kind === "zip" ? "zip" : "report");
     return "applied";
   }
   if (ctx?.subscription) {
@@ -368,7 +403,7 @@ export async function handleEvent(store: BillingStore, event: StripeEvent, deps:
     switch (event.type) {
       case "checkout.session.completed":
       case "checkout.session.async_payment_succeeded":
-        return onCheckout(tx, event, mode);
+        return onCheckout(tx, event, mode, clock());
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted":

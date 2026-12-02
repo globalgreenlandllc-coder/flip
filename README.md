@@ -400,6 +400,44 @@ analysis and a monthly plan of 20 analyses each billing cycle; Browse by ZIP at 
 2026-12-02 (his prices: $10 a single listing analysis, $99 a month, after $12 and $79 for a day). Reviewed twice
 on 2026-11-30; what both reviews changed is part of what follows.
 
+**ZIP codes on sale** (2026-12-02, the owner: "$15 per zip code", asked because "there is no option to pay for it";
+his choices that day: one ZIP code for 7 days, the first one free once per account, separate from the monthly plan).
+Until then the ZIP-code search was a price on the pricing page and nothing more, and Find deals was free.
+
+- A pass (`lib/billing/zip-pass.ts`, the `BillingZipPass` table) is one account, one ZIP code, from `startsAt` until
+  `until` (7 days). The first is free (`source` "free", one per account by a unique key); the rest are bought. A ZIP
+  code paid for again while it is open runs on from where the open one ends. A pass paid with a test key opens nothing
+  where a live key is connected.
+- The door (`lib/billing/zip-gate.ts`, asked by `POST /api/v1/deals/find` and `/check`): where buying is open to the
+  public (a live key and the Selling switch) and the person is not an admin, every ZIP code of a search has to be open
+  to them. One that is not answers 402 with `zipGate`: what each needs (the free one, or a purchase) and what it
+  costs; nothing is estimated, searched, looked up or charged. The free one is taken only when the person says so
+  (`freeZip` in the search), only for a search that needs nothing else, and only when the search really runs. With
+  selling off, no key, or an admin: no door, and Find deals is free as it was.
+- Bought in Find deals, for the ZIP codes named (`POST /api/v1/billing/checkout` `{ kind: "zip", zips }`): one Stripe
+  price for a ZIP code, as many of it as there are ZIP codes, the ZIP codes kept with the payment. Stripe's signed
+  notice opens them (`webhook.ts` onZipCheckout): a `BillingPurchase` of kind "zip" (all used at once; only kind
+  "report" is ever an analysis credit) and one pass a ZIP code. A full refund or a dispute closes its passes.
+- What an independent review changed before it shipped (2026-12-02):
+  - nothing is sold, and the free one is not offered, while the search could not run for want of sold-price lookups
+    (`lib/api/deals.ts` lookupsShort: the door's answer then carries `blocked`, and the box has nothing to press but OK);
+    a free ZIP code taken for a search that then read nothing is given back (`zipSearched`);
+  - a pass says when it was first searched (`searchedAt`, set when its area reads `ok`) and when a search of it last
+    failed (`failedAt`). The owner's refund rule (2026-12-02: "if search worked but no deals still pays; if error then
+    refund") is told from them (`refundOwed`: a search failed and none ever worked); Plan & billing shows both, and
+    Admin → Payments marks "refund owed";
+  - a pass runs from when it is recorded, never from before (a late notice costs no days); when a purchase's passes
+    end, the ones that were to follow on the same ZIP code are pulled forward (`pulledForward`: the first of two
+    payments refunded as a double charge no longer leaves the second a week away);
+  - an admin, who has no door, can try the purchase itself from Find deals ("Try the ZIP-code purchase");
+  - a part refund of a ZIP-code payment changes nothing, as for any payment, and the policy says a payment for several
+    ZIP codes is refunded whole.
+- The pages: Find deals says which ZIP codes are open and until when, and shows the door's box (free, pay, or both);
+  the page after paying names the ZIP codes and links back to the search; Plan & billing lists them apart from single
+  analyses; Admin → Payments counts them and lists the ones opened lately; the pricing card's button goes to Find
+  deals. The Terms and the Refund Policy say what a ZIP code bought is: the search, not a result (a search that worked
+  is paid for even with no deals found; one that failed by our error and never worked is refunded on request).
+
 **The plans, in one place** (`lib/plans/settings.ts`, read through `lib/plans/store.ts`). The free first analyses (once
 per account) and the monthly pictures without a plan, the monthly plan's price and what it gives, the single listing
 analysis's price and what it gives, the two ceilings on one day, and the Selling switch. Where a number comes from, first

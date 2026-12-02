@@ -12,7 +12,8 @@
  * setting, and a stand-in can never be handed a live key.
  */
 import Stripe from "stripe";
-import { isRestrictedKey, keyMode, type StripeMode } from "./rules";
+import { isRestrictedKey, keyMode, type SoldKind, type StripeMode } from "./rules";
+export type { SoldKind } from "./rules";
 import { APP_MARK } from "./webhook";
 
 export interface StandIn {
@@ -96,12 +97,14 @@ export const missing = (err: unknown, what: "price" | "customer" | "configuratio
 export const keyInUse = (err: unknown) => err instanceof Stripe.errors.StripeError && err.statusCode === 409;
 
 export interface CheckoutAsk {
-  kind: "plan" | "report";
+  kind: SoldKind;
   customerId: string;
   priceId: string;
   userId: string;
   /** What a report gives, kept with the payment so the grant is what was sold. */
   credits: number;
+  /** ZIP codes: the ones this payment opens, kept with the payment; one of the price for each. */
+  zips?: string[];
   successUrl: string;
   cancelUrl: string;
   /** When the checkout page stops taking payment (seconds): half an hour, so a page opened before selling was switched off cannot be paid a day later. */
@@ -123,14 +126,14 @@ export interface PaymentPlace {
 export interface Gateway {
   /** `fresh`: a word that makes a new customer even within a day of the last one (the stored one is gone at Stripe). */
   createCustomer(p: { userId: string; email: string | null; mode: StripeMode; fresh?: string }): Promise<string>;
-  createProduct(p: { kind: "plan" | "report"; mode: StripeMode }): Promise<string>;
+  createProduct(p: { kind: SoldKind; mode: StripeMode }): Promise<string>;
   /**
    * Give a product made before the name it has now (the single report was renamed "RenoFlip single listing analysis"
    * on 2026-12-01): what Checkout shows comes from the product. Asked when a new price is made on a product kept from
    * before. Absent (a test's Stripe): not asked.
    */
-  nameProduct?(p: { productId: string; kind: "plan" | "report" }): Promise<void>;
-  createPrice(p: { kind: "plan" | "report"; productId: string; amountCents: number; mode: StripeMode }): Promise<string>;
+  nameProduct?(p: { productId: string; kind: SoldKind }): Promise<void>;
+  createPrice(p: { kind: SoldKind; productId: string; amountCents: number; mode: StripeMode }): Promise<string>;
   createCheckout(p: CheckoutAsk): Promise<{ id: string; url: string }>;
   /** The billing portal's configuration: exactly what RenoFlip handles (cancel at the month's end, the card, invoices). */
   createPortalConfiguration(p: { mode: StripeMode }): Promise<string>;
@@ -148,16 +151,16 @@ export interface Gateway {
   subscription(stripeSubscriptionId: string): Promise<unknown | null>;
 }
 
-const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single listing analysis" } as const;
+const NAMES = { plan: "RenoFlip monthly plan", report: "RenoFlip single listing analysis", zip: "RenoFlip ZIP-code search (one ZIP code, 7 days)" } as const;
 
 /**
  * The ways to pay a checkout page may offer, all settling at once: cards (with Apple Pay and Google Pay, which are
- * cards), Cash App Pay and Amazon Pay; for a single analysis also Klarna and Affirm (pay later; the seller is paid at
+ * cards), Cash App Pay and Amazon Pay; for a single analysis or ZIP codes also Klarna and Affirm (pay later; the seller is paid at
  * once). Affirm and Klarna are not offered for the monthly plan. Stripe shows only those switched on in the account and
  * eligible for the amount, so Affirm, with its higher minimum, simply does not appear at $10. Not Link: it texts a
  * returning Link user a code before the card form shows (the owner, 2026-12-01: the card should appear right away).
  */
-export function instantWays(kind: "plan" | "report"): readonly ("card" | "cashapp" | "amazon_pay" | "klarna" | "affirm")[] {
+export function instantWays(kind: SoldKind): readonly ("card" | "cashapp" | "amazon_pay" | "klarna" | "affirm")[] {
   return kind === "plan" ? ["card", "cashapp", "amazon_pay"] : ["card", "cashapp", "amazon_pay", "klarna", "affirm"];
 }
 type O = Record<string, unknown>;
@@ -198,7 +201,7 @@ export function stripeGateway(config: StripeConfig): Gateway {
           mode: p.kind === "plan" ? "subscription" : "payment",
           customer: p.customerId,
           client_reference_id: p.userId,
-          line_items: [{ price: p.priceId, quantity: 1 }],
+          line_items: [{ price: p.priceId, quantity: p.kind === "zip" ? Math.max(1, p.zips?.length ?? 1) : 1 }],
           // Ways to pay that settle at once (the owner, 2026-12-01: "it should offer multiple ways"): no bank debit or
           // transfer that settles days later and could make a plan active before the money arrives. Stripe offers only
           // the ones that are both on in the account's Payment methods settings and right for this page (currency,
@@ -212,8 +215,10 @@ export function stripeGateway(config: StripeConfig): Gateway {
           // card form. Turning Link off in the dashboard did not hide it from these pages; this does.
           wallet_options: { link: { display: "never" } },
           expires_at: p.expiresAt,
-          metadata: { ...meta, credits: String(p.credits) },
-          ...(p.kind === "plan" ? { subscription_data: { metadata: meta } } : { payment_intent_data: { metadata: meta } }),
+          metadata: { ...meta, credits: String(p.credits), ...(p.kind === "zip" && p.zips?.length ? { zips: p.zips.join(",") } : {}) },
+          ...(p.kind === "plan"
+            ? { subscription_data: { metadata: meta } }
+            : { payment_intent_data: { metadata: p.kind === "zip" && p.zips?.length ? { ...meta, zips: p.zips.join(",") } : meta, ...(p.kind === "zip" && p.zips?.length ? { description: `RenoFlip Find deals: ZIP code${p.zips.length === 1 ? "" : "s"} ${p.zips.join(", ")}, open 7 days` } : {}) } }),
           success_url: p.successUrl,
           cancel_url: p.cancelUrl,
         },

@@ -147,6 +147,9 @@ export function planBlocker<S extends Access & Pick<Sub, "stripeSubscriptionId">
   return { sub: first, why: first.status === "past_due" ? "past_due" : first.status === "incomplete" || first.status === "unpaid" ? "unpaid" : "closing" };
 }
 
+/** What RenoFlip sells: the monthly plan, a single listing analysis, ZIP codes opened in Find deals (zip-pass.ts). */
+export type SoldKind = "plan" | "report" | "zip";
+
 /**
  * Who sees a way to buy.
  *   - No key, or a key that is not Stripe's: nobody.

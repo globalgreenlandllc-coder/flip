@@ -4,7 +4,8 @@ import { CONTACT_EMAIL, LEGAL, legalContact } from "@/lib/legal";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { CheckButton, ClearDisputeButton, SellingSwitch } from "@/components/admin/payments-controls";
 import { adminUser } from "@/lib/admin/me";
-import { billingFigures, prismaBillingStore } from "@/lib/billing/prisma-store";
+import { billingFigures, prismaBillingStore, recentZipPasses } from "@/lib/billing/prisma-store";
+import { refundOwed } from "@/lib/billing/zip-pass";
 import { webhookAddress } from "@/lib/billing/rules";
 import { squareConfig } from "@/lib/billing/square";
 import { keyProblem, stripeConfig } from "@/lib/billing/stripe";
@@ -29,7 +30,7 @@ function Row({ label, value, tone = "plain", name }: { label: string; value: str
 }
 
 const taskWords = (t: Task) => (t.kind === "cancel_duplicate" ? "Cancel a second plan, then refund its first payment" : "Stop a refunded or disputed plan");
-const disputeWords = { report: "a single listing analysis", plan: "the monthly plan", payment: "a payment not recorded yet" } as const;
+const disputeWords = { report: "a single listing analysis", zip: "a ZIP-code search", plan: "the monthly plan", payment: "a payment not recorded yet" } as const;
 
 /** "in 5 minutes", "in 2 hours", "now": when something comes. */
 const until = (at: Date, now: Date) => {
@@ -62,6 +63,8 @@ export default async function PaymentsAdminPage() {
   const badKey = keyProblem();
   const attention = stripe ? await prismaBillingStore.attention(stripe.mode, now).catch(() => null) : null;
   const square = squareConfig();
+  // The ZIP codes opened lately, with whether each was searched (what a refund of one asks).
+  const zipPasses = stripe ? await recentZipPasses(stripe.mode).catch(() => []) : [];
   const figures = stripe
     ? await billingFigures(stripe.mode, now).catch((err: unknown) => {
         console.error("[admin] the payment figures could not be read", err instanceof Error ? err.name : err);
@@ -249,7 +252,29 @@ export default async function PaymentsAdminPage() {
             <Row name="last-event" label="Last event from Stripe" value={!stripe ? "—" : figures === null ? "Could not be read" : figures.lastEvent ? `${figures.lastEvent.type}, ${ago(figures.lastEvent.at, now)} (${figures.lastEvent.outcome})` : "None yet"} tone={stripe && figures && !figures.lastEvent ? "thin" : "plain"} />
             <Row name="subscribers" label="On the monthly plan now" value={figures ? String(figures.subscribers) : "—"} />
             <Row name="reports" label="Reports sold" value={figures ? `${figures.reportsSold} in all · ${figures.reportsThisMonth} this month` : "—"} />
+            <Row name="zips" label="ZIP codes sold (Find deals)" value={figures ? `${figures.zipsSold} in all · ${figures.zipsThisMonth} this month · ${figures.freeZips} free ones used` : "—"} />
           </dl>
+          {zipPasses.length > 0 && (
+            <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-admin-zips>
+              <summary className="cursor-pointer font-semibold text-ink-900">ZIP codes opened lately ({zipPasses.length})</summary>
+              <p className="mt-2 text-xs text-ink-500">
+                By the Refund Policy: a search that worked is paid for, even with no deals found; a paid ZIP code whose search failed and never worked is refunded (marked &quot;refund owed&quot; here). A full refund in
+                Stripe closes its ZIP codes here by itself; a part refund changes nothing here.
+              </p>
+              <ul className="mt-2 divide-y divide-ink-100 text-xs">
+                {zipPasses.map((z) => (
+                  <li key={z.id} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-1.5" data-admin-zip={z.searchedAt ? "searched" : refundOwed(z) ? "refund-owed" : "unsearched"}>
+                    <span className="text-ink-900">
+                      <strong className="font-semibold">{z.zip}</strong> · {z.source === "free" ? "free" : "bought"} · {z.userId}
+                    </span>
+                    <span>
+                      {z.endedAt ? `closed ${z.endedAt.toISOString().slice(0, 10)}` : `${z.startsAt.toISOString().slice(0, 10)} to ${z.until.toISOString().slice(0, 10)}`} · {z.searchedAt ? `searched ${z.searchedAt.toISOString().slice(0, 10)}` : z.failedAt ? `search failed ${z.failedAt.toISOString().slice(0, 10)}${refundOwed(z) ? ": refund owed" : ""}` : "not searched"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <CheckButton name="stripe" check={checkStripeAction} />
           <details className="rounded-lg bg-[#f6f7f3] px-4 py-3 text-sm text-ink-700" data-steps="stripe">
             <summary className="cursor-pointer font-semibold text-ink-900">How to connect Stripe (test mode first)</summary>

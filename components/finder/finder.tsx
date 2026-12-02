@@ -15,12 +15,32 @@ import { HEAT_WORDS, adviceFor, analyzeHref, listingMarketOf, money, zillowHref,
 import { OpenAt } from "./open-at";
 import { ListedBy } from "./listed-by";
 import { HereLine } from "@/components/report/neighborhood";
+import type { ZipGate } from "@/lib/billing/zip-gate";
+import { untilWords } from "@/lib/billing/zip-pass";
+
 import { HomePicture } from "./home-picture";
 import { StandingChip, TONE } from "@/components/ui/tone";
 import { Icon } from "@/components/ui/icon";
 import { screenStanding, toneOf, wholeOffer, type Standing } from "@/lib/engine/deal-line";
 
 type Answer = DealSearchAnswer & { untested: true; search: DealSearch };
+
+/** A search (or a closer look) stopped at the ZIP codes' door (lib/billing/zip-gate.ts): what each ZIP code needs. */
+type ZipNeeds = Extract<ZipGate, { ok: false }>;
+class ZipGateStop extends Error {
+  constructor(readonly gate: ZipNeeds) {
+    super(gate.title);
+  }
+}
+/** What the page knows of the person's ZIP codes before any search (lib/billing/zip-gate.ts zipStanding). */
+export interface ZipAccess {
+  open: { zip: string; until: string }[];
+  freeLeft: boolean;
+  priceCents: number;
+  days: number;
+}
+const centsWords = (cents: number) => (cents % 100 === 0 ? `$${(cents / 100).toLocaleString("en-US")}` : `$${(cents / 100).toFixed(2)}`);
+
 
 const MAX_CHECK = 5;
 /** Cards drawn at once; "Show more" draws the next ones (a search can find hundreds; the map has them all). */
@@ -88,6 +108,8 @@ export function Finder({
   target: mine = { dollars: 60_000, share: 0, saved: false },
   sourcesCheck = false,
   covers = [],
+  zipAccess = null,
+  adminBuy = false,
 }: {
   connected: boolean;
   looks: MapLooks | null;
@@ -96,6 +118,10 @@ export function Finder({
   /** An admin: each home gets a "Sources" link to Admin → Listing sources. */
   sourcesCheck?: boolean;
   covers?: CoverByAddress[];
+  /** Where ZIP codes are on sale to this person: the ones open to them, and whether their free one is left. Null: no door. */
+  zipAccess?: ZipAccess | null;
+  /** An admin, with payments set up: a way to try the ZIP-code purchase (they have no door of their own). */
+  adminBuy?: boolean;
 }) {
   const [zips, setZips] = useState(startZips);
   const [min, setMin] = useState("150000");
@@ -115,6 +141,22 @@ export function Finder({
   const [checking, setChecking] = useState<string[]>([]);
   /** A search that may cost lookups, waiting for the person's yes: what it is, and what it may cost. */
   const [pending, setPending] = useState<{ body: Record<string, unknown>; estimate: DealSearchEstimate } | null>(null);
+  /** A search stopped at the ZIP codes' door, waiting for the person: their free ZIP code, or a purchase. */
+  const [gate, setGate] = useState<{ body: Record<string, unknown>; needs: ZipNeeds } | null>(null);
+  /** The ZIP codes open to the person, as the page was given them and as each answer since has said. */
+  const [openZips, setOpenZips] = useState<{ zip: string; until: string }[]>(zipAccess?.open ?? []);
+  const [freeLeft, setFreeLeft] = useState(zipAccess?.freeLeft ?? false);
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => {
+      if (e.persisted) setBusy(null);
+    };
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, []);
+  const noteOpen = (zipsOpen: { zip: string; until: string }[] | undefined, usedFree: boolean) => {
+    if (zipsOpen) setOpenZips((had) => [...had.filter((h) => !zipsOpen.some((z) => z.zip === h.zip)), ...zipsOpen]);
+    if (usedFree) setFreeLeft(false);
+  };
   const [view, setView] = useState<"cards" | "list">("cards");
   const [shown, setShown] = useState(PAGE);
   // A phone (or a narrow window): the map waits under the cards until it is asked for.
@@ -131,7 +173,9 @@ export function Finder({
 
   async function post<T = Answer>(path: string, body: unknown): Promise<T> {
     const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const json = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+    const json = (await res.json().catch(() => null)) as (T & { error?: string; zipGate?: ZipGate }) | null;
+    // A ZIP code that is not open to the person (402): nothing was searched or charged; the box under the form says what it needs.
+    if (res.status === 402 && json?.zipGate && json.zipGate.gated && !json.zipGate.ok) throw new ZipGateStop(json.zipGate);
     if (!res.ok || !json) throw new Error(json?.error ?? `${res.status} ${res.statusText}`);
     return json;
   }
@@ -158,11 +202,16 @@ export function Finder({
     const list = body.zips as string[];
     setBusy(`Searching ${list.join(", ")}: reading the homes for sale and the homes sold there in the last year…`);
     try {
-      setAnswer(await post("/api/v1/deals/find", body));
+      const found = await post<Answer & { zipsOpen?: { zip: string; until: string }[]; freeZipReturned?: boolean }>("/api/v1/deals/find", body);
+      setAnswer(found);
+      // A free ZIP code taken for a search that read nothing was given back (lib/api/deals.ts): it is still theirs.
+      noteOpen(found.zipsOpen, typeof body.freeZip === "string" && !found.freeZipReturned);
+      if (found.freeZipReturned) setError("That search could not read the ZIP code's homes, so your free ZIP code was not used. Try again in a little while.");
       setSelected(null);
       setShown(PAGE);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof ZipGateStop) setGate({ body, needs: err.gate });
+      else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -171,17 +220,44 @@ export function Finder({
   /** First what the search may cost (asking nothing); a search that costs nothing runs at once, any other waits for a yes. */
   async function search(e: React.FormEvent) {
     e.preventDefault();
+    // What an earlier search left waiting goes first, whatever this one turns out to be.
     setError(null);
     setAsking(null);
     setPending(null);
+    setGate(null);
     const body = searchFromForm();
-    if (typeof body === "string") return setError(body);
+    if (typeof body === "string") {
+      setError(body);
+      return;
+    }
+    return searchWith(body);
+  }
+
+  async function searchWith(body: Record<string, unknown>) {
+    setError(null);
+    setAsking(null);
+    setPending(null);
+    setGate(null);
     setBusy("Working out what this search may cost…");
     try {
       const { estimate } = await post<{ estimate: DealSearchEstimate }>("/api/v1/deals/find", { ...body, estimate: true });
       setBusy(null);
       if (estimate.upTo === 0) return run(body);
       setPending({ body, estimate });
+    } catch (err) {
+      setBusy(null);
+      if (err instanceof ZipGateStop) setGate({ body, needs: err.gate });
+      else setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Stripe's checkout page for the ZIP codes a search needs (POST /api/v1/billing/checkout): paid there, opened by Stripe's own notice. */
+  async function buyZips(list: string[], all: string[] = list) {
+    setError(null);
+    setBusy("Opening the payment page…");
+    try {
+      const { url } = await post<{ url: string }>("/api/v1/billing/checkout", { kind: "zip", zips: list, searchZips: all });
+      window.location.assign(url);
     } catch (err) {
       setBusy(null);
       setError(err instanceof Error ? err.message : String(err));
@@ -220,7 +296,9 @@ export function Finder({
       // (lib/finder/checked.ts), so it is neither shown as its first look again nor offered again.
       setAnswer(keepEarlierChecks(next, showing, asked));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      // A ZIP code of the search has run out since: the same box, for the search as it was.
+      if (err instanceof ZipGateStop) setGate({ body: { ...showing.search, price: { min: showing.search.price[0], max: showing.search.price[1] } }, needs: err.gate });
+      else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
       setChecking([]);
@@ -407,6 +485,59 @@ export function Finder({
           A ZIP code and kind of home not searched today uses 2 to 4 sold-price lookups (its market figures once a week among them); the same again today uses none, whatever the prices, profit or repair. RenoFlip says what a search may cost before it runs.
         </p>
       </form>
+
+      {zipAccess && !gate && (
+        <p className="text-xs leading-relaxed text-ink-500" data-finder-zips-open>
+          {openZips.length > 0 && (
+            <>
+              Open to you:{" "}
+              {openZips.map((z, i) => (
+                <span key={z.zip}>
+                  {i > 0 ? " · " : ""}
+                  <strong className="font-semibold text-ink-900">{z.zip}</strong> until {untilWords(new Date(z.until))}
+                </span>
+              ))}
+              .{" "}
+            </>
+          )}
+          {freeLeft ? `Your first ZIP code is free for ${zipAccess.days} days. ` : ""}
+          {`${freeLeft ? "After that, a" : "A"} ZIP code is ${centsWords(zipAccess.priceCents)} for ${zipAccess.days} days of searches.`}
+        </p>
+      )}
+
+      {gate && (
+        <ZipGateBox
+          needs={gate.needs}
+          busy={busy !== null}
+          onFree={(zip, alone) => {
+            if (alone) setZips(zip);
+            void searchWith({ ...gate.body, ...(alone ? { zips: [zip] } : {}), freeZip: zip });
+          }}
+          onBuy={(list) => void buyZips(list, (gate.body.zips as string[] | undefined) ?? list)}
+          onCancel={() => setGate(null)}
+        />
+      )}
+
+      {/* An admin has no door, so no box: this is their way to try the purchase itself (Stripe's page, the notice, the
+          page after), with a test key or before selling is switched on (the review of 2026-12-02). */}
+      {adminBuy && !gate && (
+        <p className="text-xs text-ink-500" data-finder-admin-buy>
+          Admin: you search every ZIP code free.{" "}
+          <button
+            type="button"
+            className="font-semibold text-ink-900 underline underline-offset-2 disabled:opacity-50"
+            disabled={busy !== null}
+            onClick={() => {
+              const body = searchFromForm();
+              if (typeof body === "string") return setError(body);
+              void buyZips(body.zips as string[]);
+            }}
+          >
+            Try the ZIP-code purchase for the ZIP codes typed
+          </button>
+          , as a customer would pay it.
+        </p>
+      )}
 
       {pending && (
         <div className="flex flex-col gap-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm sm:flex-row sm:items-center sm:justify-between" data-finder-search-confirm>
@@ -669,6 +800,81 @@ function Notice({ children, attr }: { children: React.ReactNode; attr: string })
       <Icon name="alert" className="mt-0.5 h-4 w-4 text-thin" />
       <span>{children}</span>
     </p>
+  );
+}
+
+/**
+ * A search stopped at the ZIP codes' door (2026-12-02, the owner: "$15 per zip code"; lib/billing/zip-gate.ts): which
+ * ZIP codes are not open to the person, what each needs, and the ways on. Nothing was searched or charged to get here.
+ *   - only the free one needed: "Use my free ZIP code and search";
+ *   - ones to buy: "Pay $15" (Stripe's page; the ZIP codes open when Stripe says it was paid);
+ *   - both: the free one alone, or the purchase (the free one is offered again once the others are open).
+ */
+function ZipGateBox({ needs, busy, onFree, onBuy, onCancel }: { needs: ZipNeeds; busy: boolean; onFree: (zip: string, alone: boolean) => void; onBuy: (zips: string[]) => void; onCancel: () => void }) {
+  const free = needs.needs.find((n) => n.how === "free")?.zip ?? null;
+  const buy = needs.needs.filter((n) => n.how === "buy").map((n) => n.zip);
+  // Wherever the page was (a closer look's button is far down it), the box is brought into view.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [needs]);
+  // The search could not run right now (the lookups left): said, with nothing to take or to buy.
+  if (needs.blocked) {
+    return (
+      <div ref={box} className="flex flex-col gap-3 rounded-[14px] border border-thin-line bg-thin-soft p-4 text-sm sm:p-5" role="alert" data-finder-zip-gate data-finder-zip-blocked>
+        <p className="leading-relaxed text-ink-900">{needs.blocked}</p>
+        <div>
+          <button type="button" className="btn-secondary" onClick={onCancel}>
+            OK
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div ref={box} className="flex flex-col gap-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm sm:p-5" role="alertdialog" aria-label={needs.title} data-finder-zip-gate>
+      <p className="text-[15px] font-bold text-ink-950" data-finder-zip-gate-title>
+        {needs.title}
+      </p>
+      <ul className="space-y-1 leading-relaxed text-ink-700" data-finder-zip-gate-lines>
+        {needs.lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      {needs.open.length > 0 && (
+        <p className="text-xs text-ink-500">
+          Already open to you: {needs.open.map((o) => `${o.zip} until ${untilWords(new Date(o.until))}`).join(" · ")}.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {buy.length > 0 && (
+          <button type="button" className="btn-primary" disabled={busy} onClick={() => onBuy(buy)} data-finder-zip-buy>
+            Pay {centsWords(needs.totalCents)}
+          </button>
+        )}
+        {free && (
+          <button type="button" className={buy.length > 0 ? "btn-secondary" : "btn-primary"} disabled={busy} onClick={() => onFree(free, buy.length > 0)} data-finder-zip-free>
+            {buy.length > 0 ? `Search ${free} only, free` : "Use my free ZIP code and search"}
+          </button>
+        )}
+        <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      {buy.length > 0 && (
+        <p className="text-xs leading-relaxed text-ink-500">
+          Paid on Stripe&apos;s page. Nothing is charged until you pay there, and you come back here to search{free ? `; your free ZIP code stays yours for ${free} or another one` : ""}. Check the ZIP code before you pay: a search that works is not refunded, even if it finds no deals (
+          <a href="/refunds" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+            Refund Policy
+          </a>
+          ,{" "}
+          <a href="/terms" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+            Terms
+          </a>
+          ).
+        </p>
+      )}
+    </div>
   );
 }
 

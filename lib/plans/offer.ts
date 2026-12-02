@@ -1,13 +1,14 @@
 /**
  * What the pricing says (2026-12-01, the owner's design concept: "Straightforward pricing. Start free. Choose what you
  * need next."), as plain words for components/pricing/plan-cards.tsx: the first listing analysis free, then three
- * cards, a single analysis, a ZIP-code search (PLANNED) and the monthly plan, and "How allowances, searches and estimates
+ * cards, a single analysis, a ZIP-code search and the monthly plan, and "How allowances, searches and estimates
  * work" folded under them. The landing page shows it, and a Plans & pricing page in the workspace can show the same
  * words unchanged.
  *
  * Every price and count is the setting the server enforces (lib/plans/settings.ts): nothing here is typed. What may be
  * bought is `onSale` (lib/billing/rules.ts buying: a live Stripe key AND the owner's Selling switch); off, the cards say
- * so and have no way to buy. The ZIP-code search is planned either way: nothing sells it yet.
+ * so and have no way to buy. The ZIP-code search is sold since 2026-12-02 (lib/billing/zip-pass.ts: one ZIP code open
+ * for 7 days, the first one free once per account); its way to buy is Find deals itself, where the ZIP code is named.
  *
  * Pure: no database, no request. The caller reads the settings and says what this deployment has.
  */
@@ -15,6 +16,7 @@ import { withReturn } from "../auth/return-to";
 import type { LookupWords } from "../data/lookup-words";
 import type { PictureLimits } from "../usage/pictures";
 import { analysesWords, firstWords, money, pricingWords, type PlanSettings } from "./settings";
+import { ZIP_PASS_DAYS } from "../billing/zip-pass";
 
 export interface PlanCard {
   key: "report" | "zip" | "plan";
@@ -27,7 +29,7 @@ export interface PlanCard {
   /** The card's details button: it opens the fold at the card's part, never a checkout. */
   details: string;
   note: string;
-  /** Nothing sells it yet, whatever is on sale (the ZIP-code search). */
+  /** Nothing sells it here, whatever is on sale: the ZIP-code search where no sold prices are connected (there is no search to sell). */
   planned?: boolean;
   /** The way to buy, shown only when on sale. */
   buyHref?: string;
@@ -98,12 +100,15 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
       kicker: "Find opportunities",
       name: "ZIP-code search",
       price: zipPrice,
-      per: "/ search",
+      per: "/ ZIP code",
       text: "Explore an area using your property and deal criteria.",
-      ticks: ["Search by ZIP code and your criteria", "Individual listing analyses are separate", "Not included in the monthly analysis allowance"],
+      ticks: [`One ZIP code open for ${ZIP_PASS_DAYS} days: search it as often as you like`, "Your first ZIP code is free, once per account", "Individual listing analyses are separate", "Not included in the monthly plan"],
       details: "View search details",
-      note: o.realSales ? "Coming with checkout. Until then, Find deals is free with an account." : "Coming with checkout.",
-      planned: true,
+      // Bought where the ZIP code is named: the search itself asks for it. With no sold prices connected there is no
+      // search to sell: the card says so and has no way to buy.
+      ...(o.realSales
+        ? { note: o.onSale ? `Paid for the ZIP code you search, in Find deals. A ZIP code paid for again while it is open runs ${ZIP_PASS_DAYS} days longer.` : "Until buying opens, Find deals is free with an account.", buyHref: o.signedIn ? "/app/find" : withReturn("/sign-up", "/app/find"), buyLabel: "Search a ZIP code" }
+        : { note: "Opens once real sold prices are connected here.", planned: true }),
     },
     {
       key: "plan",
@@ -114,7 +119,7 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
       text: "Keep a monthly allowance for comparing more properties.",
       ticks: [
         `${analysesWords(plans.plan.analyses).replace("full analys", "listing analys")} per billing month`,
-        `ZIP-code searches are separate at ${zipPrice} each`,
+        `ZIP codes are separate at ${zipPrice} each`,
         ...(o.pictures && o.picturesTick !== false ? [`${plans.plan.pictures} renovation pictures and ${plans.plan.staging} staged each billing month`] : []),
         "Unused analyses do not roll over",
       ],
@@ -132,7 +137,7 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
         ...(n > 0 ? [`${firstWords(n)}, once per account. No card. It counts only when it gives a result; your report stays in your workspace.`] : []),
         "Photo reading of the listing's photos or yours, room by room",
         o.realSales ? "Remodel plan, deal math and stress test, on real sold prices wherever a house can be looked up (an estimate, marked est.)" : "Remodel plan, deal math and stress test, on demo sales data for now",
-        o.realSales ? "Find deals by ZIP code and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
+        o.realSales ? "Find deals by ZIP code (your first ZIP code free) and Quick numbers, which use up no analysis" : "Quick numbers, which use up no analysis",
         "Reopening a saved report and changing it in Deal Studio: never a new analysis",
         ...(o.lookups ? [`Sold-price lookups: ${o.lookups.budget}`, `${o.lookups.uses} ${o.lookups.runOut}`] : []),
         ...(o.pictures ? [`AI concept pictures without a plan: ${o.pictures.monthlyPictures} of a room after the work and ${o.pictures.monthlyStaging} staged, each month`] : []),
@@ -142,11 +147,15 @@ export function planOffer(plans: PlanSettings, o: OfferContext): PlanOffer {
     { id: "report", title: "Single analysis", lines: [`${reportPrice}: ${words.report.gives}`] },
     {
       id: "zip",
-      title: "ZIP-code search (planned)",
-      lines: [
-        `${zipPrice} a search, once checkout opens: one ZIP code's homes for sale, worked out against your criteria and kept as a saved set you can reopen. Nothing sells it yet.`,
-        ...(o.realSales ? ["Until then, Find deals searches are free with an account and use up no analysis."] : []),
-      ],
+      title: "ZIP-code search",
+      lines: o.realSales
+        ? [
+            `${zipPrice} opens one ZIP code in Find deals for ${ZIP_PASS_DAYS} days: its homes for sale, worked out against your criteria, searched as often as you like with any price range, target or repair level.`,
+            `Your first ZIP code is free, once per account, for the same ${ZIP_PASS_DAYS} days. A ZIP code paid for again while it is open runs ${ZIP_PASS_DAYS} days longer.`,
+            "Paid in Find deals, for the ZIP codes you search. It uses up no analysis, and the monthly plan does not include it.",
+            ...(o.onSale ? [] : ["Until buying opens, Find deals searches are free with an account."]),
+          ]
+        : [`${zipPrice} opens one ZIP code for ${ZIP_PASS_DAYS} days of searches, once sold prices are connected here. The first one is free, once per account.`],
     },
     { id: "plan", title: "Monthly plan", lines: [`${planPrice} a month: ${words.plan.gives}`] },
     {

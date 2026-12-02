@@ -14,7 +14,7 @@ import type { PlanOffer } from "@/lib/plans/offer";
  *
  * What it may offer is `offer.onSale` (a live Stripe key AND the owner's Selling switch, lib/billing/rules.ts): off,
  * nothing can be bought: each card says "Opens soon" and has no way to buy, and the line under them says so. The ZIP-code
- * search is PLANNED either way (nothing sells it yet): its card says so, and never has a way to buy. A card's
+ * search is sold since 2026-12-02 (its card's button goes to Find deals, where the ZIP code is named and paid for). A card's
  * "View … details" button opens the fold at its part; it is never a checkout.
  *
  * `sample`: a second button on the free card, to a sample to try first (the landing's explorer), where there is one.

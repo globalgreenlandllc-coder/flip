@@ -4,13 +4,19 @@
  * same behaviour by the tests that run against both.
  */
 import { countsToward, type RunOutcome } from "../usage/limits";
-import type { StripeMode, Sub } from "./rules";
+import type { SoldKind, StripeMode, Sub } from "./rules";
+import { passOpen, passPeriod, pulledForward, type ZipPass } from "./zip-pass";
 
 export interface Purchase {
   id: string;
   userId: string;
   mode: StripeMode;
-  kind: "report";
+  /**
+   * "report": a single listing analysis (`credits` full analyses, used one by one). "zip": ZIP codes opened in Find
+   * deals (zip-pass.ts): `credits` of them, all used at once by the passes it paid for. Only "report" is ever counted
+   * as analyses (creditsLeft, settle).
+   */
+  kind: "report" | "zip";
   credits: number;
   used: number;
   amountCents: number;
@@ -65,7 +71,7 @@ export interface Dispute {
   /** Stripe's id of the dispute (one record per dispute, however often its event arrives). */
   stripeDisputeId: string;
   paymentIntent: string | null;
-  what: "report" | "plan" | "payment";
+  what: "report" | "zip" | "plan" | "payment";
   at: Date;
   clearedAt: Date | null;
   clearedBy: string | null;
@@ -83,7 +89,16 @@ export interface BillingTx {
   userOfCustomer(customerId: string): Promise<{ userId: string; mode: StripeMode } | null>;
   purchaseBySession(sessionId: string): Promise<Purchase | null>;
   purchaseByPaymentIntent(paymentIntentId: string): Promise<Purchase | null>;
-  addPurchase(p: Omit<Purchase, "id" | "used" | "endedAt">): Promise<void>;
+  addPurchase(p: Omit<Purchase, "id" | "used" | "endedAt"> & { used?: number }): Promise<void>;
+  /** Every ZIP code ever opened to this person (zip-pass.ts), oldest first. */
+  zipPassesOf(userId: string): Promise<ZipPass[]>;
+  /** A ZIP code a purchase paid for. The same purchase's same ZIP code is kept once. */
+  addZipPass(p: Omit<ZipPass, "id">): Promise<void>;
+  /**
+   * A refund or a dispute of the purchase: its ZIP codes close. Passes of the same person and ZIP code that were to
+   * follow them are pulled forward (zip-pass.ts pulledForward), so a payment that stands is never left a week away.
+   */
+  endZipPasses(purchaseId: string, at: Date): Promise<void>;
   /** A refund or a dispute: the credits not yet used are taken back, and the purchase says why. */
   endPurchase(id: string, status: "refunded" | "disputed", at: Date): Promise<void>;
   /**
@@ -143,6 +158,20 @@ export interface BillingStore extends BillingTx {
   /** Stripe no longer has this customer: forget it, so the next purchase makes a new one. */
   forgetCustomer(userId: string, mode: StripeMode, customerId: string): Promise<void>;
   purchasesOf(userId: string, mode: StripeMode): Promise<Purchase[]>;
+  /**
+   * The account's free ZIP code, used on this one: the pass, open for its days from `at`. Null when the free one was
+   * used before on another ZIP code, or on this one and has run out. One per account, however many ask at once.
+   */
+  takeFreeZip(q: { userId: string; zip: string; at: Date; mode: StripeMode | null }): Promise<ZipPass | null>;
+  /**
+   * The free ZIP code given back: the search it was taken for read nothing (the lookups ran out, the provider did not
+   * answer). Only a free pass, only one never searched; the account has its free ZIP code again.
+   */
+  returnFreeZip(q: { userId: string; passId: string }): Promise<void>;
+  /** These ZIP codes were searched and their homes read: each pass of the person's open on one now says so, once. */
+  markZipsSearched(q: { userId: string; zips: string[]; at: Date; mode: StripeMode | null }): Promise<void>;
+  /** A search of these ZIP codes could not read their homes: each pass of the person's open on one now says when (the last time). */
+  markZipsFailed(q: { userId: string; zips: string[]; at: Date; mode: StripeMode | null }): Promise<void>;
   /** Report credits not used, not taken back and not expired. */
   creditsLeft(q: { userId: string; mode: StripeMode; at: Date }): Promise<number>;
   /** A payment of this person was disputed and no admin has cleared it: buying is refused to them. */
@@ -159,10 +188,10 @@ export interface BillingStore extends BillingTx {
   release(runId: string): Promise<void>;
   onCredit(q: { userId: string; since: Date }): Promise<number>;
   /** The Stripe price for this amount, if RenoFlip has made one. */
-  priceFor(mode: StripeMode, kind: "plan" | "report", amountCents: number): Promise<{ stripePriceId: string; stripeProductId: string } | null>;
-  productFor(mode: StripeMode, kind: "plan" | "report"): Promise<string | null>;
+  priceFor(mode: StripeMode, kind: SoldKind, amountCents: number): Promise<{ stripePriceId: string; stripeProductId: string } | null>;
+  productFor(mode: StripeMode, kind: SoldKind): Promise<string | null>;
   /** Keep a price just made; the one already kept for this amount wins. Returns the price in force. */
-  savePrice(p: { mode: StripeMode; kind: "plan" | "report"; amountCents: number; stripeProductId: string; stripePriceId: string }): Promise<string>;
+  savePrice(p: { mode: StripeMode; kind: SoldKind; amountCents: number; stripeProductId: string; stripePriceId: string }): Promise<string>;
   forgetPrice(stripePriceId: string): Promise<void>;
   /** The billing portal's configuration RenoFlip made at Stripe, per mode. Null forgets it. */
   portalConfig(mode: StripeMode): Promise<string | null>;
@@ -194,10 +223,11 @@ export const STRAY_REVERSAL_MS = 3_600_000;
 export class MemoryBillingStore implements BillingStore {
   customers: { userId: string; mode: StripeMode; customerId: string }[] = [];
   purchases: Purchase[] = [];
+  zipPasses: ZipPass[] = [];
   subs: Sub[] = [];
   events: (EventRecord & { outcome: string })[] = [];
   uses: { runId: string; purchaseId: string; userId: string; at: Date; returned: boolean }[] = [];
-  prices: { mode: StripeMode; kind: "plan" | "report"; amountCents: number; stripeProductId: string; stripePriceId: string }[] = [];
+  prices: { mode: StripeMode; kind: SoldKind; amountCents: number; stripeProductId: string; stripePriceId: string }[] = [];
   tasks: Task[] = [];
   disputes: Dispute[] = [];
   portal: Partial<Record<StripeMode, string>> = {};
@@ -209,11 +239,11 @@ export class MemoryBillingStore implements BillingStore {
   constructor(private usage: { runs: RunView[] } = { runs: [] }) {}
 
   private snapshot() {
-    return JSON.stringify([this.customers, this.purchases, this.subs, this.uses, this.tasks, this.disputes]);
+    return JSON.stringify([this.customers, this.purchases, this.subs, this.uses, this.tasks, this.disputes, this.zipPasses]);
   }
   private restore(before: string) {
-    const [customers, purchases, subs, uses, tasks, disputes] = JSON.parse(before, (_key, value) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(value) : value));
-    Object.assign(this, { customers, purchases, subs, uses, tasks, disputes });
+    const [customers, purchases, subs, uses, tasks, disputes, zipPasses] = JSON.parse(before, (_key, value) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(value) : value));
+    Object.assign(this, { customers, purchases, subs, uses, tasks, disputes, zipPasses });
   }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const turn = this.queue.then(fn);
@@ -267,9 +297,42 @@ export class MemoryBillingStore implements BillingStore {
   async purchaseByPaymentIntent(paymentIntentId: string) {
     return this.purchases.find((p) => p.stripePaymentIntentId === paymentIntentId) ?? null;
   }
-  async addPurchase(p: Omit<Purchase, "id" | "used" | "endedAt">): Promise<void> {
+  async addPurchase(p: Omit<Purchase, "id" | "used" | "endedAt"> & { used?: number }): Promise<void> {
     if (this.purchases.some((x) => x.stripeSessionId === p.stripeSessionId)) return;
-    this.purchases.push({ ...p, id: `pur_${++this.made}`, used: 0, endedAt: null });
+    this.purchases.push({ ...p, id: `pur_${++this.made}`, used: p.used ?? 0, endedAt: null });
+  }
+  async zipPassesOf(userId: string) {
+    return this.zipPasses.filter((p) => p.userId === userId).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  }
+  async addZipPass(p: Omit<ZipPass, "id">): Promise<void> {
+    if (p.purchaseId && this.zipPasses.some((x) => x.purchaseId === p.purchaseId && x.zip === p.zip)) return;
+    this.zipPasses.push({ ...p, id: `zip_${++this.made}` });
+  }
+  async endZipPasses(purchaseId: string, at: Date): Promise<void> {
+    const ended = this.zipPasses.filter((p) => p.purchaseId === purchaseId && !p.endedAt);
+    for (const p of ended) p.endedAt = at;
+    for (const e of ended) {
+      const theirs = this.zipPasses.filter((p) => p.userId === e.userId);
+      for (const m of pulledForward(theirs, e.zip, at, e.mode === "free" ? null : e.mode)) Object.assign(this.zipPasses.find((p) => p.id === m.id)!, { startsAt: m.startsAt, until: m.until });
+    }
+  }
+  async returnFreeZip(q: { userId: string; passId: string }): Promise<void> {
+    this.zipPasses = this.zipPasses.filter((p) => !(p.id === q.passId && p.userId === q.userId && p.source === "free" && !p.searchedAt));
+  }
+  async markZipsSearched(q: { userId: string; zips: string[]; at: Date; mode: StripeMode | null }): Promise<void> {
+    for (const p of this.zipPasses) if (p.userId === q.userId && q.zips.includes(p.zip) && !p.searchedAt && passOpen(p, q.at, q.mode)) p.searchedAt = q.at;
+  }
+  async markZipsFailed(q: { userId: string; zips: string[]; at: Date; mode: StripeMode | null }): Promise<void> {
+    for (const p of this.zipPasses) if (p.userId === q.userId && q.zips.includes(p.zip) && passOpen(p, q.at, q.mode)) p.failedAt = q.at;
+  }
+  takeFreeZip(q: { userId: string; zip: string; at: Date; mode: StripeMode | null }): Promise<ZipPass | null> {
+    return this.serial(async () => {
+      const had = this.zipPasses.find((p) => p.userId === q.userId && p.source === "free");
+      if (had) return had.zip === q.zip && passOpen(had, q.at, q.mode) ? had : null;
+      const made: ZipPass = { id: `zip_${++this.made}`, userId: q.userId, mode: "free", zip: q.zip, source: "free", purchaseId: null, endedAt: null, searchedAt: null, failedAt: null, ...passPeriod(this.zipPasses.filter((p) => p.userId === q.userId), q.zip, q.at, q.mode) };
+      this.zipPasses.push(made);
+      return made;
+    });
   }
   async endPurchase(id: string, status: "refunded" | "disputed", at: Date): Promise<void> {
     const p = this.purchases.find((x) => x.id === id);
@@ -315,7 +378,8 @@ export class MemoryBillingStore implements BillingStore {
     return this.purchases.filter((p) => p.userId === userId && p.mode === mode).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
   private open(userId: string, mode: StripeMode, at: Date) {
-    return this.purchases.filter((p) => p.userId === userId && p.mode === mode && p.status === "paid" && p.used < p.credits && p.expiresAt > at).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    // Single listing analyses only: a ZIP-code purchase is never an analysis credit.
+    return this.purchases.filter((p) => p.kind === "report" && p.userId === userId && p.mode === mode && p.status === "paid" && p.used < p.credits && p.expiresAt > at).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
   async creditsLeft(q: { userId: string; mode: StripeMode; at: Date }) {
     return this.open(q.userId, q.mode, q.at).reduce((n, p) => n + p.credits - p.used, 0);
@@ -362,13 +426,13 @@ export class MemoryBillingStore implements BillingStore {
   async onCredit(q: { userId: string; since: Date }) {
     return this.uses.filter((u) => u.userId === q.userId && !u.returned && u.at >= q.since).length;
   }
-  async priceFor(mode: StripeMode, kind: "plan" | "report", amountCents: number) {
+  async priceFor(mode: StripeMode, kind: SoldKind, amountCents: number) {
     return this.prices.find((p) => p.mode === mode && p.kind === kind && p.amountCents === amountCents) ?? null;
   }
-  async productFor(mode: StripeMode, kind: "plan" | "report") {
+  async productFor(mode: StripeMode, kind: SoldKind) {
     return this.prices.find((p) => p.mode === mode && p.kind === kind)?.stripeProductId ?? null;
   }
-  async savePrice(p: { mode: StripeMode; kind: "plan" | "report"; amountCents: number; stripeProductId: string; stripePriceId: string }) {
+  async savePrice(p: { mode: StripeMode; kind: SoldKind; amountCents: number; stripeProductId: string; stripePriceId: string }) {
     const have = this.prices.find((x) => x.mode === p.mode && x.kind === p.kind && x.amountCents === p.amountCents);
     if (have) return have.stripePriceId;
     this.prices.push(p);

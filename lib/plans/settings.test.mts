@@ -105,10 +105,10 @@ test("the paid plan never gives fewer pictures than a person has without one, ho
   assert.deepEqual(settingsWarnings({}, {}), []);
 });
 
-test("the ZIP-code search's price is a setting: planned, $15 by default, bounded like a price, and its change said in words", () => {
+test("the ZIP-code search's price is a setting: $15 a ZIP code by default, bounded like a price, and its change said in words", () => {
   assert.equal(getSetting(settingsFromEnv({}), "zip.priceCents"), 1500);
   assert.equal(resolveSettings({ "zip.priceCents": 1900 }, {}).zip.priceCents, 1900);
   assert.equal(validValue("zip.priceCents", 50), false);
   assert.equal(validValue("zip.priceCents", 2000), true);
-  assert.match(effectWords("zip.priceCents", 1500, 1900), /from \$15 to \$19.*planned: nothing sells it yet/);
+  assert.equal(effectWords("zip.priceCents", 1500, 1900), "A ZIP code in Find deals goes from $15 to $19 for the next one bought. ZIP codes already open stay open until their day.");
 });

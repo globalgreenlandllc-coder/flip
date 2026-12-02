@@ -250,3 +250,75 @@ test("the database, the re-check of 2026-11-30: the newer of two plans is the du
     await db.$disconnect();
   }
 });
+
+test("the database store, ZIP codes: one free ZIP code per account under requests that arrive together; a ZIP-code purchase is never an analysis credit; passes pulled forward, marked searched, counted", { skip: !url ? "FLIP_TEST_DATABASE_URL is not set" : !local ? "FLIP_TEST_DATABASE_URL is not a database on this machine" : false }, async () => {
+  process.env.DATABASE_URL = url;
+  process.env.DATABASE_URL_UNPOOLED = url;
+  const { prismaBillingStore: store, billingFigures, recentZipPasses } = await import("./prisma-store.ts");
+  const { handleEvent, APP_MARK } = await import("./webhook.ts");
+  const { openUntil } = await import("./zip-pass.ts");
+  const { db } = await import("../db.ts");
+  const tag = `z${Date.now()}${Math.random().toString(36).slice(2, 7)}`;
+  const ann = `ann_${tag}`;
+  const now = new Date();
+  const created = Math.floor(now.getTime() / 1000);
+  const DAY = 86_400_000;
+  const paid = (id: string, zips: string, pi: string, at = created) => ({ id: `evt_${tag}_${id}`, type: "checkout.session.completed", created: at, livemode: false, data: { object: { id: `cs_${tag}_${id}`, mode: "payment", payment_status: "paid", payment_intent: pi, customer: `cus_${tag}`, amount_total: 1500 * zips.split(",").length, metadata: { app: APP_MARK, userId: ann, kind: "zip", zips } } } });
+  const before = await billingFigures("test", now);
+  try {
+    // Twenty requests at the same moment, each for another ZIP code: the account has one free ZIP code, not twenty.
+    const zips = Array.from({ length: 20 }, (_, i) => String(98100 + i));
+    const taken = await Promise.all(zips.map((zip) => store.takeFreeZip({ userId: ann, zip, at: now, mode: "test" })));
+    assert.equal(taken.filter(Boolean).length, 1);
+    const free = taken.find(Boolean)!;
+    assert.deepEqual((await store.zipPassesOf(ann)).map((p) => [p.zip, p.source, p.mode, p.searchedAt]), [[free.zip, "free", "free", null]]);
+    // The same ZIP code again: the same pass. Given back unsearched: theirs again; searched: kept.
+    assert.equal((await store.takeFreeZip({ userId: ann, zip: free.zip, at: now, mode: "test" }))?.id, free.id);
+    await store.returnFreeZip({ userId: ann, passId: free.id });
+    assert.equal((await store.zipPassesOf(ann)).length, 0);
+    const again = (await store.takeFreeZip({ userId: ann, zip: "98100", at: now, mode: "test" }))!;
+    await store.markZipsSearched({ userId: ann, zips: ["98100"], at: now, mode: "test" });
+    await store.returnFreeZip({ userId: ann, passId: again.id });
+    assert.deepEqual((await store.zipPassesOf(ann)).map((p) => [p.zip, p.searchedAt?.getTime()]), [["98100", now.getTime()]]);
+
+    // Bought: the same notice twenty times at once opens its ZIP codes once.
+    const first = paid("a", "98200,98201", `pi_${tag}_a`);
+    const outcomes = await Promise.all(Array.from({ length: 20 }, () => handleEvent(store, first, { now: () => now.getTime() })));
+    assert.equal(outcomes.filter((o) => o.outcome === "applied").length, 1);
+    const bought = (await store.zipPassesOf(ann)).filter((p) => p.source === "purchase");
+    assert.deepEqual(bought.map((p) => [p.zip, p.mode, Math.round((p.until.getTime() - p.startsAt.getTime()) / DAY)]), [["98200", "test", 7], ["98201", "test", 7]]);
+    // Never an analysis credit, even with its count of uses wiped.
+    await db.billingPurchase.updateMany({ where: { userId: ann, kind: "zip" }, data: { used: 0 } });
+    assert.equal(await store.creditsLeft({ userId: ann, mode: "test", at: now }), 0);
+    const run = await db.usageRun.create({ data: { userId: ann, kind: "analyze", status: "ok" } });
+    assert.equal(await store.settle({ userId: ann, mode: "test", runId: run.id, at: now, periodStart: new Date(now.getTime() - DAY), quota: 0, startedSince: new Date(now.getTime() - DAY) }), "none");
+
+    // Paid again for 98200, then the first payment refunded in full: the second one's days start then.
+    await handleEvent(store, paid("b", "98200", `pi_${tag}_b`, created + 60), { now: () => now.getTime() + 60_000 });
+    const refundAt = new Date(now.getTime() + DAY);
+    await handleEvent(store, { id: `evt_${tag}_refund`, type: "charge.refunded", created: Math.floor(refundAt.getTime() / 1000), livemode: false, data: { object: { id: `ch_${tag}`, refunded: true, payment_intent: `pi_${tag}_a`, customer: `cus_${tag}` } } }, { now: () => refundAt.getTime() });
+    const after = await store.zipPassesOf(ann);
+    assert.equal(after.filter((p) => p.endedAt !== null).length, 2);
+    const open = openUntil(after, "98200", new Date(refundAt.getTime() + 1000), "test");
+    assert.ok(open && Math.abs(open.getTime() - (Math.floor(refundAt.getTime() / 1000) * 1000 + 7 * DAY)) < 2000, String(open));
+    assert.equal(openUntil(after, "98201", new Date(refundAt.getTime() + 1000), "test"), null);
+
+    // A search of the one still open could not read it: said on the pass; one that has ended is not touched.
+    await store.markZipsFailed({ userId: ann, zips: ["98200", "98201"], at: new Date(refundAt.getTime() + 1000), mode: "test" });
+    const marked = await store.zipPassesOf(ann);
+    assert.deepEqual(marked.filter((p) => p.source === "purchase").map((p) => [p.zip, p.endedAt !== null, p.failedAt !== null]).sort(), [["98200", false, true], ["98200", true, false], ["98201", true, false]]);
+
+    // Admin → Payments: the one that stands is counted, and the list says which were searched.
+    const figures = await billingFigures("test", now);
+    assert.deepEqual([figures.zipsSold - before.zipsSold, figures.freeZips - before.freeZips], [1, 1]);
+    const listed = (await recentZipPasses("test", 200)).filter((p) => p.userId === ann);
+    assert.deepEqual(listed.map((p) => [p.zip, Boolean(p.searchedAt)]).sort(), [["98100", true], ["98200", false], ["98200", false], ["98201", false]]);
+  } finally {
+    await db.usageRun.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingZipPass.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingPurchase.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingCustomer.deleteMany({ where: { userId: { endsWith: tag } } });
+    await db.billingEvent.deleteMany({ where: { id: { startsWith: `evt_${tag}` } } });
+    await db.billingTask.deleteMany({ where: { userId: { endsWith: tag } } });
+  }
+});
