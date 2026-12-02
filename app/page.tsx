@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { rentcastFromEnv } from "@/lib/data/house-data";
@@ -23,6 +24,11 @@ import { SampleDealProvider } from "@/components/landing/sample-deal";
 import { StartBox } from "@/components/landing/start-box";
 import { Reveal } from "@/components/landing/reveal";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
+import { PublicLinks } from "@/components/public/public-links";
+import { JsonLd } from "@/components/seo/json-ld";
+import { HOME_TITLE, homeDescription, pageMetadata } from "@/lib/seo/site";
+import { appNode, graph, organizationNode, websiteNode } from "@/lib/seo/json-ld";
+import { legalContact, legalName } from "@/lib/legal";
 
 /*
  * The landing page: the owner's design concept (flip-studio-concept, ?view=landing), section by section, in its order,
@@ -48,7 +54,16 @@ import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
  * the price of what comes after the free analysis are the fifth. The policies and the contact address are in the footer.
  * The figures rise into place when first seen (components/landing/roll.tsx) and the sections rise in as they are reached
  * (components/landing/reveal.tsx); neither changes a word, and both are still under prefers-reduced-motion.
+ *
+ * For search (2026-12-02, lib/seo): the page names its own canonical address, says what RenoFlip is as structured data
+ * (the organisation, the site, the application, and its prices only while they can be paid), and its footer links the
+ * public pages written for search (/pricing, /sample-property-analysis). The design's sections and words are unchanged.
  */
+
+/** The home page's own head: the approved title and description, and its canonical address (lib/seo/site.ts). */
+export async function generateMetadata(): Promise<Metadata> {
+  return pageMetadata("/", { title: HOME_TITLE, description: homeDescription((await planSettings()).free.first) });
+}
 
 const faq = (realSales: boolean, pictures: PictureLimits | null, plans: PlanSettings, onSale: boolean) => [
   {
@@ -193,8 +208,16 @@ export default async function Landing() {
 
   const answers = faq(realSales, pictures, plans, onSale);
 
+  // What RenoFlip is, for search engines (lib/seo/json-ld.ts): prices only while anyone can pay them.
+  const structured = graph([
+    organizationNode({ contact: legalContact(), legalName: legalName() }),
+    websiteNode(),
+    appNode({ description: homeDescription(plans.free.first), offers: onSale ? { report: plans.report, plan: plans.plan } : null }),
+  ]);
+
   return (
     <div className="on-night flex-1 bg-[#111611] text-[#f3f3ed]">
+      <JsonLd data={structured} />
       <Reveal />
       <SampleDealProvider>
         <Nav signedIn={signedIn} />
@@ -289,7 +312,12 @@ export default async function Landing() {
                     <Then>Make room for the downside.</Then>
                   </h2>
                 </div>
-                <p className="max-w-[320px] text-[14px] leading-relaxed text-[#aeb7aa] lg:justify-self-end">Try the same sample deal in three scenarios. Every cost follows the assumptions.</p>
+                <p className="max-w-[320px] text-[14px] leading-relaxed text-[#aeb7aa] lg:justify-self-end">
+                  Try the same sample deal in three scenarios. Every cost follows the assumptions.{" "}
+                  <Link href="/sample-property-analysis" className="font-medium text-[#e5e7e0] underline underline-offset-2 hover:text-white" data-sample-page-link>
+                    Read the full sample analysis
+                  </Link>
+                </p>
               </div>
               <Explorer studioHref={into("/app/studio")} />
             </div>
@@ -384,6 +412,7 @@ export default async function Landing() {
           <Logo size="sm" tone="light" />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <span>Sample data and AI concepts</span>
+            <PublicLinks className="[&_a:hover]:text-white" />
             <LegalLinks className="[&_a:hover]:text-white" />
             <ContactLine className="[&_a:hover]:text-white" />
           </div>

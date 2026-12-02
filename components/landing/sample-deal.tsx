@@ -168,10 +168,14 @@ function scenario(price: number, strategy: Strategy, crew: boolean): Scenario {
   const down = at(deal.arv * 0.9, deal.rehabWithReserve * 1.2, d);
   const downLater = at(deal.arv * 0.9, deal.rehabWithReserve * 1.2, longer);
   const caseOf = (id: SampleCase["id"], name: string, resale: number, work: number, profit: number, months: number, carry: number): SampleCase => ({ id, name, profit, resale, purchase: price, work, other: resale - profit - price - work, months, carry });
+  // What one more month costs, as the difference of the two figures shown, in whole dollars (as `monthCost` below):
+  // "leaves $13,238 … one extra month adds $4,276, leaving $8,962" then adds up as it is read at every level of work
+  // (the public sample page lets the level be chosen, 2026-12-02; the unrounded difference was a dollar off at one).
+  const month = (now: number, later: number) => Math.round(now) - Math.round(later);
   const cases: SampleCase[] = [
-    caseOf("base", "Base case", deal.arv, deal.rehabWithReserve, deal.profit, strategy.months, deal.profit - baseLater.profit),
-    caseOf("downside", "Downside", deal.arv * 0.9, deal.rehabWithReserve * 1.2, down.profit, strategy.months, down.profit - downLater.profit),
-    caseOf("later", "Downside +1 month", deal.arv * 0.9, deal.rehabWithReserve * 1.2, downLater.profit, strategy.months + 1, down.profit - downLater.profit),
+    caseOf("base", "Base case", deal.arv, deal.rehabWithReserve, deal.profit, strategy.months, month(deal.profit, baseLater.profit)),
+    caseOf("downside", "Downside", deal.arv * 0.9, deal.rehabWithReserve * 1.2, down.profit, strategy.months, month(down.profit, downLater.profit)),
+    caseOf("later", "Downside +1 month", deal.arv * 0.9, deal.rehabWithReserve * 1.2, downLater.profit, strategy.months + 1, month(down.profit, downLater.profit)),
   ];
   // The month's cost as the difference of the two figures shown, in whole dollars, so the sentence that names all
   // three adds up as it is read.
@@ -217,6 +221,66 @@ export function useSampleCases(): { cases: SampleCase[]; target: number; maxOffe
   const { price, plan, crew } = useSample();
   const s = scenario(price, STRATEGIES.find((x) => x.id === plan) ?? STRATEGIES[1], crew);
   return { cases: s.cases, target: s.target, maxOffer: s.deal.maxAllowableOffer, price, asking: ASKING, level: s.strategy.name, standing: s.standing, downsideLater: s.downsideLater, downside: s.downside, monthCost: s.monthCost };
+}
+
+/** One of the sample's three levels of work, as the public sample page lists them. */
+export interface SampleLevel {
+  id: Strategy["id"];
+  name: string;
+  months: number;
+  /** The work as entered, before the reserve. */
+  work: number;
+  resale: number;
+  profit: number;
+  standing: Standing;
+}
+
+/**
+ * The sample as it stands now, line by line, for the public sample page (components/public/sample-report.tsx,
+ * 2026-12-02): the three levels of work with what each leaves, which is chosen and the way to choose another, and every
+ * figure of the chosen one: the work and its reserve, each cost as the engine's result has it, the cash to bring, the
+ * downside and what one more month takes from it. The panel's own function again (scenario), so the page, the explorer
+ * and the home page cannot disagree.
+ */
+export function useSampleReport(): {
+  price: number;
+  asking: number;
+  plan: Strategy["id"];
+  setPlan: (id: Strategy["id"]) => void;
+  levels: SampleLevel[];
+  level: string;
+  months: number;
+  target: number;
+  work: number;
+  reserve: number;
+  cash: number;
+  downside: number;
+  downsideLater: number;
+  monthCost: number;
+  deal: DealResult;
+  standing: Standing;
+} {
+  const { price, plan, setPlan, crew } = useSample();
+  const all = STRATEGIES.map((st) => scenario(price, st, crew));
+  const s = all.find((x) => x.strategy.id === plan) ?? all[1];
+  return {
+    price,
+    asking: ASKING,
+    plan: s.strategy.id,
+    setPlan,
+    levels: all.map((x) => ({ id: x.strategy.id, name: x.strategy.name, months: x.strategy.months, work: x.rehab, resale: x.strategy.arv, profit: x.deal.profit, standing: x.standing })),
+    level: s.strategy.name,
+    months: s.strategy.months,
+    target: s.target,
+    work: s.rehab,
+    reserve: s.reserve,
+    cash: s.cash,
+    downside: s.downside,
+    downsideLater: s.downsideLater,
+    monthCost: s.monthCost,
+    deal: s.deal,
+    standing: s.standing,
+  };
 }
 
 /** Holds the sample's choices, so the panel at the top and the strategies further down move together. */

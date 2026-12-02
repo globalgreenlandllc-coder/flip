@@ -5,6 +5,7 @@ import { ContactAddress, LegalPageFrame, PolicyLink, Points, type LegalSection }
 import { KEEP_DAYS as VISIT_KEEP_DAYS } from "@/lib/visits/visit";
 import { KEEP_UNSAVED_DAYS } from "@/lib/pictures/keep";
 import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
+import { pageMetadata, publicTitle } from "@/lib/seo/site";
 
 /*
  * The Privacy Policy (2026-11-30; lib/legal.ts). Each line is what the code does, and where:
@@ -50,11 +51,10 @@ import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
  * independent fact-check (2026-11-30).
  */
 
-export const metadata: Metadata = {
-  title: "Privacy Policy",
+export const metadata: Metadata = pageMetadata("/privacy", {
+  title: publicTitle("Privacy Policy"),
   description: "What RenoFlip collects, why, who processes it for us, how long it is kept, and how to ask for it to be deleted.",
-  alternates: { canonical: "/privacy" },
-};
+});
 
 const months = (days: number) => Math.round(days / 30.4);
 

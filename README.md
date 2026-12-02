@@ -60,6 +60,9 @@ returns a JSON 401.
 | `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the pricing (see "The landing page") |
 | `/sign-in`, `/sign-up` | Clerk, inside flip's own panel |
 | `/terms`, `/privacy`, `/refunds` | The Terms of Service, Privacy Policy and Refund Policy, public (see "The policy pages") |
+| `/pricing` | What RenoFlip costs, on a page of its own: the home page's cards from the same settings, the fold open, the paid terms (see "Search engines") |
+| `/sample-property-analysis` | One complete analysis of the made-up sample house, readable without an account (see "Search engines") |
+| `/robots.txt`, `/sitemap.xml` | What crawlers may read, and the public pages by their canonical addresses (see "Search engines") |
 | `/app` | Home: the two ways to bring a house in, the four steps with the person's own progress, their deals, their month (see "Home") |
 | `/app/analyze` | Check a house: listing link + photos → verdict, remodel plan, report |
 | `/app/deals`, `/app/deals/[id]` | Saved deals per user: cards with search and verdict filters; one deal's result |
@@ -531,6 +534,70 @@ CARTO's map pictures), what visits keep and for how long (`lib/visits`), what a 
 (`lib/billing/webhook.ts`), what counts as a used analysis. When the code changes any of these, change the page and its
 "Last updated" date (`LEGAL_UPDATED`). An independent fact-check read every sentence against the code before they were
 published (2026-11-30). They were written without a lawyer: have one read them before selling for real.
+
+## Search engines
+
+What search engines are told about RenoFlip, since 2026-12-02 (the owner's SEO brief of 2026-12-01). The rules live in
+`lib/seo/` and are held by `lib/seo/site.test.mts`; `scripts/seo-check.mts <origin>` reads a running site the way a crawler
+would and says what it finds (`npm run seo:check -- https://www.renoflip.app`).
+
+**The address.** A public page is known by `https://www.renoflip.app` (`SITE_ORIGIN`), typed, never read off a request,
+a preview's name or Vercel's guess of the production domain (which is the bare `renoflip.app`). Each public page names its
+own canonical address (`pageMetadata` / `canonical`); the root layout names none, since a layout's would be inherited by
+every page under it.
+
+**Which deployment may be indexed.** Production only (`VERCEL_ENV`, `searchable`). Anywhere else a public page's head
+says `noindex, nofollow` and `robots.txt` turns every crawler away (the sign pages and the workspace say
+`noindex, follow` everywhere). On top of that, `next.config.ts` adds `X-Robots-Tag: noindex` to every answer served
+under a host ending in `.vercel.app`: Vercel's own `flip-nu-five.vercel.app` serves the production build too, and must
+not compete with the real pages. The rule matches those hosts (`has`); it is never "every host but ours", so nothing a
+router makes of it can put `noindex` on `www.renoflip.app`.
+
+**The bare domain.** `renoflip.app` answers by itself today (no redirect to www). It is left indexable, and every page
+on it names its www address as canonical. Redirecting it is a hosting change (Vercel → Domains), to be made on its own
+after checking the sign-in service's and Stripe's addresses: Stripe does not follow a redirect (its webhook is already on
+www, `FLIP_SITE_ORIGIN`).
+
+**What is and is not for search.**
+
+| Pages | Indexing | How |
+|---|---|---|
+| The public pages (`PUBLIC_PAGES`): `/`, `/pricing`, `/sample-property-analysis`, the three policies | indexable, in the sitemap | their own title, description and canonical address |
+| `/sign-in`, `/sign-up` | open to anyone, not indexed | `noindex, follow` in their own head; NOT turned away in `robots.txt`, since a crawler must read a page to see that line |
+| `/app/**` | a person's own | behind sign-in (`proxy.ts`), which is what keeps it private; also `noindex` in the workspace layout and `Disallow: /app/` |
+| `/api/**` | not pages | behind sign-in where it matters; `Disallow: /api/` |
+| An address that does not exist | 404 | never the home page |
+
+Neither `robots.txt` nor `noindex` keeps anything private: sign-in does.
+
+**The sitemap** is the published entries of `PUBLIC_PAGES` and nothing else. It never reads the database, so no account,
+deal or report can be in it. `changed` is the day a page's content last changed, set by hand, never the build's time.
+**To add a public page:** add it to `PUBLIC_PAGES`, give its `page.tsx` a `pageMetadata(...)` and the guard
+`if (!isPublished(PATH)) notFound()`. A page with `state: "draft"` is in the code but answers 404, is in no sitemap,
+and the footer and the bar leave it out, until what it says can be stood behind. **To unpublish a page:** set it to
+`"draft"` and take out the links other pages make to it in their own text (a test fails while one is left). The home
+page and the three policies are the site itself and are never drafts. A test also fails when a page is added under
+`app/` (outside the workspace and the sign pages) without being listed, since it would be indexable with no canonical
+address.
+
+**The words.** The home page's title and description are the owner's approved ones (`HOME_TITLE`, `homeDescription`);
+"Try one listing free" follows the free analyses that are enforced (`lib/plans`), and is left out when there are none.
+`/pricing` shows the same cards as the home page from the same function (`planOffer`), so a price, a count or "Planned"
+cannot differ between them; its terms are the Terms of Service's and the Refund Policy's, from the same constants.
+`/pricing` describes a payment only while one can be made (`onSale`); otherwise it says what will be sold.
+`/sample-property-analysis` is the home page's sample house written out in full; every figure is the engine's
+(`components/landing/sample-deal.tsx`), its assumptions are read from `TYPICAL_MONEY`, and it uses no analysis, no paid
+service and no account. The three policies' footers link both pages.
+
+**Structured data** (`lib/seo/json-ld.ts`): Organization, WebSite and WebApplication on the home page, a BreadcrumbList
+on a page under it. Prices are in it only while anyone can pay them (`buying(...).public`), at the settings' prices; the
+free first analysis is never written as a price of 0. No address, founder, profile on another site, rating or review:
+RenoFlip publishes none, so none is written (Google's software result asks for ratings or reviews, so that result is not
+expected). The text is escaped so that no value can end the script.
+
+**Not built yet** (the brief's later parts): the calculator and estimator pages, the maximum-offer guide, the methodology
+page, the Washington guide and the audience pages; the redirect of the bare domain; Search Console and Bing
+(the owner's accounts); IndexNow; the search report by landing page.
 
 ## Real sold prices
 
@@ -1965,10 +2032,12 @@ lib/usage/      per-person limits and the UsageRun log (limits.ts rules, prisma-
 lib/numbers/    "My numbers": fields.ts (every number, its bounds and words), schema.ts (the server's check),
                 terms.ts (which terms a new deal gets), store.ts (one row a person)
 lib/api/        the two API routes without their plumbing (testable), and input checks
+lib/seo/        what search engines are told: site.ts (the address, which deployment may be indexed, the public pages,
+                the sitemap, robots.txt, a public page's head), json-ld.ts (structured data), whole-lines.ts
 app/            landing, auth pages, app shell (/app), API routes
 components/     report views, analyzer, evaluator, app shell pieces
 prisma/         Deal, UsageRun, DataRequest, DataCache, Visit and PersonNumbers models (Postgres)
-scripts/        demo.mts, backtest.mts, rentcast-check.mts
+scripts/        demo.mts, backtest.mts, rentcast-check.mts, seo-check.mts (what a crawler finds on a running site)
 docs/           DATA.md (sources, calibration), DEMO-PHOTOS.md
 ```
 

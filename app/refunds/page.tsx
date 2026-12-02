@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { ContactAddress, LegalPageFrame, PolicyLink, Points, type LegalSection } from "@/components/legal/legal-page";
 import { REPORT_CREDIT_MONTHS } from "@/lib/plans/settings";
 import { CREDIT_REFUND_DAYS } from "@/lib/legal";
+import { pageMetadata, publicTitle } from "@/lib/seo/site";
 
 /*
  * The Refund Policy (2026-11-30; lib/legal.ts), the owner's "Standard" choice: the monthly plan can be cancelled any time
@@ -20,11 +21,10 @@ import { CREDIT_REFUND_DAYS } from "@/lib/legal";
  * cycle; a run that fails gives its analysis back (lib/usage/limits.ts countsToward, lib/billing/usage.ts).
  */
 
-export const metadata: Metadata = {
-  title: "Refund Policy",
+export const metadata: Metadata = pageMetadata("/refunds", {
+  title: publicTitle("Refund Policy"),
   description: "How cancelling and refunds work for RenoFlip's monthly plan and single listing analyses.",
-  alternates: { canonical: "/refunds" },
-};
+});
 
 const sections: LegalSection[] = [
   {

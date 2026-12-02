@@ -6,8 +6,10 @@ import { arrival, arrivalWords } from "@/lib/auth/arrival";
 import { SIGN_IN_WORDS } from "@/lib/auth/copy";
 import { afterSignIn, returnTo, withReturn } from "@/lib/auth/return-to";
 import { rentcastFromEnv } from "@/lib/data/house-data";
+import { NOT_FOR_SEARCH } from "@/lib/seo/site";
 
-export const metadata = { title: "Sign in" };
+// Open to anyone, but not for search: one form, and as many addresses as there are places to come back to.
+export const metadata = { title: "Sign in", robots: NOT_FOR_SEARCH };
 
 export default async function SignInPage({ params, searchParams }: { params: Promise<{ "sign-in"?: string[] }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [{ userId }, path, query, h] = await Promise.all([auth(), params, searchParams, headers()]);

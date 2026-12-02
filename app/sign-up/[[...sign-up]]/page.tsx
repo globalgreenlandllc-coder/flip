@@ -7,8 +7,10 @@ import { signUpSteps, signUpWords } from "@/lib/auth/copy";
 import { afterSignIn, returnTo, withReturn } from "@/lib/auth/return-to";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { planSettings } from "@/lib/plans/store";
+import { NOT_FOR_SEARCH } from "@/lib/seo/site";
 
-export const metadata = { title: "Create account" };
+// Open to anyone, but not for search: one form, and as many addresses as there are places to come back to.
+export const metadata = { title: "Create account", robots: NOT_FOR_SEARCH };
 
 export default async function SignUpPage({ params, searchParams }: { params: Promise<{ "sign-up"?: string[] }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [{ userId }, path, query, h] = await Promise.all([auth(), params, searchParams, headers()]);
