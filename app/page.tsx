@@ -416,7 +416,8 @@ export default async function Landing() {
             <LegalLinks className="[&_a:hover]:text-white" />
             <ContactLine className="[&_a:hover]:text-white" />
           </div>
-          <a href="#nx-how" className="font-medium text-[#e5e7e0] hover:text-white">
+          {/* Kept on one line: with the six public pages linked, the row beside it wraps, and this must not. */}
+          <a href="#nx-how" className="shrink-0 whitespace-nowrap font-medium text-[#e5e7e0] hover:text-white">
             How it works ↑
           </a>
         </div>

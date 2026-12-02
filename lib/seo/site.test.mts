@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { HOME_TITLE, NOT_FOR_SEARCH, OWN_HOSTS, PRODUCTION_ALIAS, PUBLIC_PAGES, SHARE_IMAGE, SITE_ORIGIN, VERCEL_HOSTS, canonical, footerPages, homeDescription, isPublished, metadataOrigin, pageMetadata, publicPage, publicTitle, robotsRules, searchable, siteRobots, sitemapEntries, type PublicPage } from "./site.ts";
-import { APP_ID, ORGANIZATION_ID, WEBSITE_ID, appNode, breadcrumbNode, graph, organizationNode, schemaPrice, serializeJsonLd, websiteNode } from "./json-ld.ts";
+import { APP_ID, ORGANIZATION_ID, WEBSITE_ID, appNode, articleNode, breadcrumbNode, graph, organizationNode, schemaPrice, serializeJsonLd, websiteNode } from "./json-ld.ts";
 import { wholeLines } from "./whole-lines.ts";
 import { LEGAL } from "../legal.ts";
 
@@ -125,9 +125,10 @@ test("each public page names its own canonical address; a page that can be a dra
 test("no page's own text links to a draft", () => {
   const sources = [...filesUnder("app"), ...filesUnder("components"), join("lib", "seo", "json-ld.ts")].filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f));
   /** The files that write a page's path as a link of their own (the footer and the bar read the list instead). */
-  const linking = (path: string) => sources.filter((f) => new RegExp(`(href=|canonical\\()\\{?"${path}"`).test(read(f)));
+  // A link written in so many words: href="/x", href={"/x"}, href={`/x?…`}, canonical("/x").
+  const linking = (path: string) => sources.filter((f) => new RegExp(`(href=|canonical\\()\\{?["\`]${path}(["\`?#$]|\\$\\{)`).test(read(f)));
   // The search finds links where there are some: the published pages are linked from other files than their own.
-  for (const path of ["/pricing", "/sample-property-analysis"]) assert.ok(linking(path).some((f) => f !== pageFile(path)), `${path}: no link found (the search is broken)`);
+  for (const path of ["/pricing", "/sample-property-analysis", "/house-flipping-calculator", "/renovation-cost-estimator", "/guides/maximum-allowable-offer", "/methodology"]) assert.ok(linking(path).some((f) => f !== pageFile(path)), `${path}: no link found (the search is broken)`);
   for (const p of PUBLIC_PAGES.filter((x) => x.state === "draft")) assert.deepEqual(linking(p.path), [], `${p.path} is a draft and is still linked`);
 });
 
@@ -153,7 +154,7 @@ test("the sitemap is the published pages by their canonical addresses, and a dra
   // A path that is in no list is not published.
   assert.equal(isPublished("/nowhere"), false);
   // The footer links the pages written for search, and the policies keep their own row.
-  assert.deepEqual(footerPages().map((p) => p.path), ["/pricing", "/sample-property-analysis"]);
+  assert.deepEqual(footerPages().map((p) => p.path), ["/pricing", "/sample-property-analysis", "/house-flipping-calculator", "/renovation-cost-estimator", "/guides/maximum-allowable-offer", "/methodology"]);
 });
 
 test("the home page's title and description are the approved ones, with the free part as it is enforced", () => {
@@ -210,6 +211,30 @@ test("structured data: the organisation, the site and the application, with pric
     ],
   });
   assert.deepEqual(graph([websiteNode()]), { "@context": "https://schema.org", "@graph": [websiteNode()] });
+});
+
+test("an article's structured data: RenoFlip the organisation as its author, its two days, its own address, and no person invented", () => {
+  const a = articleNode({ path: "/guides/maximum-allowable-offer", headline: "A headline", description: "What it is about.", published: "2026-12-02", modified: "2026-12-05" });
+  assert.deepEqual(a, {
+    "@type": "Article",
+    "@id": "https://www.renoflip.app/guides/maximum-allowable-offer#article",
+    headline: "A headline",
+    description: "What it is about.",
+    datePublished: "2026-12-02",
+    dateModified: "2026-12-05",
+    inLanguage: "en",
+    mainEntityOfPage: "https://www.renoflip.app/guides/maximum-allowable-offer",
+    author: { "@type": "Organization", "@id": ORGANIZATION_ID, name: "RenoFlip", url: "https://www.renoflip.app/" },
+    publisher: { "@type": "Organization", "@id": ORGANIZATION_ID, name: "RenoFlip", url: "https://www.renoflip.app/", logo: { "@type": "ImageObject", url: "https://www.renoflip.app/brand/renoflip-mark.svg" } },
+  });
+  for (const key of ["aggregateRating", "review", "reviewedBy", "editor"]) assert.ok(!(key in a), key);
+  // The pages that carry one say the day they changed from the list (the sitemap's own day), not a day of their own.
+  for (const path of ["/guides/maximum-allowable-offer", "/methodology"]) {
+    const source = read(pageFile(path));
+    assert.ok(source.includes("modified: changed") && source.includes("publicPage(PATH)?.changed"), `${path}: its dateModified is not the list's day`);
+    const published = /const PUBLISHED = "(\d{4}-\d{2}-\d{2})";/.exec(source)?.[1];
+    assert.ok(published && published <= (publicPage(path)?.changed ?? ""), `${path}: published after it last changed`);
+  }
 });
 
 test("structured data is written so that no value can end the script or start markup", () => {

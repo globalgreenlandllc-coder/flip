@@ -94,6 +94,27 @@ export function breadcrumbNode(steps: { name: string; path: string }[]): Node {
   };
 }
 
+/**
+ * An article written by RenoFlip (a guide, the methodology): its headline, what it is about, the day it was first
+ * published and the day its content last changed (the page's own `changed`, lib/seo/site.ts), by its canonical address.
+ * The author is RenoFlip itself, as an organisation: no person is named, because no named author or reviewer wrote it.
+ */
+export function articleNode(o: { path: string; headline: string; description: string; published: string; modified: string }): Node {
+  const url = canonical(o.path);
+  return {
+    "@type": "Article",
+    "@id": `${url}#article`,
+    headline: o.headline,
+    description: o.description,
+    datePublished: o.published,
+    dateModified: o.modified,
+    inLanguage: "en",
+    mainEntityOfPage: url,
+    author: { "@type": "Organization", "@id": ORGANIZATION_ID, name: SITE_NAME, url: `${SITE_ORIGIN}/` },
+    publisher: { "@type": "Organization", "@id": ORGANIZATION_ID, name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: { "@type": "ImageObject", url: LOGO_URL } },
+  };
+}
+
 /** One document for a page: its nodes under one @context. */
 export function graph(nodes: Node[]): Node {
   return { "@context": "https://schema.org", "@graph": nodes };
