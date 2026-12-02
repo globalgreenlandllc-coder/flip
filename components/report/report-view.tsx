@@ -1,6 +1,7 @@
 import type { PropertyFacts, Report, RiskFlag } from "@/lib/engine/types";
 import { MoneyCostLines, MoneyPaidFor, PartnerLine } from "@/components/numbers/lines-table";
 import { shownDeal } from "@/lib/engine/shown";
+import { narrativeShown } from "@/lib/engine/verdict-words";
 import { resaleWords } from "./resale";
 import type { DataSource } from "@/lib/data/house-data";
 import type { SubjectKey, SubjectSources } from "@/lib/listing/subject";
@@ -245,7 +246,8 @@ export function Narrative({ report, demo = false }: { report: Report; demo?: boo
     <Block title="Why" demo={demo}>
       <ol className="list-decimal space-y-1.5 pl-5 text-[15px] leading-relaxed text-ink-700" data-narrative>
         {report.narrative.map((n, i) => (
-          <li key={i}>{n}</li>
+          // The first line names the verdict: read with the word shown (PASS as NO GO: lib/engine/verdict-words.ts).
+          <li key={i}>{narrativeShown(n)}</li>
         ))}
       </ol>
     </Block>

@@ -1,6 +1,10 @@
 # flip (RenoFlip)
 
-Address in. **GO / TIGHT / PASS** out, with the numbers that back it up.
+Address in. **GO / TIGHT / NO GO** out, with the numbers that back it up.
+
+(The deal math's own name for the third is PASS, as an investor passes on a deal; it is kept with a deal and in the
+code under that name. On every screen, in the reasons' first line and in the downloaded file it is shown as NO GO,
+since "PASS" on a deal that loses money read as its opposite: `lib/engine/verdict-words.ts`, 2026-12-02.)
 
 The product is called **RenoFlip** (one word, capital R and F; renoflip.app) since 2026-11-27; the repository, the
 code, the settings (`FLIP_*`) and this README still say flip. Every word a person reads in the app says RenoFlip. Its
@@ -1766,7 +1770,7 @@ verdict (`lib/engine/deal.ts`), to the cent, so a colour and the verdict the eng
 | **green** | the profit makes the target and the downside (resale 10% lower, the work 20% higher) still leaves a profit | GO | "Makes the target" · "On target" |
 | **amber** | the target is made, but not on the downside | TIGHT | "Makes the target, but not on the downside" · "Thin downside" |
 | **amber** | a profit, short of the target | TIGHT | "Under the target" · "Under target" |
-| **red** | no profit ($0 as shown), or a loss | PASS | "No profit" · "Loses money" / "Loss" |
+| **red** | no profit ($0 as shown), or a loss | PASS (shown as NO GO) | "No profit" · "Loses money" / "Loss" |
 
 The colour is never the only thing that says it: the line says the words, and every other place a profit is coloured
 (the approach cards, the comps tab's profit tile, the full deal math, the bar at the bottom, a room view, a deal's

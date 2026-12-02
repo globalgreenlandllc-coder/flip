@@ -84,7 +84,7 @@ const faq = (realSales: boolean, pictures: PictureLimits | null, plans: PlanSett
   },
   {
     q: "What does the downside test include?",
-    a: `A resale value 10% lower and a renovation 20% higher, with the reserve, the financing and the selling costs worked out again. The extra-month case adds one more month to that combined downside. A result says GO when the money works even then, TIGHT when it is short of the target or fails that test, and PASS when you would lose money.${realSales ? " Where the comparable sales are weak, CHECK THE COMPS stands where a GO would." : ""}`,
+    a: `A resale value 10% lower and a renovation 20% higher, with the reserve, the financing and the selling costs worked out again. The extra-month case adds one more month to that combined downside. A result says GO when the money works even then, TIGHT when it is short of the target or fails that test, and NO GO when you would lose money.${realSales ? " Where the comparable sales are weak, CHECK THE COMPS stands where a GO would." : ""}`,
   },
   {
     q: "Can I change the renovation and financing?",
