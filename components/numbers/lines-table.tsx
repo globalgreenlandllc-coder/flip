@@ -58,11 +58,18 @@ const taxLabel = (t: Pick<TransferLine, "code" | "name">) => (t.code ? `${StateN
 /**
  * Where a rate of the person's own can be entered, said so that it can be followed: for one deal, in its own
  * assumptions (the fields are there for any house outside Washington, whatever My numbers says); in My numbers'
- * example, the fields on that page.
+ * example, the fields on that page; on the public flip calculator (components/public/flip-calculator.tsx, 2026-12-02),
+ * the fold above its table, which has the two rates under "My own rates".
  */
-export type OwnRateWhere = "deal" | "numbers";
+export type OwnRateWhere = "deal" | "numbers" | "calculator";
+/** The public calculator's fold that holds the visitor's own tax rates: its name here is its name there. */
+export const CALCULATOR_RATES_FOLD = "The loan, the commission, the reserve and the taxes";
 const ownRateWords = (where: OwnRateWhere, side: "sale" | "purchase") =>
-  where === "numbers" ? `enter your own rate under "${side === "sale" ? "When I sell" : "When I buy"}" on this page` : `enter your own rate under "Edit all assumptions" (${side === "sale" ? "When you sell" : "When you buy"})`;
+  where === "calculator"
+    ? `to count your own rate ${side === "sale" ? "on the sale" : "on the purchase"}, open "${CALCULATOR_RATES_FOLD}" above and choose "My own rates"`
+    : where === "numbers"
+      ? `enter your own rate under "${side === "sale" ? "When I sell" : "When I buy"}" on this page`
+      : `enter your own rate under "Edit all assumptions" (${side === "sale" ? "When you sell" : "When you buy"})`;
 
 /** "At least…": a price past the end of a state's table is taxed at the table's last rate, the least it can be. */
 const atLeastWords = (t: TransferLine, where: OwnRateWhere, side: "sale" | "purchase") => `At least: higher rates ${t.past || "above this price"} are not in RenoFlip's table; ${ownRateWords(where, side)}.`;

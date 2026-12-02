@@ -62,6 +62,10 @@ returns a JSON 401.
 | `/terms`, `/privacy`, `/refunds` | The Terms of Service, Privacy Policy and Refund Policy, public (see "The policy pages") |
 | `/pricing` | What RenoFlip costs, on a page of its own: the home page's cards from the same settings, the fold open, the paid terms (see "Search engines") |
 | `/sample-property-analysis` | One complete analysis of the made-up sample house, readable without an account (see "Search engines") |
+| `/house-flipping-calculator` | A working flip calculator on a visitor's own numbers, no account (see "Search engines": the public tools and guides) |
+| `/renovation-cost-estimator` | The price list as a working estimator: a level of work for each part of a house, priced job by job, no account |
+| `/guides/maximum-allowable-offer` | A guide: the maximum allowable offer, the 70% rule against itemised costs, a worked example |
+| `/methodology` | How a result's numbers are got, and what has not been measured |
 | `/robots.txt`, `/sitemap.xml` | What crawlers may read, and the public pages by their canonical addresses (see "Search engines") |
 | `/app` | Home: the two ways to bring a house in, the four steps with the person's own progress, their deals, their month (see "Home") |
 | `/app/analyze` | Check a house: listing link + photos → verdict, remodel plan, report |
@@ -588,17 +592,53 @@ cannot differ between them; its terms are the Terms of Service's and the Refund 
 `/pricing` describes a payment only while one can be made (`onSale`); otherwise it says what will be sold.
 `/sample-property-analysis` is the home page's sample house written out in full; every figure is the engine's
 (`components/landing/sample-deal.tsx`), its assumptions are read from `TYPICAL_MONEY`, and it uses no analysis, no paid
-service and no account. The three policies' footers link both pages.
+service and no account. Every public page's footer, the policies' included, links the pages written for search.
+
+**The public tools and guides** (2026-12-02, `lib/public/`). Each gives away arithmetic, never an analysis: none reads
+a photo, looks up a sold price, asks a paid service, uses an analysis or needs an account, and none stores what is typed.
+
+- `/house-flipping-calculator`: a visitor's own price, renovation, resale value, months and state, worked in the
+  browser by the engine a result uses (`lib/public/flip-calc.ts` on `lib/engine/studio.ts` `liveNumbers`), on the
+  typical numbers (`TYPICAL_MONEY`) and what the house's state changes in them (`lib/engine/states.ts`
+  `stateCostsFor`, in the shape a result's house keeps), a few of which the visitor may change inside the engine's own
+  bounds (`clampMoney`). It is what Quick numbers does in the workspace on a person's own figures. Its cost table is
+  the app's own (`components/numbers/lines-table.tsx` `MoneyCostLines` and `MoneyPaidFor`, with `shownDeal`'s whole
+  dollars), so every line is named, sourced and explained as on a result in each of the fifty-one states; where that
+  table says a rate of one's own can be entered it names the calculator's fold (`ownRate="calculator"`,
+  `CALCULATOR_RATES_FOLD`). A test works all fifty-one states to figures that add up, and holds Washington's example
+  to the home page's sample. A link may hand it whole dollars, months and a state (`?renovation=58000&state=OH`).
+- `/renovation-cost-estimator`: the price list in force (`lib/pricing`), opened up. The visitor says the living area,
+  the bathrooms and a level of work for each of the twelve parts; `lib/public/estimator.ts` prices it by the list's own
+  function (`priceHouse`). Its three starting points are `REPAIR_RECIPES` (a test holds them to the dollar). Which
+  level a part needs is the visitor's to say here: that choice is what a full analysis reads from the photos. A mark
+  of confidence (Sourced, Rough, A guess) is shown only for a price that is still the researched one: a row the owner
+  has corrected, or any row once the region factor is not 1, says "RenoFlip's own figure" instead. An optional job
+  that is the same work as a part set to Replace (`sameAs`: panel, repipe, furnace) is left off the "not in the
+  total" list. The list handed to the page as data has its source notes blanked; the researched rows themselves,
+  notes included, are in the app's code that the browser loads.
+- `/guides/maximum-allowable-offer`: an article. Its three made-up houses are inputs (`GUIDE_HOUSES`); every figure
+  in its tables, and which way the 70% rule misses on each, is worked by the calculator's function when the page is
+  read (a test holds the directions the text states).
+- `/methodology`: how a result's numbers are got, and what has not been measured. Each number in a sentence is read
+  from where the code keeps it; the few the engine keeps inside a function are in `lib/public/method.ts`, which a test
+  holds against those functions' own lines. What is true only with real sold prices connected is said only there.
+  It describes the itemised deal math: a test fails if `TYPICAL_FOR_EVERYONE` is turned off, since that page, the
+  calculator and the guide would then describe something a result does not do.
+  **A change to how a result is worked (`lib/engine`, `lib/data`, `lib/vision`) is a change to this page**: change its
+  words and its `changed` day. Its "Where it works" part states today's coverage (one region's prices, with
+  area cost factors said only once `STATE_TABLES.area` holds any; each state's tax, insurance, property tax and title
+  custom) and must follow when that changes.
 
 **Structured data** (`lib/seo/json-ld.ts`): Organization, WebSite and WebApplication on the home page, a BreadcrumbList
-on a page under it. Prices are in it only while anyone can pay them (`buying(...).public`), at the settings' prices; the
-free first analysis is never written as a price of 0. No address, founder, profile on another site, rating or review:
-RenoFlip publishes none, so none is written (Google's software result asks for ratings or reviews, so that result is not
-expected). The text is escaped so that no value can end the script.
+on a page under it, an Article on the guide and the methodology (its author is RenoFlip the organisation: no person is
+named, because none wrote it under a name). Prices are in it only while anyone can pay them (`buying(...).public`), at
+the settings' prices; the free first analysis is never written as a price of 0. No address, founder, profile on another
+site, rating or review: RenoFlip publishes none, so none is written (Google's software result asks for ratings or
+reviews, so that result is not expected). The text is escaped so that no value can end the script.
 
-**Not built yet** (the brief's later parts): the calculator and estimator pages, the maximum-offer guide, the methodology
-page, the Washington guide and the audience pages; the redirect of the bare domain; Search Console and Bing
-(the owner's accounts); IndexNow; the search report by landing page.
+**Not built yet** (the brief's later parts): the Washington guide and the audience pages (they wait for sources and
+for what the product covers); the redirect of the bare domain; Bing; IndexNow; the search report by landing page.
+Google Search Console is set up (a Domain property, the sitemap submitted).
 
 ## Real sold prices
 
@@ -2071,6 +2111,8 @@ lib/numbers/    "My numbers": fields.ts (every number, its bounds and words), sc
 lib/api/        the two API routes without their plumbing (testable), and input checks
 lib/seo/        what search engines are told: site.ts (the address, which deployment may be indexed, the public pages,
                 the sitemap, robots.txt, a public page's head), json-ld.ts (structured data), whole-lines.ts
+lib/public/     the public tools' arithmetic, on the engine: flip-calc.ts (the flip calculator and the guide's
+                figures), estimator.ts (the renovation estimator), method.ts (the methodology page's figures)
 app/            landing, auth pages, app shell (/app), API routes
 components/     report views, analyzer, evaluator, app shell pieces
 prisma/         Deal, UsageRun, DataRequest, DataCache, Visit and PersonNumbers models (Postgres)
