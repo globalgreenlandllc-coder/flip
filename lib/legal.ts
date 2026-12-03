@@ -31,9 +31,10 @@ export const LEGAL_UPDATED = "November 30, 2026";
 /**
  * The day each page was last changed, as it says at its top. All three on 2026-12-01: the owner's pricing (the first
  * full analysis free once, a single listing analysis, the monthly plan per billing cycle), and in the Privacy Policy
- * also where an account first came from is kept with it (lib/visits/signup-source.ts).
+ * also where an account first came from is kept with it (lib/visits/signup-source.ts). The Privacy Policy again on
+ * 2026-12-03: the Meta Pixel (components/meta-pixel.tsx).
  */
-export const LEGAL_UPDATED_ON: Record<LegalPage, string> = { terms: "December 1, 2026", privacy: "December 1, 2026", refunds: "December 1, 2026" };
+export const LEGAL_UPDATED_ON: Record<LegalPage, string> = { terms: "December 1, 2026", privacy: "December 3, 2026", refunds: "December 1, 2026" };
 
 /** A plain email address: one @, a dot in the domain, no spaces or angle brackets, at most 254 characters. */
 const EMAIL = /^[^\s@<>"'(),;:]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;

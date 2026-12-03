@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { ClerkProvider } from "@clerk/nextjs";
 import { VisitBeacon } from "@/components/visit-beacon";
+import { MetaPixel } from "@/components/meta-pixel";
 import { authLocalization } from "@/lib/auth/copy";
 import { rentcastFromEnv } from "@/lib/data/house-data";
 import { siteWords } from "@/lib/site";
@@ -85,6 +86,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         >
           {children}
           <VisitBeacon />
+          <MetaPixel />
         </ClerkProvider>
       </body>
     </html>
