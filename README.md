@@ -1144,9 +1144,17 @@ thousand at most, with how many there were). It needs real sold prices
 **Three setups** (2026-12-02; `lib/finder/setups.ts`, `components/finder/compare.tsx`). The numbers of the form
 are one of three sets a person keeps, each under a name of their own ("Low budget"): its price range, the profit
 wanted, the repair and the kind of home. The ZIP codes are the same for the three. Each setup has its own list of
-homes; moving between setups searches nothing and looks nothing up (a list already worked out is shown as it was),
-and a list that is for earlier numbers says so and offers to update. A question a search has to put (what it may
-cost, a ZIP code that is not open) is put only while its own setup is showing. **Compare** shows the three side by side (homes in the price
+homes; moving between setups searches nothing and looks nothing up, and a list that is for earlier numbers says so
+and offers to update. A list is the result of its own ZIP codes only (2026-12-03; `listAgainstTyped`): it is shown
+as it was while the field holds its ZIP codes, and as soon as the field holds a complete ZIP code that is not one of
+its own, its homes are not shown (no cards, table, map, counts or closer look), in the setup showing, the two others
+and the comparison alike. A box says what the list is for, with "Find deals in …" (what Find deals does: it says
+first if it would use lookups or open a ZIP code) and "Back to …" (the list's ZIP codes back in the field, the list
+as it was, nothing asked); while the ZIP codes are not finished it offers only the way back. A question (what a
+search may cost, which names its ZIP codes; a ZIP code that is not open; a closer look's yes) is put only while its
+own setup is showing and stands only while the field holds exactly the ZIP codes it is for: the field changed, and
+it is dropped with nothing spent or taken. A price range that holds none of a ZIP code's homes says how many are
+for sale there outside it ("At least" where more were for sale than are read at once). **Compare** shows the three side by side (homes in the price
 range, hot, to check, warm, and the most promising home with its profit, asking price, repair and most to pay), each
 figure the one the setup's own list shows; "the same homes" is said only where the three are one kind of home from
 one read, and a ZIP code a setup could not read is named in its column and read again by the next comparison. The

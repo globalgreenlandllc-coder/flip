@@ -112,7 +112,36 @@ export function setupsFromStored(text: string | null, target: number): { setups:
 /** A setup as a search of these ZIP codes. */
 export const searchOf = (zips: string[], s: FinderSetup): DealSearch => ({ zips, price: s.price, targetProfit: s.targetProfit, repair: s.repair, propertyType: s.propertyType });
 
+/** Are these the same ZIP codes, whatever their order and however often one is repeated? Compared as sets. */
+export function sameZips(a: readonly string[], b: readonly string[]): boolean {
+  const [x, y] = [new Set(a), new Set(b)];
+  return x.size === y.size && [...x].every((z) => y.has(z));
+}
+
 /** Are these the same search? What a list of homes was worked out for, against what the form says now. */
 export function sameSearch(a: DealSearch, b: DealSearch): boolean {
-  return a.zips.length === b.zips.length && a.zips.every((z) => b.zips.includes(z)) && a.price[0] === b.price[0] && a.price[1] === b.price[1] && a.targetProfit === b.targetProfit && a.repair === b.repair && a.propertyType === b.propertyType;
+  return sameZips(a.zips, b.zips) && a.price[0] === b.price[0] && a.price[1] === b.price[1] && a.targetProfit === b.targetProfit && a.repair === b.repair && a.propertyType === b.propertyType;
+}
+
+/**
+ * A list of homes against the ZIP codes' field as it stands (2026-12-03: a list worked out for one ZIP code stayed on
+ * the screen under another one typed since, and read as that one's result). A list is the result of its own ZIP codes
+ * only, and is hidden as soon as the field holds a complete ZIP code that is not one of its own:
+ *
+ *   same        the field holds the list's ZIP codes, a complete set: the list is theirs;
+ *   other       the field holds a complete set of ZIP codes that is not the list's (one more, one fewer, another):
+ *               the list's homes are not shown under them;
+ *   unfinished  the field is not a set to search as it stands (a code half typed, a word, more than a search takes),
+ *               but it already holds a complete ZIP code the list does not have: the list's homes are not shown, and
+ *               there is nothing to search yet;
+ *   typing      nothing foreign in the field yet (empty, a code half typed, a word, the list's own codes beside an
+ *               unfinished one): the list stays as it is.
+ *
+ * `typed`: the field as lib/finder/zips.ts typedZips reads it. More codes than a search takes always hold a foreign
+ * one (a list is of that many at most), whichever were kept in `typed.zips`.
+ */
+export function listAgainstTyped(listZips: readonly string[], typed: { zips: readonly string[]; bad: readonly string[]; more: number }): "same" | "other" | "unfinished" | "typing" {
+  const complete = typed.zips.length > 0 && typed.bad.length === 0 && typed.more === 0;
+  if (complete) return sameZips(listZips, typed.zips) ? "same" : "other";
+  return typed.more > 0 || typed.zips.some((z) => !listZips.includes(z)) ? "unfinished" : "typing";
 }
