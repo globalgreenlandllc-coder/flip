@@ -194,7 +194,7 @@ export const AUTH_FORM_APPEARANCE = {
  * Clerk's steps would all be at the page's own address. It decides nothing about Clerk's form, only what the page
  * shows around it (its note and steps, and which shapes stand in while the form loads).
  */
-export function authStep(pathname: string | null, page: "/sign-in" | "/sign-up"): "start" | "later" {
+export function authStep(pathname: string | null, page: `/${string}`): "start" | "later" {
   return (pathname ?? page).replace(/\/+$/, "") === page ? "start" : "later";
 }
 
