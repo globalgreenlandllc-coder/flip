@@ -112,7 +112,29 @@ export function setupsFromStored(text: string | null, target: number): { setups:
 /** A setup as a search of these ZIP codes. */
 export const searchOf = (zips: string[], s: FinderSetup): DealSearch => ({ zips, price: s.price, targetProfit: s.targetProfit, repair: s.repair, propertyType: s.propertyType });
 
+/** Are these the same ZIP codes, whatever their order? */
+export function sameZips(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((z) => b.includes(z));
+}
+
 /** Are these the same search? What a list of homes was worked out for, against what the form says now. */
 export function sameSearch(a: DealSearch, b: DealSearch): boolean {
-  return a.zips.length === b.zips.length && a.zips.every((z) => b.zips.includes(z)) && a.price[0] === b.price[0] && a.price[1] === b.price[1] && a.targetProfit === b.targetProfit && a.repair === b.repair && a.propertyType === b.propertyType;
+  return sameZips(a.zips, b.zips) && a.price[0] === b.price[0] && a.price[1] === b.price[1] && a.targetProfit === b.targetProfit && a.repair === b.repair && a.propertyType === b.propertyType;
+}
+
+/**
+ * A list of homes against the ZIP codes typed now (2026-12-03: a list worked out for one ZIP code stayed on the screen
+ * under another one typed since, and read as that one's result). A list is the result of its own ZIP codes only:
+ *
+ *   same     the field holds the list's ZIP codes: the list is theirs;
+ *   other    the field holds a complete set of ZIP codes that is not the list's (one more, one fewer, another): the
+ *            list's homes are not shown under them;
+ *   typing   the field does not hold ZIP codes as it stands (empty, a code half typed, a word, more than a search
+ *            takes): nothing is said about the list until it does.
+ *
+ * `typed`: the field as lib/finder/zips.ts typedZips reads it.
+ */
+export function listAgainstTyped(listZips: readonly string[], typed: { zips: readonly string[]; bad: readonly string[]; more: number }): "same" | "other" | "typing" {
+  if (typed.zips.length === 0 || typed.bad.length > 0 || typed.more > 0) return "typing";
+  return sameZips(listZips, typed.zips) ? "same" : "other";
 }

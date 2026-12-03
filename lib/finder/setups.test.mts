@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SETUP_NAME_MAX, cleanName, defaultSetups, readSetup, readSetups, sameSearch, searchOf, setupsFromStored } from "./setups.ts";
+import { SETUP_NAME_MAX, cleanName, defaultSetups, listAgainstTyped, readSetup, readSetups, sameSearch, sameZips, searchOf, setupsFromStored } from "./setups.ts";
+import { typedZips } from "./zips.ts";
 
 const ONE = { name: "Low budget", price: [150_000, 400_000], targetProfit: 50_000, repair: "light", propertyType: "Single Family" };
 const doc = (over: Record<string, unknown> = {}, setups: unknown[] = [ONE, { ...ONE, name: "Middle", price: [300_000, 550_000] }, { ...ONE, name: "", repair: "heavy", propertyType: "Condo" }]) => ({ zips: ["98000"], active: 1, setups, ...over });
@@ -62,6 +63,20 @@ test("setups: a setup is a search of the ZIP codes typed, and two searches are t
   assert.deepEqual(a, { zips: ["98000", "98001"], price: [150_000, 400_000], targetProfit: 50_000, repair: "light", propertyType: "Single Family" });
   assert.equal(sameSearch(a, { ...a, zips: ["98001", "98000"] }), true);
   for (const other of [{ ...a, zips: ["98000"] }, { ...a, zips: ["98000", "98002"] }, { ...a, price: [150_000, 400_001] as [number, number] }, { ...a, targetProfit: 50_001 }, { ...a, repair: "medium" as const }, { ...a, propertyType: "Condo" as const }]) assert.equal(sameSearch(a, other), false);
+});
+
+test("setups: a list of homes is the result of its own ZIP codes only: other ZIP codes typed, and it is not theirs (2026-12-03)", () => {
+  const against = (list: string[], field: string) => listAgainstTyped(list, typedZips(field, 5));
+  // The same ZIP codes, however they are typed: in another order, run together, as ZIP+4, twice.
+  for (const field of ["98000, 98001", "98001 98000", "9800198000", "98000-1234; 98001", "98000, 98001, 98000"]) assert.equal(against(["98000", "98001"], field), "same", field);
+  // Another ZIP code, one more, one fewer: a complete set that is not the list's.
+  for (const field of ["98005", "98000", "98000, 98001, 98002", "98001, 98002"]) assert.equal(against(["98000", "98001"], field), "other", field);
+  assert.equal(against(["98000"], "98005"), "other");
+  // Not ZIP codes as the field stands (empty, half typed, a word, more than a search takes): the list is left alone.
+  for (const field of ["", "   ", "9800", "98000, 9800", "98000, 98001, 9", "Seattle", "98005 Seattle", "98000, 98001, 98002, 98003, 98004, 98005"]) assert.equal(against(["98000", "98001"], field), "typing", field);
+  // The ZIP codes alone, whatever their order; never by how many there are.
+  assert.deepEqual([sameZips([], []), sameZips(["98000"], ["98000"]), sameZips(["98000", "98001"], ["98001", "98000"])], [true, true, true]);
+  assert.deepEqual([sameZips(["98000"], []), sameZips(["98000"], ["98001"]), sameZips(["98000", "98001"], ["98000", "98002"]), sameZips(["98000"], ["98000", "98001"])], [false, false, false, false]);
 });
 
 test("setups: one setup read by itself: as it would be kept, or nothing when its numbers cannot be kept as they stand", () => {

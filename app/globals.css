@@ -376,9 +376,10 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
    utility class cannot widen it. */
 .input.rf-input-lead { padding-left: 1.75rem; }
 .input.rf-input-icon { padding-left: 2.25rem; }
-/* A button whose words may run to two lines on a phone ("Check 3 homes: 2 hot, 1 to check the comps"): .btn-secondary
-   keeps its words on one line, outside the layers too. */
-.btn-secondary.rf-wrap { white-space: normal; text-align: left; }
+/* A button whose words may run to two lines on a phone ("Check 3 homes: 2 hot, 1 to check the comps", "Find deals in
+   98103 and 98117"): .btn-secondary and .btn-primary keep their words on one line, outside the layers too. */
+.btn-secondary.rf-wrap,
+.btn-primary.rf-wrap { white-space: normal; text-align: left; }
 /* ── end Find deals ── */
 
 /* ── The landing's first-screen picture (components/landing/hero-art.tsx, 2026-12-01: "not boxed, part of the screen") ──
