@@ -57,12 +57,43 @@ run `npx clerk@latest auth login` later to claim it into your Clerk account.
 Route protection lives in `proxy.ts`: `/app` redirects to sign-in, `/api/v1`
 returns a JSON 401.
 
+**RenoFlip's own sign-in and sign-up forms** (2026-12-03, the owner: "the clerk signs is no good, we need to do the
+custom ones"). The accounts, the passwords and the codes are still Clerk's; the forms are not. `/sign-in` and
+`/sign-up` are one white card on the landing page's dark green (`components/auth/auth-page.tsx`, the owner's choice of
+layout) holding RenoFlip's own form (`sign-in-form.tsx`, `sign-up-form.tsx`), which talks to the service through
+Clerk's own objects (`useSignIn`, `useSignUp`): no Clerk component is drawn, so none of its look and no badge.
+What is not a screen is in `lib/auth/flow.ts`: the steps, where each answer of the service leads, what a field may
+hold, and every error said in RenoFlip's words under the field it belongs to, with the way on that fits it.
+
+- Sign in: Continue with Google, or the email and the password; "Email me a code instead"; "Forgot password?" (a code
+  by email, then a new password); a second check where the account has one or the device is new to it. A way in the
+  account does not have (a password to reset on one made with Google) is said before it is asked for.
+- Sign up (the owner's choice): Google, or an email and a password (`PASSWORD_MIN`, the service's own minimum), then
+  the six-digit code sent to the address. No phone number, no name. The service's own settings agree since
+  2026-12-03 (a phone number not required, a password of 8 or more); were one asked for again, the form says it
+  cannot finish and hands over to the plain form's own "finish it" step (`/sign-up/basic/continue`). A reload on the
+  code step comes back to the code step.
+- Back from Google: `/sign-in/sso-callback` and `/sign-up/sso-callback` (`sso-callback.tsx`, Clerk's own
+  `HandleSSOCallback`). Someone with an account never sees them: the service sends them straight on. What that helper
+  has no ending for is said by the page: Google cancelled, and the "are you a robot" check waiting for its tick.
+- Never left looking busy with nothing going on (the independent review of 2026-12-03): a call that throws still
+  frees the form; Google that never opened, or was left with the Back button, frees it too (`google-watch.ts`);
+  "signed in already on this browser" goes on to the app; an error that belongs under a field the step does not show
+  is said over the form (`placed`); only sentences written here, or the service's own about what was typed, reach
+  the page.
+- A link of the service's own making (`?__clerk_ticket=`: an invitation, "sign in as this user") goes to its own form.
+- The plain form: Clerk's own, kept at `/sign-in/basic` and `/sign-up/basic` (`components/app/auth-shell.tsx`) as the
+  way out for anything RenoFlip's forms do not do. Linked only from those states, never from a menu. An address of the
+  old form (`/sign-in/factor-one`, a bookmark) opens the new one.
+- While the service's script loads, or cannot (`auth-gate.tsx`): the heading and the form's shapes, or a plain message.
+- `<div id="clerk-captcha">` in the sign-up form is where the service's "are you a robot" check is drawn when it is on.
+
 ### Routes
 
 | Route | What |
 |---|---|
 | `/` | Landing page: what RenoFlip is, the two ways in, a sample result to play with, the pricing (see "The landing page") |
-| `/sign-in`, `/sign-up` | Clerk, inside flip's own panel |
+| `/sign-in`, `/sign-up` | RenoFlip's own forms on Clerk's accounts (see "Auth"); `/sso-callback` under each for the way back from Google, `/basic` for Clerk's own form |
 | `/terms`, `/privacy`, `/refunds` | The Terms of Service, Privacy Policy and Refund Policy, public (see "The policy pages") |
 | `/pricing` | What RenoFlip costs, on a page of its own: the home page's cards from the same settings, the fold open, the paid terms (see "Search engines") |
 | `/sample-property-analysis` | One complete analysis of the made-up sample house, readable without an account (see "Search engines") |

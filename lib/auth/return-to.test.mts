@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { returnTo, withReturn } from "./return-to.ts";
+import { afterSignIn, returnTo, withReturn } from "./return-to.ts";
 
 const LINK = "/app/analyze?link=https%3A%2F%2Fwww.zillow.com%2Fhomedetails%2F1-Main-St%2F1_zpid%2F";
 
@@ -51,4 +51,14 @@ test("a path that resolves to two slashes is another site, and is dropped", () =
 test("the other sign page carries the place to return to", () => {
   assert.equal(withReturn("/sign-up", LINK), `/sign-up?redirect_url=${encodeURIComponent(LINK)}`);
   assert.equal(withReturn("/sign-in", null), "/sign-in");
+});
+
+// RenoFlip's own sign-in forms (2026-12-03) send the person here themselves, so this rule is what stands between a
+// signed-in person and a circle of sign pages.
+test("someone signed in goes where they were going, or to the workspace; never to a sign page", () => {
+  assert.equal(afterSignIn(null), "/app");
+  assert.equal(afterSignIn("/app/find?zip=98000"), "/app/find?zip=98000");
+  for (const round of ["/sign-in", "/sign-up", "/sign-in/", "/sign-in/basic", "/sign-up/sso-callback", "/sign-in?redirect_url=%2Fapp", "/sign-up#top"]) assert.equal(afterSignIn(round), "/app");
+  // A page that only starts like one is not one.
+  assert.equal(afterSignIn("/sign-insights"), "/sign-insights");
 });

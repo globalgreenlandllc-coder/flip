@@ -10,6 +10,12 @@ import { Icon } from "@/components/ui/icon";
 export interface AuthPanelProps {
   page: "sign-in" | "sign-up";
   /**
+   * The address the service's form lives at, where it is not the page's own (2026-12-03: RenoFlip's own forms are at
+   * /sign-in and /sign-up, and the service's form is kept at /sign-in/basic and /sign-up/basic as the way out for
+   * what they do not do). Its later steps have addresses under it.
+   */
+  base?: `/${string}`;
+  /**
    * The first step's heading. Clerk's form says these words in its own header once it has loaded (they are given to
    * the ClerkProvider as Clerk's words for that step: lib/auth/copy.ts authLocalization); the page says the same
    * words in the same place while the form loads, and over the message when it could not.
@@ -146,8 +152,8 @@ function FormFailed({ page, step, title }: { page: "sign-in" | "sign-up"; step: 
  * sign page is not here but at the top of the page (components/app/auth-shell.tsx), where the form's height cannot
  * move it.
  */
-export function AuthPanel({ page, title, subtitle, arrival, steps, legal }: AuthPanelProps) {
-  const path = `/${page}` as const;
+export function AuthPanel({ page, base, title, subtitle, arrival, steps, legal }: AuthPanelProps) {
+  const path = base ?? (`/${page}` as const);
   const step = authStep(usePathname(), path);
   return (
     <div className="flex w-full max-w-[400px] flex-col" data-auth-panel={page} data-auth-step={step}>
@@ -174,9 +180,9 @@ export function AuthPanel({ page, title, subtitle, arrival, steps, legal }: Auth
         <ClerkLoaded>
           {/* routing="path" is what authStep above relies on: with it, each later step has an address under `path`. */}
           {page === "sign-in" ? (
-            <SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" fallbackRedirectUrl="/app" appearance={AUTH_FORM_APPEARANCE} />
+            <SignIn routing="path" path={path} signUpUrl={base ? "/sign-up/basic" : "/sign-up"} fallbackRedirectUrl="/app" appearance={AUTH_FORM_APPEARANCE} />
           ) : (
-            <SignUp routing="path" path="/sign-up" signInUrl="/sign-in" fallbackRedirectUrl="/app" appearance={AUTH_FORM_APPEARANCE} />
+            <SignUp routing="path" path={path} signInUrl={base ? "/sign-in/basic" : "/sign-in"} fallbackRedirectUrl="/app" appearance={AUTH_FORM_APPEARANCE} />
           )}
         </ClerkLoaded>
       </div>
