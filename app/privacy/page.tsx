@@ -42,8 +42,11 @@ import { pageMetadata, publicTitle } from "@/lib/seo/site";
  *   - browser storage: two kinds of note (lib/finder/hand-off.ts: a pressed Full analysis or Home's box for two minutes,
  *     the landing page's box pressed signed out for up to 30 minutes with the listing link, removed once used or when
  *     its time is up, at the next of those pages to open; components/numbers/nudge.tsx); no RenoFlip cookie;
- *   - map pictures from OpenStreetMap or CARTO (lib/map-tiles.ts); no third-party advertising or analytics code
- *     (package.json);
+ *   - map pictures from OpenStreetMap or CARTO (lib/map-tiles.ts);
+ *   - the Meta Pixel (components/meta-pixel.tsx, 2026-12-03), only when NEXT_PUBLIC_META_PIXEL_ID is set: PageView on
+ *     every page, CompleteRegistration once for a new account with the account id as the event id, autoConfig off (no
+ *     button or form text read); Meta's own cookie; a note in browser storage that the sign-up was sent; no other
+ *     third-party advertising or analytics code (package.json);
  *   - no handler for a deleted Clerk account: deleting the sign-in leaves RenoFlip's records and a plan, so the page
  *     says to write in.
  * Not confirmed from code, so said in general terms: the region of the database and of Vercel's servers ("the United
@@ -67,7 +70,7 @@ const sections: LegalSection[] = [
         items={[
           "We collect what RenoFlip needs to work: your account, the houses you analyze, the photos and details you give it, and what you save.",
           "To read photos and draw pictures we send them to AI providers; to find sold prices we look up addresses with a data provider. They process it for us, not for themselves.",
-          "We do not sell your personal information, and we do not use it for advertising. RenoFlip has no third-party advertising or analytics code; it counts visits itself (below).",
+          "We do not sell your personal information. RenoFlip counts visits itself (below). To measure our own ads on Facebook and Instagram, the Meta Pixel tells Meta which of our pages you open and that you created an account (below).",
           "You can ask us to see, correct or delete what we keep about you.",
         ]}
       />
@@ -114,6 +117,13 @@ const sections: LegalSection[] = [
           link you came by (the ad campaign&apos;s name, for example), which ad network&apos;s click id the link carried (never the id itself), and the first page of that visit and its time. It is read
           once from that visit&apos;s pages and not changed after. It keeps no internet address and none of the day&apos;s codes. We use it to know which of our ads and posts bring people who find
           RenoFlip useful. It is kept with your account and deleted with your account&apos;s data when you ask us.
+        </p>
+        <p data-privacy-meta-pixel>
+          <strong>Our ads on Facebook and Instagram.</strong> RenoFlip&apos;s pages carry the Meta Pixel. It tells Meta the address of each RenoFlip page you open, and, once, that you created an
+          account, with a number that stands for your account (not your name or email). Meta can link this to your Facebook or Instagram account if you have one, and uses it to tell us how our
+          ads do and to show them to people likely to find RenoFlip useful; it handles it under{" "}
+          <a href="https://www.facebook.com/privacy/policy/" className="font-semibold text-[#b9411d] underline underline-offset-2">Meta&apos;s Privacy Policy</a>. The pixel reads none of what
+          you type and none of your analyses. You can limit it in your Facebook or Instagram ad settings, or with your browser&apos;s tracking protection.
         </p>
         <p>
           <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single listing analyses you
@@ -215,12 +225,13 @@ const sections: LegalSection[] = [
     body: (
       <>
         <p>
-          Clerk sets the cookies that keep you signed in. Stripe&apos;s checkout pages, which are Stripe&apos;s own, set Stripe&apos;s cookies. RenoFlip sets no cookie of its own, and no advertising or
-          tracking cookie.
+          Clerk sets the cookies that keep you signed in. Stripe&apos;s checkout pages, which are Stripe&apos;s own, set Stripe&apos;s cookies. The Meta Pixel sets Meta&apos;s cookie, used to measure our ads
+          (above). RenoFlip sets no cookie of its own.
         </p>
         <p>
           RenoFlip keeps small notes in your browser&apos;s storage: that you just pressed &ldquo;Full analysis&rdquo; in Find deals or a house&apos;s button on your workspace&apos;s home (for two minutes,
-          so the analysis can start by itself), and that you chose not to be reminded to set your own numbers.
+          so the analysis can start by itself), that you chose not to be reminded to set your own numbers, and that your new account was already reported to Meta (so it is
+          reported once).
         </p>
         <p data-privacy-landing-note>
           When you press the button in the link box on our home page before you are signed in, the listing link you pasted is kept in your browser for up to 30 minutes, so its analysis can start
@@ -278,7 +289,8 @@ const sections: LegalSection[] = [
         />
         <p>
           Depending on where you live, the law may give you further rights over your information. We honor them, and we will not treat you differently for using them. RenoFlip does not sell personal
-          information or share it for advertising.
+          information. The Meta Pixel (above) may count as sharing for advertising under some states&apos; laws; to opt out of it, write to <ContactAddress /> and use your browser&apos;s
+          tracking protection or your Facebook ad settings.
         </p>
       </>
     ),
