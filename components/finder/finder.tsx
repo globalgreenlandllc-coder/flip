@@ -187,13 +187,41 @@ export function Finder({
   // Counted up each time a home is chosen in the list, the same one again too: the map opens its card again.
   const [pick, setPick] = useState(0);
   /** The homes a closer look is about to be asked for, waiting for the person's yes: all the promising ones, or one card's. */
-  const [asking, setAsking] = useState<{ ids: string[]; card: string | null } | null>(null);
+  const [asking, setAsking] = useState<{ ids: string[]; card: string | null; /** The ZIP codes of the list it is asked about. */ zips: string[] } | null>(null);
   /** The homes a closer look is being made of right now. */
   const [checking, setChecking] = useState<string[]>([]);
   /** A search that may cost lookups, waiting for the person's yes: what it is, and what it may cost. */
-  const [pending, setPending] = useState<{ estimate: DealSearchEstimate; go: () => void } | null>(null);
+  const [pending, setPending] = useState<{ estimate: DealSearchEstimate; /** The ZIP codes it is asked for, and for which of the two: a search, or the three side by side. */ zips: string[]; what: "search" | "compare"; go: () => void } | null>(null);
   /** A search stopped at the ZIP codes' door, waiting for the person: their free ZIP code, or a purchase. */
   const [gate, setGate] = useState<{ body: Record<string, unknown>; needs: ZipNeeds; slot: number } | null>(null);
+  // A question stands only under its own ZIP codes (the review of 2026-12-03: the cost question, the door's box or the
+  // closer look's yes for one ZIP code stayed up while another was typed, and its button then acted on the first). So:
+  //   - the moment the field holds anything but exactly the ZIP codes a waiting question is for (another set, or a
+  //     code half typed), the question is dropped, as the field changes; nothing was spent or taken;
+  //   - a question that arrives later (an estimate, a closer look stopped at the door) is put only if the field, as it
+  //     is THEN, holds exactly its ZIP codes: `zipsNow` is the field as it stands, never the one a request began with.
+  const zipsNow = useRef(zips);
+  const putZips = (text: string) => {
+    zipsNow.current = text;
+    setZips(text);
+  };
+  const fieldHolds = (set: readonly string[], text: string = zipsNow.current) => listAgainstTyped(set, typedZips(text, 5)) === "same";
+  /** The ZIP codes' field as the person types in it. */
+  const typeZips = (text: string) => {
+    putZips(text);
+    const lost = (set: readonly string[]) => !fieldHolds(set, text);
+    const dropCost = pending !== null && lost(pending.zips);
+    const dropDoor = gate !== null && lost((gate.body.zips as string[] | undefined) ?? []);
+    if (dropCost) setPending(null);
+    if (dropDoor) setGate(null);
+    if (asking !== null && lost(asking.zips)) setAsking(null);
+    // What was asked before answers into nothing: no question of it is put later.
+    if (dropCost || dropDoor) turn.current += 1;
+  };
+  /** What a search or a comparison may cost, asked before it runs: put only while the field holds exactly its ZIP codes. */
+  const putCost = (q: { estimate: DealSearchEstimate; zips: string[]; what: "search" | "compare"; go: () => void }) => {
+    if (fieldHolds(q.zips)) setPending(q);
+  };
   /** The ZIP codes open to the person, as the page was given them and as each answer since has said. */
   const [openZips, setOpenZips] = useState<{ zip: string; until: string }[]>(zipAccess?.open ?? []);
   const [freeLeft, setFreeLeft] = useState(zipAccess?.freeLeft ?? false);
@@ -253,9 +281,14 @@ export function Finder({
     return { zips: list, price: { min: low, max: high }, targetProfit: wanted, repair: form.repair, propertyType: form.type };
   }
 
-  /** Stopped at the ZIP codes' door: its box is shown, and its answer says what the plan has left this billing month. */
+  /**
+   * Stopped at the ZIP codes' door: its box is shown, and its answer says what the plan has left this billing month. The
+   * box is put only while the field holds exactly the ZIP codes it is for: the field has moved on meanwhile (a closer
+   * look was in flight, an answer came late) and nothing is asked; nothing was taken or charged to get here.
+   */
   const stopAtGate = (body: Record<string, unknown>, needs: ZipNeeds, slot: number) => {
     if (needs.plan) setPlanLeft(needs.plan.left);
+    if (!fieldHolds((body.zips as string[] | undefined) ?? [])) return;
     setGate({ body, needs, slot });
   };
 
@@ -318,7 +351,7 @@ export function Finder({
       if (estimate.upTo === 0) return run(body, slot);
       // The person has moved to another setup meanwhile: the question is not put under it. Nothing was spent.
       if (turn.current !== mine) return;
-      setPending({ estimate, go: () => void run(body, slot) });
+      putCost({ estimate, zips: body.zips as string[], what: "search", go: () => void run(body, slot) });
     } catch (err) {
       setBusy(null);
       if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
@@ -396,7 +429,7 @@ export function Finder({
       } catch (err) {
         // A ZIP code that is not open: the setup showing is the search that opens it, and its own list is what comes next.
         if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
-        else if (turn.current === mine) {
+        else if (turn.current === mine && fieldHolds(all[0].zips as string[])) {
           setComparing(false);
           stopAtGate(all[activeNow.current], err.gate, activeNow.current);
         }
@@ -410,11 +443,11 @@ export function Finder({
       setBusy(null);
       if (estimate.upTo === 0) return go();
       if (turn.current !== asked) return;
-      setPending({ estimate, go: () => void go() });
+      putCost({ estimate, zips: all[0].zips as string[], what: "compare", go: () => void go() });
     } catch (err) {
       setBusy(null);
       if (!(err instanceof ZipGateStop)) setError(err instanceof Error ? err.message : String(err));
-      else if (turn.current === asked) {
+      else if (turn.current === asked && fieldHolds(all[0].zips as string[])) {
         setComparing(false);
         stopAtGate(all[activeNow.current], err.gate, activeNow.current);
       }
@@ -536,13 +569,31 @@ export function Finder({
   const formNow = searchFromForm();
   const stale = answer !== null && typeof formNow !== "string" && !sameSearch(answer.search, asSearch(formNow));
   // A list is the result of its own ZIP codes only (2026-12-03: a list worked out for one ZIP code stayed on the screen
-  // under another one typed since, in this setup and in the two others, and read as that one's homes). With a complete
-  // set of other ZIP codes in the field, the list's homes are not shown: a box says what the list is for and what is
-  // typed now (OtherZipsBox). A field that does not hold ZIP codes as it stands (a code half typed) hides nothing.
+  // under another one typed since, in this setup and in the two others, and read as that one's homes). As soon as the
+  // field holds a complete ZIP code that is not one of the list's, the list's homes are not shown: a box says what the
+  // list is for (OtherZipsBox). A field with nothing foreign in it yet (empty, a code half typed) hides nothing.
   const typedNow = typedZips(zips, 5);
-  const otherZips = answer !== null && listAgainstTyped(answer.search.zips, typedNow) === "other";
-  // The comparison likewise: side by side only while every list in it is for the ZIP codes typed.
-  const comparedOther = comparing ? answers.find((a) => a !== null && listAgainstTyped(a.search.zips, typedNow) === "other") ?? null : null;
+  const against = answer !== null ? listAgainstTyped(answer.search.zips, typedNow) : null;
+  const listHidden = against === "other" || against === "unfinished";
+  /** The field holds exactly the list's ZIP codes: only then is a closer look offered (its question is the list's). */
+  const listTyped = against === "same";
+  const foreignTo = (set: readonly string[]) => {
+    const a = listAgainstTyped(set, typedNow);
+    return a === "other" || a === "unfinished";
+  };
+  // The comparison likewise: side by side only while no list in it is for other ZIP codes than the field holds.
+  const comparedHidden = comparing ? answers.find((a) => a !== null && foreignTo(a.search.zips)) ?? null : null;
+  /**
+   * Where the box stands: the page at work; the ZIP codes not finished (a code half typed, a word, more than five);
+   * a door that cannot be passed now (nothing to answer); a question for the ZIP codes typed waiting above (a question
+   * stands only under its own ZIP codes, so one that is there is theirs); or ready for Find deals (Compare).
+   */
+  const boxState = (set: readonly string[]): OtherZipsState =>
+    busy !== null ? "busy" : listAgainstTyped(set, typedNow) === "unfinished" ? "unfinished" : gate?.needs.blocked ? "blocked" : pending !== null || gate !== null ? "waiting" : "ready";
+  // The questions and the homes found, as one place the focus can go to: a button of the box is gone the moment it is
+  // pressed, and the focus would fall to the page's top (never to the ZIP codes' field: a phone opens its keyboard).
+  const area = useRef<HTMLDivElement>(null);
+  const toArea = () => area.current?.focus({ preventScroll: true });
   /** What Find deals does, for the setup showing: what the search may cost first, then the search. */
   const searchTyped = () => {
     const body = searchFromForm();
@@ -555,11 +606,15 @@ export function Finder({
    */
   const backTo = (listZips: string[]) => {
     turn.current += 1;
-    setZips(listZips.join(", "));
+    putZips(listZips.join(", "));
     setError(null);
     setPending(null);
     setGate(null);
     setRestoreNote(null);
+  };
+  /** The closer look's question: put only under the list's own ZIP codes. */
+  const askCheck = (ids: string[], card: string | null) => {
+    if (answer && fieldHolds(answer.search.zips)) setAsking({ ids, card, zips: answer.search.zips });
   };
   const readAt = answer ? readAtOf(answer) : null;
 
@@ -626,7 +681,8 @@ export function Finder({
   // The zip codes that were searched: a zip code that could not be (lookups used up, the service down) says so in its
   // own notice, and is never said to have "nothing for sale" (2026-11-30: a search that never ran read "0 homes").
   const searched = answer ? answer.areas.filter((a) => a.status === "ok").map((a) => a.zip) : [];
-  const zipWords = (zips: string[]) => (zips.length > 1 ? `${zips.slice(0, -1).join(", ")} and ${zips[zips.length - 1]}` : zips[0] ?? "");
+  // How many homes are for sale outside the price range is a floor where a ZIP code had more for sale than is read at once.
+  const outsideFloor = answer ? answer.areas.some((a) => a.status === "ok" && a.listings.sampled) : false;
 
   // The saved photos by address, and the map's satellite tiles: what each card's picture is drawn from.
   const coverMap = useMemo(() => new Map(covers.map((c) => [c.key, c.url])), [covers]);
@@ -638,7 +694,7 @@ export function Finder({
   // The map is drawn beside the cards on a wide screen, under them on a phone once asked for. It is ready once MapLibre
   // has made it (DealMap's onReady); a home chosen before that waits in `pendingPin` and opens then. A map put away
   // (a phone's "Hide the map") is no longer ready, and nothing waits for it.
-  const mapShown = homes.length > 0 && (wide || mapOpen) && !otherZips;
+  const mapShown = homes.length > 0 && (wide || mapOpen) && !listHidden;
   const mapReady = useRef(false);
   const pendingPin = useRef<string | null>(null);
   useEffect(() => {
@@ -686,10 +742,10 @@ export function Finder({
     repair: searchRepair,
     asOf: answer?.asOf ?? "",
     sources: sourcesCheck,
-    canCheck: promising(h) && !busy,
+    canCheck: promising(h) && !busy && listTyped,
     checking: checking.includes(h.listing.id),
     onChoose: choose,
-    onCheck: (id: string) => setAsking({ ids: [id], card: id }),
+    onCheck: (id: string) => askCheck([id], id),
     onMap,
   });
 
@@ -735,7 +791,7 @@ export function Finder({
             </label>
             <span className="relative block">
               <Icon name="pin" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500" />
-              <input id="zips" className="input rf-input-icon" value={zips} onChange={(e) => setZips(e.target.value)} placeholder="98103, 98117" inputMode="numeric" autoComplete="off" />
+              <input id="zips" className="input rf-input-icon" value={zips} onChange={(e) => typeZips(e.target.value)} placeholder="98103, 98117" inputMode="numeric" autoComplete="off" />
             </span>
           </div>
         </div>
@@ -862,6 +918,8 @@ export function Finder({
         </p>
       </form>
 
+      {/* What the page asks and the homes it found: one place, always there, that the focus can be moved to. */}
+      <div ref={area} tabIndex={-1} role="group" aria-label="Find deals: what it asks, and the homes found" className="space-y-6 outline-none empty:hidden" data-finder-area>
       {zipAccess && !gate && (
         <p className="text-xs leading-relaxed text-ink-500" data-finder-zips-open>
           {openZips.length > 0 && (
@@ -901,7 +959,7 @@ export function Finder({
             // With ZIP codes left to buy, the search goes on without them: the ones open already, and these.
             const toBuy = gate.needs.needs.filter((n) => n.how === "buy").map((n) => n.zip);
             const keep = ((gate.body.zips as string[] | undefined) ?? mine).filter((z) => !toBuy.includes(z));
-            if (alone) setZips(keep.join(", "));
+            if (alone) putZips(keep.join(", "));
             const free = gate.needs.needs.find((n) => n.how === "free" && mine.includes(n.zip))?.zip;
             void searchWith({ ...gate.body, ...(alone ? { zips: keep } : {}), use: mine, ...(free ? { freeZip: free } : {}) }, gate.slot);
           }}
@@ -934,14 +992,14 @@ export function Finder({
       {pending && (
         <div className="flex flex-col gap-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm sm:flex-row sm:items-center sm:justify-between" data-finder-search-confirm>
           <p className="max-w-3xl leading-relaxed text-ink-700">
-            This search may use up to {pending.estimate.upTo} sold-price lookup{pending.estimate.upTo === 1 ? "" : "s"}
+            {pending.what === "compare" ? "Comparing your setups in" : "Searching"} {zipWords(pending.zips)} may use up to {pending.estimate.upTo} sold-price lookup{pending.estimate.upTo === 1 ? "" : "s"}
             {pending.estimate.zips.length > 1 ? ` (${pending.estimate.zips.map((z) => `${z.zip}: ${z.upTo}`).join(", ")})` : ""}
             {pending.estimate.lookups
               ? pending.estimate.lookups.admins
                 ? `. In the last 31 days ${pending.estimate.lookups.used} of the admins' ${pending.estimate.lookups.of} testing lookups were used, ${pending.estimate.lookups.mine} by you; customers' lookups are counted apart`
                 : `. In the last 31 days ${pending.estimate.lookups.used} of RenoFlip's ${pending.estimate.lookups.of} were used, ${pending.estimate.lookups.mine} of your ${pending.estimate.lookups.myShare} by you`
               : ""}
-            . The same search again today will use none.
+            . The same {pending.what === "compare" ? "comparison" : "search"} again today will use none.
           </p>
           <div className="flex shrink-0 gap-2">
             <button type="button" className="btn-primary" onClick={pending.go}>
@@ -955,7 +1013,7 @@ export function Finder({
       )}
 
       {/* Before a first search: what the three presses are, where the homes will be listed. */}
-      {restoreNote && !busy && !pending && !gate && listAgainstTyped(start.zips, typedNow) !== "other" && (
+      {restoreNote && !busy && !pending && !gate && !foreignTo(start.zips) && (
         <p className="rounded-[14px] border border-ink-200 bg-white p-4 text-sm leading-relaxed text-ink-700" data-finder-restore>
           {restoreNote}
         </p>
@@ -1003,20 +1061,24 @@ export function Finder({
         </p>
       )}
 
-      {comparing && comparedOther && (
+      {comparing && comparedHidden && (
         <OtherZipsBox
           what="comparison"
-          had={zipWords(comparedOther.search.zips)}
-          typed={zipWords(typedNow.zips)}
-          goLabel={`Compare in ${typedNow.zips.length <= 2 ? zipWords(typedNow.zips) : "the ZIP codes typed"}`}
-          backLabel={`Back to ${comparedOther.search.zips.length <= 2 ? zipWords(comparedOther.search.zips) : "its ZIP codes"}`}
-          state={busy !== null ? "busy" : pending !== null || gate !== null ? "waiting" : "ready"}
-          onGo={() => void compare()}
-          onBack={() => backTo(comparedOther.search.zips)}
+          had={comparedHidden.search.zips}
+          typed={typedNow.zips}
+          state={boxState(comparedHidden.search.zips)}
+          onGo={() => {
+            toArea();
+            void compare();
+          }}
+          onBack={() => {
+            toArea();
+            backTo(comparedHidden.search.zips);
+          }}
         />
       )}
 
-      {comparing && !comparedOther && (
+      {comparing && !comparedHidden && (
         <CompareSetups
           rows={setups.map((one, slot) => ({ slot, name: cleanName(one.name, slot), answer: answers[slot] }))}
           zips={zipWords(answers.find((a) => a !== null)?.search.zips ?? [])}
@@ -1025,21 +1087,25 @@ export function Finder({
         />
       )}
 
-      {answer && !comparing && otherZips && (
+      {answer && !comparing && listHidden && (
         <OtherZipsBox
           what="list"
           name={cleanName(setups[active].name, active)}
-          had={zipWords(answer.search.zips)}
-          typed={zipWords(typedNow.zips)}
-          goLabel={`Find deals in ${typedNow.zips.length <= 2 ? zipWords(typedNow.zips) : "the ZIP codes typed"}`}
-          backLabel={`Back to ${answer.search.zips.length <= 2 ? zipWords(answer.search.zips) : "its ZIP codes"}`}
-          state={busy !== null ? "busy" : pending !== null || gate !== null ? "waiting" : "ready"}
-          onGo={searchTyped}
-          onBack={() => backTo(answer.search.zips)}
+          had={answer.search.zips}
+          typed={typedNow.zips}
+          state={boxState(answer.search.zips)}
+          onGo={() => {
+            toArea();
+            searchTyped();
+          }}
+          onBack={() => {
+            toArea();
+            backTo(answer.search.zips);
+          }}
         />
       )}
 
-      {answer && !comparing && !otherZips && (
+      {answer && !comparing && !listHidden && (
         <section className="space-y-4" aria-label="The homes found" data-finder-results>
           {stale && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[12px] border border-ink-200 bg-white px-3.5 py-3 text-sm text-ink-700" data-finder-stale>
@@ -1085,6 +1151,13 @@ export function Finder({
               {searched.length > 0 && (
                 <p className="mt-1 text-sm text-ink-700" data-finder-search-line>
                   In {zipWords(searched)}, between {money(answer.search.price[0])} and {money(answer.search.price[1])} · {answer.search.repair} repair · {money(answer.search.targetProfit)} profit wanted
+                </p>
+              )}
+              {/* Homes for sale there at other prices, with their count: a floor where a ZIP code had more for sale than is read at once. */}
+              {searched.length > 0 && homes.length > 0 && answer.outOfRange > 0 && (
+                <p className="mt-1 text-xs text-ink-500" data-finder-outside-more>
+                  {outsideFloor ? "At least " : ""}
+                  {answer.outOfRange === 1 ? "1 more home is" : `${answer.outOfRange.toLocaleString("en-US")} more homes are`} for sale there outside this price range.
                 </p>
               )}
               {readAt && (
@@ -1137,7 +1210,7 @@ export function Finder({
             </div>
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               {toCheck.length > 0 && !asking && (
-                <button type="button" className="btn-secondary rf-wrap max-w-full" onClick={() => setAsking({ ids: toCheck.map((h) => h.listing.id), card: null })} disabled={Boolean(busy)} data-finder-check>
+                <button type="button" className="btn-secondary rf-wrap max-w-full" onClick={() => askCheck(toCheck.map((h) => h.listing.id), null)} disabled={Boolean(busy) || !listTyped} data-finder-check>
                   <Icon name="check" className="h-4 w-4" />
                   {checkLabel}
                 </button>
@@ -1231,6 +1304,7 @@ export function Finder({
                   // Homes are for sale there, at other prices: said with their count, so "nothing" is not read as an empty ZIP code (2026-12-03).
                   <span data-finder-outside>
                     <span className="font-semibold text-ink-950">
+                      {outsideFloor ? "At least " : ""}
                       {answer.outOfRange === 1 ? "1 home is" : `${answer.outOfRange.toLocaleString("en-US")} homes are`} for sale there outside this price range.
                     </span>{" "}
                     Change the price range above and press Find deals. The homes are already read: RenoFlip says first if a search would use any lookups.
@@ -1243,40 +1317,61 @@ export function Finder({
           )}
         </section>
       )}
+      </div>
     </div>
   );
 }
 
+/** ZIP codes in words: "98103", "98103 and 98117", "98103, 98117 and 98115". */
+const zipWords = (zips: readonly string[]) => (zips.length > 1 ? `${zips.slice(0, -1).join(", ")} and ${zips[zips.length - 1]}` : zips[0] ?? "");
+
+type OtherZipsState = "ready" | "waiting" | "blocked" | "unfinished" | "busy";
+
 /**
- * In place of a list of homes (or a comparison) worked out for other ZIP codes than the ones typed now (the owner,
+ * In place of a list of homes (or a comparison) worked out for other ZIP codes than the field holds now (the owner,
  * 2026-12-03: a search of one ZIP code "gives results for different zip codes"; they were the list of an earlier
  * search, left on the screen under the ZIP code typed since). A list is the result of its own ZIP codes only, so its
- * homes are not shown under others: what it is for, what is typed now, and the two ways on.
- *   - the homes of the ZIP codes typed: what Find deals (or Compare) does, which says what it may cost before it runs
- *     (lookups, a ZIP code to open) and opens or charges nothing without a yes. Not offered while that question is
- *     already on the screen ("waiting");
- *   - back to the list's own ZIP codes: they go in the field again and the list shows as it was. Nothing is asked.
- * While the page is at work ("busy": the search itself, say) it only says what the list is for; the line above it
- * says what is being done.
+ * homes are not shown under others: what it is for, what is typed now, and the ways on.
+ *   ready       "Find deals in …" (or "Compare in …"): what Find deals does, which says first if it would use any
+ *               lookups or open a ZIP code, and opens or charges nothing without a yes; and "Back to …": the list's
+ *               own ZIP codes go in the field again and the list shows as it was, nothing asked;
+ *   waiting     that question is on the screen above (a question stands only under its own ZIP codes): only "Back";
+ *   blocked     the door says the search cannot run now: nothing to answer, only "Back";
+ *   unfinished  the field holds a ZIP code that is not the list's but is not finished (a code half typed, a word, more
+ *               than five): finish it; only "Back";
+ *   busy        the page is at work (the search itself, say): only what the list is for; the line above says the rest.
+ * A column at every width (the sentence, then the buttons in a row that wraps), so long button words never squeeze the
+ * sentence.
  */
-function OtherZipsBox({ what, name, had, typed, goLabel, backLabel, state, onGo, onBack }: { what: "list" | "comparison"; /** The setup's name, for a list. */ name?: string; /** The ZIP codes it was worked out for, and the ones typed now, in words. */ had: string; typed: string; goLabel: string; backLabel: string; state: "ready" | "waiting" | "busy"; onGo: () => void; onBack: () => void }) {
+function OtherZipsBox({ what, name, had, typed, state, onGo, onBack }: { what: "list" | "comparison"; /** The setup's name, for a list. */ name?: string; /** The ZIP codes it was worked out for, and the complete ones the field holds now. */ had: readonly string[]; typed: readonly string[]; state: OtherZipsState; onGo: () => void; onBack: () => void }) {
   const list = what === "list";
+  const it = list ? "list" : "comparison";
+  const press = list ? "Find deals" : "Compare";
+  // Named in full once, in what the list is for; after that, more than two are "the ZIP codes typed" and "its ZIP codes".
+  const there = typed.length <= 2 ? zipWords(typed) : "the ZIP codes typed";
+  const back = had.length <= 2 ? zipWords(had) : "its ZIP codes";
+  const todo = list ? `list the homes of ${there}` : `compare your setups in ${there}`;
   return (
-    <div className="flex flex-col gap-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm sm:flex-row sm:items-center sm:justify-between" data-finder-other-zips={what}>
-      <p className="max-w-3xl leading-relaxed text-ink-700" role="status">
-        <span className="font-semibold text-ink-950">{list ? `${name}'s list is for ${had}, not ${typed}.` : `This comparison is for ${had}, not ${typed}.`}</span> {list ? "Its homes are not shown under other ZIP codes." : "It is not shown under other ZIP codes."}
-        {state === "ready" && ` Press ${list ? `Find deals to list the homes of ${typed}` : `Compare to compare your setups in ${typed}`}: RenoFlip says what it may cost before it runs. Or go back to ${had} for the ${list ? "list" : "comparison"} as it was.`}
-        {state === "waiting" && ` Answer the question above to ${list ? `list the homes of ${typed}` : `compare your setups in ${typed}`}, or go back to ${had} for the ${list ? "list" : "comparison"} as it was.`}
+    <div className="space-y-3 rounded-[14px] border border-ink-200 bg-white p-4 text-sm" data-finder-other-zips={what} data-finder-other-state={state}>
+      <p className="max-w-3xl leading-relaxed text-ink-700">
+        <span className="font-semibold text-ink-950">
+          {list ? `${name}'s list` : "This comparison"} is for {zipWords(had)}
+          {state === "unfinished" ? "." : `, not ${zipWords(typed)}.`}
+        </span>{" "}
+        {list ? "Its homes are not shown under other ZIP codes." : "It is not shown under other ZIP codes."}
+        {state === "ready" && ` Press ${press} to ${todo}: RenoFlip says first if it would use any lookups or open a ZIP code. Or go back to ${back} for the ${it} as it was.`}
+        {state === "waiting" && ` Answer the question above to ${todo}, or go back to ${back} for the ${it} as it was.`}
+        {state === "unfinished" && ` Finish the ZIP codes (up to 5, five digits each) and press ${press}, or go back to ${back} for the ${it} as it was.`}
       </p>
       {state !== "busy" && (
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           {state === "ready" && (
             <button type="button" className="btn-primary rf-wrap max-w-full" onClick={onGo} data-finder-other-go>
-              {goLabel}
+              {press} in {there}
             </button>
           )}
           <button type="button" className="btn-secondary rf-wrap max-w-full" onClick={onBack} data-finder-other-back>
-            {backLabel}
+            Back to {back}
           </button>
         </div>
       )}
