@@ -538,3 +538,42 @@ model BillingDispute {
   @@index([userId, mode])
   @@index([mode, clearedAt])
 }
+
+/// A message a signed-in person sent from Contact us (2026-12-03, the owner: "a contact us with the email, and create a
+/// ticket if something does not work, and make sure it is reflected in the admin panel"): a ticket. Written only by the
+/// person themselves (lib/api/support.ts, by the session's id), read by them and by the admins (Admin → Messages).
+/// No email address is kept: the admin page reads the person's address from the sign-in service when it shows a ticket.
+model SupportTicket {
+  id           Int       @id @default(autoincrement())
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  /// Who wrote it (Clerk user id).
+  userId       String
+  /// "problem" | "billing" | "question" | "idea" (lib/support/ticket.ts KINDS): the person's own choice.
+  kind         String
+  message      String
+  /// JSON: TicketContext (lib/support/context.ts): the page they were on, their screen, device, browser and plan, what
+  /// the app saw go wrong shortly before, and their last runs that did not finish. The form lists it before sending.
+  context      String
+  /// "new" | "open" | "done" (lib/support/ticket.ts STATUSES)
+  status       String    @default("new")
+  /// "high" | "normal" | "low": by the rules when it is written (lib/support/ticket.ts urgencyByRules); the AI reading
+  /// may raise it, never lower it.
+  urgency      String    @default("normal")
+  /// JSON: Reading (lib/support/reading.ts): the AI's summary, urgency and a draft answer for the admin. Null until read,
+  /// and when the reading is not set up or failed. Shown to admins only.
+  reading      String?
+  /// The admin's answer, shown to the person under their message (and sent by the admin from their own mail).
+  answer       String?
+  answeredAt   DateTime?
+  /// The admin who answered (Clerk user id), and their name as it was then. Never an email address.
+  answeredBy   String?
+  answeredName String?
+  /// When the person saw the answer on Contact us; null while it waits for them.
+  answerSeenAt DateTime?
+  /// The admins' own note. Never shown to the person.
+  note         String?
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}

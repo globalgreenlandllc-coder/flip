@@ -161,6 +161,9 @@ input[type="radio"], input[type="checkbox"], input[type="range"] { accent-color:
 }
 .input:focus { outline: none; border-color: var(--color-ink-950); box-shadow: 0 0 0 3px rgb(255 106 61 / 0.18); }
 .input::placeholder { color: #98a0a3; }
+/* A box people write sentences in (Contact us, an admin's answer): 16px, so that an iPhone does not zoom the page
+   when it is tapped, with room between the lines. */
+.input.input-write { font-size: 1rem; line-height: 1.6; }
 
 .label { display: block; font-size: 0.8125rem; font-weight: 600; color: var(--color-ink-700); margin-bottom: 0.375rem; }
 

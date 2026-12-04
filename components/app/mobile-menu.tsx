@@ -8,7 +8,7 @@ import { Icon } from "@/components/ui/icon";
 import { AppNav, pageName, type StageCounts } from "./nav";
 
 /** On a phone: the mark, the page you are on, and a menu that opens the rail's links over the page, on the rail's dark. */
-export function MobileMenu({ counts, admin = false }: { counts?: StageCounts; admin?: boolean }) {
+export function MobileMenu({ counts, admin = false, waiting }: { counts?: StageCounts; admin?: boolean; waiting?: number }) {
   const pathname = usePathname();
   // Open on the page it was opened on: a new page closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export function MobileMenu({ counts, admin = false }: { counts?: StageCounts; ad
         // The sidebar's green, over the page under the top bar (the bar itself is not blurred: see app/app/layout.tsx).
         // Its foot leaves the tab bar's height free (components/app/nav.tsx TabBar), so its last links are never under it.
         <div id="mobile-nav" className="on-night rf-menu-in fixed inset-x-0 top-16 bottom-0 z-40 overflow-y-auto bg-shell-950 px-4 pt-5 pb-[calc(5rem+env(safe-area-inset-bottom))]" data-mobile-nav>
-          <AppNav counts={counts} admin={admin} onNavigate={() => setOpen(false)} />
+          <AppNav counts={counts} admin={admin} waiting={waiting} onNavigate={() => setOpen(false)} />
         </div>
       )}
     </div>

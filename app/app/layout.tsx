@@ -6,6 +6,9 @@ import { AppNav, Crumb, TabBar, TopAnalyze, TopPlans } from "@/components/app/na
 import { MobileMenu } from "@/components/app/mobile-menu";
 import { AccountMenu } from "@/components/app/account-menu";
 import { ContactLine, LegalLinks } from "@/components/legal/legal-page";
+import { TroubleWatch } from "@/components/support/trouble-watch";
+import { WaitingFrame } from "@/components/support/waiting";
+import { answersWaiting, ticketsWaiting } from "@/lib/support/server";
 import { stageCountsOf } from "@/lib/deal-stages-store";
 import { adminEmails, isAdmin } from "@/lib/admin/access";
 import { isAdminId } from "@/lib/admin/who";
@@ -38,6 +41,11 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   // The person's allowance, from the same place the limits come from (never throws: nothing is said when it cannot be read).
   const usage = userId && !adminMonth ? await myUsage(userId).catch(() => null) : null;
   const onPlan = usage?.plan === "plan";
+  // Contact us (2026-12-03): answers this person has not seen yet (the dot on their account menu) and, for an admin,
+  // the messages that wait for one (the count on Admin). Neither read ever throws; what cannot be read shows nothing.
+  const [answers, waiting] = await Promise.all([answersWaiting(userId), admin ? ticketsWaiting() : null]);
+  const unseen = answers ?? 0;
+  const toAnswer = waiting ?? undefined;
 
   return (
     <div className="flex flex-1 bg-desk">
@@ -53,10 +61,10 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             </span>
           </Link>
           <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3 xl:px-3.5">
-            <AppNav counts={counts} admin={admin} variant="rail" />
+            <AppNav counts={counts} admin={admin} waiting={toAnswer} variant="rail" />
           </div>
           <div className="mx-2.5 shrink-0 border-t border-shell-line pt-4 xl:mx-3.5">
-            <AccountMenu name={fullName} email={email} image={image} place="rail" />
+            <AccountMenu name={fullName} email={email} image={image} place="rail" answers={unseen} />
           </div>
         </div>
       </aside>
@@ -68,7 +76,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             fixed panel, and the panel would open with no height (the review of 2026-11-27). */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-desk-line bg-white px-4 sm:px-6 lg:h-[72px] lg:px-10 print:hidden">
           <div className="min-w-0 lg:hidden">
-            <MobileMenu counts={counts} admin={admin} />
+            <MobileMenu counts={counts} admin={admin} waiting={toAnswer} />
           </div>
           <div className="hidden min-w-0 items-center gap-5 lg:flex">
             <Crumb />
@@ -83,12 +91,13 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
             </Link>
             <TopAnalyze />
             <div className="lg:hidden">
-              <AccountMenu name={fullName} email={email} image={image} place="top" />
+              <AccountMenu name={fullName} email={email} image={image} place="top" answers={unseen} />
             </div>
           </div>
         </header>
         <main id="main" className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-7 sm:px-8 lg:px-11 lg:py-10">
-          {children}
+          {/* An admin page that reads a newer number of tickets waiting than the sidebar shows has the frame drawn again. */}
+          <WaitingFrame value={admin ? (waiting ?? null) : null}>{children}</WaitingFrame>
         </main>
         {/* The policy pages and where to write, small, at the foot of every workspace page (lib/legal.ts). */}
         <footer className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-6 text-xs text-ink-500 sm:px-8 lg:px-11 print:hidden" data-app-legal>
@@ -97,6 +106,8 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
         </footer>
       </div>
       <TabBar />
+      {/* Notes, in this tab only, what goes wrong, for a message from Contact us to carry (it draws nothing). */}
+      <TroubleWatch />
     </div>
   );
 }

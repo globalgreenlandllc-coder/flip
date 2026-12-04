@@ -4,7 +4,10 @@
  * The account menu, in RenoFlip's own look (2026-12-01, the owner: "make better design for sign out … it says Clerk
  * over there, it's ugly"): in place of Clerk's ready-made button, the person's picture (or initials) opens a menu with
  * their name and email, Account & security (Clerk's own window, for the password, email and sessions), My numbers,
- * Plan & billing, and Sign out. No "Secured by Clerk" in it.
+ * Plan & billing, Contact us, and Sign out. No "Secured by Clerk" in it.
+ *
+ * Contact us (2026-12-03) carries a dot, on the picture too, while an answer to one of the person's messages waits
+ * to be seen (app/app/contact/page.tsx shows it).
  *
  * At the foot of the sidebar it opens upward; in the phone's top bar, downward. It closes on Escape, a press outside it,
  * a choice, or Tab; the arrow keys move through it, and Escape gives the focus back to the button.
@@ -21,6 +24,8 @@ export interface AccountMenuProps {
   image: string | null;
   /** Where it sits: the sidebar's foot (opens upward, the name beside it on a wide screen) or the phone's top bar. */
   place: "rail" | "top";
+  /** Answers to the person's messages that they have not seen yet. */
+  answers?: number;
 }
 
 /** The first letters of the name, for a person with no picture. */
@@ -41,7 +46,7 @@ function Avatar({ name, image, size }: { name: string; image: string | null; siz
   );
 }
 
-export function AccountMenu({ name, email, image, place }: AccountMenuProps) {
+export function AccountMenu({ name, email, image, place, answers = 0 }: AccountMenuProps) {
   const placeAt = place;
   const { openUserProfile, signOut } = useClerk();
   const [open, setOpen] = useState(false);
@@ -125,6 +130,7 @@ export function AccountMenu({ name, email, image, place }: AccountMenuProps) {
   const links: { href: string; label: string; icon: IconName }[] = [
     { href: "/app/numbers", label: "My numbers", icon: "sliders" },
     { href: "/app/billing", label: "Plan & billing", icon: "card" },
+    { href: "/app/contact", label: "Contact us", icon: "mail" },
   ];
 
   return (
@@ -135,7 +141,7 @@ export function AccountMenu({ name, email, image, place }: AccountMenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={`Account: ${name}`}
+        aria-label={answers > 0 ? `Account: ${name}. ${answers === 1 ? "An answer" : `${answers} answers`} from RenoFlip to read.` : `Account: ${name}`}
         // The narrow sidebar shows only the picture: the name on hover. Not on the menu itself.
         title={place === "rail" ? name : undefined}
         onClick={() => setOpen((v) => !v)}
@@ -146,7 +152,10 @@ export function AccountMenu({ name, email, image, place }: AccountMenuProps) {
         }
         data-account-button
       >
-        <Avatar name={name} image={image} size="sm" />
+        <span className="relative shrink-0">
+          <Avatar name={name} image={image} size="sm" />
+          {answers > 0 && <span className={`absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 bg-orange ${place === "rail" ? "border-shell-950" : "border-white"}`} aria-hidden data-account-dot />}
+        </span>
         {place === "rail" && (
           <>
             <span className="hidden min-w-0 flex-1 truncate text-[13px] font-semibold text-shell-text xl:block">{name}</span>
@@ -197,6 +206,11 @@ export function AccountMenu({ name, email, image, place }: AccountMenuProps) {
               <Link key={l.href} href={l.href} role="menuitem" className={item} onClick={() => close(false)} data-account-item={l.href}>
                 <Icon name={l.icon} className="h-[18px] w-[18px] text-ink-500" />
                 {l.label}
+                {l.href === "/app/contact" && answers > 0 && (
+                  <span className="ml-auto rounded-full bg-orange px-2 py-0.5 text-[11px] font-bold text-ink-950" data-account-answers>
+                    {answers === 1 ? "1 answer" : `${answers} answers`}
+                  </span>
+                )}
               </Link>
             ))}
           </div>
