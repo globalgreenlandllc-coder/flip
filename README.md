@@ -109,17 +109,20 @@ hold, and every error said in RenoFlip's words under the field it belongs to, wi
 | `/app/quick` | Deal math without photos |
 | `/app/numbers` | My numbers: how the person pays for a flip and what buying, holding and selling cost them (see "My numbers") |
 | `/app/extension` | The Chrome extension and the bookmark |
+| `/app/contact` | Contact us: write to RenoFlip from inside the app (each message is a ticket), RenoFlip's address, and the person's own messages with the answers (see "Contact us and tickets") |
 | `/app/billing`, `/app/billing/done` | Plan & billing: the plan, the free first analysis, single analyses bought, buying ("Choose how to continue"); the page Stripe's checkout returns to (it grants nothing) |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
 | `/app/admin/signups` | Admins only: Sign-ups. Every account with where it came from, its first analysis, analyses, deals, plan and last visit, sortable; and the funnel (visitors → reached sign-up → signed up → first analysis → saved a deal → paying) by source and by ad campaign, for 7, 30 or 90 days (see "Sign-ups"). The third tab of the same switch |
 | `/app/admin/payments`, `/app/admin/plans` | Admins only: Stripe and Square connection and the Selling switch; prices and quotas. The third and fourth tabs of the same switch |
+| `/app/admin/support` | Admins only: Messages. Every ticket from Contact us, what waits first, with the AI's summary and draft, the answer box and the ticket's state (see "Contact us and tickets") |
 | `/app/admin/sources` | Admins only: Listing sources. Which listing sites besides Estately RenoFlip's own server can read a home's listing from, by its address (see "Listing sources"). The last tab of the same switch |
 | `POST /api/v1/analyze` | Listing URL and/or photos → assessment, plan, report |
 | `POST /api/v1/evaluate` | Facts + deal terms → report |
 | `GET`, `PUT`, `DELETE /api/v1/numbers` | The person's own numbers: read, save, back to typical |
 | `POST /api/v1/deals/find`, `/check`, `/compare` | The deal finder: a search, a closer look at a few homes, up to three setups of the same ZIP codes worked out together |
 | `PUT /api/v1/deals/setups` | The person's three Find deals setups, saved as the form changes |
+| `POST /api/v1/support`, `/support/seen` | A signed-in person's message from Contact us, kept as a ticket; the person has seen their answers |
 | `POST /api/v1/billing/checkout`, `/portal`, `GET /status` | Start a Stripe checkout, open Stripe's billing portal, ask whether a payment is recorded |
 | `POST /api/billing/stripe-webhook` | Stripe's signed events: the only place access is given or taken away |
 
@@ -664,6 +667,65 @@ CARTO's map pictures), what visits keep and for how long (`lib/visits`), what a 
 (`lib/billing/webhook.ts`), what counts as a used analysis. When the code changes any of these, change the page and its
 "Last updated" date (`LEGAL_UPDATED`). An independent fact-check read every sentence against the code before they were
 published (2026-11-30). They were written without a lawyer: have one read them before selling for real.
+
+## Contact us and tickets
+
+Added 2026-12-03 at the owner's ask ("in accounts, for the user, a contact us with the email, and create a ticket if
+something does not work, and make sure it is reflected in the admin panel. Make it smart."), with his choice that the AI
+reads each message for the admins.
+
+**For a person.** `/app/contact`, from the sidebar's Account links and the account menu: what the message is about
+(something is not working, billing or payment, a question, an idea), the message, and RenoFlip's address beside it
+(`lib/legal.ts legalContact`) for anyone who would rather email. Sending makes a ticket (`SupportTicket`) and the page
+says its number. Under the form are the person's own messages, each with its state in their words and, once an admin has
+answered, the answer; an answer not yet seen puts a dot on the account menu. A workspace page that falls over
+(`app/app/error.tsx`) offers "Report this problem", which opens the form on "Something is not working".
+
+**Smart, in four plain ways.**
+
+- *What went wrong comes with it.* `components/support/trouble-watch.tsx` notes, in the tab only, a call to RenoFlip's own
+  API that answered with an error or got no answer (its path and the answer's number: the page's requests pass
+  through a watcher that looks at nothing else and changes nothing), a script error's first line, and a page that
+  fell over. The form lists these, with the page
+  the person was on, and sends them unless the person unticks it. The server adds what it knows itself: the plan, the
+  browser and device, and the person's runs of the last two days that did not finish (`lib/support/server.ts`). A
+  page and a request are kept as their path, with no query string; an error's line has any address in it cut at the
+  question mark and a long quote cut short (`lib/support/context.ts`, which reads what the browser sends as a
+  stranger's, on the server again).
+- *A link that may answer it at once.* While the person writes, the form points to the page that most often answers
+  those words (cancel → Plan & billing, refund → the Refund Policy, and so on: `lib/support/hints.ts`). By words, on the
+  page; it never stands in the way of sending.
+- *Sorted before anyone reads it.* `lib/support/ticket.ts urgencyByRules`: billing is urgent; a problem is urgent when
+  the app itself saw something break, a run did not finish, or the person pays; an idea can wait.
+- *Read by the AI for the admins.* After the ticket is kept and the person has their answer (`after()` in
+  `app/api/v1/support/route.ts`), `lib/support/reading.ts` asks Anthropic (the service that reads the photos, with the
+  project's `ANTHROPIC_API_KEY`; without the key nothing is read) for a summary, what the message is really about, its
+  urgency (it can raise the rules' answer, never lower it), the likely cause where the details show one, and a draft
+  answer. It is given the message, its kind and the details as lines: not the person's name, email or account id. The
+  message and the details are treated as a stranger's text (the instructions say so; the message stands between two
+  marker lines made for that reading, so nothing in it can end it early; the answer's shape is fixed, its choices the
+  schema's own; and it is only ever shown to an admin). One try may take 45 seconds, with one more. A reading that
+  fails loses nothing: the admin page has "Read with AI".
+
+**For an admin.** Admin → Messages (`/app/admin/support`): what needs an answer first, the urgent ones on top, then
+the longest waiting. Each ticket shows who wrote (name and address read from the sign-in service as the page is drawn:
+no email address is kept in RenoFlip's database), their plan, the AI's summary, the message, what came with it, and the
+answer box, which starts as the AI's draft, marked as one. Saving the answer shows it to the person on Contact us.
+**RenoFlip sends no email itself**: "Save, mark Done and open in my email" is a link that opens the admin's own mail
+app with the answer written (`answerMailto`), to press Send there, and keeps the answer as it is pressed. The number of
+tickets that wait is on the sidebar's Admin link (as of the page's load; an admin page that reads a newer number has
+the frame drawn again, `components/support/waiting.tsx`) and on the Messages view of every admin page. An admin can also keep a note of
+their own on a ticket; the person never sees it, nor the urgency, the AI reading or the details kept.
+
+**Limits.** Five messages an hour and fifteen a day for one person; the same words sent twice within ten minutes are
+one ticket; a message is 10 to 4,000 characters. Every admin action checks who is asking (`lib/admin/me.ts`).
+
+**Not there yet.** No email to the admins when a message arrives and none to the person when it is answered (that
+needs a mail service, which RenoFlip does not have); no attached screenshot; one answer a ticket (a person who has more
+to say writes again, and the admin page says how many messages a person has sent).
+
+The Privacy Policy says all of the above that concerns a person's information ("Messages", Anthropic's line, the tab's
+note, how long it is kept).
 
 ## Search engines
 

@@ -45,6 +45,8 @@ export const ACCOUNT: Item[] = [
   { href: "/app/plans", label: "Plans & pricing", icon: "tag" },
   { href: "/app/billing", label: "Plan & billing", icon: "layers" },
   { href: "/app/extension", label: "Browser button", icon: "puzzle" },
+  // Write to us from inside the app; each message is a ticket (2026-12-03, app/app/contact/page.tsx).
+  { href: "/app/contact", label: "Contact us", icon: "mail" },
 ];
 
 /**
@@ -97,6 +99,7 @@ export function pageName(pathname: string): string {
   if (pathname === "/app/admin/payments") return "Admin · Payments";
   if (pathname === "/app/admin/plans") return "Admin · Plans & limits";
   if (pathname === "/app/admin/sources") return "Admin · Listing sources";
+  if (pathname === "/app/admin/support") return "Admin · Messages";
   if (pathname.startsWith("/app/billing")) return "Plan & billing";
   if (pathname === "/app/plans") return "Plans & pricing";
   // As a page with no stage asked for: the deals pages are named above.
@@ -119,10 +122,24 @@ function Count({ n, variant }: { n?: number; variant: Variant }) {
 }
 
 /**
+ * Messages from Contact us that wait for an admin (2026-12-03), on the Admin link: orange, so it is seen from any
+ * page. Nothing when none wait.
+ */
+function Waiting({ n, variant }: { n: number; variant: Variant }) {
+  const at = variant === "rail" ? "absolute right-1 top-1 xl:static xl:ml-auto" : "ml-auto";
+  return (
+    <span className={`${at} min-w-[21px] rounded-full bg-orange px-1.5 text-center text-[11px] font-bold leading-5 text-ink-950`} data-admin-waiting>
+      {n > 99 ? "99+" : n}
+      <span className="sr-only"> {n === 1 ? "message waits" : "messages wait"} for an answer</span>
+    </span>
+  );
+}
+
+/**
  * One section's links. `rail`: the sidebar of a wide screen, a row with its icon and name (on a medium screen the
  * name folds away and the rail is the icons, each named on hover and to a screen reader). `list`: the phone menu.
  */
-function NavList({ items, pathname, counts, stage, onNavigate, variant }: { items: Item[]; pathname: string; counts?: StageCounts; stage?: string | null; onNavigate?: () => void; variant: Variant }) {
+function NavList({ items, pathname, counts, stage, onNavigate, variant, waiting }: { items: Item[]; pathname: string; counts?: StageCounts; stage?: string | null; onNavigate?: () => void; variant: Variant; /** Messages waiting for an admin: on the Admin link. */ waiting?: number }) {
   const rail = variant === "rail";
   return (
     <ul className="flex flex-col gap-1">
@@ -145,6 +162,7 @@ function NavList({ items, pathname, counts, stage, onNavigate, variant }: { item
               <Icon name={item.icon} className={`h-[19px] w-[19px] shrink-0 ${active ? "text-[#f7a17d]" : "text-shell-muted group-hover:text-white"}`} />
               <span className={rail ? "sr-only xl:not-sr-only xl:flex-1" : "flex-1"}>{item.label}</span>
               {item.count && <Count n={countFor(item, counts)} variant={variant} />}
+              {typeof waiting === "number" && waiting > 0 && <Waiting n={waiting} variant={variant} />}
             </Link>
           </li>
         );
@@ -160,7 +178,7 @@ function DealsNav(props: { pathname: string; counts?: StageCounts; onNavigate?: 
   return <NavList items={DEALS} stage={stage} {...props} />;
 }
 
-export function AppNav({ counts, admin = false, onNavigate, variant = "list" }: { counts?: StageCounts; admin?: boolean; onNavigate?: () => void; variant?: Variant }) {
+export function AppNav({ counts, admin = false, waiting, onNavigate, variant = "list" }: { counts?: StageCounts; admin?: boolean; /** Messages waiting for an admin (shown to an admin only). */ waiting?: number; onNavigate?: () => void; variant?: Variant }) {
   const pathname = usePathname();
   const rail = variant === "rail";
   const heading = (text: string, first = false) => (
@@ -185,7 +203,7 @@ export function AppNav({ counts, admin = false, onNavigate, variant = "list" }: 
         <>
           {rule()}
           {heading("Owner")}
-          <NavList items={ADMIN} pathname={pathname} onNavigate={onNavigate} variant={variant} />
+          <NavList items={ADMIN} pathname={pathname} onNavigate={onNavigate} variant={variant} waiting={waiting} />
         </>
       )}
     </nav>

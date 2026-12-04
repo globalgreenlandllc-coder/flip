@@ -47,6 +47,16 @@ import { pageMetadata, publicTitle } from "@/lib/seo/site";
  *     every page, CompleteRegistration once for a new account with the account id as the event id, autoConfig off (no
  *     button or form text read); Meta's own cookie; a note in browser storage that the sign-up was sent; no other
  *     third-party advertising or analytics code (package.json);
+ *   - Contact us (2026-12-03; app/app/contact, lib/api/support.ts, prisma/schema.prisma SupportTicket): a message and
+ *     its kind kept with the account's id (no email address: the admin page reads it from Clerk), with the page the
+ *     person was on (its path only), the window's size, device and browser, the plan and analyses left, the person's
+ *     runs of the last two days that did not finish, and what the tab noted going wrong in the two hours before
+ *     (components/support/trouble-watch.tsx, lib/support/trouble.ts: a failed request's path and status, an error's
+ *     first line with addresses cut at the question mark and long quotes cut short, lib/support/context.ts scrubError,
+ *     on the page and again on the server; kept in the tab's own storage, listed on the form, left off when the
+ *     person unticks it); the message,
+ *     its kind and those details (no name, email or account id) read by Anthropic for the admins
+ *     (lib/support/reading.ts); the admin's answer shown back to the person; no email is sent by RenoFlip;
  *   - no handler for a deleted Clerk account: deleting the sign-in leaves RenoFlip's records and a plan, so the page
  *     says to write in.
  * Not confirmed from code, so said in general terms: the region of the database and of Vercel's servers ("the United
@@ -129,8 +139,11 @@ const sections: LegalSection[] = [
           <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single listing analyses you
           bought and used, whether you have used your free first analysis, and refunds or disputes.
         </p>
-        <p>
-          <strong>Messages.</strong> What you write to us, and our answers.
+        <p data-privacy-messages>
+          <strong>Messages.</strong> What you write to us, and our answers. A message you send from Contact us in your workspace comes with a few details, so that we can help without writing back
+          to ask: the page you were on, the size of your window, your browser and device, your plan, any analysis of yours that did not finish in the two days before, and what the app saw go
+          wrong shortly before (which request to RenoFlip failed, or an error&apos;s first line). The form lists the page and what went wrong before you send, and you can leave them off. A page
+          and a request are kept as their address without what follows a question mark (so without a search or a listing&apos;s link), and a web address inside an error&apos;s line is cut the same way.
         </p>
       </>
     ),
@@ -162,7 +175,8 @@ const sections: LegalSection[] = [
               <strong>Clerk</strong>: sign-in and accounts (your email, your name, and Google&apos;s sign-in if you use it).
             </>,
             <>
-              <strong>Anthropic</strong>: reads a house&apos;s photos, with its address, size, rooms and year built, to describe its condition and the work it needs.
+              <strong>Anthropic</strong>: reads a house&apos;s photos, with its address, size, rooms and year built, to describe its condition and the work it needs. It also reads a message you send
+              from Contact us, with the details that came with it (not your name or email address), to sort it and to draft an answer for us; a person reads every message and sends every answer.
             </>,
             <>
               <strong>OpenAI</strong>: draws an AI picture of a room when you ask for one, from that room&apos;s photo. By default OpenAI does not train its models on what is sent through its API, and it may keep
@@ -233,6 +247,10 @@ const sections: LegalSection[] = [
           so the analysis can start by itself), that you chose not to be reminded to set your own numbers, and that your new account was already reported to Meta (so it is
           reported once).
         </p>
+        <p data-privacy-trouble-note>
+          While you use your workspace, the tab keeps a short note of what went wrong in the last two hours: a request to RenoFlip that failed (which one, and how) or an error on a page (its
+          first line). It leaves your browser only with a message you send from Contact us, where the form shows it to you first, and it is gone when you close the tab.
+        </p>
         <p data-privacy-landing-note>
           When you press the button in the link box on our home page before you are signed in, the listing link you pasted is kept in your browser for up to 30 minutes, so its analysis can start
           once after you create your account or sign in. It is removed when it is used, or once the 30 minutes are up, the next time you open RenoFlip.
@@ -252,6 +270,7 @@ const sections: LegalSection[] = [
           "Public-record answers from our data provider: from one day to 30 days, shared by everyone and kept with no account on them.",
           `Visits: ${VISIT_KEEP_DAYS} days (about ${months(VISIT_KEEP_DAYS)} months), then deleted.`,
           "Where you first came from: with your account, until you delete your account's data.",
+          "Messages you send from Contact us, with their details and our answers: with your account, until you ask us to delete them.",
           `Records of use and of payments: as long as we need them to count your free first analysis, allowances and single analyses (a single analysis bought lasts ${REPORT_CREDIT_MONTHS} months), to keep our accounts and to meet the law.`,
           "Backups made by our providers can keep a copy for a short time after something is deleted.",
         ]}
