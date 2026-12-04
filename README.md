@@ -113,6 +113,7 @@ hold, and every error said in RenoFlip's words under the field it belongs to, wi
 | `/app/billing`, `/app/billing/done` | Plan & billing: the plan, the free first analysis, single analyses bought, buying ("Choose how to continue"); the page Stripe's checkout returns to (it grants nothing) |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
 | `/app/admin` | Admins only. The statistics (visitors, sign-ups, use), the second tab of the same switch |
+| `/app/admin/money` | Admins only: Users & money. One short page: how many signed up, used RenoFlip and paid; every user with their analyses (which kind, worked or failed), what else they did and what they paid; and whether the money has come (see "Users & money") |
 | `/app/admin/signups` | Admins only: Sign-ups. Every account with where it came from, its first analysis, analyses, deals, plan and last visit, sortable; and the funnel (visitors → reached sign-up → signed up → first analysis → saved a deal → paying) by source and by ad campaign, for 7, 30 or 90 days (see "Sign-ups"). The third tab of the same switch |
 | `/app/admin/payments`, `/app/admin/plans` | Admins only: Stripe and Square connection and the Selling switch; prices and quotas. The third and fourth tabs of the same switch |
 | `/app/admin/support` | Admins only: Messages. Every ticket from Contact us, what waits first, with the AI's summary and draft, the answer box and the ticket's state (see "Contact us and tickets") |
@@ -667,6 +668,52 @@ CARTO's map pictures), what visits keep and for how long (`lib/visits`), what a 
 (`lib/billing/webhook.ts`), what counts as a used analysis. When the code changes any of these, change the page and its
 "Last updated" date (`LEGAL_UPDATED`). An independent fact-check read every sentence against the code before they were
 published (2026-11-30). They were written without a lawyer: have one read them before selling for real.
+
+## Users & money
+
+Added 2026-12-04 at the owner's ask ("add financial statistics: if people paid for something, that the money came
+already … check if they were paying or not, if they were using something, a clear statistic of what they did, each
+user … show what kind of analysis they did, and if it went through successfully … how many users, what they did, and
+how much they pay. But it should be really short and understandable"). Admin → Users & money (`/app/admin/money`),
+the fourth admin view. It changes nothing anywhere: every call it makes is a read.
+
+**The page, top to bottom.**
+
+- *One sentence that says it all*: "5 people signed up. 3 used RenoFlip. 3 paid: $184.00 in all, $167.46 kept after
+  refunds and Stripe's fees." (`summaryWords`).
+- *Six numbers*: Users, Used RenoFlip, Paid (people whose payment stayed: someone refunded in full is not counted),
+  Paid in, Kept, and Every month as things stand (what the people on a paid monthly plan that goes on pay each month;
+  a plan set to stop at the month's end is said apart).
+- *Each user*: who, when they signed up, their full analyses and their Quick numbers each as "2 worked · 1 failed",
+  what else they did (deals saved, ZIP codes searched, messages to us), what they paid and for what, whether they are
+  on the monthly plan, and when they were last seen. Those who paid come first.
+- *Their analyses, one by one* (the newest 50): what kind each was ("Full analysis · from zillow.com · 12 photos",
+  "Quick numbers") and how it went (Worked; or Failed: the AI gave no answer, went wrong after the AI answered, or
+  never finished).
+- *Has the money come?*: of what is kept (so after refunds and Stripe's fees), how much has reached the Stripe balance
+  and how much is still on its way; the balance now; the last payouts to the bank.
+- Folded away: *Every payment* (when, who, for what, the way it was paid, the amount, Stripe's fee, what is kept, its
+  state, where the money is) and *How these numbers work*.
+
+**Where the numbers come from.** The money is read from Stripe as the page opens (`lib/admin/money-read.ts`), since
+Stripe is where a payment, a refund and a fee are real: each of RenoFlip's own customers' charges (`BillingCustomer`
+says who they are; asked customer by customer, so nothing else on the Stripe account is read), each with its balance
+transaction (the fee, and whether the money has reached the balance), then the balance and the payouts. A disputed
+payment's outcome is asked for too, so one that was won is not shown as money lost. What a payment
+bought comes from RenoFlip's records (`BillingPurchase` by its payment; else a month of the plan). What each user did
+comes from `UsageRun` (by kind and by how it ended), `Deal`, `BillingZipPass`, `SupportTicket` and `Visit`. The
+accounts come from the sign-in service (the newest 500). The rules are in `lib/admin/money.ts`, with tests.
+
+**What is never counted or shown.** The admins' own accounts and payments are in none of the numbers (their payments
+are listed under Every payment, marked). A card is named by its brand ("Visa card", "Apple Pay (Visa)"), never by its
+digits, and none of Stripe's own ids is on the page. Nothing read from Stripe is kept.
+
+**What cannot be read is said, never shown as a zero.** One customer whose payments cannot be read does not lose the
+rest: the page says how many customers it is short of, before the numbers (a customer Stripe no longer has is nobody's
+missing money, and is said under Every payment). Stripe not answering at all, the sign-in service not answering, or
+the database: each is said where its numbers would be ("Not read"), and the rest of the page still shows. The limits
+(the newest 500 accounts, the newest 300 customers, 2,000 payments, 35 seconds of reading) are said before the numbers
+when one is reached.
 
 ## Contact us and tickets
 

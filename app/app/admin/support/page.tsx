@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { clerkClient } from "@clerk/nextjs/server";
 import { AdminSwitch } from "@/components/admin/admin-switch";
 import { TicketDesk } from "@/components/admin/ticket-desk";
 import { Icon } from "@/components/ui/icon";
 import { adminUser } from "@/lib/admin/me";
+import { peopleOf } from "@/lib/admin/people";
 import { before, parseContext, planWords, runWords, troubleWords } from "@/lib/support/context";
 import { greetByName, parseReading, readingIsSetUp } from "@/lib/support/reading";
 import { supportStore, type TicketRow } from "@/lib/support/server";
@@ -28,30 +28,6 @@ const when = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "nume
 
 const URGENCY_LOOK: Record<Urgency, string> = { high: "bg-bad-soft text-bad", normal: "bg-[#eceee9] text-ink-700", low: "bg-desk text-ink-500" };
 const STATUS_LOOK: Record<Status, string> = { new: "bg-orange text-ink-950", open: "bg-[#e7efdf] text-[#294533]", done: "bg-[#eceee9] text-ink-700" };
-
-interface Person {
-  name: string | null;
-  firstName: string | null;
-  email: string | null;
-}
-
-/** Who wrote: the name and address as the sign-in service has them now. No address is kept with a ticket. */
-async function peopleOf(ids: string[]): Promise<Map<string, Person> | null> {
-  if (!ids.length) return new Map();
-  try {
-    const client = await clerkClient();
-    const out = new Map<string, Person>();
-    // The service answers for at most 100 accounts a call.
-    for (let i = 0; i < ids.length; i += 100) {
-      const res = await client.users.getUserList({ userId: ids.slice(i, i + 100), limit: 100 });
-      for (const u of res.data) out.set(u.id, { name: [u.firstName, u.lastName].filter(Boolean).join(" ") || u.username || null, firstName: u.firstName ?? null, email: u.primaryEmailAddress?.emailAddress ?? u.emailAddresses[0]?.emailAddress ?? null });
-    }
-    return out;
-  } catch (err) {
-    console.error("[admin] could not read who wrote the messages", err instanceof Error ? err.name : err);
-    return null;
-  }
-}
 
 /**
  * Admin → Messages (2026-12-03, the owner: "make sure it will be reflected in admin panel. Make it smart."): every
