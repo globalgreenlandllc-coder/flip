@@ -38,7 +38,9 @@ import { pageMetadata, publicTitle } from "@/lib/seo/site";
  *     of the day; deleted with the account's data on request;
  *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time;
  *   - Stripe: the card stays at Stripe; RenoFlip keeps the Stripe customer id, plans and purchases (lib/billing,
- *     prisma/schema.prisma Billing*);
+ *     prisma/schema.prisma Billing*); Admin → Users & money (2026-12-04, lib/admin/money-read.ts) reads each payment
+ *     of RenoFlip's own customers from Stripe as the page opens (date, amount, fee, refunds, the way of paying by its
+ *     kind and a card's brand, never its digits: lib/admin/money.ts wayWords) and keeps none of it;
  *   - browser storage: two kinds of note (lib/finder/hand-off.ts: a pressed Full analysis or Home's box for two minutes,
  *     the landing page's box pressed signed out for up to 30 minutes with the listing link, removed once used or when
  *     its time is up, at the next of those pages to open; components/numbers/nudge.tsx); no RenoFlip cookie;
@@ -137,7 +139,8 @@ const sections: LegalSection[] = [
         </p>
         <p>
           <strong>Payments.</strong> Stripe takes your card; RenoFlip never sees or stores your card number. We keep your Stripe customer number, your plan and its status, the single listing analyses you
-          bought and used, whether you have used your free first analysis, and refunds or disputes.
+          bought and used, whether you have used your free first analysis, and refunds or disputes. The people who run RenoFlip can also see each of your payments as Stripe has it: its date and
+          amount, what it was for, and the way it was paid (for example &ldquo;Visa card&rdquo;), never a card&apos;s number.
         </p>
         <p data-privacy-messages>
           <strong>Messages.</strong> What you write to us, and our answers. A message you send from Contact us in your workspace comes with a few details, so that we can help without writing back

@@ -11,6 +11,8 @@ const VIEWS = [
   { key: "statistics", label: "Statistics", href: "/app/admin" },
   // Beside the numbers it reads from (2026-12-01): who signed up, where from, and the funnel per ad campaign.
   { key: "signups", label: "Sign-ups", href: "/app/admin/signups" },
+  // The short view (2026-12-04, the owner): every user, what they did, what they paid, and whether the money has come.
+  { key: "money", label: "Users & money", href: "/app/admin/money" },
   { key: "prices", label: "Renovation prices", href: "/app/admin/prices" },
   { key: "payments", label: "Payments", href: "/app/admin/payments" },
   { key: "plans", label: "Plans & limits", href: "/app/admin/plans" },
