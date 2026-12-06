@@ -365,6 +365,15 @@ export function listingsUrl(base: string, q: ListingsQuery): string {
   })}`;
 }
 
+/**
+ * One home's for-sale record, asked for by its address (2026-12-05, lib/data/for-sale.ts): RentCast's sale listings
+ * take "the full address of the property, in the format Street, City, State, Zip" and answer with a short list, the
+ * home itself where it is listed now.
+ */
+export function listingByAddressUrl(base: string, address: string): string {
+  return `${base}/listings/sale?${query({ address, status: "Active", limit: "5" })}`;
+}
+
 export interface RentcastReply<T = PropertyRecord> {
   status: number;
   records: T[];

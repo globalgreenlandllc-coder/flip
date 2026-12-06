@@ -7,10 +7,17 @@
  * A code, never the person's own text: no address, no link, nothing typed.
  */
 export const RUN_WHYS = [
+  // Not a failure: the listing site would not let the server read the link, and the person was asked how to go on
+  // (2026-12-05, lib/listing/refused.ts). "needs-choice": how much work the house needs (its address is known);
+  // "needs-address": the link does not say which house it is (or not its ZIP code), so its address is asked for too;
+  // "needs-price": photos came with it, and the asking price was not in the records. A run that went on from there
+  // is a run of its own.
+  "needs-choice",
+  "needs-address",
+  "needs-price",
   // Before the photos are read (nothing is charged).
-  // The listing site would not let RenoFlip's server read the page, and no photos came any other way. Two cases, since
-  // what would fix each differs: the link does not say the home's address, so the home could not be looked for on the
-  // sites the server can read; or it does, and the home was not found on them.
+  // (Kept on runs of 2026-12-05 only, before a refused link asked the person how to go on: the listing site would not
+  // let the server read the page, and no photos came any other way.)
   "blocked-no-address",
   "blocked-not-found",
   "two-houses", // the page that was read and the link are two different houses
@@ -35,6 +42,12 @@ export const isRunWhy = (v: unknown): v is RunWhy => typeof v === "string" && (R
 /** The reason in words, for an admin. `site`: the listing site the run started from, where it is known. */
 export function whyWords(why: RunWhy, site: string | null): string {
   switch (why) {
+    case "needs-choice":
+      return `${site ?? "The listing site"} would not let RenoFlip read the listing page, so the person was asked how much work the house needs`;
+    case "needs-address":
+      return `${site ?? "The listing site"} would not let RenoFlip read the listing page, and the link does not say which house it is, so the person was asked for its address`;
+    case "needs-price":
+      return `${site ?? "The listing site"} would not let RenoFlip read the listing page, and the for-sale records did not have its price, so the person was asked for the asking price`;
     case "blocked-no-address":
       return `${site ?? "The listing site"} would not let RenoFlip read the listing page, and the link does not say the home's address, so it could not be looked for elsewhere`;
     case "blocked-not-found":
@@ -65,6 +78,10 @@ export function whyWords(why: RunWhy, site: string | null): string {
       return "something failed on our side";
   }
 }
+
+/** The run stopped to ask the person something: it did not fail. */
+export const ASKING_WHYS = ["needs-choice", "needs-address", "needs-price"] as const satisfies readonly RunWhy[];
+export const isAsking = (why: unknown): boolean => (ASKING_WHYS as readonly unknown[]).includes(why);
 
 /** What would help, in a few words, for the reasons an admin can do something about; null for the rest. */
 export function whyHelp(why: RunWhy): string | null {

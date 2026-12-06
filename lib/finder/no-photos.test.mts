@@ -52,7 +52,7 @@ test("the plan's lines say they are the repair choice, not what photos showed; w
   assert.equal(kitchen.reason, "In your Medium repair choice: replaced. No photos were read to say what it needs.");
   assert.equal(roof.reason, "Not in your Medium repair choice: left as it is. No photos were read to say what it needs.");
   assert.ok(said.items.every((i) => !/photos show/i.test(i.reason)));
-  assert.equal(noPhotosNote("heavy"), "No photos read: the work is your Heavy repair choice from the deal finder, not read from the house.");
+  assert.equal(noPhotosNote("heavy"), "No photos read: the work is your Heavy repair choice, not read from the house.");
 });
 
 test("the hand-off link carries the search's repair; anything else is not a repair", () => {

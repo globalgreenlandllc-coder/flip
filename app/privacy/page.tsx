@@ -15,7 +15,8 @@ import { pageMetadata, publicTitle } from "@/lib/seo/site";
  *   - a room's photo sent to OpenAI to draw a picture (lib/pictures/openai.ts); pictures and that photo kept in Vercel
  *     Blob, private (lib/pictures/storage.ts); unsaved ones older than KEEP_UNSAVED_DAYS deleted only when that person
  *     next makes a picture (lib/api/pictures.ts, lib/pictures/cleanup.ts: no scheduled job);
- *   - RentCast asked by address and by area (lib/data/rentcast.ts, house-data.ts, deal-finder.ts): its answers kept
+ *   - RentCast asked by address and by area (lib/data/rentcast.ts, house-data.ts, deal-finder.ts; for-sale.ts: the
+ *     home of a link its site refused, by the address the link gives, 2026-12-05): its answers kept
  *     1 to 30 days, shared, with no account on them; a listing's agent and office (name, phone, email) as the listing
  *     publishes them, shown on the home (lib/listing/contact.ts), carried in a full analysis' link sealed with its market
  *     (lib/listing/listing-market.ts) and kept in a saved deal (lib/api/save-deal.ts); the owner's name in a record is

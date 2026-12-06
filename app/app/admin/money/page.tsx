@@ -52,15 +52,26 @@ const NONE = <span className="text-ink-300">None</span>;
 /** What could not be read is said as that: never drawn as a zero or a "None". */
 const UNREAD = <span className="text-xs font-semibold text-bad">Not read</span>;
 
-/** "2 worked · 1 failed", the failed in red; "None" for someone who never tried. */
-function Runs({ worked, failed, mark }: { worked: number; failed: number; mark: string }) {
-  const words = runsWords(worked, failed);
+/**
+ * "2 worked · 1 failed", the failed in red; "None" for someone who never tried. `asked`: times a full analysis stopped
+ * at a question to the person (a link its site refused); said, in amber, only for someone who got no result.
+ */
+function Runs({ worked, failed, asked = 0, mark }: { worked: number; failed: number; asked?: number; mark: string }) {
+  const words = runsWords(worked, failed, asked);
   if (!words) return NONE;
+  const parts = [
+    words.worked && <span key="worked" className="font-semibold text-good">{words.worked}</span>,
+    words.failed && <span key="failed" className="font-semibold text-bad">{words.failed}</span>,
+    words.asked && <span key="asked" className="font-semibold text-amber-700" data-user-runs-asked>{words.asked}</span>,
+  ].filter(Boolean);
   return (
     <span data-user-runs={mark}>
-      {words.worked && <span className="font-semibold text-good">{words.worked}</span>}
-      {words.worked && words.failed && <span className="text-ink-300"> · </span>}
-      {words.failed && <span className="font-semibold text-bad">{words.failed}</span>}
+      {parts.map((part, i) => (
+        <span key={i}>
+          {i > 0 && <span className="text-ink-300"> · </span>}
+          {part}
+        </span>
+      ))}
     </span>
   );
 }
@@ -233,7 +244,7 @@ export default async function MoneyAdminPage() {
                         {!r.account.name && !r.account.email && <span className="block break-all text-xs text-ink-500">{r.account.createdAt ? r.account.id : accounts ? "Not among the accounts now (closed, or older than this page reads)" : "Who this is could not be read just now"}</span>}
                       </td>
                       <td className={`${TD} whitespace-nowrap text-ink-700`}>{r.account.createdAt ? shortDay(r.account.createdAt) : ""}</td>
-                      <td className={TD}>{did ? <Runs worked={r.did.analyses} failed={r.did.analysesFailed} mark="analyze" /> : UNREAD}</td>
+                      <td className={TD}>{did ? <Runs worked={r.did.analyses} failed={r.did.analysesFailed} asked={r.did.analysesAsked} mark="analyze" /> : UNREAD}</td>
                       <td className={TD}>{did ? <Runs worked={r.did.quick} failed={r.did.quickFailed} mark="quick" /> : UNREAD}</td>
                       <td className={`${TD} text-ink-700`} data-user-also>
                         {!did ? UNREAD : also.length ? also.map((w) => <span key={w} className="block">{w}</span>) : NONE}
@@ -491,7 +502,7 @@ export default async function MoneyAdminPage() {
             <strong className="font-semibold text-ink-950">Full analysis</strong>: a house&apos;s photos read by the AI, with the renovation and the deal worked out. <strong className="font-semibold text-ink-950">Quick numbers</strong>: the deal worked out from numbers typed in, no photos.
           </li>
           <li>
-            <strong className="font-semibold text-ink-950">Worked</strong>: it gave the person a result. <strong className="font-semibold text-ink-950">Failed</strong>: it did not (the AI gave no answer, something went wrong after it answered, or it never finished).
+            <strong className="font-semibold text-ink-950">Worked</strong>: it gave the person a result. <strong className="font-semibold text-ink-950">Failed</strong>: it did not (the AI gave no answer, something went wrong after it answered, or it never finished). <strong className="font-semibold text-ink-950">Stopped at a question</strong>: the listing site would not let RenoFlip read the link, RenoFlip asked the person how much work the house needs (or its address or price), and they did not go on. It is said only for someone who got no result.
           </li>
           <li>
             <strong className="font-semibold text-ink-950">Paid in</strong>: every payment that went through, read from Stripe. <strong className="font-semibold text-ink-950">Kept</strong>: that, less refunds, disputes and Stripe&apos;s fees.

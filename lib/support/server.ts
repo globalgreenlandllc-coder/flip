@@ -12,6 +12,7 @@ import { contextLines, parseContext, type AccountContext, type RunSeen } from ".
 import { readTicket, readingIsSetUp } from "./reading";
 import { prismaSupport, type SupportStore, type TicketRow } from "./store";
 import { isKind, isUrgency, moreUrgent } from "./ticket";
+import { ASKING_WHYS } from "@/lib/usage/why";
 
 export const supportStore: SupportStore = prismaSupport(db);
 
@@ -41,7 +42,9 @@ export async function accountContext(userId: string, req: Request, now: Date = n
       "the runs",
       async () => {
         const rows = await db.usageRun.findMany({
-          where: { userId, createdAt: { gte: new Date(now.getTime() - RUNS_BACK_MS) }, status: { in: ["failed", "free", "started"] } },
+          // A run that stopped to ask the person how to go on (a link its site refused: lib/usage/why.ts isAsking) did
+          // not fail, and is not told to the desk as one that did.
+          where: { userId, createdAt: { gte: new Date(now.getTime() - RUNS_BACK_MS) }, status: { in: ["failed", "free", "started"] }, OR: [{ why: null }, { why: { notIn: [...ASKING_WHYS] } }] },
           select: { createdAt: true, kind: true, status: true },
           orderBy: { createdAt: "desc" },
           take: RUNS_MAX * 2,

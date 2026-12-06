@@ -40,7 +40,7 @@ test("the gate counts a mark of any shape: never a GO", () => {
 });
 
 test("what the screen says of a repair never throws on a value it does not know", () => {
-  assert.equal(noPhotosNote("x" as never), "No photos read: the work is your repair choice from the deal finder, not read from the house.");
+  assert.equal(noPhotosNote("x" as never), "No photos read: the work is your repair choice, not read from the house.");
   assert.equal(repairWords("x" as never), "the repair you chose");
   assert.equal(repairWords(undefined as never), "the repair you chose");
 });

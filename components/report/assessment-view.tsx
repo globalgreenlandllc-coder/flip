@@ -10,6 +10,8 @@ const HOW_READ: Record<ListingVia, string> = {
   paste: "From the page you pasted",
   button: "Handed over by the button on the listing page",
   finder: "Filled in from a deal finder link",
+  // True whether or not the for-sale records had the home: where they did not, the person gave its price.
+  records: "Its site would not let RenoFlip read the page: the home is known by its address, with what the for-sale records had of it",
 };
 /** The second way a listing was read, for what the first lacked. */
 const ALSO_READ: Record<ListingVia, string> = {
@@ -18,6 +20,7 @@ const ALSO_READ: Record<ListingVia, string> = {
   paste: "from the page you pasted",
   button: "by the button on the listing page",
   finder: "from a deal finder link",
+  records: "from the for-sale records",
 };
 
 const acres = (sqft: number) => (sqft >= 43_560 ? ` (${(sqft / 43_560).toFixed(2)} acres)` : "");

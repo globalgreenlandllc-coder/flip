@@ -225,6 +225,9 @@ export function fakeRentcast(records: Record<string, unknown>[], listings: Recor
       }
       if (kind === "listings") {
         if (params.status !== "Active") return reply(400, { status: 400, error: "test/unexpected", message: "only active listings are asked for" });
+        // One home's own listing, asked for by its address (lib/data/for-sale.ts): what is for sale at that address. An
+        // address written without its ZIP code finds the home too, as RentCast's own search does.
+        if (params.address !== undefined) return page(listings.filter((l) => placed(String(l.formattedAddress)).startsWith(placed(params.address))));
         return page(listings.filter((l) => l.zipCode === params.zipCode && l.propertyType === params.propertyType));
       }
       if (!u.pathname.endsWith("/properties")) return reply(404, { status: 404, error: "not-found", message: "no such endpoint" });

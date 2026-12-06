@@ -226,11 +226,16 @@ test("what each account did, from the records' counts: a run that gave a result 
       { userId: "b", kind: "analyze", status: "started", n: 5 },
     ],
     stuck: [{ userId: "a", kind: "analyze", n: 1 }, { userId: "c", kind: "quick", n: 2 }],
+    // Runs that stopped to ask the person how to go on (a link its site refused): counted apart, never as failed.
+    asked: [{ userId: "a", n: 2 }, { userId: "f", n: 1 }],
     deals: [{ userId: "a", n: 3 }],
     zips: [{ userId: "d", n: 1 }],
     messages: [{ userId: "a", n: 1 }, { userId: "e", n: 2 }],
   });
-  assert.deepEqual(did.get("a"), { analyses: 2, analysesFailed: 3, quick: 4, quickFailed: 0, deals: 3, zips: 0, pictures: 0, messages: 1 });
+  assert.deepEqual(did.get("a"), { analyses: 2, analysesFailed: 3, analysesAsked: 2, quick: 4, quickFailed: 0, deals: 3, zips: 0, pictures: 0, messages: 1 });
+  // Someone who only ever reached the question came to use RenoFlip, and did not fail.
+  assert.deepEqual(did.get("f"), { ...NOTHING_DONE, analysesAsked: 1 });
+  assert.equal(didAnything({ ...NOTHING_DONE, analysesAsked: 1 }), true);
   // A picture drawn counts; a picture that failed is not an analysis that failed.
   assert.deepEqual(did.get("b"), { ...NOTHING_DONE, quickFailed: 1, pictures: 3 });
   assert.deepEqual(did.get("c"), { ...NOTHING_DONE, quickFailed: 2 });
@@ -241,9 +246,13 @@ test("what each account did, from the records' counts: a run that gave a result 
   assert.equal(didAnything({ ...NOTHING_DONE, analysesFailed: 1 }), true);
   assert.deepEqual(didWords({ ...NOTHING_DONE, deals: 1, zips: 2, pictures: 3, messages: 1 }), ["1 deal saved", "2 ZIP codes searched", "3 AI pictures", "1 message to us"]);
   assert.deepEqual(didWords(NOTHING_DONE), []);
-  assert.deepEqual(runsWords(2, 1), { worked: "2 worked", failed: "1 failed" });
-  assert.deepEqual(runsWords(0, 3), { worked: null, failed: "3 failed" });
+  assert.deepEqual(runsWords(2, 1), { worked: "2 worked", failed: "1 failed", asked: null });
+  assert.deepEqual(runsWords(0, 3), { worked: null, failed: "3 failed", asked: null });
   assert.equal(runsWords(0, 0), null);
+  // Where someone stopped who never got a result; someone who got one answered the question, and it is not said again.
+  assert.deepEqual(runsWords(0, 0, 2), { worked: null, failed: null, asked: "2 stopped at a question" });
+  assert.deepEqual(runsWords(0, 1, 1), { worked: null, failed: "1 failed", asked: "1 stopped at a question" });
+  assert.deepEqual(runsWords(1, 0, 3), { worked: "1 worked", failed: null, asked: null });
 });
 
 test("an analysis, one by one: what kind it was, where it began, how it ended", () => {
@@ -267,6 +276,9 @@ test("an analysis, one by one: what kind it was, where it began, how it ended", 
   assert.equal(runResult(run({ why: null, photos: 0, source: null }), now).words, "Failed before any photo was read; the reason was not kept then");
   assert.equal(runResult(run({ why: null, photos: 9 }), now).words, "Failed: the AI service did not answer");
   assert.equal(runResult(run({ status: "failed", why: null, photos: 9 }), now).words, "Failed: something went wrong after the AI answered");
+  // A run that stopped to ask how to go on did not fail (2026-12-05: a link its site refused).
+  assert.deepEqual(runResult(run({ why: "needs-choice" }), now), { words: "Stopped to ask: zillow.com would not let RenoFlip read the listing page, so the person was asked how much work the house needs", look: "wait" });
+  assert.equal(runResult(run({ why: "needs-address", source: "redf.in" }), now).look, "wait");
   // A reason this does not know is not shown as words of its own.
   assert.equal(runResult(run({ why: "<script>", photos: 0, source: null }), now).words, "Failed before any photo was read; the reason was not kept then");
 });
@@ -281,6 +293,8 @@ test("why they failed, summed: the most frequent first; runs that worked or are 
     { words: "redfin.com would not let RenoFlip read the listing page, and the home was not found on the sites RenoFlip can read", n: 1, help: "The person pasted a link the site does not let a server open. They can use the browser button, paste the page, or drag the photos in." },
   ]);
   assert.deepEqual(failuresByWhy([run({ status: "ok", why: null })], now), []);
+  // A run that stopped to ask is not a failure, and is not summed among them.
+  assert.deepEqual(failuresByWhy([run({ why: "needs-choice" }), run({ why: "needs-address" }), run({ why: "needs-price" })], now), []);
 });
 
 test("each user: who paid first, then who used it most, then the newest; the admins' own nowhere; a payer no longer listed still has a line", () => {

@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { createAnalyzeHandler } from "@/lib/api/analyze";
 import { createHouseData } from "@/lib/data/house-data";
 import { createZipStatsReader } from "@/lib/data/zip-stats";
+import { createForSaleReader } from "@/lib/data/for-sale";
 import { prismaDataStore } from "@/lib/data/prisma-data-store";
 import { fetchListing } from "@/lib/listing/read-listing";
 import { resolveByAddress } from "@/lib/listing/resolve";
@@ -32,6 +33,9 @@ export const POST = createAnalyzeHandler({
   // The zip code's market statistics for where to open (lib/data/zip-stats.ts): the same settings, store and clock, kept a
   // week and shared with Find deals' searches of the zip code.
   zipStats: createZipStatsReader({ rentcast: (userId) => rentcastForPerson(userId), store: prismaDataStore, now: () => new Date() }),
+  // A home's own for-sale record by its address, for a link its site will not let the server read: the same settings,
+  // store and clock (one lookup of the person's, kept a day).
+  forSale: createForSaleReader({ rentcast: (userId) => rentcastForPerson(userId), store: prismaDataStore, now: () => new Date() }),
   fetchListing: (url) => fetchListing(url),
   resolveByAddress,
   fetchPhotos,

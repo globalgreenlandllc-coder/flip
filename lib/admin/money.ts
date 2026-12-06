@@ -12,7 +12,7 @@
  * Every amount is in cents, in US dollars (the only currency RenoFlip sells in; a charge in another is left out and
  * counted as such).
  */
-import { isRunWhy, whyHelp, whyWords } from "../usage/why";
+import { isAsking, isRunWhy, whyHelp, whyWords } from "../usage/why";
 
 /** One payment as Stripe has it (a charge), cut down to what the page says of it. */
 export interface Payment {
@@ -379,6 +379,12 @@ export interface Did {
   /** Full analyses (the photos read by the AI) that gave a result, and those that did not. */
   analyses: number;
   analysesFailed: number;
+  /**
+   * Times a full analysis stopped to ask the person how to go on (a link its site refused: how much work the house
+   * needs, its address or its price; lib/usage/why.ts isAsking). Not a failure, and not a result either: said only for
+   * someone who never got a result, as where they stopped.
+   */
+  analysesAsked: number;
   /** Quick numbers worked out, and tries that did not finish. */
   quick: number;
   quickFailed: number;
@@ -392,9 +398,9 @@ export interface Did {
   messages: number;
 }
 
-export const NOTHING_DONE: Did = { analyses: 0, analysesFailed: 0, quick: 0, quickFailed: 0, deals: 0, zips: 0, pictures: 0, messages: 0 };
+export const NOTHING_DONE: Did = { analyses: 0, analysesFailed: 0, analysesAsked: 0, quick: 0, quickFailed: 0, deals: 0, zips: 0, pictures: 0, messages: 0 };
 /** Tried anything at all: a run that failed is still someone who came to use it. */
-export const didAnything = (d: Did): boolean => d.analyses + d.analysesFailed + d.quick + d.quickFailed + d.deals + d.zips + d.pictures + d.messages > 0;
+export const didAnything = (d: Did): boolean => d.analyses + d.analysesFailed + d.analysesAsked + d.quick + d.quickFailed + d.deals + d.zips + d.pictures + d.messages > 0;
 
 /** A count from the records: so many of one account's runs of a kind ended one way; so many deals, ZIP codes, messages. */
 export interface Counted {
@@ -407,7 +413,7 @@ export interface Counted {
  * after the AI answered) or "free" (the AI gave no answer), or was left at "started" long after it began (`stuck`),
  * did not. A kind of run this does not know is not counted.
  */
-export function didOf(o: { ended: readonly (Counted & { kind: string; status: string })[]; stuck: readonly (Counted & { kind: string })[]; deals: readonly Counted[]; zips: readonly Counted[]; messages: readonly Counted[] }): Map<string, Did> {
+export function didOf(o: { ended: readonly (Counted & { kind: string; status: string })[]; stuck: readonly (Counted & { kind: string })[]; asked?: readonly Counted[]; deals: readonly Counted[]; zips: readonly Counted[]; messages: readonly Counted[] }): Map<string, Did> {
   const out = new Map<string, Did>();
   const of = (id: string): Did => {
     let d = out.get(id);
@@ -433,6 +439,7 @@ export function didOf(o: { ended: readonly (Counted & { kind: string; status: st
   };
   for (const r of o.ended) if (r.status === "ok" || r.status === "failed" || r.status === "free") run(r.userId, r.kind, r.status === "ok", r.n);
   for (const r of o.stuck) run(r.userId, r.kind, false, r.n);
+  for (const r of o.asked ?? []) of(r.userId).analysesAsked += r.n;
   for (const r of o.deals) of(r.userId).deals += r.n;
   for (const r of o.zips) of(r.userId).zips += r.n;
   for (const r of o.messages) of(r.userId).messages += r.n;
@@ -451,10 +458,19 @@ export function didWords(d: Did): string[] {
   ].filter((w): w is string => typeof w === "string");
 }
 
-/** One kind of run's count for a person: "2 worked", "1 worked, 1 failed", "1 failed"; null when they never tried. */
-export function runsWords(worked: number, failed: number): { worked: string | null; failed: string | null } | null {
-  if (worked + failed === 0) return null;
-  return { worked: worked > 0 ? `${worked.toLocaleString("en-US")} worked` : null, failed: failed > 0 ? `${failed.toLocaleString("en-US")} failed` : null };
+/**
+ * One kind of run's count for a person: "2 worked", "1 worked, 1 failed", "1 failed"; null when they never tried.
+ * `asked`: times a run stopped at a question to the person. Said only for someone with no result at all ("1 stopped at
+ * a question"): that is where they left. Someone who got a result answered the question, and it is not counted again.
+ */
+export function runsWords(worked: number, failed: number, asked = 0): { worked: string | null; failed: string | null; asked: string | null } | null {
+  const left = worked === 0 ? asked : 0;
+  if (worked + failed + left === 0) return null;
+  return {
+    worked: worked > 0 ? `${worked.toLocaleString("en-US")} worked` : null,
+    failed: failed > 0 ? `${failed.toLocaleString("en-US")} failed` : null,
+    asked: left > 0 ? `${left.toLocaleString("en-US")} stopped at a question` : null,
+  };
 }
 
 /** One run of an analysis, as RenoFlip records it (UsageRun). */
@@ -494,6 +510,9 @@ export function runResult(r: Pick<Run, "status" | "at" | "why" | "source" | "pho
   if (r.status === "ok") return { words: "Worked", look: "good" };
   if (r.status === "started") return now.getTime() - r.at.getTime() < RUN_IN_FLIGHT_MS ? { words: "Running now", look: "wait" } : { words: "Failed: it never finished (it ran out of time, or the page was closed)", look: "bad" };
   if (r.status !== "failed" && r.status !== "free") return { words: r.status, look: "wait" };
+  // Not a failure: the run stopped to ask the person how to go on (a link its site refused). What they did next is a
+  // run of its own, just above this one; no run above it means they left at the question.
+  if (isRunWhy(r.why) && isAsking(r.why)) return { words: `Stopped to ask: ${whyWords(r.why, r.source)}`, look: "wait" };
   if (isRunWhy(r.why)) return { words: `Failed: ${whyWords(r.why, r.source)}`, look: "bad" };
   // From before reasons were kept.
   if (r.status === "failed") return { words: "Failed: something went wrong after the AI answered", look: "bad" };

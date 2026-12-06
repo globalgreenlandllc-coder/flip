@@ -84,7 +84,7 @@ const NAMES: Record<SubjectKey, string> = { sqft: "living area", beds: "bedrooms
  * is made up, its part carries the DEMO tag and the rest does not. A fact
  * nobody gave is named as not known, never shown as a number.
  */
-export function SubjectLine({ subject, sources, conditionFrom, demo, record, noSales = false }: { subject: PropertyFacts; sources?: SubjectSources; /** "choice": no photos read, the repair chosen in the deal finder. */ conditionFrom?: "photos" | "record" | "choice"; demo: boolean; record?: string; /** No sold prices could be had: the record may not have been read at all, and there are no sold homes to adjust. */ noSales?: boolean }) {
+export function SubjectLine({ subject, sources, conditionFrom, demo, record, noSales = false }: { subject: PropertyFacts; sources?: SubjectSources; /** "choice": no photos read, the repair the person chose (in Find deals, or for a link its site refused). */ conditionFrom?: "photos" | "record" | "choice"; demo: boolean; record?: string; /** No sold prices could be had: the record may not have been read at all, and there are no sold homes to adjust. */ noSales?: boolean }) {
   const words: Record<SubjectKey, string | null> = {
     sqft: `${subject.sqft.toLocaleString("en-US")} sqft`,
     beds: subject.beds === null ? null : `${subject.beds} bd`,
@@ -139,7 +139,7 @@ export function SubjectLine({ subject, sources, conditionFrom, demo, record, noS
       )}
       {conditionFrom === "choice" && (
         <p data-subject-choice>
-          <span className="font-semibold text-ink-700">From your repair choice in the deal finder (no photos read):</span> {subject.condition} condition
+          <span className="font-semibold text-ink-700">From your repair choice (no photos read):</span> {subject.condition} condition
         </p>
       )}
       {(!noSales || recorded.length > 0) && (

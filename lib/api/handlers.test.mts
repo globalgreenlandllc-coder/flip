@@ -38,6 +38,8 @@ import type { ListingInfo } from "../listing/fetch-listing.ts";
 /** The fields a reply can carry; each test reads the ones its case returns. */
 interface Reply {
   error: string;
+  /** A refused link: what the form still needs to go on (lib/api/analyze.ts). */
+  goOn?: { address: boolean; found: boolean };
   limit: string;
   provider: string;
   demo: boolean;
@@ -96,6 +98,7 @@ function rig(
     fetchListing?: AnalyzeDeps["fetchListing"];
     fetchPhotos?: AnalyzeDeps["fetchPhotos"];
     resolveByAddress?: AnalyzeDeps["resolveByAddress"];
+    forSale?: AnalyzeDeps["forSale"];
     /** RentCast as connected (a key and a budget), with `rentcastFetch` standing in for its API. Left out: not connected, the demo. */
     rentcast?: RentcastSettings;
     rentcastFetch?: Fetcher;
@@ -134,6 +137,7 @@ function rig(
       seen.photoFetches.push(urls);
       return over.fetchPhotos ? over.fetchPhotos(urls) : { photos: [], failed: urls };
     },
+    forSale: over.forSale,
     photoKey: over.photoKey,
     keepFree: over.keepFree,
     sealKey: over.sealKey,
@@ -454,8 +458,8 @@ test("analyze: an attempt that ends before the AI is asked costs the person noth
   assert.equal(r.store.runs[0].source, "zillow.com");
   // Why each gave no result is kept with the run, as a code, for the admins to read (2026-12-05: until then a run
   // said only that it failed, and nobody could tell a new user's blocked link from a fault of RenoFlip's).
-  // (This link says the home's address, so the home was looked for on the sites the server can read, and not found.)
-  assert.deepEqual(r.store.runs.map((x) => x.outcome.why), ["blocked-not-found", "no-price"]);
+  // (Since that evening the run does not end at a refused link: the person is asked how much work the house needs.)
+  assert.deepEqual(r.store.runs.map((x) => x.outcome.why), ["needs-choice", "no-price"]);
   // Nothing at all sent with it: no photos.
   await r.analyze({ deal: { askingPrice: 300_000 } });
   assert.equal(r.store.runs[2].outcome.why, "no-photos");
@@ -1446,6 +1450,156 @@ test("analyze: a page found by a finder home's address is used only when it says
   }
 });
 
+// ---- A link its site will not let the server read: the run goes on (2026-12-05) ----
+// The first real sign-ups pasted Zillow, Homes.com and Redfin links, were told to install the browser button or copy
+// the page, and left without a result. The owner: "users will never set it up."
+
+const REFUSED_LINK = "https://www.zillow.com/homedetails/4821-Orchard-Loop-Rd-Fixtureton-WA-98000/1_zpid/";
+/** The real reader's answer to a link the site refuses: which house it is, from the link's own words. */
+const refusedBy = (host: string, address?: string): NonNullable<Parameters<typeof rig>[0]>["fetchListing"] => async (url) => ({ url, host, fetched: false, note: `${host} returned 403.`, ...(address ? { address } : {}), photos: [] });
+const FOR_SALE = { address: SUBJECT_ADDRESS, price: 250_000, beds: 3, baths: 2, sqft: 1_800 };
+
+test("analyze: a link the site refuses does not end the run: the home is found in the for-sale records and the person is asked how much work it needs, at no cost", async () => {
+  const asked: string[] = [];
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async (address) => (asked.push(address), FOR_SALE) });
+  const res = await r.analyze({ listingUrl: REFUSED_LINK });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.blocked, true);
+  assert.deepEqual(res.body.goOn, { address: true, found: true });
+  // The home as the analysis will take it: the link kept, what the records gave, no photos, and how it was found.
+  const home = res.body.listing;
+  assert.deepEqual([home.url, home.host, home.fetched, home.address, home.price, home.beds, home.baths, home.sqft, home.photos, home.read?.via], [REFUSED_LINK, "zillow.com", false, SUBJECT_ADDRESS, 250_000, 3, 2, 1_800, [], "records"]);
+  // Looked for elsewhere by its address first (nothing found), then in the records once; the AI was not asked.
+  assert.deepEqual([r.seen.resolved, asked, r.seen.ai.length], [[SUBJECT_ADDRESS], [SUBJECT_ADDRESS], 0]);
+  // Not a failure and not charged: the run says it stopped to ask.
+  assert.deepEqual(r.store.runs.map((x) => [x.outcome.status, x.outcome.why, x.source]), [["free", "needs-choice", "zillow.com"]]);
+  assert.equal((await usageSummary(r.store, ROOM_LIMITS, "ann", r.clock.now)).used, 0);
+
+  // The person's choice of work, sent back with that home: the analysis runs without photos, and nothing is fetched again.
+  const done = await r.analyze({ listing: home, repair: "medium" });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  assert.deepEqual([r.seen.listings.length, r.seen.ai.length], [1, 0]);
+  assert.deepEqual(done.body.noPhotos, { repair: "medium", why: "zillow.com would not let RenoFlip read the listing's page, so no photos were read.", note: "No photos read: the work is your Medium repair choice, not read from the house." });
+  // Never a GO without photos, and it says why.
+  const { deal } = done.body.report;
+  assert.equal(deal.verdict, "CHECK FIRST");
+  assert.deepEqual(deal.withheld?.map((w) => w.code), ["NO_PHOTOS"]);
+  // The result says where it started and how the home was found.
+  assert.deepEqual([done.body.listing.host, done.body.listing.url, done.body.listing.read?.via], ["zillow.com", REFUSED_LINK, "records"]);
+  // Counted once, as any run that gives a result; the step before it is not.
+  assert.deepEqual(r.store.runs.map((x) => [x.outcome.status, x.outcome.why ?? null, x.source]), [["free", "needs-choice", "zillow.com"], ["ok", null, "zillow.com"]]);
+  assert.equal(done.body.usage.used, 1);
+});
+
+test("analyze: a refused link whose home is not in the for-sale records still goes on, once the person gives the asking price", async () => {
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("homes.com", SUBJECT_ADDRESS), forSale: async () => null });
+  const res = await r.analyze({ listingUrl: "https://www.homes.com/property/4821-orchard-loop-rd-fixtureton-wa/abc123/" });
+  assert.deepEqual([res.status, res.body.blocked, res.body.goOn], [400, true, { address: true, found: false }]);
+  assert.deepEqual([res.body.listing.address, res.body.listing.price ?? null, res.body.listing.read?.via], [SUBJECT_ADDRESS, null, "records"]);
+  // Without a price there is nothing to work out: said as that, free.
+  const noPrice = await r.analyze({ listing: res.body.listing, repair: "light" });
+  assert.equal(noPrice.status, 400);
+  assert.match(noPrice.body.error, /asking price/);
+  const done = await r.analyze({ listing: res.body.listing, repair: "light", deal: { askingPrice: 250_000 } });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  assert.equal(done.body.noPhotos.repair, "light");
+  assert.deepEqual(r.store.runs.map((x) => x.outcome.why ?? null), ["needs-choice", "no-price", null]);
+});
+
+test("analyze: a refused link that does not say which house it is asks for the address too; with no data provider nothing is looked up", async () => {
+  const lookedUp: string[] = [];
+  const r = rig({ fetchListing: refusedBy("redf.in"), forSale: async (address) => (lookedUp.push(address), null) });
+  const res = await r.analyze({ listingUrl: "https://redf.in/AbC123" });
+  assert.deepEqual([res.status, res.body.blocked, res.body.goOn], [400, true, { address: false, found: false }]);
+  assert.deepEqual([res.body.listing.address ?? null, res.body.listing.host, res.body.listing.read?.via, lookedUp], [null, "redf.in", "records", []]);
+  assert.equal(r.store.runs[0].outcome.why, "needs-address");
+  // No reader of the records at all (a deployment with no data provider): the same answer, nothing asked.
+  const bare = rig({ fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS) });
+  const none = await bare.analyze({ listingUrl: REFUSED_LINK });
+  assert.deepEqual([none.status, none.body.goOn], [400, { address: true, found: false }]);
+});
+
+test("analyze: a refused link that gives no ZIP code (Homes.com): the records' address has it; without a record the ZIP code is asked for", async () => {
+  const HOMES_LINK = "https://www.homes.com/property/4821-orchard-loop-rd-fixtureton-wa/abc123/";
+  // The site's page was not read: the house is the link's words, with no ZIP code.
+  const found = rig({ fetchListing: refusedBy("homes.com", "4821 Orchard Loop Rd, Fixtureton, WA"), forSale: async () => FOR_SALE });
+  const res = await found.analyze({ listingUrl: HOMES_LINK });
+  assert.deepEqual([res.status, res.body.goOn, res.body.listing.address], [400, { address: true, found: true }, FOR_SALE.address]);
+  assert.equal(found.store.runs[0].outcome.why, "needs-choice");
+  // Not in the for-sale records: what the link said is handed back, and the form asks for the rest of the address.
+  const alone = rig({ fetchListing: refusedBy("homes.com", "4821 Orchard Loop Rd, Fixtureton, WA"), forSale: async () => null });
+  const asked = await alone.analyze({ listingUrl: HOMES_LINK });
+  assert.deepEqual([asked.status, asked.body.goOn, asked.body.listing.address], [400, { address: false, found: false }, "4821 Orchard Loop Rd, Fixtureton, WA"]);
+  assert.equal(alone.store.runs[0].outcome.why, "needs-address");
+});
+
+test("analyze: what the person's own browser had read of a refused page is kept, and stands over the records", async () => {
+  const r = rig({ fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => ({ ...FOR_SALE, price: 999_000, beds: 9 }) });
+  const res = await r.analyze({ listingUrl: REFUSED_LINK, listing: { url: REFUSED_LINK, host: "zillow.com", fetched: true, address: SUBJECT_ADDRESS, price: 245_000, beds: 3, photos: [], read: { at: "2026-11-10T09:00:00.000Z", via: "paste" } } });
+  assert.equal(res.status, 400);
+  // The page's own price and rooms, the records' for what the page did not say; read from the records, with the paste.
+  assert.deepEqual([res.body.listing.price, res.body.listing.beds, res.body.listing.baths, res.body.listing.sqft], [245_000, 3, 2, 1_800]);
+  assert.deepEqual(res.body.listing.read?.via, "records");
+  assert.deepEqual(res.body.listing.read?.with, ["paste"]);
+});
+
+test("analyze: a refused home with photos added is read from the photos, as any house", async () => {
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => FOR_SALE });
+  const first = await r.analyze({ listingUrl: REFUSED_LINK });
+  const done = await r.analyze({ listing: first.body.listing, photos: HOUSE.photos, repair: "medium" });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  assert.equal(r.seen.ai.length, 1);
+  assert.equal(done.body.noPhotos, undefined);
+});
+
+test("analyze: a refused link sent WITH photos: the records give the price and the photos are read in the one request", async () => {
+  const asked: string[] = [];
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async (address) => (asked.push(address), FOR_SALE) });
+  const done = await r.analyze({ listingUrl: REFUSED_LINK, photos: HOUSE.photos });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  // The price came from the for-sale records (none was typed), the AI read the photos, and it is not a no-photos result.
+  assert.deepEqual([asked, r.seen.ai.length, done.body.noPhotos, done.body.report.deal.purchasePrice], [[SUBJECT_ADDRESS], 1, undefined, 250_000]);
+  assert.deepEqual([done.body.listing.read?.via, done.body.listing.host], ["records", "zillow.com"]);
+  assert.deepEqual(r.store.runs.map((x) => [x.outcome.status, x.outcome.why ?? null]), [["ok", null]]);
+  // With the price typed and the whole address in the link, the records have nothing to add: they are not asked.
+  const typed = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async (address) => (asked.push(address), FOR_SALE) });
+  const own = await typed.analyze({ listingUrl: REFUSED_LINK, photos: HOUSE.photos, deal: { askingPrice: 240_000 } });
+  assert.deepEqual([own.status, asked.length, own.body.report.deal.purchasePrice], [200, 1, 240_000]);
+});
+
+test("analyze: a refused link sent with photos, with something still missing, asks for it on the same step and reads no photo", async () => {
+  // The records do not have the home: its price is asked for.
+  const noPrice = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => null });
+  const price = await noPrice.analyze({ listingUrl: REFUSED_LINK, photos: HOUSE.photos });
+  assert.deepEqual([price.status, price.body.blocked, price.body.goOn, noPrice.seen.ai.length], [400, true, { address: true, found: false }, 0]);
+  assert.match(price.body.error, /asking price/);
+  assert.deepEqual(noPrice.store.runs.map((x) => [x.outcome.status, x.outcome.why]), [["free", "needs-price"]]);
+  // …and the answer, sent back with the home and the photos, is read from the photos.
+  const done = await noPrice.analyze({ listing: price.body.listing, photos: HOUSE.photos, deal: { askingPrice: 250_000 } });
+  assert.deepEqual([done.status, noPrice.seen.ai.length, done.body.noPhotos], [200, 1, undefined]);
+  // A short link: which house it is has to be asked for before anything else.
+  const short = rig({ fetchListing: refusedBy("redf.in"), forSale: async () => null });
+  const where = await short.analyze({ listingUrl: "https://redf.in/AbC123", photos: HOUSE.photos, deal: { askingPrice: 250_000 } });
+  assert.deepEqual([where.status, where.body.blocked, where.body.goOn, short.seen.ai.length], [400, true, { address: false, found: false }, 0]);
+  assert.deepEqual(short.store.runs.map((x) => [x.outcome.status, x.outcome.why]), [["free", "needs-address"]]);
+});
+
+test("analyze: the address typed for a short link goes on as that house; for-sale records that fail to answer never break the run", async () => {
+  // The records' reader throws: the run asks for what is missing, as if nothing had been found.
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("redf.in"), forSale: async () => { throw new Error("the records are down"); } });
+  const res = await r.analyze({ listingUrl: "https://redf.in/AbC123" });
+  assert.deepEqual([res.status, res.body.blocked, res.body.goOn], [400, true, { address: false, found: false }]);
+  const broken = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => { throw new Error("the records are down"); } });
+  const still = await broken.analyze({ listingUrl: REFUSED_LINK });
+  assert.deepEqual([still.status, still.body.blocked, still.body.goOn, still.body.listing.address], [400, true, { address: true, found: false }, SUBJECT_ADDRESS]);
+  // What the form sends once the person has typed the address and the price, and tapped a choice.
+  const typed = { ...res.body.listing, address: SUBJECT_ADDRESS };
+  const done = await r.analyze({ listing: typed, repair: "heavy", deal: { askingPrice: 250_000 } });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  assert.deepEqual([done.body.noPhotos.repair, done.body.listing.address, done.body.listing.host, r.seen.ai.length], ["heavy", SUBJECT_ADDRESS, "redf.in", 0]);
+  assert.equal(done.body.report.deal.verdict === "GO", false);
+});
+
 // ---- A deal finder home without photos: the analysis never stops (2026-11-30) ----
 
 /** The finder's home on the real-data fixtures: their subject's address and an asking price the numbers work at. */
@@ -1460,16 +1614,16 @@ test("analyze: a finder home none of whose photos can be had runs on the search'
   assert.deepEqual([r.seen.resolved, r.seen.ai.length], [[SUBJECT_ADDRESS], 0]);
   // The work is the medium repair: the condition it stands for, no rooms read, and the list's jobs for this home.
   assert.deepEqual([res.body.assessment.overallCondition, res.body.report.subject.condition, res.body.assessment.rooms], ["dated", "dated", []]);
-  assert.match(res.body.assessment.summary, /^No photos were read\. The work is your medium repair choice from the deal finder: the kitchen remodeled, /);
+  assert.match(res.body.assessment.summary, /^No photos were read\. The work is your medium repair choice: the kitchen remodeled, /);
   const house = priceHouse(RESEARCHED_LIST, { sqft: 1_800, baths: 2, yearBuilt: 1984 });
   assert.equal(Math.round(res.body.plan.rehab.likely), Math.round(repairFor("dated", house)[1]));
   // Never a GO: at $250,000 the same home with photos is a GO (below), and this one says why it is not.
   const { deal } = res.body.report;
   assert.equal(deal.verdict, "CHECK FIRST");
   assert.deepEqual(deal.withheld?.map((w) => w.code), ["NO_PHOTOS"]);
-  assert.match(deal.decidingFactor, /It is not a GO yet: No photos were read, so the work is your medium repair choice from the deal finder, not what the house needs\.$/);
+  assert.match(deal.decidingFactor, /It is not a GO yet: No photos were read, so the work is your medium repair choice, not what the house needs\.$/);
   assert.deepEqual(res.body.report.noPhotos, { repair: "medium" });
-  assert.deepEqual(res.body.noPhotos, { repair: "medium", why: `RenoFlip could not find this listing's photos online by its address (${SUBJECT_ADDRESS}).`, note: "No photos read: the work is your Medium repair choice from the deal finder, not read from the house." });
+  assert.deepEqual(res.body.noPhotos, { repair: "medium", why: `RenoFlip could not find this listing's photos online by its address (${SUBJECT_ADDRESS}).`, note: "No photos read: the work is your Medium repair choice, not read from the house." });
   assert.equal(res.body.photosUsed.fromListing + res.body.photosUsed.uploaded, 0);
   // Counted once, as any run that gives a result: no photos, no AI.
   assert.deepEqual(r.store.runs.map((run) => [run.outcome.status, run.outcome.photos ?? 0, run.outcome.model ?? null]), [["ok", 0, null]]);
