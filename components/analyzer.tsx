@@ -10,6 +10,8 @@ import { detectExtension, fetchViaExtension } from "@/lib/listing/extension";
 import Link from "next/link";
 import type { Prefill } from "@/lib/listing/prefill";
 import { browserNotes, sweepNotes, takeFullAnalysisOnce } from "@/lib/finder/hand-off";
+import { RefusedPanel, type GoOn } from "@/components/report/refused-panel";
+import { wholeAddress } from "@/lib/listing/refused";
 import { analysisStarted, browserRead, formFromPrefill, houseLearned, linkGiven, linkPasted, listingToSend, pagePasted, photoLinksAdded, type HouseForm } from "@/lib/listing/form";
 import { webLink } from "@/lib/listing/house";
 import { ResultView } from "@/components/report/result-view";
@@ -110,7 +112,11 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
   // another link while it runs, and what the page says about the run must still name the one it is for.
   const [runningFor, setRunningFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A link its site would not let the server read (components/report/refused-panel.tsx). `blocked`: the home as the
+  // server found it, while its panel is shown. `kept`: the same home with what the person typed on the panel (the
+  // address, the price), remembered for its link so that photos added afterwards go on as that home.
   const [blocked, setBlocked] = useState<ListingInfo | null>(null);
+  const [kept, setKept] = useState<{ home: ListingInfo; price: number | null } | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
   const [previews, setPreviews] = useState<string[]>([]);
   // The result's photo links are its own (not the form's, which a removed photo releases), and are released when a
@@ -175,31 +181,51 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
     e.preventDefault();
     // Is what the form holds about this link's house? A reading of another listing is set aside
     // here, with the photo links it filled in and the price, before anything is sent.
-    await analyze(linkGiven(house, house.link, files.length));
+    const settled = linkGiven(house, house.link, files.length);
+    // A home whose site refused this very link, known here already (with the address or price typed on its panel),
+    // and photos added since: it goes on as that home, read from the photos, and nothing is asked for a second time.
+    const mine = kept && settled.link.trim() === kept.home.url ? kept : null;
+    const withPhotos = files.length > 0 || /https?:\/\//.test(settled.photoLinks);
+    if (mine && withPhotos && wholeAddress(mine.home.address) && (mine.home.price || mine.price || settled.price.trim())) {
+      await analyze(settled, { home: mine.home, go: mine.price ? { price: mine.price } : {} });
+      return;
+    }
+    await analyze(settled);
   }
 
-  /** The analysis itself, for a form already settled on its link (linkGiven); passed in so a hand-off can start it before state settles. */
-  async function analyze(settled: HouseForm) {
+  /**
+   * The analysis itself, for a form already settled on its link (linkGiven); passed in so a hand-off can start it before state settles.
+   * `on`: a home whose site would not let the server read its link, going on from the panel that said so (2026-12-05,
+   * components/report/refused-panel.tsx): the server is sent the home itself (found in the for-sale records) with the
+   * person's choice of work, or with the photos they added, and the link is not read again.
+   */
+  async function analyze(settled: HouseForm, on?: { home: ListingInfo; go: GoOn }) {
     setError(null);
-    setBlocked(null);
+    // A home going on from its panel keeps the panel (and what is typed in it) until the result is there: a run that
+    // is turned away, or never answers, leaves it as it was, to correct and press again.
+    if (!on) setBlocked(null);
     setResult(null);
     setBrowserMiss(null);
     let form = analysisStarted(settled);
     setHouse(form);
     // The address the page read, or else the words of the address in the link, without commas: where a link's city
     // ends cannot always be told from the link alone ("Fixture-Falls"), and a comma in the wrong place would be wrong.
-    setRunningFor(form.read?.address ?? (form.link ? (addressFromUrl(form.link)?.replace(/,/g, "") ?? null) : null));
+    setRunningFor(on?.go.address ?? on?.home.address ?? form.read?.address ?? (form.link ? (addressFromUrl(form.link)?.replace(/,/g, "") ?? null) : null));
     // The run is under way from here: the button is off (it is off while there is a status) before anything is waited
     // for, so a press while the page waits for the browser button's hello cannot start a second, counted run.
     setStatus("Starting…");
     const listingUrl = form.link;
+    // The home going on, with the address the person typed where the link did not say it.
+    // (What the link had said of the address, without its ZIP code, goes with it: the typed one is the whole of it.)
+    const home: ListingInfo | null = !on ? null : on.go.address ? { ...on.home, address: on.go.address, facts: Object.fromEntries(Object.entries(on.home.facts ?? {}).filter(([key]) => key !== "address")) } : on.home;
+    if (on && home) setKept((was) => ({ home, price: on.go.price ?? (was && was.home.url === home.url ? was.price : null) }));
     try {
       const photos: Photo[] = form.photoLinks
         .split(/\s+/)
         .filter((u) => /^https?:\/\//.test(u))
         .map((url) => ({ url }));
       // Link only, extension installed: read the page through the browser.
-      if (webLink(listingUrl) && photos.length === 0 && files.length === 0 && extension) {
+      if (!home && webLink(listingUrl) && photos.length === 0 && files.length === 0 && extension) {
         setStatus("Reading the listing through your browser…");
         const r = await fetchViaExtension(listingUrl);
         const fetched = r?.ok && r.html ? { ...parseFetchedListing(listingUrl, r.html), read: { at: new Date().toISOString(), via: "browser" as const } } : null;
@@ -237,14 +263,15 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
       // A home from the deal finder needs neither: the server looks for its photos by its address.
       const fromFinder = form.read?.read?.via === "finder";
       if (!listingUrl && photos.length === 0 && !fromFinder) throw new Error("Paste a listing link, add photos, or paste photo links.");
-      setStatus(photos.length ? `Looking at ${photos.length} photo${photos.length === 1 ? "" : "s"} and running the numbers…` : fromFinder ? "Finding this listing's photos by its address, then reading them and running the numbers…" : "Reading the listing…");
-      const listing = listingToSend(form);
-      const askingPrice = form.price ? Number(form.price.replace(/[^0-9.]/g, "")) : listing?.price;
+      setStatus(photos.length ? `Looking at ${photos.length} photo${photos.length === 1 ? "" : "s"} and running the numbers…` : home ? "Looking the house up in public records and running the numbers…" : fromFinder ? "Finding this listing's photos by its address, then reading them and running the numbers…" : "Reading the listing…");
+      const listing = home ?? listingToSend(form);
+      const askingPrice = on?.go.price ?? (form.price ? Number(form.price.replace(/[^0-9.]/g, "")) : listing?.price);
       const res = await fetch("/api/v1/analyze", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          listingUrl: listingUrl || undefined,
+          // A home going on is sent as itself: its link is on it, and is not read again.
+          listingUrl: home ? undefined : listingUrl || undefined,
           listing,
           // The photo links the listing reading filled in: the server says they are the listing's own (markListingLinks).
           listingPhotos: form.filled.photos.length ? form.filled.photos : undefined,
@@ -252,7 +279,8 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
           // The finder's profit target goes with its own home only: another house pasted since is held to the person's own.
           deal: askingPrice || (fromFinder && finderTarget) ? { ...(askingPrice ? { askingPrice } : {}), ...(fromFinder && finderTarget ? { targetProfit: finderTarget } : {}) } : undefined,
           // The finder's repair choice, for its own home only: what the work is if no photo of it can be had.
-          repair: fromFinder && finderRepair ? finderRepair : undefined,
+          // …or the choice just made on the panel, for a home whose site refused its link.
+          repair: home ? on?.go.repair : fromFinder && finderRepair ? finderRepair : undefined,
         }),
       });
       const text = await res.text();
@@ -272,12 +300,16 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         // The site turned the server away and there is nothing to look at: show the other ways in.
         // Any other refusal (no asking price, say) is said in its own words, link read or not.
         if (res.status === 400 && json?.listing && json.blocked === true) {
-          setBlocked(json.listing);
+          const found = json.listing;
+          setBlocked(found);
+          setKept({ home: found, price: null });
           return;
         }
+        // (A home going on that was turned away, no sold prices say: its panel is still there, under the reason.)
         throw new Error(json?.error ?? `${res.status} ${res.statusText}`);
       }
       // The photo links the listing reading put in the form are the listing's own photos, though the server got them as links.
+      setBlocked(null);
       setResult({ ...json, photoSources: markListingLinks(json.photoSources, form.filled.photos) });
       // The person's own photos this result was worked out from (only those sent), shown beside its verdict.
       const shown = files.slice(0, uploadsSent).map((f) => URL.createObjectURL(f.file));
@@ -291,6 +323,9 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
       setRunningFor(null);
     }
   }
+
+  /** From the panel of a home whose site refused its link: go on with the choice made there, or with the photos added. */
+  const goOn = (homeNow: ListingInfo, go: GoOn) => void analyze(linkGiven(house, house.link, files.length), { home: homeNow, go });
 
   // Opened by the deal finder's "Full analysis" or Home's "Analyze this house": the analysis starts by itself,
   // once, when this browser holds the note of that click, which it takes (lib/finder/hand-off.ts): the finder's note
@@ -392,7 +427,13 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                 className="input"
                 placeholder="https://www.zillow.com/homedetails/…"
                 value={house.link}
-                onChange={(e) => { const link = e.target.value; setHouse((now) => ({ ...now, link })); }}
+                onChange={(e) => {
+                  const link = e.target.value;
+                  setHouse((now) => ({ ...now, link }));
+                  // Another link is being typed: the panel of the home whose site refused the last one goes (it would
+                  // otherwise come back, and take the focus, when the field passes through that link again).
+                  if (blocked && link.trim() !== blocked.url) setBlocked(null);
+                }}
               />
               <p className="mt-1.5 text-xs text-ink-500">
                 {/* While a run is going (one Home's box or the deal finder handed over, or one just pressed), it says so, by the
@@ -402,6 +443,15 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
                   : "Paste a link from Zillow, Redfin, Realtor, Movoto, Estately or a brokerage site, then press Analyze this house. Nothing runs until you press it."}
                 {extension ? " Chrome extension detected: the listing is read through your browser as soon as you paste its link." : ""}
                 {reading ? <span data-form-reading> Reading the listing through your browser…</span> : null}
+              </p>
+              {/* No link at hand, or a site that will not let its link be read: homes for sale on RenoFlip's own map,
+                  analyzed from there with nothing to paste (2026-12-05, the owner: analyze from a map, no setup). */}
+              <p className="mt-1.5 text-xs text-ink-500" data-form-map>
+                No link?{" "}
+                <Link href="/app/find" className="font-semibold text-[#b9411d] underline underline-offset-2">
+                  Pick a home on RenoFlip&apos;s own map
+                </Link>{" "}
+                and analyze it from there.
               </p>
             </div>
 
@@ -547,41 +597,24 @@ export function Analyzer({ prefill, startLink, initialUsage, pictures }: { prefi
         </div>
       </form>
 
-      {error && <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
-      {blocked && (
-        <section className="card border-amber-200 p-5 sm:p-6">
-          <h2 className="text-lg font-semibold">{blocked.host} would not let the server read this page</h2>
-          {blocked.address && <p className="mt-1 text-sm text-ink-700">{blocked.address}</p>}
-          <p className="mt-3 text-sm text-ink-700">Three ways in, fastest first:</p>
-          <ol className="mt-3 space-y-3">
-            <li className="flex gap-3 text-sm">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-950 text-xs font-bold text-white">1</span>
-              <div>
-                <span className="font-medium">Install the Chrome extension once</span>, then press Analyze again. It reads the page through your browser.{" "}
-                <Link href="/app/extension" className="btn-secondary ml-1 px-2.5 py-1 text-xs">Get the extension</Link>
-              </div>
-            </li>
-            <li className="flex gap-3 text-sm">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-950 text-xs font-bold text-white">2</span>
-              <div>
-                <span className="font-medium">Copy the page.</span>{" "}
-                <a href={blocked.url} target="_blank" rel="noreferrer" className="underline">Open the listing</a>, press <kbd className="rounded border border-ink-300 bg-white px-1 font-mono text-[11px]">⌘A</kbd> then <kbd className="rounded border border-ink-300 bg-white px-1 font-mono text-[11px]">⌘C</kbd>, then click the box below and press <kbd className="rounded border border-ink-300 bg-white px-1 font-mono text-[11px]">⌘V</kbd>.
-                <div
-                  tabIndex={0}
-                  onPaste={handlePaste}
-                  className="mt-2 flex h-16 cursor-text items-center justify-center rounded-lg border-2 border-dashed border-ink-300 text-sm text-ink-500 focus:border-ink-950 focus:outline-none"
-                >
-                  Click here, then paste the copied page
-                </div>
-              </div>
-            </li>
-            <li className="flex gap-3 text-sm">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-950 text-xs font-bold text-white">3</span>
-              <div><span className="font-medium">Drag the gallery photos</span> into the drop zone above and enter the asking price.</div>
-            </li>
-          </ol>
-        </section>
+      {/* The listing site would not let the server read the link: the run goes on from here (2026-12-05). Shown while
+          the form still holds that link: another house pasted since is not this home. */}
+      {blocked && house.link.trim() === blocked.url && (
+        <RefusedPanel
+          key={`${blocked.url}|${blocked.address ?? ""}`}
+          home={blocked}
+          // Every photo the form holds goes with the run: the files added and the photo links in the box.
+          photos={files.length + house.photoLinks.split(/\s+/).filter((u) => /^https?:\/\//.test(u)).length}
+          // The asking price typed in the form's own field is not asked for a second time.
+          formPrice={Number(house.price.replace(/[^0-9.]/g, "")) || null}
+          busy={status !== null}
+          usesFree={usage ? nextRunUses(usage) === "first" : false}
+          onGo={(go) => goOn(blocked, go)}
+          onAddPhotos={addFiles}
+          onPaste={handlePaste}
+        />
       )}
 
       {/* The free analysis was this run's (2026-12-01): said once, small, above the report. */}

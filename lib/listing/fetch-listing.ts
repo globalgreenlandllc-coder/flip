@@ -18,8 +18,12 @@ import { cutText } from "./cut";
 
 /** How a listing page reached flip: read by the server, read through the person's browser (the extension), pasted in, or handed over by the button on the listing page. */
 /** How a listing reached the form. "finder": filled in from a deal finder link (/app?from=finder…), which says what flip's deal finder read; the browser's word for it, like "paste" and "button". */
-export type ListingVia = "server" | "browser" | "paste" | "button" | "finder";
-export const LISTING_VIAS: ListingVia[] = ["server", "browser", "paste", "button", "finder"];
+/**
+ * "records" (2026-12-05): a link its site would not let the server read, whose home was found by its address in the
+ * for-sale records instead (lib/listing/refused.ts): its price, size and rooms, and no photos.
+ */
+export type ListingVia = "server" | "browser" | "paste" | "button" | "finder" | "records";
+export const LISTING_VIAS: ListingVia[] = ["server", "browser", "paste", "button", "finder", "records"];
 
 export interface ListingInfo {
   /** The listing's link. Empty when a page was pasted without one. */
@@ -433,12 +437,16 @@ function splitStreetAndCity(words: string[], state: string): [string, string] {
  * Portals put the address in the URL path, so even a blocked page tells us
  * which house it is: Zillow "/homedetails/13013-224th-St-E-Graham-WA-98338/…",
  * Redfin "/WA/Graham/13013-224th-St-E-98338/home/…", Realtor
- * "/realestateandhomes-detail/13013-224th-St-E_Graham_WA_98338_…".
+ * "/realestateandhomes-detail/13013-224th-St-E_Graham_WA_98338_…", Homes.com
+ * "/property/13013-224th-st-e-graham-wa/<id>/" (no ZIP code).
  */
 export function addressFromUrl(url: string): string | undefined {
   let path: string;
+  let host: string;
   try {
-    path = decodeURIComponent(new URL(url).pathname);
+    const u = new URL(url);
+    path = decodeURIComponent(u.pathname);
+    host = u.hostname.toLowerCase();
   } catch {
     return undefined;
   }
@@ -460,6 +468,19 @@ export function addressFromUrl(url: string): string | undefined {
   // Realtor: /realestateandhomes-detail/<street>_<City>_<ST>_<zip>_<id>
   const m = path.match(/\/realestateandhomes-detail\/([^_]+)_([^_]+)_([A-Z]{2})_(\d{5})/);
   if (m) return `${title(m[1])}, ${title(m[2])}, ${m[3]} ${m[4]}`;
+  // Homes.com (2026-12-05): /property/<street>-<city>-<st>/<id>/, all in small letters and with no ZIP code. Street and
+  // city are joined by the same hyphen, as on Zillow. The home's for-sale record gives the ZIP code (lib/data/for-sale.ts).
+  // Read on Homes.com only, and only with a US state at its end: "/property/…" is a path of many sites, whose words
+  // are not an address ("/property/3-bed-house-for-sale-in/123").
+  const h = /(^|\.)homes\.com$/.test(host) ? path.match(/^\/property\/([a-z0-9-]+)-([a-z]{2})\/[a-z0-9]+\/?$/) : null;
+  if (h && STATES.has(h[2].toUpperCase())) {
+    const words = h[1].split("-").filter(Boolean);
+    if (words.length >= 3 && /^\d/.test(words[0]) && /^[a-z.']+$/.test(words[words.length - 1])) {
+      const cap = (w: string) => (/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
+      const [street, city] = splitStreetAndCity(words.map(cap), h[2].toUpperCase());
+      return `${street}, ${city}, ${h[2].toUpperCase()}`;
+    }
+  }
   return undefined;
 }
 

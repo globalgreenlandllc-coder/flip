@@ -633,7 +633,7 @@ what makes "Cancel any time; the plan runs to the end of the month paid for" tru
 **Counting** stays written-then-counted (`lib/usage/limits.ts admit`). A run past the period's own allowance is
 settled under a lock that takes one person's runs one at a time (`prisma-store.ts settle`): it is within the allowance
 after all, or takes a credit, or is turned away and taken off the record at once, so of a burst at the edge exactly as
-many get in as there is room and credit for. A run uses an analysis, or a credit, when it gives a result (a house from Find deals with no photos, worked from the repair choice, included) or once its photos are read; a run that ends before either (turned away, or stopped before the AI answered) gives its credit back.
+many get in as there is room and credit for. A run uses an analysis, or a credit, when it gives a result (a house from Find deals, or one whose site refused its link, with no photos, worked from the repair choice, included) or once its photos are read; a run that ends before either (turned away, or stopped before the AI answered) gives its credit back.
 After a plan ends within a calendar month, the free month counts from that moment: runs made on the plan do not use it
 up (so a plan ending gives at most one fresh free allowance in that month). The daily ceiling for everyone together
 stops paid analyses too: the pricing says so, and the owner's steps say to raise it before selling.
@@ -696,7 +696,8 @@ the fourth admin view. It changes nothing anywhere: every call it makes is a rea
   the page (and the link did not say the address, or the home was not found on the sites the server can read), no
   photos, no asking price, not a single home, no sold prices and no living area, no usable sold homes, the AI service
   did not answer, its answer could not be used, the report could not be kept, or a fault of RenoFlip's. Never the
-  person's own text. A run from before that day says what its record still tells (whether any photo was read).
+  person's own text. A link its site refused is no longer a failure (the same day, "A link its site refuses is not a
+  dead end" below): that step is listed as "Stopped to ask" and is not in the failed counts. A run from before that day says what its record still tells (whether any photo was read).
 - *Has the money come?*: of what is kept (so after refunds and Stripe's fees), how much has reached the Stripe balance
   and how much is still on its way; the balance now; the last payouts to the bank.
 - Folded away: *Every payment* (when, who, for what, the way it was paid, the amount, Stripe's fee, what is kept, its
@@ -1777,6 +1778,60 @@ a `listing` whose own link is a different page from `listingUrl`, and one
 whose address is a different house from what the server read at the link.
 When the site turns the server away the reply says `blocked: true`, also when
 the person's browser had read the page.
+
+**A link its site refuses is not a dead end** (2026-12-05). Zillow, Homes.com
+and Redfin turn RenoFlip's server away. Until that day the form then offered
+three ways in that each needed setting something up (install the browser
+button, copy the page, drag the photos), and the first real sign-ups left
+there without a result; the owner: "users will never set it up." Now the run
+goes on:
+
+- The link's own words say which house it is (`addressFromUrl`: Zillow,
+  Redfin, Realtor, and Homes.com's `/property/<street>-<city>-<st>/<id>/`,
+  which gives no ZIP code; a short link is read where it lands). The home is
+  looked for by that address in RentCast's for-sale records
+  (`lib/data/for-sale.ts`: one lookup through the budget, kept a day, eight
+  seconds at most, never an error). Only a record that is that home is taken,
+  compared as every record is (`address-match.ts` `sameHouseAddress`: number,
+  street, kind of street, unit, and ZIP code, or city and state where the
+  link gives no ZIP code); the records' own writing of the address then
+  stands. The records are asked only where they add something: no photos
+  came, or the price or the whole address is not known.
+- The 400 reply carries the home as the analysis takes it
+  (`lib/listing/refused.ts`: `read.via: "records"`, the records' own address,
+  price, rooms and size; what the person's browser had read stands over them)
+  and `goOn: { address, found }`. The form shows it
+  (`components/report/refused-panel.tsx`) and asks one thing: **how much work
+  does the house need?** Light, Medium or Heavy. Where the records had no
+  price (and none was typed in the form) it asks for the price; where the
+  link did not say the whole address (no address, or no ZIP code and no
+  record), for the address. The panel stays, with what is typed in it, until
+  a result is there: a run that is turned away or never answers leaves it to
+  correct.
+- One tap sends the home back with `repair` and no `listingUrl` (nothing is
+  fetched again). The analysis runs as it does for a home from Find deals
+  whose photos could not be had (`lib/finder/no-photos.ts`): the work is the
+  repair choice, the result says no photos were read, and it is never a GO
+  (gate `NO_PHOTOS`, verdict CHECK FIRST at best).
+- Photos added on the panel or in the form (from a phone or a computer;
+  screenshots work) give the photo reading instead: the panel then leads with
+  "Analyze with these photos". A refused link pasted together with photos
+  needs no panel at all where the records give the price: one press, read
+  from the photos. With photos and something missing, it is asked for on the
+  same panel before a photo is read (`needs-price`, `needs-address`). The
+  home found is remembered for its link (`kept` in `components/analyzer.tsx`),
+  so photos added after the first look go on as that home, with the address
+  and price typed there. The panel also links to Find deals' map for the
+  home's ZIP code. The browser button and copying the page are still
+  there, folded away under "On a computer: two more ways".
+
+The question step is a run that costs nothing and is kept as asked, not
+failed (`UsageRun.why` `needs-choice`, `needs-address` or `needs-price`,
+`lib/usage/why.ts` `ASKING_WHYS`): Admin → Users & money lists it as
+"Stopped to ask", leaves it out of the failed counts, and says "1 stopped at
+a question" for someone who never got a result; a message to Contact us does
+not count it as a run that failed. A Homes.com link is read as an address
+only on homes.com itself.
 
 **Order of an analysis.** Whether there are sold homes to compare with is
 asked before the AI is. A house nothing can be compared to ends there for

@@ -136,7 +136,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
                 {c.id === "ready" && <span className="rounded-[5px] bg-[#f3ede6] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#8a5a3c]">The analysis</span>}
               </div>
               <p className="mt-3 text-xl font-bold tracking-tight text-ink-950">{c.label}</p>
-              <p className="mt-1 text-xs leading-snug text-ink-500">{choice && c.id === "ready" ? `The analysis' plan: your ${REPAIR_NAME[choice]} repair choice from the deal finder, priced from the list.` : own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
+              <p className="mt-1 text-xs leading-snug text-ink-500">{choice && c.id === "ready" ? `The analysis' plan: your ${REPAIR_NAME[choice]} repair choice, priced from the list.` : own && c.id === "ready" ? "The analysis' plan: what the photos show each part needs." : c.blurb}</p>
               <div className="mt-4 flex items-end justify-between gap-3">
                 <div>
                   <p className="tabular text-lg font-bold tracking-tight text-ink-950" data-approach-rehab>{money(c.rehab)}</p>
@@ -353,7 +353,7 @@ export function AdvisorPanel({ studio, report, demo, untested }: { studio: Studi
             <p className="mt-0.5 max-w-2xl text-sm text-ink-500">{own ? "Adjust the scope and costs to fit your plan. Neither moves your resale value: change it yourself if this scope would sell for another price." : "Adjust the scope and costs to fit your plan. A cost never moves the resale; a change of scope asks you to review it."}</p>
             {listed && (
               <p className="mt-0.5 text-xs text-ink-500" data-plan-follows>
-                {choice ? `No photos were read: the analysis' plan is your ${REPAIR_NAME[choice]} repair choice from the deal finder.` : "The analysis' plan follows the photos: each part gets the work they show it needs."}
+                {choice ? `No photos were read: the analysis' plan is your ${REPAIR_NAME[choice]} repair choice.` : "The analysis' plan follows the photos: each part gets the work they show it needs."}
               </p>
             )}
           </div>

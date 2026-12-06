@@ -29,7 +29,7 @@ export function PlanView({ plan, demo = false, untested = false, costOnly = fals
     <Block title={choice ? "What to remodel: your repair choice" : costOnly ? "What to remodel, and what it costs" : photos ? "What to remodel: the work the photos show" : "What to remodel, ranked by profit"} demo={demo}>
       {costOnly ? (
         <p className="mb-3 text-sm text-ink-700" data-plan-cost-only>
-          {choice ? `Your ${REPAIR_NAME[choice]} repair choice from the deal finder, priced; no photos were read.` : "What the photos show each part needs, priced."} <span className="font-medium text-ink-900">{plan.finishAdvice}</span>
+          {choice ? `Your ${REPAIR_NAME[choice]} repair choice, priced; no photos were read.` : "What the photos show each part needs, priced."} <span className="font-medium text-ink-900">{plan.finishAdvice}</span>
         </p>
       ) : (
         <>

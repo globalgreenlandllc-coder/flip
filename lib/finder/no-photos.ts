@@ -22,9 +22,13 @@ export const isRepair = isFinderRepair;
 /** The repair level as the finder names it: "Medium". */
 export const REPAIR_NAME: Record<FinderRepair, string> = { light: "Light", medium: "Medium", heavy: "Heavy" };
 
-/** The one short note a result no photos were read for carries. (Any value: a repair it does not know is not named.) */
+/**
+ * The one short note a result no photos were read for carries. (Any value: a repair it does not know is not named.)
+ * The choice is the person's wherever they made it: in Find deals, or (since 2026-12-05) on the analysis form, for a
+ * link its site would not let RenoFlip read (lib/listing/refused.ts). So the words do not say where.
+ */
 export function noPhotosNote(repair: FinderRepair): string {
-  return `No photos read: the work is your ${isFinderRepair(repair) ? `${REPAIR_NAME[repair]} ` : ""}repair choice from the deal finder, not read from the house.`;
+  return `No photos read: the work is your ${isFinderRepair(repair) ? `${REPAIR_NAME[repair]} ` : ""}repair choice, not read from the house.`;
 }
 
 /** What the repair choice is, in words: "the kitchen remodeled, the bathrooms refreshed, …". (A repair it does not know: "the repair you chose".) */
@@ -48,7 +52,7 @@ export function repairNeeds(repair: FinderRepair): CategoryNeeds {
 export function repairChoiceAssessment(repair: FinderRepair): PhotoAssessment {
   return {
     overallCondition: REPAIR_CONDITION[repair],
-    summary: `No photos were read. The work is your ${REPAIR_NAME[repair].toLowerCase()} repair choice from the deal finder: ${repairWords(repair)}.`,
+    summary: `No photos were read. The work is your ${REPAIR_NAME[repair].toLowerCase()} repair choice: ${repairWords(repair)}.`,
     rooms: [],
     categoryNeeds: repairNeeds(repair),
     redFlags: [],

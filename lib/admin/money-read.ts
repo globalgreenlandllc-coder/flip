@@ -14,6 +14,7 @@ import { missing, stripeClient, type StripeConfig } from "@/lib/billing/stripe";
 import { clerkClient } from "@clerk/nextjs/server";
 import { RUN_IN_FLIGHT_MS, balanceOf, didOf, disputeOutcome, paymentFromCharge, payoutFrom, type Account, type Did, type Payment, type Payout, type PlanNow, type PurchaseSeen, type Records, type Run } from "./money";
 import { adminEmails, isAdmin } from "./access";
+import { ASKING_WHYS } from "@/lib/usage/why";
 
 /** The most payments the page reads in all; past it the page says some are missing. */
 export const PAYMENTS_MAX = 2_000;
@@ -170,12 +171,15 @@ export async function readAccounts(): Promise<{ list: (Account & { admin: boolea
 export async function readDid(ids: readonly string[], now: Date): Promise<Map<string, Did>> {
   if (!ids.length) return new Map();
   const userId = { in: [...ids] };
-  const [ended, stuck, deals, zips, messages] = await Promise.all([
+  const [ended, stuck, asked, deals, zips, messages] = await Promise.all([
     // The analyses (a full analysis, Quick numbers) by how they ended, and the AI pictures (lib/usage/pictures-store.ts
     // keeps them as runs of their own kinds).
-    db.usageRun.groupBy({ by: ["userId", "kind", "status"], where: { userId, kind: { in: [...ANALYSIS_KINDS, "picture", "stage"] }, status: { in: ["ok", "failed", "free"] } }, _count: { _all: true } }),
+    // A run that stopped to ask the person how to go on (lib/usage/why.ts isAsking) did not fail: it is not counted.
+    db.usageRun.groupBy({ by: ["userId", "kind", "status"], where: { userId, kind: { in: [...ANALYSIS_KINDS, "picture", "stage"] }, status: { in: ["ok", "failed", "free"] }, OR: [{ why: null }, { why: { notIn: [...ASKING_WHYS] } }] }, _count: { _all: true } }),
     // An analysis left at "started" long after it began never finished.
     db.usageRun.groupBy({ by: ["userId", "kind"], where: { userId, kind: { in: [...ANALYSIS_KINDS] }, status: "started", createdAt: { lt: new Date(now.getTime() - RUN_IN_FLIGHT_MS) } }, _count: { _all: true } }),
+    // …those are counted apart: where someone stopped who never got a result (lib/admin/money.ts runsWords).
+    db.usageRun.groupBy({ by: ["userId"], where: { userId, kind: "analyze", why: { in: [...ASKING_WHYS] } }, _count: { _all: true } }),
     db.deal.groupBy({ by: ["userId"], where: { userId }, _count: { _all: true } }),
     db.billingZipPass.groupBy({ by: ["userId"], where: { userId, searchedAt: { not: null } }, _count: { _all: true } }),
     db.supportTicket.groupBy({ by: ["userId"], where: { userId }, _count: { _all: true } }),
@@ -184,6 +188,7 @@ export async function readDid(ids: readonly string[], now: Date): Promise<Map<st
   return didOf({
     ended: ended.map((r) => ({ userId: r.userId, kind: r.kind, status: r.status, n: n(r) })),
     stuck: stuck.map((r) => ({ userId: r.userId, kind: r.kind, n: n(r) })),
+    asked: asked.map((r) => ({ userId: r.userId, n: n(r) })),
     deals: deals.map((r) => ({ userId: r.userId, n: n(r) })),
     zips: zips.map((r) => ({ userId: r.userId, n: n(r) })),
     messages: messages.map((r) => ({ userId: r.userId, n: n(r) })),

@@ -1,7 +1,7 @@
 /** Why a full analysis gave no result: every code has its words for an admin, and none of them is the person's own text. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RUN_WHYS, isRunWhy, whyHelp, whyWords } from "./why.ts";
+import { ASKING_WHYS, RUN_WHYS, isAsking, isRunWhy, whyHelp, whyWords } from "./why.ts";
 
 test("every reason has its words, with the listing site where there is one", () => {
   for (const why of RUN_WHYS) {
@@ -17,6 +17,17 @@ test("every reason has its words, with the listing site where there is one", () 
 test("only the codes are reasons: anything else kept in their place is not shown as one", () => {
   assert.equal(isRunWhy("blocked-not-found"), true);
   for (const not of ["", "blocked", "Blocked-not-found", "no-price ", "<b>", 5, null, undefined]) assert.equal(isRunWhy(not), false);
+});
+
+test("a run that stopped to ask the person how to go on is told apart from a failure", () => {
+  assert.equal(isAsking("needs-choice"), true);
+  assert.equal(isAsking("needs-address"), true);
+  assert.equal(isAsking("needs-price"), true);
+  assert.match(whyWords("needs-price", "zillow.com"), /^zillow\.com would not let RenoFlip read the listing page, and the for-sale records did not have its price, so the person was asked for the asking price$/);
+  assert.deepEqual([...ASKING_WHYS].sort(), ["needs-address", "needs-choice", "needs-price"]);
+  for (const failed of ["no-photos", "ai-no-answer", "blocked-not-found", null, undefined, ""]) assert.equal(isAsking(failed), false);
+  assert.match(whyWords("needs-choice", "zillow.com"), /^zillow\.com would not let RenoFlip read the listing page, so the person was asked how much work the house needs$/);
+  assert.match(whyWords("needs-address", null), /does not say which house it is/);
 });
 
 test("what would help is said for the reasons someone can act on", () => {

@@ -259,7 +259,7 @@ function NoPhotosPanel({ repair, why, onAddPhotos, again }: { repair: FinderRepa
       <Icon name="home" className="absolute -right-6 -top-4 h-56 w-56 text-white/55" strokeWidth={1} />
       <div className="relative">
         <p className="eyebrow text-[#b9411d]">No photos read</p>
-        <p className="mt-2 max-w-md text-lg font-bold leading-snug tracking-tight text-ink-900">{REPAIR_NAME[repair]} repair: your choice in the deal finder.</p>
+        <p className="mt-2 max-w-md text-lg font-bold leading-snug tracking-tight text-ink-900">{REPAIR_NAME[repair]} repair: your choice.</p>
         <p className="mt-1.5 max-w-xl text-sm text-ink-700" data-no-photos-note>
           {noPhotosNote(repair)} It is {repairWords(repair)}.{why ? ` ${why}` : ""}
         </p>
@@ -1082,7 +1082,7 @@ export function ResultView(p: ResultViewProps) {
           </>
         ) : (
           <>
-            <p className="mt-1 text-sm text-ink-500">{conditionFrom === "photos" ? "Your photos, and what was read from them; the plan is under Renovation budget." : conditionFrom === "choice" ? "No photos were read for this one: the work is the repair you chose in the deal finder; the plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
+            <p className="mt-1 text-sm text-ink-500">{conditionFrom === "photos" ? "Your photos, and what was read from them; the plan is under Renovation budget." : conditionFrom === "choice" ? "No photos were read for this one: the work is the repair you chose; the plan is under Renovation budget." : "No photos were read for this one: the condition comes from the property record."}</p>
             <div className="mt-5">
               {noPhotos ? (
                 <NoPhotosPanel repair={noPhotos.repair} why={p.noPhotos?.why} onAddPhotos={p.noPhotos?.onAddPhotos} again={p.noPhotos?.onAddPhotos ? null : againHref(p.listing, report, noPhotos.repair)} />

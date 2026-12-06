@@ -61,7 +61,7 @@ const REPAIR_WORDS: Record<FinderRepair, string> = { light: "light", medium: "me
 export function noPhotosReason(repair: FinderRepair): GateReason {
   return {
     code: "NO_PHOTOS",
-    message: `No photos were read, so the work is your ${REPAIR_WORDS[repair]} repair choice from the deal finder, not what the house needs.`,
+    message: `No photos were read, so the work is your ${REPAIR_WORDS[repair]} repair choice, not what the house needs.`,
     clears: "The listing's photos: add them and run the analysis again.",
   };
 }

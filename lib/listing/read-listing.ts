@@ -18,10 +18,12 @@ export async function fetchListing(url: string, timeoutMs = 8000): Promise<Listi
   } catch {
     /* not a web address: safeFetch refuses it below */
   }
-  const miss = (note: string): ListingInfo => ({ url, host, fetched: false, note, address: addressFromUrl(url), photos: [] });
+  // Which house it is, from the link; or, for a short link (redf.in/…) that led to the site's own page before the site
+  // turned the server away, from that page's address.
+  const miss = (note: string, landed?: string): ListingInfo => ({ url, host, fetched: false, note, address: addressFromUrl(url) ?? (landed ? addressFromUrl(landed) : undefined), photos: [] });
   try {
     const res = await safeFetch(url, { headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml" }, timeoutMs, maxBytes: MAX_HTML_BYTES });
-    if (!res.ok) return miss(`${host} returned ${res.status}. Upload the listing photos instead.`);
+    if (!res.ok) return miss(`${host} returned ${res.status}. Upload the listing photos instead.`, res.url);
     return { ...parseListingHtml(url, res.body.toString("utf8")), read: { at: new Date().toISOString(), via: "server" } };
   } catch (err) {
     if (err instanceof UnsafeUrlError) return miss("That link cannot be read from here. Upload the listing photos instead.");

@@ -22,6 +22,7 @@ import type { HouseAsk, HouseData, RecordedFacts, TypeDiffers } from "@/lib/data
 import { addressFromUrl, type ListingInfo } from "@/lib/listing/fetch-listing";
 import { pageAddress, sameAddress, sameLink } from "@/lib/listing/house";
 import { addressForBlocked, type ResolvedListing } from "@/lib/listing/resolve";
+import { isRefusedHome, refusedHome, refusedWhy, wholeAddress, type ForSaleFound } from "@/lib/listing/refused";
 import { notThisHome } from "@/lib/listing/same-home";
 import { mergeListings, sourcesOf, subjectFromListing } from "@/lib/listing/subject";
 import { UnsafeUrlError, checkUrl } from "@/lib/net/safe-fetch";
@@ -77,6 +78,12 @@ export interface AnalyzeDeps {
   houseData: (ask: HouseAsk) => Promise<HouseData>;
   fetchListing: (url: string) => Promise<ListingInfo>;
   resolveByAddress: (address: string, blockedHost: string) => Promise<ResolvedListing | null>;
+  /**
+   * A home's own for-sale record, by its address (lib/data/for-sale.ts): its asking price, size and rooms, for a link
+   * its site would not let the server read. Absent (a deployment with no data provider): nothing is looked up, and
+   * the form asks for the price. Never throws for want of an answer: null.
+   */
+  forSale?: (address: string, userId: string) => Promise<ForSaleFound | null>;
   /** Fetch each address, keep their order, drop the ones that failed (lib/vision/fetch-photo.ts fetchPhotos). */
   fetchPhotos: (urls: string[]) => Promise<{ photos: PhotoInput[]; failed: string[] }>;
   readPhotos: (photos: PhotoInput[], context: PhotoContext) => Promise<PhotoReading>;
@@ -298,15 +305,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     }
     /** The site that would not let the server read the link, when that is why something is missing. */
     let blockedHost: string | null = null;
-    /** That site's link said the home's address, so the home was looked for on the sites the server can read (and not found). */
-    let blockedLookedFor = false;
     if (input.listingUrl && (!listing || (listing.photos.length === 0 && input.photos.length === 0))) {
       let fetched = await deps.fetchListing(input.listingUrl);
       // Portal blocked the server: read the same MLS listing from a site that serves it.
       if (!fetched.fetched) {
         const address = addressForBlocked(fetched) ?? listing?.address;
         const alt = address ? await deps.resolveByAddress(address, fetched.host) : null;
-        blockedLookedFor = Boolean(address);
         // A page that does not say its address is taken as the link's, as before (the link is the person's own).
         if (alt) fetched = { ...alt, address: alt.address ?? address, url: fetched.url, host: fetched.host, fetched: true, note: alt.readFrom.reason, readFrom: copyHeld(alt) };
       }
@@ -319,6 +323,27 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
         return json({ error: `The page that was read is for ${listing.address}, and the link is for ${fetched.address}. Clear the link, or paste that link's own page, and run it again.`, listing }, 400);
       }
       listing = listing ? mergeListings(listing, fetched) : fetched;
+    }
+    // The site would not let the server read the link (2026-12-05). The run does not end there any more: the home is
+    // looked for in the for-sale records by the address the link gives (its price, size and rooms; one lookup, kept
+    // a day), and the run goes on as that home (lib/listing/refused.ts). The records are asked only where they would
+    // add something: no photos came (the form shows the home and asks how much work it needs), or the asking price
+    // or the whole address is not known yet. `goOn`: what the form still has to ask for.
+    let goOn: { address: boolean; found: boolean } | null = null;
+    if (blockedHost) {
+      // Which house it is: what was read of the page, else the link's own words.
+      const said = listing?.address ?? addressFromUrl(input.listingUrl ?? listing?.url ?? "") ?? null;
+      const wanted = input.photos.length === 0 || !(input.deal.askingPrice ?? listing?.price) || !wholeAddress(said);
+      const record = wanted && said && deps.forSale ? await deps.forSale(said, userId).catch(() => null) : null;
+      listing = refusedHome({ url: input.listingUrl ?? listing?.url ?? "", host: blockedHost, address: said ?? "", record, now: deps.now(), known: listing });
+      // The whole address is needed to go on (its ZIP code too: a Homes.com link gives none, the records do).
+      goOn = { address: wholeAddress(listing.address), found: Boolean(record) };
+      // Photos came and the house's whole address did not: asked for here, before a photo is fetched or read.
+      if (input.photos.length > 0 && !goOn.address) {
+        outcome.why = "needs-address";
+        console.warn("[analyze] 400 the site refused the link: the person is asked for the address", { host: blockedHost, found: goOn.found });
+        return json({ error: `${blockedHost} would not let us read the page, and the link does not say the home's whole address. Add the address and run it again.`, listing, blocked: true, goOn }, 400);
+      }
     }
 
     // A home handed over by the deal finder comes with its address and no photos (RentCast gives none). Its listing
@@ -379,22 +404,35 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // never stops"): it runs on the repair the person's search expected, and says so (lib/finder/no-photos.ts). Only a
     // home sent with that choice: a link from a finder page that did not send one stops as before.
     const fromFinder = !input.listingUrl && listing?.read?.via === "finder" && uploaded.length === 0;
+    // A link its site would not let the server read, whose home was found by its address in the for-sale records
+    // (2026-12-05, lib/listing/refused.ts): sent back by the form with the person's choice of how much work the house
+    // needs. It goes on the way a finder home without photos does. (It comes with no `listingUrl`: nothing is fetched
+    // again; the home's link stays on it, for the result to say where it started.)
+    const refused = !input.listingUrl && isRefusedHome(listing) && uploaded.length === 0;
     const noPhotos =
-      photos.length === 0 && fromFinder && input.repair
-        ? { repair: input.repair, why: finderMissing ?? (remoteUrls.length === 1 ? `The one photo found for ${listing?.address ?? "this home"} could not be fetched.` : remoteUrls.length ? `None of the ${remoteUrls.length} photos found for ${listing?.address ?? "this home"} could be fetched.` : null) }
+      photos.length === 0 && (fromFinder || refused) && input.repair
+        ? { repair: input.repair, why: refused ? refusedWhy(listing?.host ?? "") : finderMissing ?? (remoteUrls.length === 1 ? `The one photo found for ${listing?.address ?? "this home"} could not be fetched.` : remoteUrls.length ? `None of the ${remoteUrls.length} photos found for ${listing?.address ?? "this home"} could be fetched.` : null) }
         : null;
     if (photos.length === 0 && !noPhotos) {
       // The server being turned away is said as that even when the person's browser had read the
-      // page (without photos): what helps them next is the same three ways in.
+      // page (without photos): what helps them next is the same (the repair choice, or photos).
       const error = blockedHost
-        ? `${blockedHost} would not let us read the page${listing?.address ? ` for ${listing.address}` : ""}. On the listing page press ⌘A then ⌘C, paste into this form, and run it again. Or drag the gallery photos into the drop zone and enter the asking price.`
+        ? `${blockedHost} would not let us read the page${listing?.address ? ` for ${listing.address}` : ""}. To go on without photos, say how much work the house needs (light, medium or heavy) and run it again. Or add the listing's photos.`
         : finderMissing && remoteUrls.length === 0
           ? `${finderMissing} Open the home on Zillow, drag its photos into the drop zone, and run it again.`
           : remoteUrls.length
           ? "None of the photo links could be fetched. Upload the photos instead."
           : "No photos. Upload the listing photos or pass photo URLs.";
+      // The site would not let the server read the link, and no photos came any other way: the form shows the home
+      // as found above and asks the one thing still needed, how much work the house needs (and the address, where the
+      // link does not say the whole of it). Nothing is charged for this step.
+      if (goOn) {
+        outcome.why = goOn.address ? "needs-choice" : "needs-address";
+        console.warn("[analyze] 400 the site refused the link: the person is asked how to go on", { host: blockedHost, ...goOn });
+        return json({ error, listing, blocked: true, goOn }, 400);
+      }
       // Why, for the admins to read on the run (lib/usage/why.ts): the same cases as the words above.
-      outcome.why = blockedHost ? (blockedLookedFor ? "blocked-not-found" : "blocked-no-address") : finderMissing && remoteUrls.length === 0 ? "finder-no-photos" : remoteUrls.length ? "photos-not-fetched" : "no-photos";
+      outcome.why = finderMissing && remoteUrls.length === 0 ? "finder-no-photos" : remoteUrls.length ? "photos-not-fetched" : "no-photos";
       console.warn("[analyze] 400 no photos", { host: listing?.host, fetched: listing?.fetched, blocked: Boolean(blockedHost), pagePhotos: listing?.photos.length ?? 0, remoteUrls: remoteUrls.length, failed: failed.length, uploaded: uploaded.length });
       return json({ error, listing, blocked: Boolean(blockedHost) }, 400);
     }
@@ -405,6 +443,12 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const askingPrice = input.deal.askingPrice ?? listing?.price;
     if (typeof askingPrice !== "number" || !(askingPrice > 0)) {
       console.warn("[analyze] 400 no asking price", { host: listing?.host, fetched: listing?.fetched });
+      // A refused link that came with photos, whose price the for-sale records did not have: asked for on the same
+      // panel as the rest (not a failure of the run).
+      if (goOn) {
+        outcome.why = "needs-price";
+        return json({ error: `${blockedHost} would not let us read the page, and the for-sale records did not have its asking price. Enter the asking price and run it again.`, listing, blocked: true, goOn }, 400);
+      }
       outcome.why = "no-price";
       return json({ error: listing ? "The listing did not give up its price. Enter the asking price and run it again." : "Enter the asking price.", listing }, 400);
     }
