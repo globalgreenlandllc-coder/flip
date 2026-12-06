@@ -52,6 +52,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const freeAnalyses = (await planSettings()).free.first;
   return (
     <html lang="en" className={`${jakarta.variable} h-full`}>
+      <head>
+        {/* Meta Business domain verification for renoflip.app (the owner, 2026-12-06). A literal tag, not metadata:
+            Meta needs it in the server-rendered <head>, and Next can stream metadata after it. */}
+        <meta name="facebook-domain-verification" content="xfd2lhffz4wxkfwop0sfqlanp4fh7u" />
+      </head>
       <body className="flex min-h-full flex-col">
         <ClerkProvider
           // The first step of the sign-in and sign-up forms says RenoFlip's words, with the free analyses' number that is
