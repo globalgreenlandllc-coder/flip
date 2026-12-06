@@ -19,6 +19,7 @@
  * Pure: the rules and the words. Where the runs are kept is a UsageStore
  * (prisma-store.ts in the app, a list in memory in tests).
  */
+import type { RunWhy } from "./why";
 
 export type RunKind = "analyze" | "quick";
 
@@ -199,6 +200,8 @@ export interface RunOutcome {
   inputTokens?: number;
   outputTokens?: number;
   ms?: number;
+  /** Why it gave no result, as a code (lib/usage/why.ts). Absent on a run that worked. */
+  why?: RunWhy;
 }
 
 export interface UsageStore {

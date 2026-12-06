@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NOTHING_DONE, balanceOf, byPerson, byWhat, didAnything, didOf, didWords, disputeOutcome, dollars, lineUp, moneyOf, monthlyNow, paymentFromCharge, payoutFrom, payoutWords, runKindWords, runResult, runsWords, split, stateOf, summaryWords, totalsOf, userCounts, userRows, wayWords, whatFor, whereWords, type Line, type Payment, type Records } from "./money.ts";
+import { NOTHING_DONE, balanceOf, byPerson, byWhat, didAnything, didOf, didWords, disputeOutcome, dollars, failuresByWhy, lineUp, moneyOf, monthlyNow, paymentFromCharge, payoutFrom, payoutWords, runKindWords, runResult, runsWords, split, stateOf, summaryWords, totalsOf, userCounts, userRows, wayWords, whatFor, whereWords, type Line, type Payment, type Records, type Run } from "./money.ts";
 
 const T = Date.parse("2026-12-04T18:00:00Z");
 const unix = (ms: number) => Math.floor(ms / 1000);
@@ -253,11 +253,34 @@ test("an analysis, one by one: what kind it was, where it began, how it ended", 
   assert.equal(runKindWords({ kind: "quick", source: "redfin.com", photos: 7 }), "Quick numbers · from redfin.com");
   assert.equal(runKindWords({ kind: "new-kind", source: null, photos: 0 }), "new-kind");
   const now = new Date(T);
-  assert.deepEqual(runResult({ status: "ok", at: now }, now), { words: "Worked", look: "good" });
-  assert.equal(runResult({ status: "failed", at: now }, now).look, "bad");
-  assert.equal(runResult({ status: "free", at: now }, now).words, "Failed: the AI gave no answer");
-  assert.deepEqual(runResult({ status: "started", at: new Date(T - 60_000) }, now), { words: "Running now", look: "wait" });
-  assert.deepEqual(runResult({ status: "started", at: new Date(T - 10 * 60_000) }, now), { words: "Failed: never finished", look: "bad" });
+  const run = (over: Partial<Run> = {}): Run => ({ id: "r", userId: "u", at: now, kind: "analyze", status: "free", source: "zillow.com", photos: 0, why: null, ...over });
+  assert.deepEqual(runResult(run({ status: "ok" }), now), { words: "Worked", look: "good" });
+  assert.deepEqual(runResult(run({ status: "started", at: new Date(T - 60_000) }), now), { words: "Running now", look: "wait" });
+  assert.deepEqual(runResult(run({ status: "started", at: new Date(T - 10 * 60_000) }), now), { words: "Failed: it never finished (it ran out of time, or the page was closed)", look: "bad" });
+  // A run that failed says why, from the reason it kept (2026-12-05).
+  assert.deepEqual(runResult(run({ why: "blocked-not-found" }), now), { words: "Failed: zillow.com would not let RenoFlip read the listing page, and the home was not found on the sites RenoFlip can read", look: "bad" });
+  assert.equal(runResult(run({ why: "blocked-no-address", source: null }), now).words, "Failed: The listing site would not let RenoFlip read the listing page, and the link does not say the home's address, so it could not be looked for elsewhere");
+  assert.equal(runResult(run({ why: "no-price" }), now).words, "Failed: no asking price: the listing did not give one");
+  assert.equal(runResult(run({ status: "failed", why: "ai-unusable", photos: 9 }), now).words, "Failed: the AI's answer could not be used");
+  // A run from before reasons were kept says what its record still tells: whether any photo was read.
+  assert.equal(runResult(run({ why: null, photos: 0 }), now).words, "Failed before any photo was read (it started from zillow.com); the reason was not kept then");
+  assert.equal(runResult(run({ why: null, photos: 0, source: null }), now).words, "Failed before any photo was read; the reason was not kept then");
+  assert.equal(runResult(run({ why: null, photos: 9 }), now).words, "Failed: the AI service did not answer");
+  assert.equal(runResult(run({ status: "failed", why: null, photos: 9 }), now).words, "Failed: something went wrong after the AI answered");
+  // A reason this does not know is not shown as words of its own.
+  assert.equal(runResult(run({ why: "<script>", photos: 0, source: null }), now).words, "Failed before any photo was read; the reason was not kept then");
+});
+
+test("why they failed, summed: the most frequent first; runs that worked or are running are not in it", () => {
+  const now = new Date(T);
+  const run = (over: Partial<Run>): Run => ({ id: "r", userId: "u", at: now, kind: "analyze", status: "free", source: "zillow.com", photos: 0, why: "blocked-not-found", ...over });
+  const sums = failuresByWhy([run({}), run({}), run({ source: "redfin.com" }), run({ why: "no-price" }), run({ status: "ok", why: null }), run({ status: "started", why: null })], now);
+  assert.deepEqual(sums, [
+    { words: "zillow.com would not let RenoFlip read the listing page, and the home was not found on the sites RenoFlip can read", n: 2, help: "The person pasted a link the site does not let a server open. They can use the browser button, paste the page, or drag the photos in." },
+    { words: "no asking price: the listing did not give one", n: 1, help: null },
+    { words: "redfin.com would not let RenoFlip read the listing page, and the home was not found on the sites RenoFlip can read", n: 1, help: "The person pasted a link the site does not let a server open. They can use the browser button, paste the page, or drag the photos in." },
+  ]);
+  assert.deepEqual(failuresByWhy([run({ status: "ok", why: null })], now), []);
 });
 
 test("each user: who paid first, then who used it most, then the newest; the admins' own nowhere; a payer no longer listed still has a line", () => {

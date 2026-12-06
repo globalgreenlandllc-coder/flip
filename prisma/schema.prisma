@@ -80,6 +80,10 @@ model UsageRun {
   outputTokens Int?
   /// Wall-clock time of the whole run.
   ms           Int?
+  /// Why a run gave no result, as a short code (lib/usage/why.ts RUN_WHYS: "blocked", "no-photos", "ai-no-answer"…),
+  /// kept since 2026-12-05 for the admins to read. Null: it gave a result, or it ended before reasons were kept.
+  /// Never the person's own text.
+  why          String?
 
   /// The free first analysis this run took, if it took one (FreeAnalysisUse).
   freeUse      FreeAnalysisUse?

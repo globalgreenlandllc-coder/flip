@@ -196,6 +196,7 @@ test("analyze: a run on the free analysis keeps its report as a deal before it a
   // Kept: the free analysis is used.
   assert.deepEqual(r.store.firsts.map((f) => f.status), ["used"]);
   assert.equal(r.store.runs[0].outcome.status, "ok");
+  assert.equal(r.store.runs[0].outcome.why, undefined);
 });
 
 test("analyze: a free report that cannot be kept ends the run without a result: the free analysis is given back, and the person is told why", async () => {
@@ -451,6 +452,13 @@ test("analyze: an attempt that ends before the AI is asked costs the person noth
   assert.match(noPrice.body.error, /Enter the asking price/);
   assert.deepEqual(r.store.runs.map((x) => x.outcome.status), ["free", "free"]);
   assert.equal(r.store.runs[0].source, "zillow.com");
+  // Why each gave no result is kept with the run, as a code, for the admins to read (2026-12-05: until then a run
+  // said only that it failed, and nobody could tell a new user's blocked link from a fault of RenoFlip's).
+  // (This link says the home's address, so the home was looked for on the sites the server can read, and not found.)
+  assert.deepEqual(r.store.runs.map((x) => x.outcome.why), ["blocked-not-found", "no-price"]);
+  // Nothing at all sent with it: no photos.
+  await r.analyze({ deal: { askingPrice: 300_000 } });
+  assert.equal(r.store.runs[2].outcome.why, "no-photos");
   assert.equal(r.seen.ai.length, 0);
   assert.equal((await usageSummary(r.store, ROOM_LIMITS, "ann", r.clock.now)).used, 0);
 });
@@ -461,6 +469,7 @@ test("analyze: an answer that was generated and then unusable is RenoFlip's cost
   assert.equal(a.status, 502);
   assert.equal(a.body.error, "Photo analysis failed: Assessment was cut off. Try fewer photos.");
   assert.equal(cutOff.store.runs[0].outcome.status, "failed");
+  assert.equal(cutOff.store.runs[0].outcome.why, "ai-unusable");
   // Not against the person's allowance: trying again is not a second charge.
   assert.equal((await usageSummary(cutOff.store, ROOM_LIMITS, "ann", cutOff.clock.now)).used, 0);
   // Still counted where RenoFlip's own bill is bounded: the day's ceiling for everyone.
@@ -473,6 +482,7 @@ test("analyze: an answer that was generated and then unusable is RenoFlip's cost
   // The service's own words stay in the log.
   assert.doesNotMatch(JSON.stringify(b.body), /x-api-key|sk-secret|401/);
   assert.equal(down.store.runs[0].outcome.status, "free");
+  assert.equal(down.store.runs[0].outcome.why, "ai-no-answer");
   assert.equal((await usageSummary(down.store, ROOM_LIMITS, "ann", down.clock.now)).used, 0);
 
   const odd = rig({ readPhotos: async () => { throw new Error("socket hang up at 10.0.0.12"); } });
@@ -480,6 +490,7 @@ test("analyze: an answer that was generated and then unusable is RenoFlip's cost
   assert.equal(c.status, 502);
   assert.doesNotMatch(JSON.stringify(c.body), /10\.0\.0\.12/);
   assert.equal(odd.store.runs[0].outcome.status, "failed");
+  assert.equal(odd.store.runs[0].outcome.why, "error");
 });
 
 test("analyze: when usage cannot be counted, the AI is not asked", async () => {

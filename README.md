@@ -688,8 +688,15 @@ the fourth admin view. It changes nothing anywhere: every call it makes is a rea
   what else they did (deals saved, ZIP codes searched, messages to us), what they paid and for what, whether they are
   on the monthly plan, and when they were last seen. Those who paid come first.
 - *Their analyses, one by one* (the newest 50): what kind each was ("Full analysis · from zillow.com · 12 photos",
-  "Quick numbers") and how it went (Worked; or Failed: the AI gave no answer, went wrong after the AI answered, or
-  never finished).
+  "Quick numbers") and how it went: Worked, or Failed with **why**. Above the list the reasons are summed ("6 ×
+  zillow.com would not let RenoFlip read the listing page…"), each with what would help where something can be done.
+  Since 2026-12-05 (the owner, seeing "6 failed" for a new user: "why is it failed for users? Check what is wrong") a
+  full analysis that gives no result keeps the reason with its run, as a short code (`UsageRun.why`,
+  `lib/usage/why.ts`, set at every such exit of `lib/api/analyze.ts`): the listing site would not let the server read
+  the page (and the link did not say the address, or the home was not found on the sites the server can read), no
+  photos, no asking price, not a single home, no sold prices and no living area, no usable sold homes, the AI service
+  did not answer, its answer could not be used, the report could not be kept, or a fault of RenoFlip's. Never the
+  person's own text. A run from before that day says what its record still tells (whether any photo was read).
 - *Has the money come?*: of what is kept (so after refunds and Stripe's fees), how much has reached the Stripe balance
   and how much is still on its way; the balance now; the last payouts to the bank.
 - Folded away: *Every payment* (when, who, for what, the way it was paid, the amount, Stripe's fee, what is kept, its
