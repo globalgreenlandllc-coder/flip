@@ -298,12 +298,15 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     }
     /** The site that would not let the server read the link, when that is why something is missing. */
     let blockedHost: string | null = null;
+    /** That site's link said the home's address, so the home was looked for on the sites the server can read (and not found). */
+    let blockedLookedFor = false;
     if (input.listingUrl && (!listing || (listing.photos.length === 0 && input.photos.length === 0))) {
       let fetched = await deps.fetchListing(input.listingUrl);
       // Portal blocked the server: read the same MLS listing from a site that serves it.
       if (!fetched.fetched) {
         const address = addressForBlocked(fetched) ?? listing?.address;
         const alt = address ? await deps.resolveByAddress(address, fetched.host) : null;
+        blockedLookedFor = Boolean(address);
         // A page that does not say its address is taken as the link's, as before (the link is the person's own).
         if (alt) fetched = { ...alt, address: alt.address ?? address, url: fetched.url, host: fetched.host, fetched: true, note: alt.readFrom.reason, readFrom: copyHeld(alt) };
       }
@@ -311,6 +314,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       // The person's browser read one house and the link turns out to be another: not merged
       // into one listing. (A link that does not say its address can have any page pasted under it.)
       if (listing && fetched.fetched && sameAddress(pageAddress(listing) ?? listing.address, fetched.address) === "different") {
+        outcome.why = "two-houses";
         console.warn("[analyze] 400 page and link are two houses", { host: fetched.host });
         return json({ error: `The page that was read is for ${listing.address}, and the link is for ${fetched.address}. Clear the link, or paste that link's own page, and run it again.`, listing }, 400);
       }
@@ -389,6 +393,8 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
           : remoteUrls.length
           ? "None of the photo links could be fetched. Upload the photos instead."
           : "No photos. Upload the listing photos or pass photo URLs.";
+      // Why, for the admins to read on the run (lib/usage/why.ts): the same cases as the words above.
+      outcome.why = blockedHost ? (blockedLookedFor ? "blocked-not-found" : "blocked-no-address") : finderMissing && remoteUrls.length === 0 ? "finder-no-photos" : remoteUrls.length ? "photos-not-fetched" : "no-photos";
       console.warn("[analyze] 400 no photos", { host: listing?.host, fetched: listing?.fetched, blocked: Boolean(blockedHost), pagePhotos: listing?.photos.length ?? 0, remoteUrls: remoteUrls.length, failed: failed.length, uploaded: uploaded.length });
       return json({ error, listing, blocked: Boolean(blockedHost) }, 400);
     }
@@ -399,6 +405,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     const askingPrice = input.deal.askingPrice ?? listing?.price;
     if (typeof askingPrice !== "number" || !(askingPrice > 0)) {
       console.warn("[analyze] 400 no asking price", { host: listing?.host, fetched: listing?.fetched });
+      outcome.why = "no-price";
       return json({ error: listing ? "The listing did not give up its price. Enter the asking price and run it again." : "Enter the asking price.", listing }, 400);
     }
 
@@ -416,6 +423,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // Public records say it is not a single home (land, an apartment building, a multi-family property): RenoFlip values
     // single homes only, so there is nothing to work out for it. It ends here, free, before the photos are read.
     if (data.noSales && data.fallback?.code === "not-a-house") {
+      outcome.why = "not-a-house";
       console.warn("[analyze] 422 not a single home", { host: listing?.host });
       return json({ error: `${data.fallback.message} The photos were not read, and this run uses no analysis.`, listing, provider: data.provider }, 422);
     }
@@ -423,6 +431,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // No sold prices and nobody gave the living area: the renovation cannot be priced either (flooring, paint and
     // windows go by the square foot). It ends here, free, and says what would help.
     if (data.noSales && !data.sizeKnown) {
+      outcome.why = "no-size";
       console.warn("[analyze] 422 no sold prices and no living area", { host: listing?.host, code: data.fallback?.code });
       const error = `${data.fallback?.message ?? "No sold prices could be found for this house."} The listing does not give the living area either, so the renovation could not be priced. Paste the listing page (on the listing press ⌘A then ⌘C, and paste here) so its size comes through, and run it again. The photos were not read, and this run uses no analysis.`;
       return json({ error, listing, provider: data.provider }, 422);
@@ -455,10 +464,14 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       // And by when: the answers may have been kept for up to a week, and "none sold" is true of the records as
       // they stood on the day they were read.
       const readOn = went ? new Date(went.readAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: AREA_TIME_ZONE }) : "";
-      if (demo || !went) return json({ error: "No usable comps for this property.", listing, provider: data.provider }, 422);
+      if (demo || !went) {
+        outcome.why = "no-comps";
+        return json({ error: "No usable comps for this property.", listing, provider: data.provider }, 422);
+      }
       const fallback: Fallback = { code: "no-comparable", message: `No sold home that can be compared with this one was found in the public records as read on ${readOn}: ${found}.` };
       data = { ...data, provider: NO_SALES_PROVIDER, noSales: true, sizeKnown: facts.sqft > 0, fallback, sales: [], tiers: [] };
       if (!data.sizeKnown) {
+        outcome.why = "no-size";
         return json({ error: `${fallback.message} The listing does not give the living area either, so the renovation could not be priced. The photos were not read, and this run uses no analysis.`, listing, provider: data.provider }, 422);
       }
     }
@@ -493,6 +506,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       } catch (err) {
         const known = isPhotoReadError(err) ? err : null;
         if (known && !known.billed) outcome.status = "free";
+        outcome.why = known ? (known.billed ? "ai-unusable" : "ai-no-answer") : "error";
         console.error("[analyze] photo reading failed", known ? (known.cause ?? known.message) : err);
         return json({ error: known ? `Photo analysis failed: ${known.message}` : "Photo analysis failed. Try again in a minute.", listing }, 502);
       }
@@ -591,7 +605,10 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     }
 
     const arv = estimateArv(subject, data.sales, asOf, data.config, { tiers: data.tiers });
-    if (Number.isNaN(arv.point)) return json({ error: "No usable comps for this property.", listing, assessment }, 422);
+    if (Number.isNaN(arv.point)) {
+      outcome.why = "no-comps";
+      return json({ error: "No usable comps for this property.", listing, assessment }, 422);
+    }
 
     // The plan follows the photos (the owner's decision, 2026-11-30): the work does not depend on the deal's costs, so the
     // person's own terms are worked out from it first. Those costs on a line (the reserve and the loan's cost on its cost,
@@ -681,6 +698,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     }
     if (kept.ok) return { saved: { dealId: kept.id } };
     outcome.status = "failed";
+    outcome.why = "not-kept";
     return json({ error: `Your report could not be kept in My deals just now.${kept.error ? ` ${kept.error}` : ""} This run did not use your free analysis: run it again.`, listing }, 500);
   }
 
@@ -722,6 +740,7 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       return await analyze(input, outcome, gate.usage, userId, gate.runId);
     } catch (err) {
       console.error("[analyze] failed", err);
+      if (outcome.status !== "ok") outcome.why = "error";
       return json({ error: "The analysis failed on our side. Try again in a minute." }, 500);
     } finally {
       outcome.ms = deps.now().getTime() - startedAt.getTime();

@@ -203,6 +203,6 @@ export const RUNS_SHOWN = 50;
 /** The newest analyses of these accounts: what kind each was, where it began, and how it ended. */
 export async function readRuns(ids: readonly string[]): Promise<Run[]> {
   if (!ids.length) return [];
-  const rows = await db.usageRun.findMany({ where: { userId: { in: [...ids] }, kind: { in: [...ANALYSIS_KINDS] } }, orderBy: { createdAt: "desc" }, take: RUNS_SHOWN, select: { id: true, userId: true, createdAt: true, kind: true, status: true, source: true, photos: true } });
-  return rows.map((r) => ({ id: r.id, userId: r.userId, at: r.createdAt, kind: r.kind, status: r.status, source: r.source, photos: r.photos }));
+  const rows = await db.usageRun.findMany({ where: { userId: { in: [...ids] }, kind: { in: [...ANALYSIS_KINDS] } }, orderBy: { createdAt: "desc" }, take: RUNS_SHOWN, select: { id: true, userId: true, createdAt: true, kind: true, status: true, source: true, photos: true, why: true } });
+  return rows.map((r) => ({ id: r.id, userId: r.userId, at: r.createdAt, kind: r.kind, status: r.status, source: r.source, photos: r.photos, why: r.why }));
 }

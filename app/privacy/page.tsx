@@ -36,7 +36,8 @@ import { pageMetadata, publicTitle } from "@/lib/seo/site";
  *     once from the visit the account was made on and kept with the account: the source's name, the campaign tags,
  *     which network's click id (never the id), the site that sent it, the first page and its time; no address, no code
  *     of the day; deleted with the account's data on request;
- *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time;
+ *   - usage records (model UsageRun): kind, status, the listing site's host, number of photos, AI model and tokens, time,
+ *     and since 2026-12-05 why a run gave no result, as a code (lib/usage/why.ts: never the person's own text);
  *   - Stripe: the card stays at Stripe; RenoFlip keeps the Stripe customer id, plans and purchases (lib/billing,
  *     prisma/schema.prisma Billing*); Admin → Users & money (2026-12-04, lib/admin/money-read.ts) reads each payment
  *     of RenoFlip's own customers from Stripe as the page opens (date, amount, fee, refunds, the way of paying by its
@@ -105,7 +106,7 @@ const sections: LegalSection[] = [
           <strong>What RenoFlip makes for you.</strong> The analysis of a house (the photo reading, the renovation plan, the comparable sales and the deal&apos;s numbers) and the AI pictures you ask for.
         </p>
         <p>
-          <strong>Records of use.</strong> For each analysis: when it ran, whether it finished, the listing site it came from, how many photos it read, and how much AI it used. For each data lookup: when it
+          <strong>Records of use.</strong> For each analysis: when it ran, whether it finished (and, when it gave no result, why, as a short code such as &ldquo;no photos&rdquo;), the listing site it came from, how many photos it read, and how much AI it used. For each data lookup: when it
           was made and by whom (not the address). These count your allowance and what the service costs.
         </p>
         <p>

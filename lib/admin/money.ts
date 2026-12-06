@@ -12,6 +12,7 @@
  * Every amount is in cents, in US dollars (the only currency RenoFlip sells in; a charge in another is left out and
  * counted as such).
  */
+import { isRunWhy, whyHelp, whyWords } from "../usage/why";
 
 /** One payment as Stripe has it (a charge), cut down to what the page says of it. */
 export interface Payment {
@@ -468,6 +469,8 @@ export interface Run {
   /** The listing site it started from, if any. */
   source: string | null;
   photos: number;
+  /** Why it gave no result, as the run kept it (lib/usage/why.ts); null on a run that worked, and on runs from before reasons were kept (2026-12-05). */
+  why: string | null;
 }
 
 /** A run still "started" this soon after it began may simply be running (an analysis' request lives two minutes at most). */
@@ -483,13 +486,35 @@ export function runKindWords(r: Pick<Run, "kind" | "source" | "photos">): string
   return parts.join(" · ");
 }
 
-/** How a run ended, in words, and how it should look. */
-export function runResult(r: Pick<Run, "status" | "at">, now: Date): { words: string; look: "good" | "bad" | "wait" } {
+/**
+ * How a run ended, in words, and how it should look. A run that failed says why: the reason it kept, or, for a run
+ * from before reasons were kept, what its record still tells (whether any photo was read).
+ */
+export function runResult(r: Pick<Run, "status" | "at" | "why" | "source" | "photos">, now: Date): { words: string; look: "good" | "bad" | "wait" } {
   if (r.status === "ok") return { words: "Worked", look: "good" };
-  if (r.status === "failed") return { words: "Failed: went wrong after the AI answered", look: "bad" };
-  if (r.status === "free") return { words: "Failed: the AI gave no answer", look: "bad" };
-  if (r.status === "started") return now.getTime() - r.at.getTime() < RUN_IN_FLIGHT_MS ? { words: "Running now", look: "wait" } : { words: "Failed: never finished", look: "bad" };
-  return { words: r.status, look: "wait" };
+  if (r.status === "started") return now.getTime() - r.at.getTime() < RUN_IN_FLIGHT_MS ? { words: "Running now", look: "wait" } : { words: "Failed: it never finished (it ran out of time, or the page was closed)", look: "bad" };
+  if (r.status !== "failed" && r.status !== "free") return { words: r.status, look: "wait" };
+  if (isRunWhy(r.why)) return { words: `Failed: ${whyWords(r.why, r.source)}`, look: "bad" };
+  // From before reasons were kept.
+  if (r.status === "failed") return { words: "Failed: something went wrong after the AI answered", look: "bad" };
+  return r.photos > 0 ? { words: "Failed: the AI service did not answer", look: "bad" } : { words: `Failed before any photo was read${r.source ? ` (it started from ${r.source})` : ""}; the reason was not kept then`, look: "bad" };
+}
+
+/**
+ * The runs that failed, by why, the most frequent first: "6 × zillow.com would not let RenoFlip read the listing
+ * page…", each with what would help where there is something to do about it.
+ */
+export function failuresByWhy(runs: readonly Run[], now: Date): { words: string; n: number; help: string | null }[] {
+  const sums = new Map<string, { n: number; help: string | null }>();
+  for (const r of runs) {
+    const result = runResult(r, now);
+    if (result.look !== "bad") continue;
+    const words = result.words.replace(/^Failed:? ?/, "");
+    const sum = sums.get(words) ?? { n: 0, help: isRunWhy(r.why) ? whyHelp(r.why) : null };
+    sum.n++;
+    sums.set(words, sum);
+  }
+  return [...sums].map(([words, s]) => ({ words, n: s.n, help: s.help })).sort((a, b) => b.n - a.n || a.words.localeCompare(b.words));
 }
 
 /** An account, as the sign-in service has it. `createdAt` null: one that paid and is no longer among the accounts read. */

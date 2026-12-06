@@ -51,6 +51,8 @@ export const prismaUsageStore: UsageStore = {
           inputTokens: outcome.inputTokens ?? undefined,
           outputTokens: outcome.outputTokens ?? undefined,
           ms: outcome.ms === undefined ? undefined : Math.round(outcome.ms),
+          // A run that worked has no reason; one tried again and working would not keep an old one (a run ends once).
+          why: outcome.status === "ok" ? null : (outcome.why ?? undefined),
         },
       }),
       outcome.status === "ok"

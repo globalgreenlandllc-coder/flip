@@ -4,7 +4,7 @@ import { AdminSwitch } from "@/components/admin/admin-switch";
 import { Icon } from "@/components/ui/icon";
 import { shortDay } from "@/components/ui/format";
 import { adminUser } from "@/lib/admin/me";
-import { WHAT_LABEL, didWords, dollars, lineUp, monthlyNow, moneyOf, payoutWords, runKindWords, runResult, runsWords, split, stateOf, summaryWords, totalsOf, userCounts, userRows, whereWords, type Account, type Did, type Line, type Run } from "@/lib/admin/money";
+import { WHAT_LABEL, didWords, dollars, failuresByWhy, lineUp, monthlyNow, moneyOf, payoutWords, runKindWords, runResult, runsWords, split, stateOf, summaryWords, totalsOf, userCounts, userRows, whereWords, type Account, type Did, type Line, type Run } from "@/lib/admin/money";
 import { ACCOUNTS_READ, CUSTOMERS_MAX, PAYMENTS_MAX, RUNS_SHOWN, readAccounts, readBalance, readCustomers, readDid, readLastSeen, readPayments, readPayouts, readPlansNow, readRecords, readRuns } from "@/lib/admin/money-read";
 import { peopleOf } from "@/lib/admin/people";
 import { adminIdSet, lastKnownAdminIdSet } from "@/lib/admin/who";
@@ -287,6 +287,19 @@ export default async function MoneyAdminPage() {
           <p className="text-sm text-ink-500">{accounts ? "Nobody has run an analysis yet." : "The accounts could not be listed just now, so their analyses cannot be either."}</p>
         ) : (
           <>
+            {failuresByWhy(runs, now).length > 0 && (
+              <div className="rounded-[14px] border border-bad-line bg-bad-soft px-4 py-3.5" data-runs-why>
+                <p className="text-sm font-bold text-bad">Why they failed</p>
+                <ul className="mt-1.5 flex flex-col gap-1 text-sm leading-relaxed text-ink-900">
+                  {failuresByWhy(runs, now).map((f) => (
+                    <li key={f.words}>
+                      <strong className="tabular font-bold">{n(f.n)} ×</strong> {f.words}
+                      {f.help && <span className="block text-xs text-ink-700">{f.help}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="overflow-x-auto rounded-[14px] border border-ink-200 bg-white">
               <table className="w-full min-w-[720px] text-left text-sm">
                 <thead className="bg-[#f6f7f3] text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">

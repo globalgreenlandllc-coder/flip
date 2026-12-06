@@ -31,7 +31,10 @@ test("the database store counts the way the rules say", { skip: !url ? "FLIP_TES
     assert.equal(finished.ok, true);
     if (finished.ok) await store.finish(finished.runId, { status: "ok", photos: 12, model: "claude-test", inputTokens: 21_000, outputTokens: 1_800, ms: 41_234.6 });
     const free = await admit(store, limits, { userId: who, kind: "analyze", at });
-    if (free.ok) await store.finish(free.runId, { status: "free", ms: 300 });
+    if (free.ok) await store.finish(free.runId, { status: "free", ms: 300, why: "blocked-not-found" });
+    // Why a run gave no result is kept with it (2026-12-05); a run that worked keeps none.
+    if (free.ok) assert.equal((await db.usageRun.findUnique({ where: { id: free.runId }, select: { why: true } }))?.why, "blocked-not-found");
+    if (finished.ok) assert.equal((await db.usageRun.findUnique({ where: { id: finished.runId }, select: { why: true } }))?.why, null);
     const failed = await admit(store, limits, { userId: who, kind: "analyze", at });
     if (failed.ok) await store.finish(failed.runId, { status: "failed", photos: 4 });
     const inFlight = await admit(store, limits, { userId: who, kind: "analyze", at });
