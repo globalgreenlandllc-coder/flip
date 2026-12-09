@@ -81,6 +81,10 @@ export function ListingCard({ listing }: { listing: ListingInfo }) {
             <>
               Its page and photos were read from <a href={listing.readFrom.url} target="_blank" rel="noreferrer" className="underline">{listing.readFrom.host}</a>, found by its address: the deal finder gives no photos.
             </>
+          ) : listing.read?.via === "records" ? (
+            <>
+              Its page and photos were read from <a href={listing.readFrom.url} target="_blank" rel="noreferrer" className="underline">{listing.readFrom.host}</a>, found by the home&apos;s address: {listing.host || "its site"} would not let RenoFlip read the page.
+            </>
           ) : (
             <>
               Read from <a href={listing.readFrom.url} target="_blank" rel="noreferrer" className="underline">{listing.readFrom.host}</a>, the same MLS listing, because {listing.host} blocked the server.

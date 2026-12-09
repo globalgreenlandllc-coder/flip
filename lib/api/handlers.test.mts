@@ -1600,6 +1600,211 @@ test("analyze: the address typed for a short link goes on as that house; for-sal
   assert.equal(done.body.report.deal.verdict === "GO", false);
 });
 
+// ---- A refused link: the listing's page, looked for by the home's WHOLE address (2026-12-08) ----
+// The owner, once the listing-records service had priced itself out of reach: "paste their links with no chrome connect
+// button". The link's own words do not always find the listing on a site that serves it (a Homes.com link has no ZIP
+// code, a short link no address at all); the for-sale records, or the person, give the whole address, and the page is
+// looked for by that. With its photos the run reads the house itself and asks nothing.
+
+const HOMES_LINK = "https://www.homes.com/property/4821-orchard-loop-rd-fixture-falls-wa/abc123/";
+const LINK_SAYS = "4821 Orchard Loop Rd, Fixture Falls, WA";
+const ITS_PAGE = "https://www.estately.com/listings/info/4821-orchard-loop-rd-fixture-falls-wa-98000";
+const PAGE_PHOTOS = ["https://photos.example/kitchen.jpg", "https://photos.example/bath.jpg"];
+type Page = { address?: string; price?: number; photos?: string[] };
+/** The site that serves listings: nothing for an address without its ZIP code (no link can be made of it), the listing's page for the whole one. */
+const pageFor = (said: Page = {}, asked: string[] = []): AnalyzeDeps["resolveByAddress"] => async (address) => {
+  asked.push(address);
+  if (!/\d{5}$/.test(address)) return null;
+  return { url: ITS_PAGE, host: "www.estately.com", fetched: true, address: SUBJECT_ADDRESS, price: 250_000, photos: PAGE_PHOTOS, read: { at: "2026-11-10T10:00:00.000Z", via: "server" as const }, ...said, readFrom: { host: "estately.com", url: ITS_PAGE, reason: "placeholder" } };
+};
+const photosCome: AnalyzeDeps["fetchPhotos"] = async (urls) => ({ photos: urls.map(() => ({ base64: JPEG, mediaType: "image/jpeg" as const })), failed: [] });
+
+test("analyze: a Homes.com link: the records give the whole address, the listing's page is found by it, and its photos are read in the one request", async () => {
+  const asked: string[] = [];
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => FOR_SALE, resolveByAddress: pageFor({}, asked), fetchPhotos: photosCome });
+  const res = await r.analyze({ listingUrl: HOMES_LINK });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  // Looked for by the link's words (nothing can be found by them), then by the records' whole address.
+  assert.deepEqual(asked, [LINK_SAYS, SUBJECT_ADDRESS]);
+  // Its photos were fetched and read; nothing was asked of the person; it is not a no-photos result.
+  assert.deepEqual([r.seen.photoFetches, r.seen.ai.length, res.body.noPhotos, res.body.blocked], [[PAGE_PHOTOS], 1, undefined, undefined]);
+  assert.equal(res.body.report.deal.withheld?.some((w: { code: string }) => w.code === "NO_PHOTOS") ?? false, false);
+  // The result says where it started, how the home was found, and where its page and photos were read.
+  const home = res.body.listing;
+  assert.deepEqual([home.host, home.url, home.address, home.price, home.beds, home.read?.via, home.read?.with, home.photos], ["homes.com", HOMES_LINK, SUBJECT_ADDRESS, 250_000, 3, "records", ["server"], PAGE_PHOTOS]);
+  // …what that page gave (2 photos, its price) and how many of its photos were read.
+  assert.deepEqual(home.readFrom, { host: "estately.com", url: ITS_PAGE, reason: "homes.com would not let RenoFlip read this page, so the listing's page and photos were read from Estately, found by the home's address.", photos: 2, price: 250_000, read: 2 });
+  // One run, counted once.
+  assert.deepEqual(r.store.runs.map((x) => [x.outcome.status, x.outcome.why ?? null, x.source]), [["ok", null, "homes.com"]]);
+  assert.equal(res.body.usage.used, 1);
+});
+
+test("analyze: the listing is not looked for twice by the same address, nor when the person sent photos of their own", async () => {
+  // The link's words and the records' are the same address written the same way (case and spacing aside): one look.
+  const same: string[] = [];
+  const LINK_WROTE = SUBJECT_ADDRESS.toUpperCase().replace(", ", " ,  ");
+  const zillow = rig({ fetchListing: refusedBy("zillow.com", LINK_WROTE), forSale: async () => FOR_SALE, resolveByAddress: async (address) => (same.push(address), null) });
+  const res = await zillow.analyze({ listingUrl: REFUSED_LINK });
+  assert.deepEqual([res.status, res.body.goOn, same], [400, { address: true, found: true }, [LINK_WROTE]]);
+  // The link's words run the street and the city together (it could not tell where one ends): the records' writing is another, and is looked for.
+  const run: string[] = [];
+  const together = rig({ fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS.replace(",", "")), forSale: async () => FOR_SALE, resolveByAddress: async (address) => (run.push(address), null) });
+  await together.analyze({ listingUrl: REFUSED_LINK });
+  assert.deepEqual(run, [SUBJECT_ADDRESS.replace(",", ""), SUBJECT_ADDRESS]);
+  // Photos came with the link: they are what is read, and the page is not looked for by the whole address.
+  const own: string[] = [];
+  const withPhotos = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => FOR_SALE, resolveByAddress: pageFor({}, own), fetchPhotos: photosCome });
+  const ran = await withPhotos.analyze({ listingUrl: HOMES_LINK, photos: HOUSE.photos });
+  assert.deepEqual([ran.status, own, ran.body.listing.readFrom, ran.body.listing.photos], [200, [LINK_SAYS], undefined, []]);
+  // The records did not have the home: there is no whole address and no asking price to look by.
+  const none: string[] = [];
+  const unknown = rig({ fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => null, resolveByAddress: pageFor({}, none) });
+  const stopped = await unknown.analyze({ listingUrl: HOMES_LINK });
+  assert.deepEqual([stopped.status, stopped.body.goOn, none], [400, { address: false, found: false }, [LINK_SAYS]]);
+});
+
+test("analyze: a page found by the whole address is used only when it is this home's listing as it stands now; else the person is asked, as before", async () => {
+  const cases: [string, Page][] = [
+    ["another house", { address: "4823 Orchard Loop Rd, Fixture Falls, WA 98000" }],
+    ["this house at another price: an older listing", { price: 199_000 }],
+    ["a page that does not say which house it is", { address: undefined }],
+    ["a page with no photos", { photos: [] }],
+  ];
+  for (const [name, said] of cases) {
+    const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => FOR_SALE, resolveByAddress: pageFor(said), fetchPhotos: photosCome });
+    const res = await r.analyze({ listingUrl: HOMES_LINK });
+    assert.deepEqual([res.status, res.body.blocked, res.body.goOn], [400, true, { address: true, found: true }], name);
+    // The home is handed back as the records gave it: no photos, no word of a page; nothing fetched, the AI not asked.
+    const home = res.body.listing;
+    assert.deepEqual([home.photos, home.readFrom, home.fetched, home.note, home.read], [[], undefined, false, "homes.com would not let RenoFlip read this page.", { at: "2026-11-10T10:00:00.000Z", via: "records" }], name);
+    assert.deepEqual([r.seen.photoFetches.flat(), r.seen.ai.length, r.store.runs.map((x) => [x.outcome.status, x.outcome.why])], [[], 0, [["free", "needs-choice"]]], name);
+  }
+  // The look itself failing is no different from finding nothing.
+  const down = rig({ fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => FOR_SALE, resolveByAddress: async (address) => { if (/\d{5}$/.test(address)) throw new Error("the site is down"); return null; } });
+  const res = await down.analyze({ listingUrl: HOMES_LINK });
+  assert.deepEqual([res.status, res.body.goOn, res.body.listing.photos], [400, { address: true, found: true }, []]);
+});
+
+test("analyze: the page's photos are found and none can be fetched: the home goes back as the records gave it, and the person's choice still runs it", async () => {
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => FOR_SALE, resolveByAddress: pageFor() });
+  const res = await r.analyze({ listingUrl: HOMES_LINK });
+  assert.deepEqual([res.status, res.body.blocked, res.body.goOn], [400, true, { address: true, found: true }]);
+  // They were asked for once; the home then says nothing of a page or of photos that were not read.
+  assert.deepEqual(r.seen.photoFetches[0], PAGE_PHOTOS);
+  const home = res.body.listing;
+  assert.deepEqual([home.photos, home.readFrom, home.fetched, home.description, home.read?.via, home.read?.with], [[], undefined, false, undefined, "records", undefined]);
+  assert.deepEqual([r.seen.ai.length, r.store.runs.map((x) => [x.outcome.status, x.outcome.why])], [0, [["free", "needs-choice"]]]);
+  // The person's choice of work: the result without photos, as before. The page is not looked for again.
+  const before = r.seen.resolved.length;
+  const done = await r.analyze({ listing: home, repair: "light" });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  assert.deepEqual([done.body.noPhotos?.repair, done.body.noPhotos?.why, r.seen.resolved.length - before, r.seen.ai.length], ["light", "homes.com would not let RenoFlip read the listing's page, so no photos were read.", 0, 0]);
+});
+
+test("analyze: the address the person types for a link that does not say it: the listing's page is looked for by it, and its photos are read", async () => {
+  const asked: string[] = [];
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("redf.in"), forSale: async () => null, resolveByAddress: pageFor({}, asked), fetchPhotos: photosCome });
+  const first = await r.analyze({ listingUrl: "https://redf.in/AbC123" });
+  assert.deepEqual([first.status, first.body.goOn, asked], [400, { address: false, found: false }, []]);
+  // What the form sends once the person has typed the address and the price and tapped a choice (components/analyzer.tsx:
+  // the typed address takes the home's address fact off).
+  const typed = { ...first.body.listing, address: SUBJECT_ADDRESS, facts: {} };
+  const done = await r.analyze({ listing: typed, repair: "heavy", deal: { askingPrice: 250_000 } });
+  assert.equal(done.status, 200, JSON.stringify(done.body.error));
+  // Looked for by the typed address; the photos were read, so the choice was not needed and the result does not rest on it.
+  assert.deepEqual([asked, r.seen.photoFetches.filter((urls) => urls.length), r.seen.ai.length, done.body.noPhotos], [[SUBJECT_ADDRESS], [PAGE_PHOTOS], 1, undefined]);
+  assert.deepEqual([done.body.listing.host, done.body.listing.read?.via, done.body.listing.readFrom?.host, done.body.listing.readFrom?.reason], ["redf.in", "records", "estately.com", "redf.in would not let RenoFlip read this page, so the listing's page and photos were read from Estately, found by the home's address."]);
+
+  // Without an asking price there is nothing to tell an older listing by: not looked for, and the price is asked for as before.
+  const noPrice: string[] = [];
+  const bare = rig({ fetchListing: refusedBy("redf.in"), forSale: async () => null, resolveByAddress: pageFor({}, noPrice), fetchPhotos: photosCome });
+  const start = await bare.analyze({ listingUrl: "https://redf.in/AbC123" });
+  const stopped = await bare.analyze({ listing: { ...start.body.listing, address: SUBJECT_ADDRESS, facts: {} }, repair: "heavy" });
+  assert.deepEqual([stopped.status, noPrice, bare.seen.ai.length], [400, [], 0]);
+
+  // A home that comes back as the server handed it over (its address fact still on it) was looked for on that request: not again.
+  const again: string[] = [];
+  const known = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => FOR_SALE, resolveByAddress: async (address) => (again.push(address), null) });
+  const home = (await known.analyze({ listingUrl: REFUSED_LINK })).body.listing;
+  const chosen = await known.analyze({ listing: home, repair: "medium" });
+  assert.deepEqual([chosen.status, again, chosen.body.noPhotos?.repair], [200, [SUBJECT_ADDRESS], "medium"]);
+  // The person's own photos on that step: they are what is read.
+  const own: string[] = [];
+  const mine = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("redf.in"), forSale: async () => null, resolveByAddress: pageFor({}, own) });
+  const begun = await mine.analyze({ listingUrl: "https://redf.in/AbC123" });
+  const read = await mine.analyze({ listing: { ...begun.body.listing, address: SUBJECT_ADDRESS, facts: {} }, photos: HOUSE.photos, deal: { askingPrice: 250_000 } });
+  assert.deepEqual([read.status, own, read.body.listing.readFrom], [200, [], undefined]);
+});
+
+test("analyze: the copy found by the link's own words gives photos and none can be fetched: the run goes on as a refused link does, not to an error", async () => {
+  // The whole address is in the link, so the listing's page is found at the first look; then its photos do not come.
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => FOR_SALE, resolveByAddress: pageFor() });
+  const res = await r.analyze({ listingUrl: REFUSED_LINK });
+  assert.deepEqual([res.status, res.body.blocked, res.body.goOn], [400, true, { address: true, found: true }]);
+  // The home as the records gave it, with no word of a copy or of photos that were not read; the page was looked for once.
+  const home = res.body.listing;
+  assert.deepEqual([home.host, home.address, home.price, home.photos, home.readFrom, home.fetched, home.read?.via], ["zillow.com", SUBJECT_ADDRESS, 250_000, [], undefined, false, "records"]);
+  assert.deepEqual([r.seen.resolved, r.seen.photoFetches[0], r.seen.ai.length], [[SUBJECT_ADDRESS], PAGE_PHOTOS, 0]);
+  assert.deepEqual(r.store.runs.map((x) => [x.outcome.status, x.outcome.why, x.source]), [["free", "needs-choice", "zillow.com"]]);
+  // The person's choice then runs it, as before.
+  const done = await r.analyze({ listing: home, repair: "medium" });
+  assert.deepEqual([done.status, done.body.noPhotos?.repair], [200, "medium"]);
+  // With the photos coming, the same link is a result at once, read from the copy, which says it is the listing now.
+  const fine = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => FOR_SALE, resolveByAddress: async (address) => ({ ...(await pageFor()(address, "zillow.com"))!, readFrom: { host: "estately.com", url: ITS_PAGE, reason: "placeholder", current: true } }), fetchPhotos: photosCome });
+  const ok = await fine.analyze({ listingUrl: REFUSED_LINK });
+  assert.deepEqual([ok.status, ok.body.listing.readFrom?.current, ok.body.listing.readFrom?.photos, fine.seen.ai.length], [200, true, 2, 1]);
+});
+
+test("analyze: the page found by the link's own words is held to those words: another street at the number, or another home in the building, is not this home's", async () => {
+  const UNIT_LINK = "https://www.redfin.com/WA/Fixture-Falls/4821-Orchard-Loop-Rd-98000/unit-2/home/12345";
+  const cases: [string, string, string, string][] = [
+    ["another street at the same number", REFUSED_LINK, SUBJECT_ADDRESS, "4821 Maple Street, Fixture Falls, WA 98000"],
+    ["another home in the building", UNIT_LINK, "4821 Orchard Loop Rd Unit 2, Fixture Falls, WA 98000", "4821 Orchard Loop Rd #5, Fixture Falls, WA 98000"],
+    ["the building, with no unit", UNIT_LINK, "4821 Orchard Loop Rd Unit 2, Fixture Falls, WA 98000", SUBJECT_ADDRESS],
+    ["a page that does not say which house it is", REFUSED_LINK, SUBJECT_ADDRESS, ""],
+  ];
+  for (const [name, link, said, pageSays] of cases) {
+    const r = rig({ fetchListing: refusedBy("zillow.com", said), forSale: async () => null, resolveByAddress: pageFor({ address: pageSays || undefined }), fetchPhotos: photosCome });
+    const res = await r.analyze({ listingUrl: link });
+    // Not taken: the run goes on as a refused link does, and no photo of that page is fetched or read.
+    assert.deepEqual([res.status, res.body.blocked, res.body.listing.address, res.body.listing.photos, res.body.listing.readFrom, r.seen.photoFetches.flat(), r.seen.ai.length], [400, true, said, [], undefined, [], 0], name);
+  }
+});
+
+test("analyze: the result says how many of the other site's photos were READ, not how many its page gave", async () => {
+  // Sixteen on the page; five come.
+  const sixteen = Array.from({ length: 16 }, (_, i) => `https://photos.example/p-${i}.jpg`);
+  const fiveCome: AnalyzeDeps["fetchPhotos"] = async (urls) => ({ photos: urls.slice(0, 5).map(() => ({ base64: JPEG, mediaType: "image/jpeg" as const })), failed: urls.slice(5) });
+  const now = (said: Page): AnalyzeDeps["resolveByAddress"] => async (address) => ({ ...(await pageFor(said)(address, "x"))!, readFrom: { host: "estately.com", url: ITS_PAGE, reason: "placeholder", current: true, status: "Active" } });
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("homes.com", LINK_SAYS), forSale: async () => FOR_SALE, resolveByAddress: now({ photos: sixteen }), fetchPhotos: fiveCome });
+  const res = await r.analyze({ listingUrl: HOMES_LINK });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  const from = res.body.listing.readFrom;
+  // The copy's own word that it is the listing now comes through the look by the whole address too.
+  assert.deepEqual([from?.photos, from?.read, from?.current, from?.status, r.seen.ai[0].length], [16, 5, true, "Active", 5]);
+  // The person's own photo with a link whose page is found at the first look, and none of the page's photos come: theirs
+  // alone is read, and the result does not say the page's were.
+  const own = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { fetchListing: refusedBy("zillow.com", SUBJECT_ADDRESS), forSale: async () => FOR_SALE, resolveByAddress: now({ photos: sixteen }) });
+  const mine = await own.analyze({ listingUrl: REFUSED_LINK, photos: HOUSE.photos, deal: { askingPrice: 250_000 } });
+  assert.deepEqual([mine.status, mine.body.listing.readFrom?.photos, mine.body.listing.readFrom?.read, own.seen.ai[0].length], [200, 16, 0, 1]);
+});
+
+test("analyze: a Find deals home whose page is found and none of whose photos can be fetched goes on as the finder's home, with no word of a page", async () => {
+  const PAGE = "https://www.estately.com/listings/info/608-sample-st-fixture-falls-wa-98000";
+  const found: AnalyzeDeps["resolveByAddress"] = async (address) => ({ url: PAGE, host: "www.estately.com", fetched: true, address, price: 245_000, photos: ["https://photos.example/a.jpg", "https://photos.example/b.jpg"], readFrom: { host: "estately.com", url: PAGE, reason: "placeholder", current: true, status: "Active" } });
+  const r = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { resolveByAddress: found });
+  const res = await r.analyze({ listing: FROM_FINDER, repair: "light" });
+  assert.equal(res.status, 200, JSON.stringify(res.body.error));
+  // It runs on the repair choice and says the photos found could not be fetched…
+  assert.deepEqual([res.body.noPhotos?.repair, res.body.noPhotos?.why, r.seen.ai.length], ["light", "None of the 2 photos found for 608 Sample St, Fixture Falls, WA 98000 could be fetched.", 0]);
+  // …and the home says nothing of a page or of photos that were not read.
+  assert.deepEqual([res.body.listing.photos, res.body.listing.readFrom, res.body.listing.read?.via], [[], undefined, "finder"]);
+  // With the photos coming, the same home is read from them, and says where.
+  const fine = withRentcast([subjectRecord(), ...soldHomes(40)], {}, { resolveByAddress: found, fetchPhotos: photosCome });
+  const ok = await fine.analyze({ listing: FROM_FINDER, repair: "light" });
+  assert.deepEqual([ok.status, ok.body.noPhotos, ok.body.listing.readFrom?.read, ok.body.listing.readFrom?.current], [200, undefined, 2, true]);
+});
+
 // ---- A deal finder home without photos: the analysis never stops (2026-11-30) ----
 
 /** The finder's home on the real-data fixtures: their subject's address and an asking price the numbers work at. */

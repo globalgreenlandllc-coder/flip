@@ -66,6 +66,18 @@ export const wholeAddress = (address: string | null | undefined): boolean => /^\
 export const tidyAddress = (address: string): string =>
   address.replace(/\s+/g, " ").trim().replace(/[\s,]+([A-Za-z]{2})[\s,]+(\d{5}(?:-\d{4})?)$/, (_all, state: string, zip: string) => `, ${state.toUpperCase()} ${zip}`);
 
+/**
+ * Is this address written the same way as that one: the same words and the same commas, whatever the case and the
+ * spacing? Used to tell whether a home's listing was already looked for by this very address (lib/api/analyze.ts).
+ * The commas count: a listing's page is found by the street, the city, the state and the ZIP code each in its place
+ * (lib/listing/resolve.ts), so "12 Oak Ave Tacoma, WA 98402", which does not say where the street ends, is another
+ * writing than "12 Oak Ave, Tacoma, WA 98402", and so is the address without its ZIP code.
+ */
+export const sameWriting = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const written = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, " ").replace(/\s*,\s*/g, ", ").trim();
+  return written(a) !== "" && written(a) === written(b);
+};
+
 /** Is this a home found in the records after its site refused the link? */
 export const isRefusedHome = (listing: Pick<ListingInfo, "read"> | null | undefined): boolean => listing?.read?.via === "records";
 

@@ -87,6 +87,14 @@ test("reads the address out of portal URLs", () => {
   assert.equal(addressFromUrl("https://www.redfin.com/WA/Graham/13013-224th-St-E-98338/home/12345"), "13013 224th St E, Graham, WA 98338");
   assert.equal(addressFromUrl("https://www.realtor.com/realestateandhomes-detail/13013-224th-St-E_Graham_WA_98338_M12345-67890"), "13013 224th St E, Graham, WA 98338");
   assert.equal(addressFromUrl("https://example.com/listing/1"), undefined);
+  // A Redfin home in a building: its unit is part of which home it is.
+  assert.equal(addressFromUrl("https://www.redfin.com/WA/Seattle/1420-Stand-Ave-98101/unit-4B/home/12345"), "1420 Stand Ave Unit 4B, Seattle, WA 98101");
+  // Trulia: small letters, street and city run together, the ZIP code and then its own number.
+  assert.equal(addressFromUrl("https://www.trulia.com/home/13013-224th-st-e-graham-wa-98338-49182454"), "13013 224th St E, Graham, WA 98338");
+  assert.equal(addressFromUrl("https://www.trulia.com/home/12-oak-ave-lake-stevens-wa-98000-123"), "12 Oak Ave, Lake Stevens, WA 98000");
+  // The same words on another site, or with no US state, are not read as an address.
+  assert.equal(addressFromUrl("https://example.com/home/13013-224th-st-e-graham-wa-98338-49182454"), undefined);
+  assert.equal(addressFromUrl("https://www.trulia.com/home/13013-224th-st-e-graham-zz-98338-49182454"), undefined);
 });
 
 test("a Zillow link's city is not cut in half where the city is known to be of several words", () => {

@@ -12,6 +12,7 @@ import { MAX_HTML_CHARS, decodeEntities, jsonLd, pageText, scanTags } from "./ht
 import { contradicts, factNumber, mergeFacts, readPage, readText, saneFact, withoutData, type FactSource, type ListingDescription, type ListingDetail, type ListingFacts } from "./listing-facts";
 import { houseEnd, isParagraph } from "./zone";
 import { THIN_GALLERY, pageGallery } from "./page-gallery";
+import { estatelyPage, isEstately } from "./estately-page";
 import { readHistory, type PriceHistory } from "./price-history";
 import type { ListingMarket } from "./listing-market";
 import { cutText } from "./cut";
@@ -50,8 +51,12 @@ export interface ListingInfo {
    * Set when the pasted site blocked the server and the listing was read elsewhere (or the deal finder's home was
    * looked for by its address). `photos` and `price`: what that other page itself gave, when it was read (2026-11-29),
    * so the result can say what the copy it used held. Absent on listings read before.
+   * `current` (2026-12-08): that page's own data says it is the listing the home is for sale under now (an Estately
+   * page's, lib/listing/estately-page.ts), so its photos and price are the listing's, not an earlier one's; `status`:
+   * its status in the page's own word ("Active", "Pending"). `read`: how many of that page's photos the analysis
+   * read (`photos` is how many the page gave), set once the photos are fetched.
    */
-  readFrom?: { host: string; url: string; reason: string; photos?: number; price?: number | null };
+  readFrom?: { host: string; url: string; reason: string; photos?: number; price?: number | null; current?: boolean; status?: string; read?: number };
   /**
    * The page's price history (lib/listing/price-history.ts, 2026-12-01): listed, price changes, pending, removed,
    * sold, oldest first, from the page's data or its text. Absent: the page gave none, or it was read before.
@@ -133,8 +138,9 @@ function biggestInSrcset(srcset: string): string | undefined {
  * cover photo comes first.
  *
  * Where the page's own data lists the home's whole gallery (page-gallery.ts:
- * Zillow's, for the home the link or the page names), that gallery comes
- * first, in its order and in the size it was taken in (withGallery): alone
+ * Zillow's, for the home the link or the page names; estately-page.ts: an
+ * Estately page's, whose tags show 7 of a listing's 35 photos), that gallery
+ * comes first, in its order and in the size it was taken in (withGallery): alone
  * when it has at least as many photos as the page's tags give, and otherwise
  * followed by the tags' photos it does not already have.
  */
@@ -156,7 +162,7 @@ export function extractPhotos(html: string, pageUrl: string, metas: Map<string, 
   // The gallery in the page's data, one link for each photo (a gallery that names a photo twice keeps the first).
   const gallery: string[] = [];
   const galleryKeys = new Set<string>();
-  for (const raw of pageGallery(html, pageUrl)) {
+  for (const raw of isEstately(pageUrl) ? (estatelyPage(html)?.photos ?? []) : pageGallery(html, pageUrl)) {
     const u = clean(raw);
     if (u && !galleryKeys.has(photoKey(u))) {
       galleryKeys.add(photoKey(u));
@@ -438,7 +444,8 @@ function splitStreetAndCity(words: string[], state: string): [string, string] {
  * which house it is: Zillow "/homedetails/13013-224th-St-E-Graham-WA-98338/…",
  * Redfin "/WA/Graham/13013-224th-St-E-98338/home/…", Realtor
  * "/realestateandhomes-detail/13013-224th-St-E_Graham_WA_98338_…", Homes.com
- * "/property/13013-224th-st-e-graham-wa/<id>/" (no ZIP code).
+ * "/property/13013-224th-st-e-graham-wa/<id>/" (no ZIP code), Trulia
+ * "/home/13013-224th-st-e-graham-wa-98338-<id>".
  */
 export function addressFromUrl(url: string): string | undefined {
   let path: string;
@@ -462,9 +469,9 @@ export function addressFromUrl(url: string): string | undefined {
       return `${street}, ${city}, ${z[2]} ${z[3]}`;
     }
   }
-  // Redfin: /<ST>/<City>/<street>-<zip>/home/<id>
-  const r = path.match(/^\/([A-Z]{2})\/([^/]+)\/(.+?)-(\d{5})\/home\//);
-  if (r) return `${title(r[3])}, ${title(r[2])}, ${r[1]} ${r[4]}`;
+  // Redfin: /<ST>/<City>/<street>-<zip>/home/<id>, and for a home in a building /<street>-<zip>/unit-<n>/home/<id>
+  const r = path.match(/^\/([A-Z]{2})\/([^/]+)\/(.+?)-(\d{5})\/(?:unit-([A-Za-z0-9]{1,8})\/)?home\//);
+  if (r) return `${title(r[3])}${r[5] ? ` Unit ${r[5]}` : ""}, ${title(r[2])}, ${r[1]} ${r[4]}`;
   // Realtor: /realestateandhomes-detail/<street>_<City>_<ST>_<zip>_<id>
   const m = path.match(/\/realestateandhomes-detail\/([^_]+)_([^_]+)_([A-Z]{2})_(\d{5})/);
   if (m) return `${title(m[1])}, ${title(m[2])}, ${m[3]} ${m[4]}`;
@@ -479,6 +486,17 @@ export function addressFromUrl(url: string): string | undefined {
       const cap = (w: string) => (/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
       const [street, city] = splitStreetAndCity(words.map(cap), h[2].toUpperCase());
       return `${street}, ${city}, ${h[2].toUpperCase()}`;
+    }
+  }
+  // Trulia (2026-12-08): /home/<street>-<city>-<st>-<zip>-<id>, all in small letters; street and city joined by the
+  // same hyphen, as on Zillow. Read on Trulia only.
+  const t = /(^|\.)trulia\.com$/.test(host) ? path.match(/^\/home\/([a-z0-9-]+)-([a-z]{2})-(\d{5})-\d+\/?$/) : null;
+  if (t && STATES.has(t[2].toUpperCase())) {
+    const words = t[1].split("-").filter(Boolean);
+    if (words.length >= 3 && /^\d/.test(words[0]) && /^[a-z.']+$/.test(words[words.length - 1])) {
+      const cap = (w: string) => (/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
+      const [street, city] = splitStreetAndCity(words.map(cap), t[2].toUpperCase());
+      return `${street}, ${city}, ${t[2].toUpperCase()} ${t[3]}`;
     }
   }
   return undefined;
