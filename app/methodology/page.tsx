@@ -135,8 +135,7 @@ export default async function MethodologyPage() {
           </ul>
           <p className={P} data-method-ways>
             With RenoFlip&apos;s browser button installed, a listing is read in your own browser, on Zillow, Redfin, Realtor.com and Trulia pages, whether you press the button on the listing or paste its link. Without it, a pasted link is read
-            by RenoFlip&apos;s server, and listing sites often refuse a server. When a page cannot be read, RenoFlip looks for the same address on Estately and says so on the result; that copy can be older than the listing you pasted. The
-            surest ways in are the browser button and your own photos.
+            by RenoFlip&apos;s server, and listing sites often refuse a server. When a page cannot be read, RenoFlip finds the home by its address in for-sale records and looks for the same listing on Estately; it takes only the listing the home is for sale under now, never an earlier, sold one, and says on the result where the listing was read. Where no photos can be found, it asks how much work the house needs, and the result says no photos were read. Your own photos always work.
           </p>
           {realSales && (
             <p className={P} data-method-finder>

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LISTING_VIAS, addressFromUrl } from "./fetch-listing.ts";
-import { isRefusedHome, refusedHome, refusedWhy, tidyAddress, wholeAddress } from "./refused.ts";
+import { isRefusedHome, refusedHome, refusedWhy, sameWriting, tidyAddress, wholeAddress } from "./refused.ts";
 
 const NOW = new Date("2026-12-05T18:00:00.000Z");
 
@@ -80,4 +80,15 @@ test("why no photos were read, as the result says it", () => {
   assert.equal(refusedWhy(""), "The listing site would not let RenoFlip read the listing's page, so no photos were read.");
   assert.equal(isRefusedHome({ read: { at: "", via: "finder" } }), false);
   assert.equal(isRefusedHome(null), false);
+});
+
+test("an address written the same way: the same words and commas, whatever the case and spacing; never two empty ones", () => {
+  assert.equal(sameWriting("12 Oak Ave, Tacoma, WA 98402", "12 oak ave ,  tacoma,WA   98402"), true);
+  // Without the comma that says where the street ends, without its ZIP code, or with the street written another way:
+  // another writing, and the listing is looked for again by it.
+  assert.equal(sameWriting("12 Oak Ave, Tacoma, WA 98402", "12 Oak Ave Tacoma, WA 98402"), false);
+  assert.equal(sameWriting("12 Oak Ave, Tacoma, WA 98402", "12 Oak Ave, Tacoma, WA"), false);
+  assert.equal(sameWriting("12 Oak Ave, Tacoma, WA 98402", "12 Oak Avenue, Tacoma, WA 98402"), false);
+  for (const none of [null, undefined, "", "  "]) assert.equal(sameWriting(none, none), false, String(none));
+  assert.equal(sameWriting("12 Oak Ave, Tacoma, WA 98402", null), false);
 });

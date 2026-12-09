@@ -428,7 +428,9 @@ export function OfferLab({ studio, report, demo, untested = false, priceWhat, li
         : "Find deals works it out from its own search, so its figure can differ.") + zipLine;
   const openNotes = [
     ...(listed !== null && Math.abs(listed - asking) > asking * 0.005 ? [`Worked from the listing's asking price, ${money(listed)}, not the ${money(asking)} analysed here.`] : []),
-    ...(listing?.readFrom ? [`That price is from a copy of the listing on ${listing.readFrom.host}, which may be out of date.`] : []),
+    // Only where the price is the copy's own and the copy does not say it is the listing for sale now: a home from Find
+    // deals, or one found in the for-sale records after its site refused the link, has the records' price.
+    ...(listing?.readFrom && !listing.readFrom.current && listing.read?.via !== "finder" && listing.read?.via !== "records" ? [`That price is from a copy of the listing on ${listing.readFrom.host}, which may be out of date.`] : []),
     ...(fromSearch && fromSearch.at !== report.asOf.slice(0, 10) ? [`With figures from your Find deals search of ${searchDay}.`] : []),
   ];
   return (

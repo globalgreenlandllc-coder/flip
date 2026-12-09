@@ -10,6 +10,7 @@
  * Nothing here says what the portal shows now: RenoFlip could not read it. Pure: the words, for the view and its tests.
  */
 import type { ListingInfo } from "./fetch-listing";
+import { plainlyForSale } from "./estately-page";
 
 /** Under this many photos, the copy is said to be thin: most rooms were budgeted without being seen. */
 export const FEW_PHOTOS = 5;
@@ -42,6 +43,12 @@ export interface OlderCopyWords {
   priceHint: string | null;
   /** Thin: fewer than FEW_PHOTOS photos (known only for listings read since the copy's photos were counted). */
   few: boolean;
+  /**
+   * The copy's own data says it is the listing the home is for sale under now (2026-12-08, lib/listing/estately-page.ts):
+   * nothing about it may be out of date, so the note only says where the listing was read, and does not send the
+   * person to the browser button for something better.
+   */
+  current: boolean;
 }
 
 /**
@@ -57,6 +64,39 @@ export function olderCopyWords(listing: Pick<ListingInfo, "host" | "readFrom" | 
   const few = n !== null && n < FEW_PHOTOS;
   const unseen = few ? ` With ${n === 0 ? "no photos" : `only ${photosWord(n)}`}, the rooms the photos do not show are budgeted without being seen.` : "";
   const button = `RenoFlip's browser button ("Analyze in RenoFlip" from the extension, or the "Send to RenoFlip" bookmark)`;
+  // ---- The copy's own data says it is the listing the home is for sale under now (2026-12-08) ----
+  // Said as what was so when it was read ("showed", never "shows": a saved deal is opened weeks later), with the
+  // status in the copy's own word where it is not plainly for sale ("as pending"), and with the photos that were
+  // READ, not the ones the page gave: some may not have come.
+  if (from.current) {
+    const read = typeof from.read === "number" && from.read >= 0 ? from.read : n;
+    const thin = read !== null && read > 0 && read < FEW_PHOTOS;
+    const state = !from.status || plainlyForSale(from.status) ? "for sale" : `as ${from.status.toLowerCase()}`;
+    const unseenRead = thin ? ` With only ${photosWord(read!)} read, the rooms the photos do not show are budgeted without being seen.` : "";
+    const more = thin ? "If you have more photos of the home, add them and run it again." : "";
+    if (listing?.read?.via === "finder") {
+      return {
+        heading: thin ? `Only ${photosWord(read!)} of this listing could be read` : `The photos were read on ${copy}`,
+        body: `The deal finder gives no photos, so they were read on ${copy}, found by the home's address${read ? `: ${photosWord(read)}` : ""}. ${copy} showed this listing ${state} when RenoFlip read it.${unseenRead}`,
+        next: more,
+        priceHint: null,
+        few: thin,
+        current: true,
+      };
+    }
+    const site = siteName(listing?.host ?? "");
+    const price = typeof from.price === "number" && from.price > 0 ? from.price : null;
+    const used = typeof priceUsed === "number" && priceUsed > 0 ? Math.round(priceUsed) : null;
+    const held = [read ? `${photosWord(read)} read` : null, price !== null ? `an asking price of ${dollars(price)}${used === null || used === Math.round(price) ? "" : ` (this analysis used ${dollars(used)})`}` : null].filter(Boolean);
+    return {
+      heading: thin ? `Read on ${copy}, where only ${photosWord(read!)} could be read` : `Read on ${copy}: ${site} would not let RenoFlip read its page`,
+      body: `${site} would not let RenoFlip read its page, so the same listing was read on ${copy}, found by the home's address. ${copy} showed it ${state} when RenoFlip read it${held.length ? `, with ${held.join(" and ")}` : ""}.${read === 0 ? " None of its photos could be fetched: only the photos you added were read." : ""}${unseenRead}`,
+      next: more,
+      priceHint: "If the asking price has changed, change Your purchase price below.",
+      few: thin,
+      current: true,
+    };
+  }
 
   if (listing?.read?.via === "finder") {
     // The deal finder's own record gave the price (RentCast); only the photos came from the copy.
@@ -66,6 +106,7 @@ export function olderCopyWords(listing: Pick<ListingInfo, "host" | "readFrom" | 
       next: `For the listing's own photos, open it on Zillow and press ${button} there.`,
       priceHint: null,
       few,
+      current: false,
     };
   }
 
@@ -88,5 +129,6 @@ export function olderCopyWords(listing: Pick<ListingInfo, "host" | "readFrom" | 
     next: `To read ${site}'s own page, with all its photos, open the listing on ${site} and press ${button} there.`,
     priceHint: "If the asking price has changed, change Your purchase price below.",
     few,
+    current: false,
   };
 }

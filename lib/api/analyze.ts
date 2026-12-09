@@ -22,7 +22,7 @@ import type { HouseAsk, HouseData, RecordedFacts, TypeDiffers } from "@/lib/data
 import { addressFromUrl, type ListingInfo } from "@/lib/listing/fetch-listing";
 import { pageAddress, sameAddress, sameLink } from "@/lib/listing/house";
 import { addressForBlocked, type ResolvedListing } from "@/lib/listing/resolve";
-import { isRefusedHome, refusedHome, refusedWhy, wholeAddress, type ForSaleFound } from "@/lib/listing/refused";
+import { isRefusedHome, refusedHome, refusedWhy, sameWriting, wholeAddress, type ForSaleFound } from "@/lib/listing/refused";
 import { notThisHome } from "@/lib/listing/same-home";
 import { mergeListings, sourcesOf, subjectFromListing } from "@/lib/listing/subject";
 import { UnsafeUrlError, checkUrl } from "@/lib/net/safe-fetch";
@@ -226,7 +226,7 @@ export { notThisHome };
  * looked for by its address): what that copy itself held, its photos and its price, so the result can say what it was
  * built on (2026-11-29: a Zillow listing with 13 photos at $525,000 came through as Estately's 1 photo at $545,000).
  */
-const copyHeld = (alt: { photos: string[]; price?: number; readFrom: { host: string; url: string; reason: string } }) => ({
+const copyHeld = (alt: { photos: string[]; price?: number; readFrom: { host: string; url: string; reason: string; current?: boolean; status?: string } }) => ({
   ...alt.readFrom,
   photos: alt.photos.length,
   price: typeof alt.price === "number" && alt.price > 0 ? alt.price : null,
@@ -305,14 +305,30 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     }
     /** The site that would not let the server read the link, when that is why something is missing. */
     let blockedHost: string | null = null;
+    /** The address the listing was already looked for by on a site that serves it, when it was (the link's own words). */
+    let lookedFor: string | null = null;
+    /**
+     * The link as its site left it (refused), and the listing as it stood then, where the copy found at this first
+     * look stands in for them: what the run goes back to when none of the copy's photos can be fetched.
+     */
+    let refusedLink = null as { host: string; listing: ListingInfo } | null;
     if (input.listingUrl && (!listing || (listing.photos.length === 0 && input.photos.length === 0))) {
       let fetched = await deps.fetchListing(input.listingUrl);
       // Portal blocked the server: read the same MLS listing from a site that serves it.
       if (!fetched.fetched) {
         const address = addressForBlocked(fetched) ?? listing?.address;
-        const alt = address ? await deps.resolveByAddress(address, fetched.host) : null;
-        // A page that does not say its address is taken as the link's, as before (the link is the person's own).
-        if (alt) fetched = { ...alt, address: alt.address ?? address, url: fetched.url, host: fetched.host, fetched: true, note: alt.readFrom.reason, readFrom: copyHeld(alt) };
+        const page = address ? await deps.resolveByAddress(address, fetched.host) : null;
+        if (address) lookedFor = address;
+        // The page must say itself that it is this home, its unit too (2026-12-08): the link's words are all there is
+        // to hold it to, and a page for the house next door, or for another home in the building, is not this one's.
+        const off = page ? notThisHome({ address }, page) : null;
+        if (page && off) console.warn("[analyze] the page found by the link's words was not used", { host: page.readFrom.host, why: off });
+        const alt = off ? null : page;
+        if (alt) {
+          const host = fetched.host || listing?.host || "";
+          if (host) refusedLink = { host, listing: listing ? mergeListings(listing, fetched) : fetched };
+          fetched = { ...alt, address: alt.address ?? address, url: fetched.url, host: fetched.host, fetched: true, note: alt.readFrom.reason, readFrom: copyHeld(alt) };
+        }
       }
       if (!fetched.fetched) blockedHost = fetched.host || listing?.host || null;
       // The person's browser read one house and the link turns out to be another: not merged
@@ -329,32 +345,84 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
     // a day), and the run goes on as that home (lib/listing/refused.ts). The records are asked only where they would
     // add something: no photos came (the form shows the home and asks how much work it needs), or the asking price
     // or the whole address is not known yet. `goOn`: what the form still has to ask for.
-    let goOn: { address: boolean; found: boolean } | null = null;
-    if (blockedHost) {
+    let goOn = null as { address: boolean; found: boolean } | null;
+    // The listing's own page, looked for again by the home's WHOLE address once that is known (2026-12-08). The first
+    // look, above, has only the link's own words: a Homes.com link gives no ZIP code, so nothing could be asked with
+    // it, and a short link says no address at all. The for-sale records, or the person, then give the whole address:
+    // the page is looked for by it, and with its photos the run reads the house itself and does not stop to ask how
+    // much work it needs. Tried on real homes for sale in three states on 2026-12-08: the page was found, with photos,
+    // for 11 of 12. The page is used only when it says itself that it is this home, at about this asking price
+    // (lib/listing/same-home.ts: another price may be an older listing, with older photos), so the price must be known.
+    /** The home as it stood before the page found by its address: what it goes back to when none of that page's photos can be fetched. */
+    let beforePage = null as ListingInfo | null;
+    const pageByAddress = async (home: ListingInfo, host: string, askingPrice: number | undefined): Promise<ListingInfo> => {
+      if (!home.address || !wholeAddress(home.address) || !(typeof askingPrice === "number" && askingPrice > 0)) return home;
+      let alt: ResolvedListing | null = null;
+      try {
+        alt = await deps.resolveByAddress(home.address, host || "The listing site");
+      } catch (err) {
+        console.error("[analyze] the listing could not be looked for by the home's whole address", err instanceof Error ? err.name : typeof err);
+      }
+      if (!alt || alt.photos.length === 0) return home;
+      const why = notThisHome({ address: home.address, price: askingPrice }, alt);
+      if (why) {
+        console.warn("[analyze] the page found by the home's whole address was not used", { host: alt.readFrom.host, why });
+        return home;
+      }
+      const reason = `${host || "The listing site"} would not let RenoFlip read this page, so the listing's page and photos were read from Estately, found by the home's address.`;
+      beforePage = home;
+      return mergeListings(home, { ...alt, note: reason, readFrom: { ...copyHeld(alt), reason } });
+    };
+    /**
+     * The link's site refused it: the home as the for-sale records have it, and what the form still has to ask for.
+     * A Response when the run stops here to ask. `lookAgain`: look for the listing's page by the records' address.
+     */
+    const asRefused = async (host: string, lookAgain: boolean): Promise<Response | null> => {
       // Which house it is: what was read of the page, else the link's own words.
       const said = listing?.address ?? addressFromUrl(input.listingUrl ?? listing?.url ?? "") ?? null;
       const wanted = input.photos.length === 0 || !(input.deal.askingPrice ?? listing?.price) || !wholeAddress(said);
       const record = wanted && said && deps.forSale ? await deps.forSale(said, userId).catch(() => null) : null;
-      listing = refusedHome({ url: input.listingUrl ?? listing?.url ?? "", host: blockedHost, address: said ?? "", record, now: deps.now(), known: listing });
+      let home = refusedHome({ url: input.listingUrl ?? listing?.url ?? "", host, address: said ?? "", record, now: deps.now(), known: listing });
       // The whole address is needed to go on (its ZIP code too: a Homes.com link gives none, the records do).
-      goOn = { address: wholeAddress(listing.address), found: Boolean(record) };
+      goOn = { address: wholeAddress(home.address), found: Boolean(record) };
+      listing = home;
       // Photos came and the house's whole address did not: asked for here, before a photo is fetched or read.
       if (input.photos.length > 0 && !goOn.address) {
         outcome.why = "needs-address";
-        console.warn("[analyze] 400 the site refused the link: the person is asked for the address", { host: blockedHost, found: goOn.found });
-        return json({ error: `${blockedHost} would not let us read the page, and the link does not say the home's whole address. Add the address and run it again.`, listing, blocked: true, goOn }, 400);
+        console.warn("[analyze] 400 the site refused the link: the person is asked for the address", { host, found: goOn.found });
+        return json({ error: `${host} would not let us read the page, and the link does not say the home's whole address. Add the address and run it again.`, listing: home, blocked: true, goOn }, 400);
       }
+      // No photos came, and the records had the home: its page is looked for by the records' own writing of its
+      // address, unless that is the very address already asked with (the same answer would come back).
+      if (lookAgain && input.photos.length === 0 && record && !sameWriting(home.address, lookedFor)) {
+        home = await pageByAddress(home, host, home.price);
+        listing = home;
+      }
+      return null;
+    };
+    if (blockedHost) {
+      const stop = await asRefused(blockedHost, true);
+      if (stop) return stop;
+    }
+    // The same for the address the person typed on the refused-link step, where the link did not say the whole of it:
+    // nothing has been looked for by it yet. (The form takes the home's address fact off when the person types the
+    // address, components/analyzer.tsx: a home that still has it was looked for on the request before this one.)
+    if (!input.listingUrl && listing && isRefusedHome(listing) && listing.photos.length === 0 && input.photos.length === 0 && !listing.facts?.address) {
+      listing = await pageByAddress(listing, listing.host, input.deal.askingPrice ?? listing.price);
     }
 
     // A home handed over by the deal finder comes with its address and no photos (RentCast gives none). Its listing
     // is looked for by that address, the way a link a portal will not let the server read is, and its page is used
     // only when it says itself that it is this home (notThisHome). What is missing, when it is, is said as that.
     let finderMissing: string | null = null;
+    /** The Find deals home as it stood before the page found by its address: what it goes back to when none of that page's photos can be fetched. */
+    let beforeFinderPage = null as ListingInfo | null;
     if (!input.listingUrl && listing?.read?.via === "finder" && listing.photos.length === 0 && input.photos.length === 0 && listing.address) {
       const alt = await deps.resolveByAddress(listing.address, "the deal finder");
       const why = alt ? notThisHome(listing, alt) : null;
       if (alt && !why) {
         const reason = "The deal finder gives no photos, so this listing's page and photos were read from Estately, found by its address.";
+        beforeFinderPage = listing;
         listing = mergeListings(listing, { ...alt, note: reason, readFrom: { ...copyHeld(alt), reason } });
       } else if (alt) {
         console.warn("[analyze] the page found by the finder's address was not used", { host: alt.readFrom.host, why });
@@ -364,41 +432,76 @@ export function createAnalyzeHandler(deps: AnalyzeDeps) {
       }
     }
 
-    // Uploaded photos first, then everything the listing page exposes, then
-    // pasted links. Remote images are fetched here so a CDN that refuses
-    // Claude's fetch, or one dead link, cannot sink the whole run.
-    const uploaded = input.photos.filter((p): p is Extract<PhotoIn, { base64: string }> => "base64" in p);
-    const remoteUrls = [...(listing?.photos ?? []), ...input.photos.filter((p): p is { url: string } => "url" in p).map((p) => p.url)].filter((u, i, arr) => arr.indexOf(u) === i);
-    const asked = remoteUrls.slice(0, MAX_PHOTOS);
-    const { photos: remote, failed } = await deps.fetchPhotos(asked);
-    // The photos are numbered for the reading in the order they are sent, and a room names its photos by that number
-    // (lib/engine/rooms.ts), so where each one came from is kept beside it, in that order: the upload's place among the
-    // uploads sent, or the address it was fetched from. fetchPhotos keeps the order and drops what failed; the
-    // addresses are distinct, so what came back lines up with what was asked minus what failed. Should it ever not,
-    // no address is claimed for any of them.
-    const failedSet = new Set(failed);
-    const fetchedUrls = asked.filter((u) => !failedSet.has(u));
-    const listingSet = new Set(listing?.photos ?? []);
-    const candidates: { photo: PhotoInput; source: PhotoSource | null }[] = [
-      ...uploaded.map((photo, n) => ({ photo, source: { from: "upload" as const, n } })),
-      ...remote.map((photo, i) => {
-        const url = fetchedUrls.length === remote.length ? fetchedUrls[i] : undefined;
-        return { photo, source: url ? { from: listingSet.has(url) ? ("listing" as const) : ("link" as const), url } : null };
-      }),
-    ];
-    // The AI takes one request of limited size. Photos are added in order until the next one
-    // would not fit; the rest are left out and the person is told how many.
-    const sent: typeof candidates = [];
-    let chars = 0;
-    for (const c of candidates.slice(0, MAX_PHOTOS)) {
-      const size = "base64" in c.photo ? c.photo.base64.length : 0;
-      if (chars + size > MAX_PHOTO_CHARS) continue;
-      chars += size;
-      sent.push(c);
+    /** The photos of this run, fetched and put in order for the reading: from `home` as it stands now. */
+    const gather = async (home: ListingInfo | null | undefined) => {
+      // Uploaded photos first, then everything the listing page exposes, then
+      // pasted links. Remote images are fetched here so a CDN that refuses
+      // Claude's fetch, or one dead link, cannot sink the whole run.
+      const uploaded = input.photos.filter((p): p is Extract<PhotoIn, { base64: string }> => "base64" in p);
+      const remoteUrls = [...(home?.photos ?? []), ...input.photos.filter((p): p is { url: string } => "url" in p).map((p) => p.url)].filter((u, i, arr) => arr.indexOf(u) === i);
+      const asked = remoteUrls.slice(0, MAX_PHOTOS);
+      const { photos: remote, failed } = await deps.fetchPhotos(asked);
+      // The photos are numbered for the reading in the order they are sent, and a room names its photos by that number
+      // (lib/engine/rooms.ts), so where each one came from is kept beside it, in that order: the upload's place among the
+      // uploads sent, or the address it was fetched from. fetchPhotos keeps the order and drops what failed; the
+      // addresses are distinct, so what came back lines up with what was asked minus what failed. Should it ever not,
+      // no address is claimed for any of them.
+      const failedSet = new Set(failed);
+      const fetchedUrls = asked.filter((u) => !failedSet.has(u));
+      const listingSet = new Set(home?.photos ?? []);
+      const candidates: { photo: PhotoInput; source: PhotoSource | null }[] = [
+        ...uploaded.map((photo, n) => ({ photo, source: { from: "upload" as const, n } })),
+        ...remote.map((photo, i) => {
+          const url = fetchedUrls.length === remote.length ? fetchedUrls[i] : undefined;
+          return { photo, source: url ? { from: listingSet.has(url) ? ("listing" as const) : ("link" as const), url } : null };
+        }),
+      ];
+      // The AI takes one request of limited size. Photos are added in order until the next one
+      // would not fit; the rest are left out and the person is told how many.
+      const sent: typeof candidates = [];
+      let chars = 0;
+      for (const c of candidates.slice(0, MAX_PHOTOS)) {
+        const size = "base64" in c.photo ? c.photo.base64.length : 0;
+        if (chars + size > MAX_PHOTO_CHARS) continue;
+        chars += size;
+        sent.push(c);
+      }
+      const photos: PhotoInput[] = sent.map((c) => c.photo);
+      const uploadsKept = sent.filter((c) => c.source?.from === "upload").length;
+      const photosUsed = { uploaded: uploadsKept, fromListing: sent.length - uploadsKept, failed: failed.length, leftOut: Math.min(uploaded.length + remote.length, MAX_PHOTOS) - photos.length };
+      return { uploaded, remoteUrls, failed, photos, sent, photosUsed };
+    };
+    let { uploaded, remoteUrls, failed, photos, sent, photosUsed } = await gather(listing);
+    // The page found by the home's whole address gave photos, and none of them could be fetched: the home goes on
+    // as it stood before that page (it then says nothing of a page or photos that were not read), and the form
+    // asks how much work it needs, as it does when no page is found.
+    if (photos.length === 0 && beforePage) {
+      console.warn("[analyze] none of the photos of the page found by the home's whole address could be fetched", { failed: failed.length });
+      listing = beforePage;
+      ({ uploaded, remoteUrls, failed, photos, sent, photosUsed } = await gather(listing));
     }
-    const photos: PhotoInput[] = sent.map((c) => c.photo);
-    const uploadsKept = sent.filter((c) => c.source?.from === "upload").length;
-    const photosUsed = { uploaded: uploadsKept, fromListing: sent.length - uploadsKept, failed: failed.length, leftOut: Math.min(uploaded.length + remote.length, MAX_PHOTOS) - photos.length };
+    // The same for the copy found at the first look, by the link's own words (2026-12-08): the link is then what it
+    // was, one its site refused, and the run goes on as that does (the home from the for-sale records, the question of
+    // how much work it needs) instead of ending at "none of the photo links could be fetched". The page is not looked
+    // for again: its photos are the ones that just failed.
+    if (photos.length === 0 && refusedLink && listing?.readFrom) {
+      console.warn("[analyze] none of the photos of the copy found by the link's words could be fetched", { host: refusedLink.host, failed: failed.length });
+      blockedHost = refusedLink.host;
+      listing = refusedLink.listing;
+      const stop = await asRefused(blockedHost, false);
+      if (stop) return stop;
+      ({ uploaded, remoteUrls, failed, photos, sent, photosUsed } = await gather(listing));
+    }
+    // A Find deals home whose page was found and none of whose photos could be fetched: the home is the finder's again,
+    // with no word of a page or of photos that were not read. What is said of it below is unchanged (the photos found
+    // could not be fetched), so the photo links asked for are not forgotten.
+    if (photos.length === 0 && beforeFinderPage) listing = beforeFinderPage;
+    // How many of the other site's photos this analysis reads: the ones that came and are sent, not the ones its page
+    // gave. (Where a photo's place could not be told, the count of all that were fetched stands.)
+    if (listing?.readFrom) {
+      const read = sent.some((c) => c.source === null) ? photosUsed.fromListing : sent.filter((c) => c.source?.from === "listing").length;
+      listing = { ...listing, readFrom: { ...listing.readFrom, read } };
+    }
     // A home from the deal finder none of whose photos could be had (none found by its address, the page found was not
     // this home's, or none of the photos found could be fetched) is not stopped (2026-11-30, the owner's "Full analysis
     // never stops"): it runs on the repair the person's search expected, and says so (lib/finder/no-photos.ts). Only a

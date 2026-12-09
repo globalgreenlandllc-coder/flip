@@ -1779,6 +1779,88 @@ whose address is a different house from what the server read at the link.
 When the site turns the server away the reply says `blocked: true`, also when
 the person's browser had read the page.
 
+**A pasted link's photos, found by the home's address** (2026-12-08). A
+person who pastes a Zillow, Redfin, Realtor.com or Homes.com link should get
+the full result, read from the listing's photos, in the one press, with
+nothing installed. Those sites refuse RenoFlip's server, so the listing is read
+on Estately, which serves its pages, found by the home's address
+(`lib/listing/resolve.ts`). Three things kept that from working, each seen on
+real homes for sale that day, and each is now handled:
+
+- **The address in the link was not enough.** A Homes.com link has no ZIP
+  code, so nothing could be asked with it; a short link says no address at
+  all. Now, once the for-sale records have given the home's whole address
+  (below), the listing is looked for again by it (`lib/api/analyze.ts`
+  `pageByAddress`), unless it is the very writing already asked with
+  (`refused.ts` `sameWriting`). The same for the address a person types on the
+  question step. A city is also tried written the other way (the records say
+  "Saint Petersburg", Estately's links "st-petersburg": `estatelyCandidates`,
+  six links at most).
+- **The page's tags show 7 of a listing's 35 photos.** All of them are in the
+  page's own data, one JSON script (`lib/listing/estately-page.ts`
+  `allImages`): the listing's first 16 are taken from there
+  (`MAX_LISTING_PHOTOS`), in the 900 size.
+- **The address alone leads to the EARLIER listing of a home that was bought,
+  renovated and put up for sale again**: the sold one, with the photos from
+  before the work and the old price (how the owner's first real Zillow listing
+  came through as 1 photo at another price on 2026-11-29). The page's data
+  says whether it is for sale now (`status`, `soldDate`) and names the
+  address's other listings (`duplicateMlses`): a sold or off-market page is
+  never the answer, the pages it names are tried, and when none is the
+  listing now, nothing is found.
+
+A page is used only when it is a listing's own (it carries that data: asked
+for a home it does not have, Estately has answered with another kind of page
+under the same link, whose photos were nearby homes'); for this house (the
+data's own address, which must be there and be the same number, street and
+ZIP code, `address.ts` `sameAddress`; then, at each of the three looks,
+`same-home.ts` `notThisHome`: unit, directions, street kind, and, where the
+home's price is known, an asking price within 15% of it); and the home's
+listing now (a status known to mean that: active, pending, under contract,
+coming soon; a rental, or a word not known here, is not taken, and the word
+is written to the log). Its photos are the data's own only, never topped up
+from the page's tags. The look has its time (`RESOLVE_MS`, 14 seconds for all
+its pages together) and never fails a run.
+
+Such a page is the listing now, so the result says so plainly at its top
+(`older-copy.ts`, `readFrom.current`), as it was when it was read (a saved
+deal is opened weeks later): where it was read, that the site "showed it for
+sale" (or its status in its own word: "as pending"), how many of its photos
+were READ (`readFrom.read`, counted once they are fetched and sent; the page
+may have given more), and the asking price; no word of an older copy, and no
+browser button. Where the photos found cannot be fetched, by any of the looks,
+the home goes back to what it was before the page (it then says nothing of a
+page or photos that were not read): a pasted link is asked the question
+below, as when nothing is found, never told "none of the photo links could be
+fetched"; a Find deals home runs on its repair choice and says the photos
+found could not be fetched.
+
+An independent review of this change (2026-12-08) found eight things, all
+fixed and each with a test: the first look took a page without holding it to
+the link's words (another street at the number, another unit); "for sale now"
+was said of a pending listing; the photos said were the page's, not the ones
+read; the Find deals look kept a page whose photos did not come; a status
+word not known was taken; the page's data was found with a pattern that a
+hostile page could make take minutes; the words were in the present tense on
+a saved deal; a listing with few photos was topped up from the page's tags.
+
+Tried from a developer's Mac on 2026-12-08 with real homes for sale taken
+from RentCast, in 19 zip codes of 16 states (`resolveByAddress` and
+`notThisHome` as the analysis uses them): the listing was found, for sale
+now, with photos, for **58 of 60** homes (56 with five photos or more; two
+listings have only one or two photos of their own). The two not found: one
+not on Estately, one where Estately answered with an area page. From
+RenoFlip's own live server, Admin → Listing sources found three of
+those homes on Estately (one each in Washington, Texas and Florida) the same
+day. None of the nine other sites of "Listing sources" gave any of the first
+twelve homes. This rests on one site that is not a licensed feed: it can
+change its pages or turn the server away, and every run then falls back to
+the question, as before.
+
+On the question step's second request the for-sale records are not asked
+again: for a home whose address the person typed there, the price is theirs,
+and the listing found is held to it.
+
 **A link its site refuses is not a dead end** (2026-12-05). Zillow, Homes.com
 and Redfin turn RenoFlip's server away. Until that day the form then offered
 three ways in that each needed setting something up (install the browser
@@ -1898,6 +1980,13 @@ a price the person typed is said beside it), that it can be older than the
 portal's, and how to read the portal's own page (the browser button there). Under five photos the note is
 the strong one and says the rooms the photos do not show are budgeted unseen.
 It never says what the portal shows now: RenoFlip could not read it.
+Since 2026-12-08 a copy whose own data says it is the listing for sale now
+(`readFrom.current`, an Estately page's) is not spoken of as older: the note
+says where the listing was read, that it is for sale there now, the photos
+read and the asking price, and does not offer the browser button. Deal
+Studio's "that price is from a copy… which may be out of date" is said only
+where the price is the copy's own and the copy does not say that (a home from
+Find deals, or one found in the for-sale records, has the records' price).
 
 Not exercised against real listing sites. The pages in the tests, generated
 ones included, are written by hand in the way those sites lay theirs out;
@@ -2526,6 +2615,8 @@ Listing links: paste one, then press Analyze (a paste starts nothing). The page 
 metadata and photos. Zillow, Redfin, Realtor and Trulia block server reads,
 so for those the address is taken from the link and the same MLS listing is
 read from Estately (`lib/listing/resolve.ts`); the report says so. Movoto
-and most brokerage sites are read directly. Fallbacks when nothing works:
-the Chrome extension (`extension/`, reads pages through the user's browser),
-copy-and-paste of the listing page, or dragging photos in.
+and most brokerage sites are read directly. Where no photos can be had, the
+home is found in the for-sale records and the person is asked how much work it
+needs ("A link its site refuses is not a dead end"). The Chrome extension
+(`extension/`), copy-and-paste of the listing page and dragging photos in are
+extras, never the way out of a dead end.
