@@ -44,7 +44,8 @@ export const ACCOUNT: Item[] = [
   // what you are on, your card, your invoices.
   { href: "/app/plans", label: "Plans & pricing", icon: "tag" },
   { href: "/app/billing", label: "Plan & billing", icon: "layers" },
-  { href: "/app/extension", label: "Browser button", icon: "puzzle" },
+  // The browser button is no longer in the menu (2026-12-08, the owner: "no need browser button… remove it from the
+  // sidebar"): a pasted link now gives its result without it. Its page stays at /app/extension for those who have it.
   // Write to us from inside the app; each message is a ticket (2026-12-03, app/app/contact/page.tsx).
   { href: "/app/contact", label: "Contact us", icon: "mail" },
 ];
@@ -103,6 +104,8 @@ export function pageName(pathname: string): string {
   if (pathname === "/app/admin/support") return "Admin · Messages";
   if (pathname.startsWith("/app/billing")) return "Plan & billing";
   if (pathname === "/app/plans") return "Plans & pricing";
+  // Its page is still there, and no longer in the menu to be named from.
+  if (pathname.startsWith("/app/extension")) return "Browser button";
   // As a page with no stage asked for: the deals pages are named above.
   const item = [...WORKSPACE, ...DEALS, ...ACCOUNT, ...ADMIN].find((i) => isActive(i, pathname, null));
   return item?.label ?? "Workspace";

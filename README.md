@@ -108,7 +108,7 @@ hold, and every error said in RenoFlip's words under the field it belongs to, wi
 | `/app/find` | Deal finder; `?zips=98103,98117` fills in the zip codes (the landing page's box) and searches nothing |
 | `/app/quick` | Deal math without photos |
 | `/app/numbers` | My numbers: how the person pays for a flip and what buying, holding and selling cost them (see "My numbers") |
-| `/app/extension` | The Chrome extension and the bookmark |
+| `/app/extension` | The Chrome extension and the bookmark. Not in the menu since 2026-12-08 (the owner: "no need browser button"; a pasted link gives its result without it); the page stays for those who have it |
 | `/app/contact` | Contact us: write to RenoFlip from inside the app (each message is a ticket), RenoFlip's address, and the person's own messages with the answers (see "Contact us and tickets") |
 | `/app/billing`, `/app/billing/done` | Plan & billing: the plan, the free first analysis, single analyses bought, buying ("Choose how to continue"); the page Stripe's checkout returns to (it grants nothing) |
 | `/app/admin/traffic` | Admins only. Who is on the site now, on a map with a pin for each visitor, refreshed every 15 seconds. The sidebar's Admin opens it |
@@ -174,7 +174,8 @@ scraped description) is passed over; it no longer takes every other deal's scena
 
 Opening Home runs nothing: no analysis, no lookup, no call to the app's API. What could not be read is said as
 that, never as a zero. The sidebar follows the same order (`components/app/nav.tsx`): Home, Find deals, Check a
-house, My deals, then Quick numbers, My numbers and the Browser button, and Admin for an admin.
+house, My deals, then Quick numbers and My numbers, and Admin for an admin. (The Browser button left the menu on
+2026-12-08.)
 
 ### The admin's maps
 
